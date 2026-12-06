@@ -1554,7 +1554,7 @@ fn every_behavior_result(
         }
     };
     let mut record = match fsl_replay::settle_protocol_check(
-        &outcome,
+        outcome,
         &form.limits,
         &certificate,
         cancel,

@@ -709,9 +709,42 @@ impl SettlementBasis {
 
 /// FR-331's reason a run has no completed result.
 #[derive(Debug)]
+pub struct RetainedClauseSemanticIncomplete {
+    source: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
+}
+
+impl RetainedClauseSemanticIncomplete {
+    /// Retain only a source whose actual variant is semantic incomplete.
+    /// On another variant, return the exact original source unchanged.
+    pub fn new(
+        source: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
+    ) -> Result<Self, std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>> {
+        if matches!(
+            source.as_ref(),
+            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)
+        ) {
+            Ok(Self { source })
+        } else {
+            Err(source)
+        }
+    }
+
+    /// Borrow the checked semantic cause from its original source.
+    pub fn cause(&self) -> &fsl_foundation::semantic_incomplete::SemanticIncomplete {
+        match self.source.as_ref() {
+            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => cause,
+            _ => unreachable!("the retained source variant was checked before construction"),
+        }
+    }
+}
+
+/// FR-331's reason a run has no completed result.
+#[derive(Debug)]
 pub enum IncompleteCause {
     /// A family-specific semantic cause reported an incomplete result.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The same original cause retained by a shared predicate outcome.
+    RetainedFamilySemanticIncomplete(RetainedClauseSemanticIncomplete),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -762,11 +795,24 @@ pub enum IncompleteCause {
 }
 
 impl IncompleteCause {
+    /// Borrow an owned or retained family cause without projecting it.
+    pub fn semantic_cause(
+        &self,
+    ) -> Option<&fsl_foundation::semantic_incomplete::SemanticIncomplete> {
+        match self {
+            Self::FamilySemanticIncomplete(cause) => Some(cause),
+            Self::RetainedFamilySemanticIncomplete(cause) => Some(cause.cause()),
+            _ => None,
+        }
+    }
+
     /// The cause's FR-331 wire spelling.
     #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::FamilySemanticIncomplete(_) => "family-semantic-incomplete",
+            Self::FamilySemanticIncomplete(_) | Self::RetainedFamilySemanticIncomplete(_) => {
+                "family-semantic-incomplete"
+            }
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
@@ -780,8 +826,8 @@ impl IncompleteCause {
     /// Bytes this cause adds beyond its fixed-size terminal value.
     #[implements("FR-069-AC-4")]
     pub(crate) fn measured_bytes(&self) -> usize {
-        match self {
-            Self::FamilySemanticIncomplete(cause) => cause
+        if let Some(cause) = self.semantic_cause() {
+            return cause
                 .code
                 .len()
                 .saturating_add(cause.cause.len())
@@ -791,7 +837,12 @@ impl IncompleteCause {
                             bytes.saturating_add(key.len()).saturating_add(value.len())
                         })
                     })
-                })),
+                }));
+        }
+        match self {
+            Self::FamilySemanticIncomplete(_) | Self::RetainedFamilySemanticIncomplete(_) => {
+                unreachable!("family causes returned above")
+            }
             Self::TimedOut
             | Self::Cancelled { .. }
             | Self::ResourceExhausted
@@ -1166,7 +1217,7 @@ impl UnavailabilityCause {
 /// MV-1), with no vacuous-proof member, because a vacuous proof has basis
 /// `Checks { success_checks: 0 }`
 /// (ADR-013 C-09) and a second spelling of it must be unrepresentable.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum InconclusiveCause {
     /// The primary SMT solver and its independent cross-check disagree.
     CrossCheckDisagreement {
@@ -1703,14 +1754,14 @@ impl InconclusiveCause {
 /// FR-331's `inconclusive` cause as an envelope reports it (ADR-013 O-16
 /// inconclusive row): a closed set covering Kani and ValueValidity vacuity,
 /// as well as the other typed inconclusive causes.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ReportedInconclusiveCause {
+#[derive(Clone, Copy, Debug)]
+pub enum ReportedInconclusiveCause<C = InconclusiveCause> {
     /// `kani_vacuous_proof`: either a `Proved` run with zero SUCCESS checks,
     /// derived from its `Checks { success_checks: 0 }` basis, or a
     /// ValueValidity inconclusive result whose premises admit no assignment.
     KaniVacuousProof,
     /// The cause of a `TerminalValue::Inconclusive`.
-    Cause(InconclusiveCause),
+    Cause(C),
 }
 
 /// The code a `declined` result carries, in the registry it belongs to.
@@ -1807,6 +1858,17 @@ impl ReportedInconclusiveCause {
     }
 }
 
+impl ReportedInconclusiveCause<&InconclusiveCause> {
+    /// The original retained cause's wire spelling, without copying its payload.
+    #[implements("FR-069-AC-1")]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::KaniVacuousProof => KANI_VACUOUS_PROOF_KIND,
+            Self::Cause(cause) => cause.as_str(),
+        }
+    }
+}
+
 impl TerminalValue {
     fn invalid_not_markov(&self) -> bool {
         matches!(
@@ -1880,7 +1942,8 @@ impl TerminalValue {
     }
 
     /// The typed cause of a vacuous proof, if this value is one.
-    pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause> {
+    #[implements("FR-069-AC-1")]
+    pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause<&InconclusiveCause>> {
         match self {
             Self::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
@@ -1893,12 +1956,13 @@ impl TerminalValue {
     /// The typed cause of this value's `inconclusive` category: a vacuous
     /// proof's `KaniVacuousProof`, or an `Inconclusive` value's own cause;
     /// `None` for every other value.
-    pub fn inconclusive_cause(&self) -> Option<ReportedInconclusiveCause> {
+    #[implements("FR-069-AC-1")]
+    pub fn inconclusive_cause(&self) -> Option<ReportedInconclusiveCause<&InconclusiveCause>> {
         match self {
             Self::Inconclusive(InconclusiveCause::KaniVacuousProof) => {
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             }
-            Self::Inconclusive(cause) => Some(ReportedInconclusiveCause::Cause(cause.clone())),
+            Self::Inconclusive(cause) => Some(ReportedInconclusiveCause::Cause(cause)),
             Self::Proved { .. } => self.vacuous_proof_cause(),
             Self::Tested
             | Self::Refuted
@@ -2238,7 +2302,7 @@ impl TerminalRecord {
     /// use fsl_foundation::BackendId;
     /// use fsl_replay::{ReplayResult, RequestIndex, TerminalRecord};
     ///
-    /// # let replay: &ReplayResult = unimplemented!();
+    /// # let replay: ReplayResult = unimplemented!();
     /// let _ = TerminalRecord::new(
     ///     RequestIndex::new(0),
     ///     BackendId::new("backend"),
@@ -2263,12 +2327,13 @@ impl TerminalRecord {
     ///
     /// let _ = TerminalRecord::proved(RequestIndex::new(0), BackendId::new("backend"), 1);
     /// ```
+    #[implements("FR-072-AC-1")]
     pub fn new(
         request_index: RequestIndex,
         backend: BackendId,
-        replay: &ReplayResult,
+        replay: ReplayResult,
     ) -> Result<Self, TerminalRecordRefusal> {
-        match replay {
+        match &replay {
             ReplayResult::Witness(arm) => match arm.settlement() {
                 WitnessSettlement::ReproducedWithEvaluatedWitness
                     if arm.category() == Category::Violation => {}
@@ -2293,7 +2358,7 @@ impl TerminalRecord {
             request_index,
             backend: Some(backend),
             value: TerminalValue::Refuted,
-            replay: Some(replay.clone()),
+            replay: Some(replay),
             protocol_analysis_key: None,
             protocol_analysis_root: None,
             diagnostic: None,
@@ -2334,7 +2399,7 @@ impl TerminalRecord {
     pub fn proved_by_smt_proof(
         request_index: RequestIndex,
         backend: BackendId,
-        settlement: &crate::SmtProofSettlement,
+        settlement: crate::SmtProofSettlement,
     ) -> Option<Self> {
         if settlement.checker() != Some(crate::CertificateChecker::SmtProof)
             || !matches!(
@@ -2349,8 +2414,9 @@ impl TerminalRecord {
         }
         // A cross-check the table refuses yields no record: the caller faults
         // rather than settling a proof whose cross-check was lost.
-        Self::with_backend(request_index, backend, settlement.value().clone())
-            .settled_beside_handed_cross_check(settlement)
+        let (value, _, _, cross_check) = settlement.into_parts();
+        Self::with_backend(request_index, backend, value)
+            .settled_beside_handed_cross_check(cross_check)
             .ok()
     }
 
@@ -2584,14 +2650,15 @@ impl TerminalRecord {
     /// retains the native projection or realizability key; `root` retains
     /// its decisive witness's assessed root. Both are absent for a
     /// global-conformance settlement.
+    #[implements("FR-573-AC-1", "FR-573-AC-2")]
     pub fn of_protocol_analysis(
         request_index: RequestIndex,
         backend: BackendId,
-        settlement: &crate::protocol_analysis::ProtocolAnalysisSettlement,
+        settlement: crate::protocol_analysis::ProtocolAnalysisSettlement,
         key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
         root: Option<crate::RuntimeValuePath>,
     ) -> Self {
-        let mut record = Self::with_backend(request_index, backend, settlement.value.clone());
+        let mut record = Self::with_backend(request_index, backend, settlement.value);
         record.protocol_analysis_key = key;
         record.protocol_analysis_root = root;
         record
@@ -3409,10 +3476,10 @@ pub struct ProofResultEnvelope<'a> {
     record: &'a TerminalRecord,
     source: &'a BackendProviderSource,
     backend: BackendId,
-    inconclusive_cause: Option<ReportedInconclusiveCause>,
+    inconclusive_cause: Option<ReportedInconclusiveCause<&'a InconclusiveCause>>,
 }
 
-impl ProofResultEnvelope<'_> {
+impl<'a> ProofResultEnvelope<'a> {
     /// The item's ADR-013 O-16 category.
     pub fn category(&self) -> Category {
         self.category
@@ -3434,7 +3501,7 @@ impl ProofResultEnvelope<'_> {
     /// typed inconclusive cause; `None` for every other category.
     /// A consumer that reads `category() == Inconclusive` never re-derives
     /// the cause from [`Self::record`] itself.
-    pub fn inconclusive_cause(&self) -> Option<&ReportedInconclusiveCause> {
+    pub fn inconclusive_cause(&self) -> Option<&ReportedInconclusiveCause<&'a InconclusiveCause>> {
         self.inconclusive_cause.as_ref()
     }
 }
@@ -3481,7 +3548,7 @@ pub enum ProofResultRefusal {
 /// is never read from bytes, so it carries no contract version or
 /// vocabulary member: the version check belongs to a byte reader, and none
 /// exists yet.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BackendProviderSource {
     /// The provider identity, as the FR-331 manifest states it.
     pub backend_identity: String,

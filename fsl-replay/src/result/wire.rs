@@ -1085,7 +1085,7 @@ impl OccurrenceWire {
 }
 
 /// FSpec FR-207's `runtime_value` wire form.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PathWire {
     kind: PathKind,
@@ -1160,7 +1160,7 @@ enum InvocationBindingWire {
     Receiver,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "tag", rename_all = "snake_case", deny_unknown_fields)]
 enum StepWire {
     Field { name: String },

@@ -44,7 +44,7 @@ impl SafetyUndecided {
 }
 
 /// The outcome of a refinement's safety phase (FR-142 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum SafetyOutcome {
     /// Every reachable product state was examined and every initial state
     /// and step passed (V-1).
@@ -117,7 +117,7 @@ pub enum SafetyOutcome {
 }
 
 /// The liveness half of a refinement (FR-143 Outputs, ADR-020 RE-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum LivenessHalf {
     /// The second phase ran. It holds with `HoldsReduced` and no reduction:
     /// every behaviour of the concrete subject that is fair under `F_C`
@@ -131,7 +131,7 @@ pub enum LivenessHalf {
 
 /// FR-142's and FR-143's `RefinementOutcome`: the safety half and, when
 /// `F_A` is non-empty, the liveness half.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RefinementOutcome {
     /// The safety half.
     pub safety: SafetyOutcome,

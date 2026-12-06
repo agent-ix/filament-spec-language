@@ -225,7 +225,7 @@ pub(super) fn hyper_item<'a>(
                         meter: limits.accounting,
                     };
                     let settled = settle_hyper_check(
-                        &outcome,
+                        outcome,
                         &form.limits,
                         &form.requested_limits,
                         Some(&certificate),
@@ -381,7 +381,7 @@ fn single(
         state_constraint: form.reductions.constraint.is_some(),
     };
     let mut reports = Vec::with_capacity(run.instances.len());
-    for instance in &run.instances {
+    for instance in run.instances {
         let settled = match fsl_replay::settle_existential(&request, instance, &method, cancel) {
             Ok(settled) => settled,
             Err(refusal) => {
@@ -782,7 +782,7 @@ fn run_relation(
             meter: limits.accounting,
         };
         let settled = fsl_replay::settle_model_relation_check(
-            &outcome,
+            outcome,
             &form.limits,
             &form.requested_limits,
             &certificate,

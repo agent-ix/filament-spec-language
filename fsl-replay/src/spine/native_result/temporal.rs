@@ -133,7 +133,7 @@ pub(crate) enum TemporalWire {
         code: String,
         cause: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        fields: Option<std::collections::BTreeMap<String, String>>,
+        fields: Option<Value>,
         #[serde(skip_serializing_if = "Option::is_none")]
         occurrence_index: Option<usize>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -295,16 +295,9 @@ pub(crate) fn replay_outcome_wire(
             }
         }
         TemporalOutcome::Incomplete(_) => TemporalWire::Incomplete,
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalWire::FamilyIncomplete {
-            code: cause.code.clone(),
-            cause: cause.cause.clone(),
-            fields: semantic_incomplete_fields(cause, owner.as_deref_mut())?,
-            occurrence_index: cause.occurrence_index,
-            value_path: cause
-                .source_value_path()
-                .map(|path| crate::runtime_value_path_json(path, owner.as_deref_mut()))
-                .transpose()?,
-        },
+        TemporalOutcome::FamilyIncomplete(cause) => {
+            retained_family_wire(cause, owner.as_deref_mut())?
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -318,6 +311,31 @@ pub(crate) fn replay_outcome_wire(
     Ok(value)
 }
 
+fn retained_family_wire(
+    cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<TemporalWire, CauseCodecError> {
+    let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
+    for text in [&cause.code, &cause.cause] {
+        owner
+            .admit_work(1)
+            .map_err(CauseCodecError::OutputAdmission)?;
+        owner
+            .admit_output_materialization(text.len())
+            .map_err(CauseCodecError::OutputAdmission)?;
+    }
+    Ok(TemporalWire::FamilyIncomplete {
+        code: cause.code.clone(),
+        cause: cause.cause.clone(),
+        fields: semantic_incomplete_fields(cause, Some(&mut *owner))?,
+        occurrence_index: cause.occurrence_index,
+        value_path: cause
+            .source_value_path()
+            .map(|path| crate::runtime_value_path_json(path, Some(owner)))
+            .transpose()?,
+    })
+}
+
 fn semantic_incomplete_fields(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
@@ -326,7 +344,7 @@ fn semantic_incomplete_fields(
         Ok(None) => Ok(None),
         Ok(Some(fields)) => {
             let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-            crate::projected_fields_json(fields, owner)
+            crate::projected_fields_json(fields, owner).map(Some)
         }
         Err(state) => {
             let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
@@ -651,6 +669,19 @@ pub(super) fn item_counterexample(
         } => return Ok(None),
         TemporalVerdict::Undefined { .. } if counterexample.is_none() => return Ok(None),
         TemporalVerdict::Undefined { at, cause } => (*at, Some(undefined_reason(cause))),
+        TemporalVerdict::SharedWindowUndefined(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            if counterexample.is_none() {
+                return Ok(None);
+            }
+            (
+                undefined.at.index(),
+                Some(crate::undefined_reason(&undefined.cause)),
+            )
+        }
         TemporalVerdict::Inactive
         | TemporalVerdict::Holds
         | TemporalVerdict::Pending
@@ -660,6 +691,8 @@ pub(super) fn item_counterexample(
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
         | TemporalVerdict::FamilyIncomplete(_)
+        | TemporalVerdict::SharedFamilyIncomplete(_)
+        | TemporalVerdict::SharedWindowFamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -756,6 +789,34 @@ pub(super) fn verdict_wire(
             },
             None,
         ),
+        TemporalVerdict::SharedFamilyIncomplete(cause) => (
+            retained_family_wire(cause, output_owner.as_deref_mut())?,
+            None,
+        ),
+        TemporalVerdict::SharedWindowFamilyIncomplete(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::FamilyIncomplete(cause) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            (
+                retained_family_wire(cause, output_owner.as_deref_mut())?,
+                None,
+            )
+        }
+        TemporalVerdict::SharedWindowUndefined(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            let reason = crate::undefined_reason(&undefined.cause);
+            (
+                TemporalWire::Undefined {
+                    position: undefined.at.index(),
+                    counterexample: Some(checked(undefined.at.index(), Some(reason))?),
+                },
+                Some(Outcome::undefined(reason)),
+            )
+        }
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
         // row; no limit ran out, so its outcome names none.
         TemporalVerdict::Cancelled(_) => (TemporalWire::Incomplete, None),
@@ -815,6 +876,86 @@ pub(super) fn refusal_wire(refusal: &TemporalTraceRefusal) -> Option<(TemporalWi
     let wire = trace_variant(refusal)?;
     let code = refusal.catalog_code();
     Some((wire, Outcome::refused(code.code(), code.cause(), None)))
+}
+
+/// Borrow the evaluator's fixed refusal metadata; construction/encoding faults
+/// have no temporal wire member, just as on the owning report route.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
+pub(super) fn borrowed_refusal_wire(
+    refusal: &fsl_eval::temporal::TemporalRefusal,
+) -> Option<(TemporalWire, Outcome)> {
+    use fsl_eval::temporal::{PositionRefusal, TemporalRefusal as Source, WindowRefusal};
+    let profile = |value| match value {
+        filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension => {
+            fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
+        }
+        filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension => {
+            fsl_semantics::check::TemporalProfile::FixedSampleFalseExtension
+        }
+        filament_checked::model::temporal::TemporalProfile::TimestampedEventFiniteWindow => {
+            fsl_semantics::check::TemporalProfile::TimestampedEventFiniteWindow
+        }
+        filament_checked::model::temporal::TemporalProfile::InfiniteTrace => {
+            fsl_semantics::check::TemporalProfile::InfiniteTrace
+        }
+        filament_checked::model::temporal::TemporalProfile::Timed => {
+            fsl_semantics::check::TemporalProfile::Timed
+        }
+    };
+    let fixed = match refusal {
+        Source::EmptyTrace => TemporalTraceRefusal::EmptyTrace,
+        Source::TupleArity { expected, found } => TemporalTraceRefusal::TupleArity {
+            expected: *expected,
+            found: *found,
+        },
+        Source::AlignSkipNotLockstep => TemporalTraceRefusal::AlignSkipNotLockstep,
+        Source::NotProjectionAligned => TemporalTraceRefusal::NotProjectionAligned,
+        Source::EmptyLoop => TemporalTraceRefusal::EmptyLoop,
+        Source::TraceTooLong => TemporalTraceRefusal::TraceTooLong,
+        Source::LassoUnderBoundedProfile { profile: value } => {
+            TemporalTraceRefusal::LassoUnderBoundedProfile {
+                profile: profile(*value),
+            }
+        }
+        Source::ProfileNotEvaluated { profile: value } => {
+            TemporalTraceRefusal::ProfileNotEvaluated {
+                profile: profile(*value),
+            }
+        }
+        Source::Position(value) => TemporalTraceRefusal::Position(match value {
+            PositionRefusal::NotDecimal => TemporalPositionRefusal::NotDecimal,
+            PositionRefusal::LeadingZero => TemporalPositionRefusal::LeadingZero,
+            PositionRefusal::Overflow => TemporalPositionRefusal::Overflow,
+            PositionRefusal::OutsideTrace { position } => TemporalPositionRefusal::OutsideTrace {
+                position: position.index(),
+            },
+        }),
+        Source::Window(value) => TemporalTraceRefusal::Window(match value {
+            WindowRefusal::OutsideTrace { position } => TemporalWindowRefusal::OutsideTrace {
+                position: position.index(),
+            },
+            WindowRefusal::WindowKindMismatch => TemporalWindowRefusal::WindowKindMismatch,
+            WindowRefusal::TimestampsDecrease => TemporalWindowRefusal::TimestampsDecrease,
+        }),
+        Source::UnorderedTie { position } => TemporalTraceRefusal::SameStampOrderUnavailable {
+            position: position.index(),
+        },
+        Source::NativeConstruction(_)
+        | Source::Encoding(_)
+        | Source::Fault(_)
+        | Source::ConditionRefused { .. }
+        | Source::NotTimedProfile { .. }
+        | Source::NotFiniteWindowProfile { .. }
+        | Source::TraceCarriesNoStamps { .. }
+        | Source::NegativeStamp { .. }
+        | Source::DecreasingStamp { .. }
+        | Source::ThroughBeforeLastStamp
+        | Source::LockBeforeLastStamp
+        | Source::LockedLasso
+        | Source::NonPositiveLoopDelay
+        | Source::LoopReentersBeforeLastStamp => return None,
+    };
+    refusal_wire(&fixed)
 }
 
 /// The `temporal` member and `outcome` of an FR-502 contradiction.
@@ -906,7 +1047,7 @@ pub enum TemporalRecord {
         /// The cause assigned to `code`.
         cause: String,
         /// Catalog-defined cause fields.
-        #[serde(default, deserialize_with = "present")]
+        #[serde(default, deserialize_with = "super::wire::present_object")]
         fields: Option<Value>,
         /// The original source occurrence, when the cause identifies one.
         #[serde(default, deserialize_with = "present")]
@@ -2057,7 +2198,21 @@ pub(super) fn validate_temporal(
             fields: read_fields,
             locus: None,
             location: None,
-        }) if read_code == code && read_cause == cause && read_fields.as_ref() == fields => Ok(()),
+        }) if read_code == code
+            && read_cause == cause
+            && match (read_fields.as_ref(), fields) {
+                (None, None) => true,
+                (Some(Value::Object(read)), Some(expected)) => {
+                    read.len() == expected.len()
+                        && expected.iter().all(|(name, text)| {
+                            read.get(name).and_then(Value::as_str) == Some(text)
+                        })
+                }
+                _ => false,
+            } =>
+        {
+            Ok(())
+        }
         _ => Err(invalid(
             "disposition.outcome",
             "outcome disagrees with the temporal row",

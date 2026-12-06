@@ -1438,7 +1438,7 @@ fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
                 fsl_eval::simulation::model::PredicateReading::True => Some(true),
                 fsl_eval::simulation::model::PredicateReading::False => None,
                 fsl_eval::simulation::model::PredicateReading::Refused(outcome) => {
-                    failure(crate::ExactProbBuildIssue::Predicate(outcome));
+                    failure(crate::ExactProbBuildIssue::PredicateShared(outcome));
                     return Err(ExactProbabilityGraphError::ExpansionRefused);
                 }
                 fsl_eval::simulation::model::PredicateReading::Undefined { cause, .. } => {

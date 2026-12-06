@@ -459,8 +459,9 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
 ///
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
+#[implements("FR-127-AC-4")]
 pub fn settle_model_check(
-    outcome: &ModelCheckOutcome,
+    outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
     certificate: &CertificateRequest<'_>,
     cancel: &Cancel,
@@ -513,7 +514,7 @@ pub fn settle_smt_proof(
 ///
 /// `checker` is present only when FR-314 verified the supplied certificate.
 #[must_use = "the settlement carries the FR-621 checker evidence"]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct SmtProofSettlement {
     /// The FR-331 terminal result.
     value: TerminalValue,
@@ -527,6 +528,24 @@ pub struct SmtProofSettlement {
 }
 
 impl SmtProofSettlement {
+    /// Move the terminal value and its original checker, digest and cross-check evidence.
+    #[implements("FR-290-AC-16", "FR-290-AC-17")]
+    pub fn into_parts(
+        self,
+    ) -> (
+        TerminalValue,
+        Option<CertificateChecker>,
+        Option<Vec<[u8; 32]>>,
+        Option<crate::CrossCheckRun>,
+    ) {
+        (
+            self.value,
+            self.checker,
+            self.query_digests,
+            self.cross_check,
+        )
+    }
+
     /// The cross-check run CG handed beside the outcome, for FR-290's table.
     #[must_use]
     pub fn cross_check(&self) -> Option<&crate::CrossCheckRun> {
@@ -629,8 +648,9 @@ pub fn settle_smt_proof_with_evidence(
 ///
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
+#[implements("FR-127-AC-4")]
 pub fn settle_model_check_over_stutter_closure(
-    outcome: &ModelCheckOutcome,
+    outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
     certificate: &CertificateRequest<'_>,
     cancel: &Cancel,
@@ -679,7 +699,7 @@ pub fn settle_model_check_over_stutter_closure(
 #[implements("FR-1048-AC-5")]
 #[implements("FR-226-AC-9")]
 pub fn settle_protocol_check(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
     cancel: &Cancel,
@@ -697,7 +717,7 @@ pub fn settle_protocol_check(
 /// stream; an absent field here is pending production, not completion evidence.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub fn settle_protocol_verdict_before_diagnostics(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
     cancel: &Cancel,
@@ -710,7 +730,7 @@ pub fn settle_protocol_verdict_before_diagnostics(
 
 #[implements("FR-226-AC-13")]
 fn settle_protocol_check_using(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
     cancel: &Cancel,
@@ -719,6 +739,8 @@ fn settle_protocol_check_using(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
+    let outcome_stats = outcome.stats();
+    let stopped = matches!(&outcome, ModelCheckOutcome::Stopped { .. });
     let mut record = settle(
         outcome,
         limits,
@@ -785,7 +807,7 @@ fn settle_protocol_check_using(
             // construction stopped on, before any state was explored. It decided
             // no shared location, so FR-226 has no shape to warn of, and the
             // record is the run's `Stopped`.
-            Err(Some(_)) if matches!(outcome, ModelCheckOutcome::Stopped { .. }) => {}
+            Err(Some(_)) if stopped => {}
             Err(_) => {
                 // The pre-check could not classify a subject the run explored:
                 // an internal fault, so the item fails rather than settle
@@ -806,9 +828,9 @@ fn settle_protocol_check_using(
         bound,
         // Reached whenever a memory-bound step was cut. `max_messages` also
         // records channel cuts separately from RA message cuts.
-        reached: outcome.stats().bound_limited > 0
+        reached: outcome_stats.bound_limited > 0
             || (bound.member == MemoryBoundMember::MaxMessages
-                && outcome.stats().message_bound_limited > 0)
+                && outcome_stats.message_bound_limited > 0)
             || matches!(
                 record.value,
                 TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
@@ -826,7 +848,7 @@ fn settle_protocol_check_using(
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
         },
-        reached: outcome.stats().instance_limited > 0
+        reached: outcome_stats.instance_limited > 0
             || matches!(
                 record.value,
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
@@ -922,7 +944,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
 #[implements("FR-259-AC-7")]
 #[implements("FSpec-FR-331-AC-81")]
 fn settle<T: SubjectTransition>(
-    outcome: &ModelCheckOutcome<T>,
+    outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
     check: impl FnOnce(&ProofCertificate) -> Result<Row, ExpansionStop>,
     replay: impl FnOnce(&TemporalCounterexample<T>) -> Result<ModelTraceReplayResult, ReplayRefusal>,
@@ -930,17 +952,29 @@ fn settle<T: SubjectTransition>(
     let mut counterexample = None;
     let mut hints = Vec::new();
     let mut depth = None;
+    let exploration = match &outcome {
+        ModelCheckOutcome::Reduction {
+            cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+            ..
+        } => None,
+        _ => Some(outcome.stats()),
+    };
+    let checker = match &outcome {
+        ModelCheckOutcome::Holds { certificate, .. } => Some(match certificate {
+            ProofCertificate::Closure(_) => CertificateChecker::Closure,
+            ProofCertificate::Component(_) => CertificateChecker::Component,
+        }),
+        _ => None,
+    };
     let row = match outcome {
-        ModelCheckOutcome::Holds { certificate, .. } => check(certificate)?,
+        ModelCheckOutcome::Holds { certificate, .. } => check(&certificate)?,
         // ADR-021 RV-1: a reduced proof is its own technique, and a
         // constraint-only proof explored the subject without a certificate.
         ModelCheckOutcome::HoldsReduced { reductions, .. } => Row::proof(
             if reductions.is_empty() {
                 ProofBasis::Exhaustive
             } else {
-                ProofBasis::Reduced {
-                    reductions: reductions.clone(),
-                }
+                ProofBasis::Reduced { reductions }
             },
             Certification::Uncertified,
             SettlementBasis::ClosedScope,
@@ -951,43 +985,31 @@ fn settle<T: SubjectTransition>(
             fingerprint_key_inputs,
             ..
         } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
-            fingerprint_bits: *fingerprint_bits,
-            fingerprint_seed: *fingerprint_seed,
-            fingerprint_key_inputs: *fingerprint_key_inputs,
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
         }),
         ModelCheckOutcome::Reduction { cause, .. } => match cause {
             ReductionCause::Unsupported { reduction } => {
-                Row::unsupported(UnavailabilityCause::UnsupportedReduction {
-                    reduction: *reduction,
-                })
+                Row::unsupported(UnavailabilityCause::UnsupportedReduction { reduction })
             }
             ReductionCause::NotPreserving { reduction, form } => {
-                Row::inconclusive(InconclusiveCause::ReductionNotPreserving {
-                    reduction: *reduction,
-                    form: *form,
-                })
+                Row::inconclusive(InconclusiveCause::ReductionNotPreserving { reduction, form })
             }
             ReductionCause::SymmetryBroken { population, cause } => {
-                Row::inconclusive(InconclusiveCause::SymmetryBroken {
-                    population: population.clone(),
-                    cause: cause.clone(),
-                })
+                Row::inconclusive(InconclusiveCause::SymmetryBroken { population, cause })
             }
             ReductionCause::ConstraintReached { boundary_states } => {
-                Row::inconclusive(InconclusiveCause::ConstraintReached {
-                    boundary_states: *boundary_states,
-                })
+                Row::inconclusive(InconclusiveCause::ConstraintReached { boundary_states })
             }
             ReductionCause::Horizon { max_depth } => {
-                Row::inconclusive(InconclusiveCause::ReductionHorizon {
-                    max_depth: *max_depth,
-                })
+                Row::inconclusive(InconclusiveCause::ReductionHorizon { max_depth })
             }
         },
         ModelCheckOutcome::Memory { cause, .. } => match cause {
             // A transition or shape with no canonical text is a broken
             // invariant: the item fails rather than settle a degraded cause.
-            MemoryCause::WeakAccessShape(shape) => match weak_access_shape(shape) {
+            MemoryCause::WeakAccessShape(shape) => match weak_access_shape(&shape) {
                 Some(cause) => Row {
                     value: TerminalValue::Unsupported(cause),
                     label: ResultLabel::Unsupported,
@@ -1000,10 +1022,7 @@ fn settle<T: SubjectTransition>(
                 None => Row::failed(),
             },
             MemoryCause::BoundReached { bound, states } => {
-                Row::inconclusive(InconclusiveCause::MemoryBoundReached {
-                    bound: *bound,
-                    states: *states,
-                })
+                Row::inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
             }
             MemoryCause::ChannelBoundReached { bound, .. } => {
                 let limit = ModelCheckLimit::ProtocolMaxMessages;
@@ -1021,30 +1040,28 @@ fn settle<T: SubjectTransition>(
             }
         },
         ModelCheckOutcome::RecoveryView { predicate, .. } => {
-            Row::unsupported(UnavailabilityCause::RecoveryView {
-                predicate: predicate.clone(),
-            })
+            Row::unsupported(UnavailabilityCause::RecoveryView { predicate })
         }
         ModelCheckOutcome::BoundReached { depth: reached, .. } => {
-            depth = Some(*reached);
-            Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
+            depth = Some(reached);
+            Row::inconclusive(InconclusiveCause::BoundReached { depth: reached })
         }
         ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(cause.inconclusive()),
         ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
             Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
         }
-        ModelCheckOutcome::Stopped { cause, limit, .. } => Row::stopped_run(cause.clone(), *limit),
+        ModelCheckOutcome::Stopped { cause, limit, .. } => Row::stopped_run(cause, limit),
         ModelCheckOutcome::Violated {
             counterexample: payload,
             ..
-        } => match replay(payload) {
+        } => match replay(&payload) {
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Reproduced { .. },
                 hints: replayed_hints,
                 ..
             }) => {
                 hints = replayed_hints;
-                counterexample = Some(payload.as_ref().clone());
+                counterexample = Some(*payload);
                 Row::refuted(SettlementBasis::DecisiveCounterexample)
             }
             Ok(ModelTraceReplayResult {
@@ -1075,19 +1092,15 @@ fn settle<T: SubjectTransition>(
             Err(refusal) => Row::refused(&refusal)?,
         },
     };
-    let checker = match (outcome, &row.value) {
-        (
-            ModelCheckOutcome::Holds { certificate, .. },
-            TerminalValue::Proved {
-                certification: Certification::Certified,
-                ..
-            },
-        ) => match certificate {
-            ProofCertificate::Closure(_) => Some(CertificateChecker::Closure),
-            ProofCertificate::Component(_) => Some(CertificateChecker::Component),
-        },
-        _ => None,
-    };
+    let checker = matches!(
+        &row.value,
+        TerminalValue::Proved {
+            certification: Certification::Certified,
+            ..
+        }
+    )
+    .then_some(checker)
+    .flatten();
     Ok(ModelCheckRecord {
         canonical_refusal: row.canonical_refusal,
         value: row.value,
@@ -1106,13 +1119,7 @@ fn settle<T: SubjectTransition>(
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
-        exploration: match outcome {
-            ModelCheckOutcome::Reduction {
-                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
-                ..
-            } => None,
-            _ => Some(outcome.stats()),
-        },
+        exploration,
         checker,
     })
 }
@@ -1296,7 +1303,8 @@ impl Row {
                     | IncompleteCause::RouteUnavailableRegionMdp
                     | IncompleteCause::PrecisionBudget { .. }
                     | IncompleteCause::IdleTailUndecided(_) => None,
-                    IncompleteCause::FamilySemanticIncomplete(_) => None,
+                    IncompleteCause::FamilySemanticIncomplete(_)
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => None,
                 };
                 Self::incomplete(cause, limit_reached)
             }
@@ -1445,7 +1453,6 @@ mod family_incomplete_settlement_tests {
     use crate::TemporalCertificateCheck;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
 
     #[test]
     #[trace("FR-090-AC-27")]
@@ -1459,18 +1466,27 @@ mod family_incomplete_settlement_tests {
             source: None,
         };
         let row = Row::of_check(
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)),
             || panic!("an incomplete certificate is not accepted"),
         )
         .expect("a semantic incomplete report needs no native construction");
 
         assert_eq!(row.basis, SettlementBasis::Unavailable);
         assert_eq!(row.limit_reached, None);
-        assert!(matches!(
-            row.value,
-            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
-                if actual.as_ref() == &cause
-        ));
+        let TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual)) =
+            row.value
+        else {
+            panic!("the original family cause is retained")
+        };
+        assert_eq!(actual.code, "unavailable_observation");
+        assert_eq!(actual.cause, "missing-required-valuation");
+        assert_eq!(actual.occurrence_index, Some(2));
+        assert_eq!(
+            actual.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
+        );
+        assert!(actual.value_path.is_none());
+        assert!(actual.source.is_none());
     }
     #[trace("FR-259-AC-7", "FR-259-AC-8")]
     #[test]
@@ -1530,11 +1546,12 @@ mod diagnostic_handoff_tests {
             stats: RunStats::default(),
         };
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
             |_| panic!("a bound-reached verdict has no certificate to check"),
             |_| panic!("a bound-reached verdict has no counterexample to replay"),
-        );
+        )
+        .expect("the native bound verdict settles");
         let caller = Cancel::new();
         let _counting = caller.count_charges();
         let snapshot = VerdictCancellation::capture(&caller);
@@ -1566,6 +1583,7 @@ mod diagnostic_handoff_tests {
                 value_occurrences: 0,
                 work_units: 0,
                 result_units: 0,
+                projection_bytes: 0,
             },
             max_candidates: 0,
         };
@@ -1662,6 +1680,7 @@ mod diagnostic_handoff_tests {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         };
         let grant = DiagnosticGrant {
             retained_bytes: 0,
@@ -1682,11 +1701,12 @@ mod diagnostic_handoff_tests {
             stats: RunStats::default(),
         };
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
             |_| panic!("cancelled work has no proof"),
             |_| panic!("cancelled work has no counterexample"),
-        );
+        )
+        .expect("the cancelled native verdict settles");
         record.verdict_cancellation = Some(snapshot);
         let diagnostic_stop = owner
             .retain(1)
@@ -1751,6 +1771,7 @@ mod diagnostic_handoff_tests {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         })
         .with_cancel(caller.clone());
         meter
@@ -1763,11 +1784,12 @@ mod diagnostic_handoff_tests {
             stats: RunStats::default(),
         };
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
             |_| panic!("cancelled work produced no proof"),
             |_| panic!("cancelled work produced no counterexample"),
-        );
+        )
+        .expect("the cancelled native verdict settles");
         let snapshot = VerdictCancellation::capture(&caller);
         record.verdict_cancellation = Some(snapshot);
         let terminal = record

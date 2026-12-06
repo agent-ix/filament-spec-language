@@ -44,7 +44,7 @@ pub struct SubjectLimits<'a> {
 }
 
 /// One EN-4 item's terminal record (FR-192).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StatisticalRecord {
     /// The terminal value.
     pub value: TerminalValue,
@@ -309,7 +309,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::FractionForEvent => {
             request(StatisticalRequestRefusal::FractionForEvent)
         }
-        StatisticalRefusal::OnEach(read) => settle_on_each(&read)?,
+        StatisticalRefusal::OnEach(read) => settle_on_each(read)?,
         StatisticalRefusal::EveryScheduler => request(StatisticalRequestRefusal::EveryScheduler),
         StatisticalRefusal::ExactOnlyForm => request(StatisticalRequestRefusal::ExactOnlyForm),
         StatisticalRefusal::MissingConfidence => {
@@ -332,7 +332,7 @@ pub fn settle_statistical_refusal(
 /// FR-875 "Profile boundary": the record of an `on each` claim requested with
 /// statistical evidence.
 #[implements("FR-875-AC-1", "FR-875-AC-5")]
-fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefusal> {
+fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusal> {
     use ExactProbabilityGraphError as Graph;
     use ProbabilityDocumentError as Document;
     let not_yet = || StatisticalRecord {
@@ -356,7 +356,7 @@ fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefus
         OnEachRead::Cancelled(cause)
         | OnEachRead::Document(
             Document::Cancelled(cause) | Document::Graph(Graph::Cancelled(cause)),
-        ) => cancelled(*cause),
+        ) => cancelled(cause),
         OnEachRead::Document(Document::Graph(Graph::NativeConstruction(stop))) => {
             return Err(UnsettledRefusal::NativeConstruction(stop))
         }
@@ -1045,7 +1045,7 @@ mod tests {
         let item = |decision| {
             let record = settle(completed(decision))
                 .into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
-            OutcomeItem::from_terminal(&record)
+            OutcomeItem::from_owned_terminal(record)
         };
         let rejected = item(Decision::Rejected);
         let json = serde_json::to_value(&rejected).expect("an item");

@@ -919,7 +919,7 @@ impl StrongFairnessHint {
 
 /// The result of [`replay_model_trace`]: the settlement, the strong-fairness
 /// hints of a reproduced liveness lasso (FR-133).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ModelTraceReplayResult {
     /// The settlement.
     pub settlement: ModelTraceSettlement,

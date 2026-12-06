@@ -292,13 +292,13 @@ pub(crate) fn source(
             if let Some(cause) = cancel.tripped() {
                 return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
             }
-            let evaluation = finding.refused_evaluation().ok_or_else(|| {
+            let evaluation = finding.retained_refused_evaluation().ok_or_else(|| {
                 ProductRefusal::Internal(filament_semantic_value::catalog::InternalFault::new(
                     "reset-long-run",
                     "refused-finding-has-an-evaluation",
                 ))
             })?;
-            return Err(ProductRefusal::PredicateRefused(evaluation.clone()).into());
+            return Err(ProductRefusal::PredicateShared(evaluation).into());
         }
         let actions = {
             let mut admission = ProbabilityKeyAdmission::new(

@@ -21,6 +21,12 @@ use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};
 /// Why the arena could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ArenaError {
+    /// The existing request owner could not be accessed.
+    #[error("protocol comparison owner unavailable: {0:?}")]
+    OutputOwner(fsl_eval::simulation::model::ModelFindingCompareFailure),
+    /// The request refused a typed protocol record comparison.
+    #[error(transparent)]
+    RecordComparison(super::ProtocolRecordComparisonFailure),
     /// The protocol refused while settling an initial state.
     #[error(transparent)]
     Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),

@@ -548,7 +548,7 @@ pub fn settle_hybrid_candidates(
 /// What settling a provider's result produced: the terminal value and, when
 /// FR-450's exact replay reproduced the reported trace, the item's
 /// counterexample (one `counterexamples` entry).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct HybridSettlement {
     /// The terminal value.
     pub value: TerminalValue,

@@ -139,7 +139,15 @@ pub fn replay_realizability_counterexample(
     if stated_key != key {
         return Ok(Err(RealizabilityDisagreement::KeyMismatch));
     }
-    if root.record(obligation, position).ok().as_ref() != Some(record) {
+    let matches = arena
+        .system
+        .model()
+        .with_output_admission(|owner| {
+            root.record_matches_with_funding(obligation, position, record, owner)
+        })
+        .map_err(ArenaError::OutputOwner)?
+        .map_err(ArenaError::RecordComparison)?;
+    if !matches {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     }
     match counterexample {

@@ -65,7 +65,7 @@ use crate::timed::explore::{explore, widen, Closure};
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
 
 /// FR-145's settlement of a refinement counterexample's replay.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum RefinementTraceSettlement {
     /// `reproduced-with-evaluated-witness`: replay reached the recorded
     /// failure.
@@ -84,7 +84,7 @@ pub enum RefinementTraceSettlement {
 }
 
 /// FR-145's settlement of an assumption-relation witness.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ProtocolAssumptionReplaySettlement {
     /// The paired prefix or lasso and its source-side predicates reproduced.
     Reproduced,

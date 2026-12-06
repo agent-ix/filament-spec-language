@@ -829,6 +829,24 @@ impl ModelFinding {
             _ => None,
         }
     }
+
+    /// Retain the original refused source, without copying its typed payload.
+    #[implements("FR-187-AC-8", "FR-921-AC-29")]
+    pub fn retained_refused_evaluation(&self) -> Option<std::sync::Arc<ClauseOutcome>> {
+        let outcome = match self {
+            Self::ContractUndetermined { evaluation, .. } => &evaluation.owner[evaluation.index].1,
+            Self::ProtocolExpressionUndetermined { evaluation, .. } => evaluation,
+            _ => return None,
+        };
+        if matches!(
+            outcome.as_ref(),
+            ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_)
+        ) {
+            None
+        } else {
+            Some(std::sync::Arc::clone(outcome))
+        }
+    }
 }
 
 /// What a state or a successor set found (FR-120 "Contract clauses",
@@ -1040,6 +1058,15 @@ pub struct SharedClauseOutcome {
 }
 
 impl SharedClauseOutcome {
+    /// Retain an already shared outcome as one named conjunction entry.
+    #[implements("FR-187-AC-8", "FR-921-AC-29")]
+    pub fn from_shared(clause: String, outcome: std::sync::Arc<ClauseOutcome>) -> Self {
+        Self {
+            owner: std::sync::Arc::new(vec![(clause, outcome)]),
+            index: 0,
+        }
+    }
+
     pub(crate) fn from_owner(
         owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
         index: usize,
@@ -1048,10 +1075,7 @@ impl SharedClauseOutcome {
     }
 
     pub(crate) fn single(clause: String, outcome: ClauseOutcome) -> Self {
-        Self {
-            owner: std::sync::Arc::new(vec![(clause, std::sync::Arc::new(outcome))]),
-            index: 0,
-        }
+        Self::from_shared(clause, std::sync::Arc::new(outcome))
     }
 }
 
@@ -2110,6 +2134,24 @@ fn record(code: Code, cause: &'static str, fields: &[(&'static str, String)]) ->
 }
 
 impl<'a> ModelSystem<'a> {
+    /// Run one operation under this request's persistent output admission.
+    /// The owner is shared by every replay and candidate of this system;
+    /// acquiring it never initializes or resets either allowance.
+    ///
+    /// # Errors
+    /// Returns the distinct owner-unavailable refusal if an earlier operation panicked.
+    #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    pub fn with_output_admission<R>(
+        &self,
+        operation: impl FnOnce(&mut OutputAdmission) -> R,
+    ) -> Result<R, ModelFindingCompareFailure> {
+        let mut owner = self
+            .output_admission
+            .lock()
+            .map_err(|_| ModelFindingCompareFailure::OutputOwnerUnavailable)?;
+        Ok(operation(&mut owner))
+    }
+
     /// The actual admitted model used by this system's reference operations.
     /// Borrowing this owner preserves the connection to native state identity.
     pub fn reference_model(&self) -> &StateModel {
@@ -5362,7 +5404,7 @@ impl<'a> ModelSystem<'a> {
     /// Whether `population` overlaps the object type `parameter` (FR-125
     /// Instancing): one of its member types conforms to `parameter` or
     /// `parameter` conforms to one of them.
-    fn overlaps(
+    pub fn overlaps(
         &self,
         population: &fsl_semantics::model::state::StatePopulation,
         parameter: EffectiveId,

@@ -122,7 +122,7 @@ impl PlannerValue {
 }
 
 /// A typed cause of a slot outcome or of the item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum PlannerCause {
     /// An `inconclusive` cause, a planner-only one included.
     Inconclusive(InconclusiveCause),

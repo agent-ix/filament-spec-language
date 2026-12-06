@@ -488,8 +488,8 @@ impl<'a> ClauseState<'a> {
             }
         };
         let result = match (&self.exhausted, &self.stream) {
-            (Some(incomplete), _) => Ok(fsl_eval::temporal::TemporalOutcome::Incomplete(
-                incomplete.clone(),
+            (Some(incomplete), _) => Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(
+                fsl_eval::temporal::TemporalOutcome::Incomplete(incomplete.clone()),
             )),
             (None, Some(stream)) => stream.outcome(meter),
             (None, None) => Err(fsl_eval::temporal::TemporalRefusal::Fault(
@@ -506,7 +506,12 @@ impl<'a> ClauseState<'a> {
             _ => fsl_eval::temporal::SampleStop::default(),
         };
         let inactive = self.stream.as_ref().is_some_and(ClauseStream::inactive)
-            && matches!(result, Ok(fsl_eval::temporal::TemporalOutcome::Holds));
+            && matches!(
+                result,
+                Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(
+                    fsl_eval::temporal::TemporalOutcome::Holds
+                ))
+            );
         let observed = ObservedRun {
             inactive,
             result,

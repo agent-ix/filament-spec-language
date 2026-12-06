@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::CheckedNodeId;
 use filament_exact::ObjectReference;
 use fsl_package::protocol_view::PortRef;
+use ix_trace_rs::implements;
 
 use super::{
     node_text, Action, BranchMerge, ChoiceBasis, DecisionKind, GlobalStructure, MissingMember,
@@ -200,7 +201,7 @@ pub enum ProjectionDecision {
 }
 
 /// A minimal counterexample (PA-11, PA-25).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ProjectionCounterexample {
     /// The structural key.
     pub key: ProtocolAnalysisKey,
@@ -347,6 +348,56 @@ pub struct AssessedRoot {
 }
 
 impl AssessedRoot {
+    /// Compare the complete protocol record without copying its retained root.
+    #[implements("FR-574-AC-2", "FR-574-AC-3", "FR-574-AC-4", "FR-574-AC-5")]
+    pub(crate) fn record_matches_with_funding(
+        &self,
+        deciding: &CheckedNodeId,
+        position: usize,
+        record: &SeparatingWitnessRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<bool, super::ProtocolRecordComparisonFailure> {
+        use super::record_comparison::{node_text_matches, position_matches, text_matches};
+        use super::ProtocolRecordComparisonFailure as Failure;
+        owner.admit_work(1).map_err(Failure::Admission)?;
+        if record.quantifier.is_some()
+            || record.deciding_comparison.is_some()
+            || record.operands.is_some()
+            || record.decision_path.is_some()
+            || record.index.is_some()
+            || !record.value_path.steps.is_empty()
+        {
+            return Ok(false);
+        }
+        let DecidingElement::Protocol(text) = &record.deciding_element else {
+            return Ok(false);
+        };
+        let ValuePathSubject::Object(object) = &record.value_path.subject else {
+            return Ok(false);
+        };
+        let Some(trace_position) = &record.trace_position else {
+            return Ok(false);
+        };
+        if !text_matches(
+            &self.observation.authority,
+            &record.value_path.observation.authority,
+            owner,
+        )? || !text_matches(
+            &self.observation.identity,
+            &record.value_path.observation.identity,
+            owner,
+        )? || self
+            .object
+            .compare_with_funding(object, &mut |request| owner.admit_value_funding(request))
+            .map_err(Failure::ValueFunding)?
+            .is_ne()
+        {
+            return Ok(false);
+        }
+        Ok(node_text_matches(deciding, text, owner)?
+            && position_matches(position, trace_position.as_str(), owner)?)
+    }
+
     /// Build the root, refusing the first absent component.
     ///
     /// # Errors
@@ -398,7 +449,7 @@ impl AssessedRoot {
 
 /// The evidence a `ReplaySource::ProtocolAnalysis` request carries: the
 /// counterexample to re-walk (PA-20).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ProtocolAnalysisEvidence {
     /// The counterexample.
     pub counterexample: ProjectionCounterexample,

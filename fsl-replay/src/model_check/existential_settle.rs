@@ -34,7 +34,7 @@ pub struct ExistentialRecord {
 #[implements("FR-181-AC-5", "FR-181-AC-12")]
 pub fn settle_existential(
     request: &ProductClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -48,7 +48,7 @@ pub fn settle_existential(
 #[implements("FR-940-AC-17")]
 pub fn settle_package_existential(
     request: &crate::PackageHyperClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -109,7 +109,7 @@ impl ExistentialRequest<'_, '_> {
 #[implements("FR-1051-AC-4", "FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17")]
 fn settle_existential_from(
     original: &ProductClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -124,7 +124,7 @@ fn settle_existential_from(
 #[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
 fn settle_existential_read(
     request: ExistentialRequest<'_, '_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -179,7 +179,7 @@ fn settle_existential_read(
             ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
         )
     {
-        return settle_closed(request, &system, over, instance, method, cancel);
+        return settle_closed(request, &system, over, &instance, method, cancel);
     }
     let mut evidence = None;
     let mut undefined = None;
@@ -266,31 +266,31 @@ fn settle_existential_read(
                 ),
             }
         }
-        ExistentialOutcome::WitnessedUnchecked {
-            lassos,
-            end: run_end,
-            ..
-        } => {
-            end = Some(run_end.clone());
+        ExistentialOutcome::WitnessedUnchecked { lassos, .. } => {
+            let paths = lassos
+                .iter()
+                .map(|witness| {
+                    (
+                        WitnessPath::Lasso(witness.lasso.clone()),
+                        witness.source.clone(),
+                    )
+                })
+                .collect();
+            let sources = lassos
+                .iter()
+                .map(|witness| witness.source.clone())
+                .collect();
+            let ExistentialOutcome::WitnessedUnchecked { end: run_end, .. } = instance.outcome
+            else {
+                unreachable!("the selected unchecked witness owns its run end")
+            };
+            end = Some(run_end);
             replay(
                 GraphEvidence::Witness {
-                    paths: lassos
-                        .iter()
-                        .map(|witness| {
-                            (
-                                WitnessPath::Lasso(witness.lasso.clone()),
-                                witness.source.clone(),
-                            )
-                        })
-                        .collect(),
+                    paths,
                     over: over.clone(),
                 },
-                Row::inconclusive(InconclusiveCause::WellDefinednessUnchecked {
-                    sources: lassos
-                        .iter()
-                        .map(|witness| witness.source.clone())
-                        .collect(),
-                }),
+                Row::inconclusive(InconclusiveCause::WellDefinednessUnchecked { sources }),
                 None,
             )?
         }
@@ -348,9 +348,18 @@ fn settle_existential_read(
         }
         ExistentialOutcome::NoInitialState => Row::inconclusive(InconclusiveCause::NoInitialState),
         ExistentialOutcome::NoDecision {
-            end: RunEnd::Stopped { cause, limit },
+            end: RunEnd::Stopped { .. },
             ..
-        } => Row::stopped_run(cause.clone(), *limit),
+        } => {
+            let ExistentialOutcome::NoDecision {
+                end: RunEnd::Stopped { cause, limit },
+                ..
+            } = instance.outcome
+            else {
+                unreachable!("the selected stopped run owns its cause")
+            };
+            Row::stopped_run(cause, limit)
+        }
         ExistentialOutcome::NoDecision {
             end: RunEnd::Completed,
             open,

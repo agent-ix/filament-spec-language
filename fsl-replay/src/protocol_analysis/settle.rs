@@ -15,7 +15,7 @@ use crate::proof_result::{
 
 /// One settled protocol analysis: the FR-331 terminal value and the FR-360
 /// label with its execution, truth and basis axes.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ProtocolAnalysisSettlement {
     /// The FR-331 terminal value; a `proved` one is `Uncertified`.
     pub value: TerminalValue,

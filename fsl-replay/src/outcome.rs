@@ -270,6 +270,9 @@ pub enum ClauseRunNotAnItem {
 /// Why an `analyze` or `prove` record is not an outcome item (FR-286).
 #[derive(Debug, thiserror::Error)]
 pub enum OutcomeItemError {
+    /// The actual request refused comparison of typed counterexample roots.
+    #[error("counterexample root comparison stopped: {0:?}")]
+    PathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
     /// A `refuted` record arrived without its one `ItemCounterexample`.
     #[error("a refuted record needs its one counterexample")]
     MissingCounterexample,
@@ -1027,7 +1030,7 @@ impl ItemCause {
 
     #[implements("FR-290-AC-16")]
     #[implements("FR-127-AC-20", "FR-940-AC-61")]
-    fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
+    fn inconclusive(cause: &ReportedInconclusiveCause<&InconclusiveCause>) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
             ReportedInconclusiveCause::Cause(InconclusiveCause::CrossCheckDisagreement {
@@ -1417,6 +1420,7 @@ impl OutcomeItemRecord {
 mod diagnostic_encoding {
     pub trait Sealed {}
     impl Sealed for crate::RecordedDiagnosticStream {}
+    impl Sealed for &crate::RecordedDiagnosticStream {}
 }
 
 /// Diagnostic data whose original shared owner supplies the admitted outcome
@@ -1425,6 +1429,7 @@ mod diagnostic_encoding {
 pub trait ProjectedDiagnosticEncoding: Serialize + diagnostic_encoding::Sealed {}
 
 impl ProjectedDiagnosticEncoding for crate::RecordedDiagnosticStream {}
+impl ProjectedDiagnosticEncoding for &crate::RecordedDiagnosticStream {}
 
 impl<D> OutcomeItem<D> {
     /// Convert the independently owned diagnostic field while moving all verdict
@@ -1743,16 +1748,24 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 }
 
 impl OutcomeItem {
-    /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
-    /// FR-331 does not list at its locus.
-    fn has_unlisted_rejection_pair(&self) -> bool {
-        let ItemCauseMember::Present { cause: Some(cause) } = &self.cause else {
-            return false;
+    /// Project the terminal fields, then move its original diagnostic stream.
+    #[implements("FR-226-AC-6", "FR-226-AC-16", "FSpec-FR-331-AC-79")]
+    pub fn from_owned_terminal(record: TerminalRecord) -> Self {
+        let borrowed = Self::from_terminal(&record);
+        let item = match borrowed.try_map_load_buffering_diagnostics(|_| {
+            Ok::<
+                _,
+                (
+                    Option<&crate::RecordedDiagnosticStream>,
+                    core::convert::Infallible,
+                ),
+            >(None::<crate::RecordedDiagnosticStream>)
+        }) {
+            Ok(item) => item,
+            Err((_, never)) => match never {},
         };
-        match (&cause.rule, &cause.certificate_at) {
-            (Some(rule), Some(at)) => !rule.listed_at(at),
-            _ => false,
-        }
+        let (_, item, _) = record.move_load_buffering_diagnostics_to_outcome(item);
+        item
     }
 
     /// The item an FR-331 terminal record settles. A vacuous proof is
@@ -1764,7 +1777,7 @@ impl OutcomeItem {
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub fn from_terminal(record: &TerminalRecord) -> Self {
+    pub fn from_terminal(record: &TerminalRecord) -> OutcomeItem<&crate::RecordedDiagnosticStream> {
         let value = record.value();
         let result = ItemLabel::of(value);
         let cause = match value {
@@ -1913,7 +1926,8 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
-                    IncompleteCause::FamilySemanticIncomplete(_) => {}
+                    IncompleteCause::FamilySemanticIncomplete(_)
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -1950,7 +1964,8 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
-                    IncompleteCause::FamilySemanticIncomplete(_) => {}
+                    IncompleteCause::FamilySemanticIncomplete(_)
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -2073,7 +2088,7 @@ impl OutcomeItem {
             }
             _ => Vec::new(),
         };
-        Self {
+        OutcomeItem {
             request_index: record.request_index().get(),
             record: Some(OutcomeItemRecord::from_terminal(record)),
             result: (!invalid_request).then_some(result),
@@ -2097,7 +2112,7 @@ impl OutcomeItem {
                 .then(|| record.cross_check().cloned())
                 .flatten(),
             accounting: accounting::OutcomeAccounting::from_terminal(record),
-            load_buffering_diagnostics: record.load_buffering_diagnostics().cloned(),
+            load_buffering_diagnostics: record.load_buffering_diagnostics(),
             measured,
             verdict,
             notes,
@@ -2132,34 +2147,31 @@ impl OutcomeItem {
     /// Build one terminal item while retaining its typed incomplete cause
     /// until the originating request has funded its projection and wire form.
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn from_terminal_using(
-        record: &TerminalRecord,
+    pub fn from_terminal_using<'a>(
+        record: &'a TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, crate::CauseCodecError> {
+    ) -> Result<OutcomeItem<&'a crate::RecordedDiagnosticStream>, crate::CauseCodecError> {
         let item = Self::terminal_item_using(record, owner)?;
         Self::admit_wire_bytes(&item, owner)?;
         Ok(item)
     }
 
-    fn terminal_item_using(
-        record: &TerminalRecord,
+    fn terminal_item_using<'a>(
+        record: &'a TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, crate::CauseCodecError> {
+    ) -> Result<OutcomeItem<&'a crate::RecordedDiagnosticStream>, crate::CauseCodecError> {
         let incomplete_cause = record.value().incomplete_cause();
-        let family_cause = match incomplete_cause {
-            Some(IncompleteCause::FamilySemanticIncomplete(cause)) => Some(cause.as_ref()),
-            _ => None,
-        };
+        let family_cause = incomplete_cause.and_then(IncompleteCause::semantic_cause);
         if let Some(cause) = incomplete_cause {
             let additional = std::mem::size_of::<ItemCause>()
-                .checked_add(match cause {
-                    IncompleteCause::FamilySemanticIncomplete(cause) => cause
+                .checked_add(match cause.semantic_cause() {
+                    Some(cause) => cause
                         .code
                         .len()
                         .checked_add(cause.cause.len())
                         .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<String>()))
                         .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?,
-                    _ => cause.measured_bytes(),
+                    None => cause.measured_bytes(),
                 })
                 .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
             owner
@@ -2186,8 +2198,8 @@ impl OutcomeItem {
         Ok(item)
     }
 
-    fn admit_wire_bytes(
-        item: &Self,
+    fn admit_wire_bytes<D: ProjectedDiagnosticEncoding>(
+        item: &OutcomeItem<D>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), crate::CauseCodecError> {
         struct Counter(usize);
@@ -2212,15 +2224,15 @@ impl OutcomeItem {
 
     /// Build an analyze item through the same request owner, including the
     /// selected counterexample in the cumulative wire-byte admission.
-    pub fn from_analyze_using(
-        record: &TerminalRecord,
+    pub fn from_analyze_using<'a>(
+        record: &'a TerminalRecord,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, OutcomeItemError> {
+    ) -> Result<OutcomeItem<&'a crate::RecordedDiagnosticStream>, OutcomeItemError> {
         let mut item = match undefined {
             Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
-                Self::undefined_evaluation(record.request_index(), at, cause)
+                undefined_evaluation_item(record.request_index(), at, cause)
             }
             _ => Self::terminal_item_using(record, owner)?,
         };
@@ -2253,10 +2265,10 @@ impl OutcomeItem {
         record: &TerminalRecord,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
-    ) -> Result<Self, OutcomeItemError> {
+    ) -> Result<OutcomeItem<&crate::RecordedDiagnosticStream>, OutcomeItemError> {
         let mut item = match undefined {
             Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
-                Self::undefined_evaluation(record.request_index(), at, cause)
+                undefined_evaluation_item(record.request_index(), at, cause)
             }
             _ => Self::from_terminal(record),
         };
@@ -2268,20 +2280,13 @@ impl OutcomeItem {
         Ok(item)
     }
 
-    /// Attach the typed FR-990 result members to a global-conformance item.
-    #[must_use]
-    pub fn with_protocol_conformance(mut self, output: ProtocolConformanceOutput) -> Self {
-        self.protocol_conformance = Some(output);
-        self
-    }
-
     /// The FR-331 item for one settled state-graph claim instance, including
     /// FR-391's method parameters and effective run limits.
-    pub fn from_state_graph_using(
-        record: &TerminalRecord,
+    pub fn from_state_graph_using<'a>(
+        record: &'a TerminalRecord,
         graph: &crate::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Self, OutcomeItemError> {
+    ) -> Result<OutcomeItem<&'a crate::RecordedDiagnosticStream>, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;
         item.accounting = accounting::OutcomeAccounting::from_graph(record.request_index(), graph);
         item.limit_reached = graph.limit_reached.map(|reached| ReachedLimitWire {
@@ -2292,57 +2297,6 @@ impl OutcomeItem {
         Ok(item)
     }
 
-    /// Attach the selected instance of a claim-level state-graph record.
-    #[implements("FR-628-AC-4")]
-    #[must_use]
-    pub fn with_state_graph_instance(mut self, instance: Option<StateGraphInstance>) -> Self {
-        self.instance = instance.map(VerdictOutput::Instance);
-        self
-    }
-
-    /// This state-graph item carrying the FR-393 spelling of its refuting
-    /// evidence as `counterexample` and of its witnesses as `evidence`.
-    #[must_use]
-    pub fn with_graph_evidence(
-        mut self,
-        counterexample: Option<serde_json::Value>,
-        evidence: Option<serde_json::Value>,
-    ) -> Self {
-        self.counterexample = counterexample.map(VerdictOutput::Native);
-        self.evidence = evidence.map(VerdictOutput::Native);
-        self
-    }
-
-    /// Attach backend graph fields already converted by the actual runtime.
-    #[must_use]
-    pub fn with_backend_graph_output(
-        mut self,
-        instance: Option<crate::ReferenceOutput>,
-        counterexample: Option<crate::ReferenceOutput>,
-        evidence: Option<crate::ReferenceOutput>,
-    ) -> Self {
-        self.instance = instance.map(VerdictOutput::Backend);
-        self.counterexample = counterexample.map(VerdictOutput::Backend);
-        self.evidence = evidence.map(VerdictOutput::Backend);
-        self
-    }
-
-    /// Attach the accepted state-graph certificate's public document.
-    #[must_use]
-    pub fn with_graph_certificate_document(mut self, document: Option<serde_json::Value>) -> Self {
-        self.certificate_document = document;
-        self
-    }
-
-    /// Attach item-owned FR-286 diagnostics without changing the terminal
-    /// record's disposition diagnostic.
-    #[implements("FSpec-FR-520-AC-15", "FSpec-FR-331-AC-74")]
-    #[must_use]
-    pub fn with_outcome_diagnostics(mut self, diagnostics: Vec<OutcomeDiagnostic>) -> Self {
-        self.diagnostics = diagnostics;
-        self
-    }
-
     /// The item whose claim evaluated to an undefined value at `at` for
     /// `cause`: refuted, category violation, never labelled `undefined`.
     pub fn undefined_evaluation(
@@ -2350,49 +2304,7 @@ impl OutcomeItem {
         at: impl Into<String>,
         cause: impl Into<String>,
     ) -> Self {
-        Self {
-            request_index: request_index.get(),
-            record: Some(OutcomeItemRecord {
-                settled_by: accounting::AccountingSettlement::Result,
-            }),
-            result: Some(ItemLabel::Refuted),
-            label: ItemLabel::Refuted,
-            cause: ItemCauseMember::Present {
-                cause: Some(Box::new(ItemCause::undefined_evaluation(at, cause))),
-            },
-            diagnostic: None,
-            diagnostics: Vec::new(),
-            basis: None,
-            certification: None,
-            cross_check: None,
-            accounting: accounting::OutcomeAccounting::from_identity(
-                request_index,
-                accounting::AccountingSettlement::Result,
-            ),
-            load_buffering_diagnostics: None,
-            measured: None,
-            verdict: None,
-            notes: Vec::new(),
-            limit_reached: None,
-            position: None,
-            counterexample: None,
-            decisive: None,
-            witness: None,
-            evidence: None,
-            certificate_document: None,
-            instance: None,
-            count: None,
-            min_count: None,
-            clause: None,
-            axes: None,
-            protocol_conformance: None,
-            category: Category::Violation,
-        }
-    }
-
-    /// The item's O-16 category.
-    pub fn category(&self) -> Category {
-        self.category
+        undefined_evaluation_item(request_index, at, cause)
     }
 
     /// The item one clause run settles (FR-286 "Monitor documents from clause
@@ -2470,11 +2382,6 @@ impl OutcomeItem {
     /// The item's result label.
     pub fn result(&self) -> ItemLabel {
         self.label
-    }
-
-    /// The zero-based index of the request this item settles.
-    pub fn request_index(&self) -> RequestIndex {
-        RequestIndex::new(self.request_index)
     }
 
     /// Who stands behind a `proved` result; `None` on every other label.
@@ -3722,8 +3629,8 @@ impl From<&CallIncomplete> for ResultLimit {
 /// requested items. `last_stage` is `null` when no stage is known to have
 /// run. `result` is always written, either `null` or the operation's result
 /// payload. `artifacts` is always written as an empty array.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OutcomeDocument {
+#[derive(Debug)]
+pub struct OutcomeDocument<D = crate::RecordedDiagnosticStream> {
     #[cfg(feature = "filament-extraction")]
     native_fences: Option<crate::spine::NativeFenceReport>,
     #[cfg(feature = "filament-extraction")]
@@ -3732,7 +3639,7 @@ pub struct OutcomeDocument {
     operation: Operation,
     last_stage: Option<OutcomeStage>,
     category: Category,
-    items: Vec<OutcomeItem>,
+    items: Vec<OutcomeItem<D>>,
     diagnostics: Vec<OutcomeDiagnostic>,
     result: Option<OutcomeResult>,
     requirements: Option<Box<RequirementItems>>,
@@ -4091,11 +3998,6 @@ impl OutcomeDocumentRead {
         read_outcome_document(&bytes)
     }
 
-    /// The complete document as RFC 8785 JSON bytes.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
-        fsl_foundation::canonical_json::encode(&self.as_json())
-    }
-
     /// The wire format identifier.
     pub fn format(&self) -> &str {
         &self.format
@@ -4109,21 +4011,6 @@ impl OutcomeDocumentRead {
     /// The last entered stage, if known.
     pub fn last_stage(&self) -> Option<OutcomeStage> {
         self.last_stage
-    }
-
-    /// The outcome category spelling.
-    pub fn category(&self) -> &str {
-        &self.category
-    }
-
-    /// The complete item payloads in writer order.
-    pub fn items(&self) -> &[serde_json::Value] {
-        &self.items
-    }
-
-    /// The complete diagnostics in writer order.
-    pub fn diagnostics(&self) -> &[serde_json::Value] {
-        &self.diagnostics
     }
 
     /// The document's artifact payloads.
@@ -4406,7 +4293,7 @@ struct RequirementItems {
     registry: serde_json::Value,
 }
 
-impl Serialize for OutcomeDocument {
+impl<D: ProjectedDiagnosticEncoding> Serialize for OutcomeDocument<D> {
     #[implements("FR-286-AC-44")]
     #[implements(
         "FR-355-AC-1",
@@ -4467,15 +4354,7 @@ impl Serialize for OutcomeDocument {
 #[derive(Debug, thiserror::Error)]
 #[error("the outcome document could not be encoded: {0}")]
 pub struct OutcomeWriteError(#[from] fsl_foundation::canonical_json::CanonicalJsonError);
-
 impl OutcomeDocument {
-    /// This document with `last_stage` (FR-286): the greatest stage it entered.
-    #[must_use]
-    pub fn with_last_stage(mut self, last_stage: Option<OutcomeStage>) -> Self {
-        self.last_stage = last_stage;
-        self
-    }
-
     /// One check document carrying an independent result for every native fence.
     #[cfg(feature = "filament-extraction")]
     pub fn from_native_fences(report: &crate::spine::NativeFenceReport) -> Self {
@@ -4698,12 +4577,12 @@ impl OutcomeDocument {
     /// (FR-285's order 30, 20, 21, 22, 10, 11, 0), the first such item's on a
     /// tie, and `success` with no items. A clause still pending when the
     /// trace ends has the category `pending`, whose catalog exit is 0.
-    pub fn settled(
+    pub fn settled<D>(
         operation: Operation,
         last_stage: Option<OutcomeStage>,
-        items: Vec<OutcomeItem>,
-    ) -> Self {
-        let code = |item: &OutcomeItem| item.category.exit_code();
+        items: Vec<OutcomeItem<D>>,
+    ) -> OutcomeDocument<D> {
+        let code = |item: &OutcomeItem<D>| item.category.exit_code();
         let category = Category::most_severe(items.iter().map(code))
             .and_then(|worst| items.iter().find(|item| code(item) == worst))
             .map_or(Category::Success, |item| item.category);
@@ -4731,128 +4610,6 @@ impl OutcomeDocument {
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self::settled(Operation::Monitor, last_stage, items))
-    }
-
-    /// This document with one entry per requested item, in request order.
-    ///
-    /// An item whose `certificate-rejected` cause pairs a rule with a locus
-    /// that FSpec FR-331 does not list is FSL's own fault: the document is
-    /// the internal-failure document of that invariant
-    /// (`certificate-rejection-pair`) and holds no item.
-    #[must_use]
-    #[implements("FR-338-AC-13")]
-    pub fn with_items(mut self, items: Vec<OutcomeItem>) -> Self {
-        if items.iter().any(OutcomeItem::has_unlisted_rejection_pair) {
-            let fault = filament_semantic_value::catalog::InternalFault::new(
-                "outcome",
-                "certificate-rejection-pair",
-            );
-            return Self::faulted(self.operation, &fault);
-        }
-        #[cfg(feature = "filament-extraction")]
-        {
-            self.native_fences = None;
-            self.filament_fences = None;
-        }
-        self.items = items;
-        self
-    }
-
-    /// This `package` document carrying what the compile produced as its
-    /// `packaged` result (FR-286 "Compile results"): the package's length in
-    /// bytes, the path of the package file written and the path of the
-    /// handoff directory written, each `None` when nothing was written.
-    #[must_use]
-    pub fn with_packaged(
-        mut self,
-        bytes: usize,
-        output: Option<String>,
-        handoff: Option<String>,
-    ) -> Self {
-        self.result = Some(OutcomeResult::Packaged(PackagedOutcome {
-            kind: "packaged",
-            package: PackagedMembers {
-                bytes,
-                output,
-                handoff,
-            },
-        }));
-        self
-    }
-
-    /// This `export` document carrying FSpec FR-817's outcome `export` as its
-    /// `exported` result (FR-286 "Export outcomes").
-    #[must_use]
-    pub fn with_export(mut self, export: serde_json::Value) -> Self {
-        self.result = Some(OutcomeResult::Exported(ExportedOutcome {
-            kind: "exported",
-            export,
-        }));
-        self
-    }
-
-    /// This document with its diagnostics.
-    #[must_use]
-    pub fn with_diagnostics(mut self, diagnostics: Vec<OutcomeDiagnostic>) -> Self {
-        self.diagnostics = diagnostics;
-        self
-    }
-
-    /// This `analyze` or `prove` document of a whole-request refusal, with the
-    /// empty `aggregate` and `registry` required by FR-621 and FSpec FR-833.
-    #[implements("FSpec-FR-833-AC-20")]
-    #[must_use]
-    pub fn with_empty_lifecycle_members(mut self) -> Self {
-        self.empty_lifecycle_members =
-            matches!(self.operation, Operation::Analyze | Operation::Prove);
-        self
-    }
-
-    /// This `analyze` document with the empty lifecycle members FR-621
-    /// requires. Kept for existing analyze callers.
-    #[must_use]
-    pub fn with_empty_analyze_members(mut self) -> Self {
-        self.empty_lifecycle_members = self.operation == Operation::Analyze;
-        self
-    }
-
-    /// This `execute` document with the settled requirement items of its
-    /// call (FR-963): `items` holds one FR-621 item `entries` entry per item,
-    /// in package order, `registry` is FR-635's `{backend, tool}` list the
-    /// items were negotiated against, and `category` is the most severe of
-    /// the call's and the items' categories. `result` stays the call's.
-    #[must_use]
-    pub fn with_requirement_items(
-        mut self,
-        category: Category,
-        entries: Vec<serde_json::Value>,
-        registry: serde_json::Value,
-    ) -> Self {
-        self.category = category;
-        self.requirements = Some(Box::new(RequirementItems { entries, registry }));
-        self
-    }
-
-    /// The outcome's O-16 category, from which FR-285 derives the exit code.
-    pub fn category(&self) -> Category {
-        self.category
-    }
-
-    /// The document's terminal-record items, in request order.
-    /// Native fence check items are available through `native_fences`.
-    pub fn items(&self) -> &[OutcomeItem] {
-        &self.items
-    }
-
-    /// Native fence check items, when this is a Markdown check document.
-    #[cfg(feature = "filament-extraction")]
-    pub fn native_fences(&self) -> Option<&crate::spine::NativeFenceReport> {
-        self.native_fences.as_ref()
-    }
-
-    /// The document's diagnostics.
-    pub fn diagnostics(&self) -> &[OutcomeDiagnostic] {
-        &self.diagnostics
     }
 
     /// The document of a `parse` outcome. Completed S1/S2 work carries its
@@ -5079,15 +4836,6 @@ impl OutcomeDocument {
         error: &crate::result::CauseCodecError,
     ) -> Self {
         replay_row_output_failure(row_position, error)
-    }
-
-    /// Supply a raw result solely to exercise malformed outcome handling in
-    /// downstream test targets.
-    #[cfg(feature = "test-support")]
-    #[doc(hidden)]
-    pub fn with_raw_result_for_test(mut self, result: serde_json::Value) -> Self {
-        self.result = Some(OutcomeResult::Raw(result));
-        self
     }
 
     /// The document of a refused replay.
@@ -5512,11 +5260,6 @@ impl OutcomeDocument {
             }
         }
     }
-
-    /// The document's bytes: the same document gives the same bytes.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, OutcomeWriteError> {
-        Ok(fsl_foundation::canonical_json::encode(self)?)
-    }
 }
 
 fn request_document_locus(pointer: &str, request_path: Option<&str>) -> OutcomeLocus {
@@ -5605,6 +5348,8 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::FrameIdentity(_)
         | ReplayRefusal::ClauseIdentity(_)
         | ReplayRefusal::UnknownClause { .. }
+        | ReplayRefusal::UnknownRefinement { .. }
+        | ReplayRefusal::RefinementSubject(_)
         | ReplayRefusal::WrongObservation { .. }
         | ReplayRefusal::Admission(_)
         | ReplayRefusal::UnusedObjectEnvironment
@@ -5896,12 +5641,12 @@ mod tests {
     #[trace("TC-3244", "FR-127-AC-20")]
     fn fingerprint_collision_cause_reports_its_selected_parameters() {
         let seed = [0xab; 32];
-        let cause =
-            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
-                fingerprint_bits: 64,
-                fingerprint_seed: seed,
-                fingerprint_key_inputs: 19,
-            });
+        let cause = InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: 64,
+            fingerprint_seed: seed,
+            fingerprint_key_inputs: 19,
+        };
+        let cause = ReportedInconclusiveCause::Cause(&cause);
 
         let written = serde_json::to_value(ItemCause::inconclusive(&cause))
             .expect("the fingerprint cause serializes");
@@ -7188,7 +6933,7 @@ mod tests {
             CatalogCode::new("invalid_runtime_input", "invalid-value"),
         );
         let document = OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
-            .with_items(vec![OutcomeItem::from_terminal(&terminal)
+            .with_items(vec![OutcomeItem::from_owned_terminal(terminal)
                 .with_outcome_diagnostics(vec![OutcomeDiagnostic::new(
                     Some("invalid-value"),
                     "invalid_runtime_input",
@@ -7248,16 +6993,16 @@ mod tests {
             DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
             CatalogCode::new("invalid_runtime_input", "invalid-value"),
         );
+        let accounting =
+            accounting::ItemAccounting::from_terminal(&terminal).expect("terminal accounting");
         let document = OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
-            .with_items(vec![OutcomeItem::from_terminal(&terminal)])
+            .with_items(vec![OutcomeItem::from_owned_terminal(terminal)])
             .with_empty_analyze_members();
         let mut base: Value = serde_json::from_slice(&document.to_bytes().expect("outcome writes"))
             .expect("outcome is JSON");
         base["items"][0]["record"] = json!({"settled_by": "disposition"});
-        base["items"][0]["accounting"] = serde_json::to_value(
-            accounting::ItemAccounting::from_terminal(&terminal).expect("terminal accounting"),
-        )
-        .expect("accounting writes");
+        base["items"][0]["accounting"] =
+            serde_json::to_value(accounting).expect("accounting writes");
 
         let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
         let schema = jsonschema::JSONSchema::options()
@@ -7294,7 +7039,10 @@ mod tests {
     }
 
     fn record(index: usize, value: TerminalValue) -> OutcomeItem {
-        OutcomeItem::from_terminal(&TerminalRecord::from_value(RequestIndex::new(index), value))
+        OutcomeItem::from_owned_terminal(TerminalRecord::from_value(
+            RequestIndex::new(index),
+            value,
+        ))
     }
 
     /// FR-628-AC-4: a claim-level state-graph record preserves its selected
@@ -9361,4 +9109,319 @@ pub fn native_allocation_details(
         );
     }
     details
+}
+
+impl<D> OutcomeItem<D> {
+    /// Attach the typed FR-990 result members to a global-conformance item.
+    #[must_use]
+    pub fn with_protocol_conformance(mut self, output: ProtocolConformanceOutput) -> Self {
+        self.protocol_conformance = Some(output);
+        self
+    }
+
+    /// Attach the selected instance of a claim-level state-graph record.
+    #[implements("FR-628-AC-4")]
+    #[must_use]
+    pub fn with_state_graph_instance(mut self, instance: Option<StateGraphInstance>) -> Self {
+        self.instance = instance.map(VerdictOutput::Instance);
+        self
+    }
+
+    /// This state-graph item carrying the FR-393 spelling of its refuting
+    /// evidence as `counterexample` and of its witnesses as `evidence`.
+    #[must_use]
+    pub fn with_graph_evidence(
+        mut self,
+        counterexample: Option<serde_json::Value>,
+        evidence: Option<serde_json::Value>,
+    ) -> Self {
+        self.counterexample = counterexample.map(VerdictOutput::Native);
+        self.evidence = evidence.map(VerdictOutput::Native);
+        self
+    }
+
+    /// Attach backend graph fields already converted by the actual runtime.
+    #[must_use]
+    pub fn with_backend_graph_output(
+        mut self,
+        instance: Option<crate::ReferenceOutput>,
+        counterexample: Option<crate::ReferenceOutput>,
+        evidence: Option<crate::ReferenceOutput>,
+    ) -> Self {
+        self.instance = instance.map(VerdictOutput::Backend);
+        self.counterexample = counterexample.map(VerdictOutput::Backend);
+        self.evidence = evidence.map(VerdictOutput::Backend);
+        self
+    }
+
+    /// Attach the accepted state-graph certificate's public document.
+    #[must_use]
+    pub fn with_graph_certificate_document(mut self, document: Option<serde_json::Value>) -> Self {
+        self.certificate_document = document;
+        self
+    }
+
+    /// Attach item-owned FR-286 diagnostics without changing the terminal
+    /// record's disposition diagnostic.
+    #[implements("FSpec-FR-520-AC-15", "FSpec-FR-331-AC-74")]
+    #[must_use]
+    pub fn with_outcome_diagnostics(mut self, diagnostics: Vec<OutcomeDiagnostic>) -> Self {
+        self.diagnostics = diagnostics;
+        self
+    }
+
+    /// The item's O-16 category.
+    pub fn category(&self) -> Category {
+        self.category
+    }
+
+    /// The zero-based index of the request this item settles.
+    pub fn request_index(&self) -> RequestIndex {
+        RequestIndex::new(self.request_index)
+    }
+}
+
+fn undefined_evaluation_item<D>(
+    request_index: RequestIndex,
+    at: impl Into<String>,
+    cause: impl Into<String>,
+) -> OutcomeItem<D> {
+    OutcomeItem {
+        request_index: request_index.get(),
+        record: Some(OutcomeItemRecord {
+            settled_by: accounting::AccountingSettlement::Result,
+        }),
+        result: Some(ItemLabel::Refuted),
+        label: ItemLabel::Refuted,
+        cause: ItemCauseMember::Present {
+            cause: Some(Box::new(ItemCause::undefined_evaluation(at, cause))),
+        },
+        diagnostic: None,
+        diagnostics: Vec::new(),
+        basis: None,
+        certification: None,
+        cross_check: None,
+        accounting: accounting::OutcomeAccounting::from_identity(
+            request_index,
+            accounting::AccountingSettlement::Result,
+        ),
+        load_buffering_diagnostics: None,
+        measured: None,
+        verdict: None,
+        notes: Vec::new(),
+        limit_reached: None,
+        position: None,
+        counterexample: None,
+        decisive: None,
+        witness: None,
+        evidence: None,
+        certificate_document: None,
+        instance: None,
+        count: None,
+        min_count: None,
+        clause: None,
+        axes: None,
+        protocol_conformance: None,
+        category: Category::Violation,
+    }
+}
+
+impl<D> OutcomeDocument<D> {
+    /// Move document metadata beside diagnostic holders of the selected owner.
+    #[implements("FR-226-AC-6")]
+    fn retarget_items<E>(self, items: Vec<OutcomeItem<E>>) -> OutcomeDocument<E> {
+        OutcomeDocument {
+            #[cfg(feature = "filament-extraction")]
+            native_fences: self.native_fences,
+            #[cfg(feature = "filament-extraction")]
+            filament_fences: self.filament_fences,
+            format: self.format,
+            operation: self.operation,
+            last_stage: self.last_stage,
+            category: self.category,
+            items,
+            diagnostics: self.diagnostics,
+            result: self.result,
+            requirements: self.requirements,
+            generate: self.generate,
+            empty_lifecycle_members: self.empty_lifecycle_members,
+        }
+    }
+
+    /// This document with `last_stage` (FR-286): the greatest stage it entered.
+    #[must_use]
+    pub fn with_last_stage(mut self, last_stage: Option<OutcomeStage>) -> Self {
+        self.last_stage = last_stage;
+        self
+    }
+
+    /// This document with one entry per requested item, in request order.
+    ///
+    /// An item whose `certificate-rejected` cause pairs a rule with a locus
+    /// that FSpec FR-331 does not list is FSL's own fault: the document is
+    /// the internal-failure document of that invariant
+    /// (`certificate-rejection-pair`) and holds no item.
+    #[must_use]
+    #[implements("FR-338-AC-13")]
+    pub fn with_items<E>(mut self, items: Vec<OutcomeItem<E>>) -> OutcomeDocument<E> {
+        if items.iter().any(OutcomeItem::has_unlisted_rejection_pair) {
+            let fault = filament_semantic_value::catalog::InternalFault::new(
+                "outcome",
+                "certificate-rejection-pair",
+            );
+            return OutcomeDocument::faulted(self.operation, &fault).retarget_items(Vec::new());
+        }
+        #[cfg(feature = "filament-extraction")]
+        {
+            self.native_fences = None;
+            self.filament_fences = None;
+        }
+        self.retarget_items(items)
+    }
+
+    /// This `package` document carrying what the compile produced as its
+    /// `packaged` result (FR-286 "Compile results"): the package's length in
+    /// bytes, the path of the package file written and the path of the
+    /// handoff directory written, each `None` when nothing was written.
+    #[must_use]
+    pub fn with_packaged(
+        mut self,
+        bytes: usize,
+        output: Option<String>,
+        handoff: Option<String>,
+    ) -> Self {
+        self.result = Some(OutcomeResult::Packaged(PackagedOutcome {
+            kind: "packaged",
+            package: PackagedMembers {
+                bytes,
+                output,
+                handoff,
+            },
+        }));
+        self
+    }
+
+    /// This `export` document carrying FSpec FR-817's outcome `export` as its
+    /// `exported` result (FR-286 "Export outcomes").
+    #[must_use]
+    pub fn with_export(mut self, export: serde_json::Value) -> Self {
+        self.result = Some(OutcomeResult::Exported(ExportedOutcome {
+            kind: "exported",
+            export,
+        }));
+        self
+    }
+
+    /// This document with its diagnostics.
+    #[must_use]
+    pub fn with_diagnostics(mut self, diagnostics: Vec<OutcomeDiagnostic>) -> Self {
+        self.diagnostics = diagnostics;
+        self
+    }
+
+    /// This `analyze` or `prove` document of a whole-request refusal, with the
+    /// empty `aggregate` and `registry` required by FR-621 and FSpec FR-833.
+    #[implements("FSpec-FR-833-AC-20")]
+    #[must_use]
+    pub fn with_empty_lifecycle_members(mut self) -> Self {
+        self.empty_lifecycle_members =
+            matches!(self.operation, Operation::Analyze | Operation::Prove);
+        self
+    }
+
+    /// This `analyze` document with the empty lifecycle members FR-621
+    /// requires. Kept for existing analyze callers.
+    #[must_use]
+    pub fn with_empty_analyze_members(mut self) -> Self {
+        self.empty_lifecycle_members = self.operation == Operation::Analyze;
+        self
+    }
+
+    /// This `execute` document with the settled requirement items of its
+    /// call (FR-963): `items` holds one FR-621 item `entries` entry per item,
+    /// in package order, `registry` is FR-635's `{backend, tool}` list the
+    /// items were negotiated against, and `category` is the most severe of
+    /// the call's and the items' categories. `result` stays the call's.
+    #[must_use]
+    pub fn with_requirement_items(
+        mut self,
+        category: Category,
+        entries: Vec<serde_json::Value>,
+        registry: serde_json::Value,
+    ) -> Self {
+        self.category = category;
+        self.requirements = Some(Box::new(RequirementItems { entries, registry }));
+        self
+    }
+
+    /// The outcome's O-16 category, from which FR-285 derives the exit code.
+    pub fn category(&self) -> Category {
+        self.category
+    }
+
+    /// The document's terminal-record items, in request order.
+    pub fn items(&self) -> &[OutcomeItem<D>] {
+        &self.items
+    }
+
+    /// Native fence check items, when this is a Markdown check document.
+    #[cfg(feature = "filament-extraction")]
+    pub fn native_fences(&self) -> Option<&crate::spine::NativeFenceReport> {
+        self.native_fences.as_ref()
+    }
+
+    /// The document's diagnostics.
+    pub fn diagnostics(&self) -> &[OutcomeDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// Supply a raw result solely to exercise malformed outcome handling in
+    /// downstream test targets.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn with_raw_result_for_test(mut self, result: serde_json::Value) -> Self {
+        self.result = Some(OutcomeResult::Raw(result));
+        self
+    }
+
+    /// The document's bytes: the same document gives the same bytes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, OutcomeWriteError>
+    where
+        D: ProjectedDiagnosticEncoding,
+    {
+        Ok(fsl_foundation::canonical_json::encode(self)?)
+    }
+}
+
+impl<D> OutcomeItem<D> {
+    /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
+    /// FR-331 does not list at its locus.
+    fn has_unlisted_rejection_pair(&self) -> bool {
+        let ItemCauseMember::Present { cause: Some(cause) } = &self.cause else {
+            return false;
+        };
+        match (&cause.rule, &cause.certificate_at) {
+            (Some(rule), Some(at)) => !rule.listed_at(at),
+            _ => false,
+        }
+    }
+}
+
+impl OutcomeDocumentRead {
+    /// The outcome category spelling.
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+    /// The complete item payloads in writer order.
+    pub fn items(&self) -> &[serde_json::Value] {
+        &self.items
+    }
+    /// The complete diagnostics in writer order.
+    pub fn diagnostics(&self) -> &[serde_json::Value] {
+        &self.diagnostics
+    }
+    /// The complete document as RFC 8785 JSON bytes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
+        fsl_foundation::canonical_json::encode(&self.as_json())
+    }
 }

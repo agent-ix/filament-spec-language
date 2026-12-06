@@ -37,7 +37,7 @@ use crate::shared_wire::{
 use crate::spine::{ModelStepRead, ModelTransitionRead, StepTag};
 
 /// Why a counterexample has no wire spelling here.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum CounterexampleWireError {
     /// The counterexample's member has no FR-286 spelling yet.
     #[error("the counterexample's {0} has no wire spelling")]

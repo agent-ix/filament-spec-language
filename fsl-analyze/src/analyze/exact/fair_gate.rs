@@ -123,7 +123,7 @@ pub(super) fn admit(
                 Some(PredicateReading::False) => false,
                 Some(PredicateReading::Refused(outcome)) => {
                     return Err(Box::new(build_refusal(
-                        ProductRefusal::PredicateRefused(outcome.clone()),
+                        ProductRefusal::PredicateShared(outcome.clone()),
                         subject,
                     )))
                 }

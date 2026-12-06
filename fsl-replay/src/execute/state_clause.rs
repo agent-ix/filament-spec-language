@@ -84,7 +84,7 @@ pub enum ClauseIdentityMismatch {
 /// (for a pre-call observation, its self object and parameter values), the envelope's
 /// clause node and occurrence key (each equal to the recompiled one, or the
 /// replay refused), and every document admission read.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StateClauseReplayResult {
     result: ReplayResult,
     source: DefinitionSourceRef,

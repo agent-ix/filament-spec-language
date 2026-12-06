@@ -218,10 +218,11 @@ impl TerminalRecord {
     pub fn from_smt_settlement(
         request_index: RequestIndex,
         backend: BackendId,
-        settlement: &SmtProofSettlement,
+        settlement: SmtProofSettlement,
     ) -> Result<Self, Box<CrossCheckRefused>> {
-        let record = Self::with_backend(request_index, backend, settlement.value().clone());
-        record.settled_beside_handed_cross_check(settlement)
+        let (value, _, _, cross_check) = settlement.into_parts();
+        let record = Self::with_backend(request_index, backend, value);
+        record.settled_beside_handed_cross_check(cross_check)
     }
 
     /// FR-290's table applied to the cross-check the handoff carried;
@@ -236,10 +237,10 @@ impl TerminalRecord {
     /// item stays the caller's to settle.
     pub(super) fn settled_beside_handed_cross_check(
         self,
-        settlement: &SmtProofSettlement,
+        cross_check: Option<CrossCheckRun>,
     ) -> Result<Self, Box<CrossCheckRefused>> {
-        match settlement.cross_check() {
-            Some(run) => self.with_cross_check(run.clone()),
+        match cross_check {
+            Some(run) => self.with_cross_check(run),
             None => Ok(self),
         }
     }
@@ -264,20 +265,20 @@ impl TerminalRecord {
     /// refused cross-check never costs the settlement.
     #[implements("FR-290-AC-16")]
     pub fn with_cross_check(self, run: CrossCheckRun) -> Result<Self, Box<CrossCheckRefused>> {
-        self.clone().settle_beside(run).map_err(|refusal| {
-            Box::new(CrossCheckRefused {
-                refusal,
-                record: self,
-            })
-        })
+        self.settle_beside(run)
+            .map_err(|(record, refusal)| Box::new(CrossCheckRefused { refusal, record }))
     }
 
     #[implements("FR-290-AC-16", "FR-226-AC-6")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
-    fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, CrossCheckRefusal> {
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native record without copying it or allocating a second holder"
+    )]
+    fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, (Self, CrossCheckRefusal)> {
         let (CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) = &run;
         if tool.is_empty() {
-            return Err(CrossCheckRefusal::EmptyTool);
+            return Err((self, CrossCheckRefusal::EmptyTool));
         }
         let check = match run {
             CrossCheckRun::Ran(check) => check,
@@ -300,7 +301,7 @@ impl TerminalRecord {
                 basis: ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. },
                 certification: Certification::Certified | Certification::Uncertified,
             } => CrossCheckVerdict::Proved,
-            TerminalValue::Proved { .. } => return Err(CrossCheckRefusal::NotAnSmtProof),
+            TerminalValue::Proved { .. } => return Err((self, CrossCheckRefusal::NotAnSmtProof)),
             TerminalValue::Refuted => CrossCheckVerdict::Refuted,
             // FSpec FR-349-AC-8: any other cvc5 result keeps its settlement
             // beside each Z3 verdict, with no `cross_check` and no refusal; a
@@ -316,7 +317,7 @@ impl TerminalRecord {
             | TerminalValue::ToolFailed(_) => return Ok(self),
             TerminalValue::Inconclusive(_) => CrossCheckVerdict::Inconclusive,
             TerminalValue::Tested | TerminalValue::Measured(_) => {
-                return Err(CrossCheckRefusal::NoTableRow)
+                return Err((self, CrossCheckRefusal::NoTableRow))
             }
         };
         let certified = matches!(

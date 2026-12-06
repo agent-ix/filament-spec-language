@@ -27,10 +27,11 @@ pub fn settle_product_refusal(
                 ExactProbBuildIssue::NotMarkov(cause),
                 subject,
             )
-            .map_err(ProductRefusal::PredicateRefused)?
+            .map_err(ProductRefusal::BuildIssue)?
             .with_backend_transition(output));
         }
         request @ ProductRefusal::ReferenceOutput(_) => return Err(request),
+        request @ ProductRefusal::BuildIssue(_) => return Err(request),
         request @ ProductRefusal::Admission(_) => return Err(request),
         request @ ProductRefusal::NotSimulated(
             NotSimulated::RequiresBound(_)
@@ -94,6 +95,7 @@ pub fn settle_product_refusal(
         ProductRefusal::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
         ProductRefusal::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
         ProductRefusal::PredicateRefused(outcome) => ExactProbBuildIssue::Predicate(outcome),
+        ProductRefusal::PredicateShared(outcome) => ExactProbBuildIssue::PredicateShared(outcome),
         ProductRefusal::Translation(_) | ProductRefusal::Internal(_) => {
             ExactProbBuildIssue::BrokenInvariant
         }
@@ -107,7 +109,7 @@ pub fn settle_product_refusal(
             ExactProbBuildIssue::Cancelled(source)
         }
     };
-    settle_exact_prob_build_issue(issue, subject).map_err(ProductRefusal::PredicateRefused)
+    settle_exact_prob_build_issue(issue, subject).map_err(ProductRefusal::BuildIssue)
 }
 
 #[cfg(test)]

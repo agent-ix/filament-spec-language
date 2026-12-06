@@ -1312,7 +1312,7 @@ fn read_held(
         }
         [fsl_eval::simulation::model::PredicateReading::Refused(outcome)] => {
             Err(ProbabilityDocumentError::Build(Box::new(
-                crate::ExactProbBuildIssue::Predicate(outcome.clone()),
+                crate::ExactProbBuildIssue::PredicateShared(outcome.clone()),
             )))
         }
         _ => Err(ProbabilityDocumentError::Malformed),
@@ -3148,8 +3148,8 @@ pub(super) fn refused_finding(
     if let Some(cause) = cancel.tripped() {
         return ProbabilityDocumentError::Cancelled(cause);
     }
-    ProbabilityDocumentError::Build(Box::new(match finding.refused_evaluation() {
-        Some(evaluation) => crate::ExactProbBuildIssue::Predicate(evaluation.clone()),
+    ProbabilityDocumentError::Build(Box::new(match finding.retained_refused_evaluation() {
+        Some(evaluation) => crate::ExactProbBuildIssue::PredicateShared(evaluation),
         None => crate::ExactProbBuildIssue::BrokenInvariant,
     }))
 }
@@ -4361,38 +4361,56 @@ mod tests {
                 "insufficient-next-charge",
             )),
         ] {
+            let evaluation = std::sync::Arc::new(evaluation);
             for finding in [
                 ModelFinding::ProtocolExpressionUndetermined {
                     node: "Main/guard".into(),
-                    evaluation: evaluation.clone(),
+                    evaluation: std::sync::Arc::clone(&evaluation),
                 },
                 ModelFinding::ContractUndetermined {
                     transition: transition.clone(),
                     candidate: None,
                     clause: "Main/pre".into(),
-                    evaluation: evaluation.clone(),
+                    evaluation: fsl_eval::simulation::model::SharedClauseOutcome::from_shared(
+                        "Main/pre".into(),
+                        std::sync::Arc::clone(&evaluation),
+                    ),
                 },
             ] {
-                assert_eq!(finding.refused_evaluation(), Some(&evaluation));
-                assert_eq!(
-                    refused_finding(&finding, &Cancel::new()),
-                    ProbabilityDocumentError::Build(Box::new(
-                        crate::ExactProbBuildIssue::Predicate(evaluation.clone())
-                    ))
+                assert!(std::ptr::eq(
+                    finding.refused_evaluation().expect("the original refusal"),
+                    evaluation.as_ref()
+                ));
+                assert!(std::sync::Arc::ptr_eq(
+                    &finding
+                        .retained_refused_evaluation()
+                        .expect("retained source"),
+                    &evaluation
+                ));
+                let ProbabilityDocumentError::Build(issue) =
+                    refused_finding(&finding, &Cancel::new())
+                else {
+                    panic!("the original predicate issue is retained")
+                };
+                assert!(
+                    matches!(*issue, crate::ExactProbBuildIssue::PredicateShared(actual) if std::sync::Arc::ptr_eq(&actual, &evaluation))
                 );
                 let cancel = Cancel::new();
                 cancel.cancel(CancelCause::Deadline);
-                assert_eq!(
+                assert!(matches!(
                     refused_finding(&finding, &cancel),
                     ProbabilityDocumentError::Cancelled(CancelCause::Deadline)
-                );
+                ));
             }
         }
         let undefined = ModelFinding::ProtocolExpressionUndetermined {
             node: "Main/guard".into(),
-            evaluation: ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero),
+            evaluation: std::sync::Arc::new(ClauseOutcome::KernelUndefined(
+                filament_exact::Undefined::DivisionByZero,
+            )),
         };
-        assert_eq!(undefined.refused_evaluation(), None);
+        assert!(undefined.refused_evaluation().is_none());
+        assert!(undefined.retained_refused_evaluation().is_none());
     }
 
     #[trace("FR-187-AC-7")]
@@ -4417,12 +4435,14 @@ mod tests {
         ] {
             let finding = ModelFinding::ProtocolExpressionUndetermined {
                 node: "Main/Both".into(),
-                evaluation,
+                evaluation: std::sync::Arc::new(evaluation),
             };
-            assert_eq!(
-                timed_stop(TimedStop::Undefined(Box::new(finding))),
-                ProbabilityDocumentError::UndefinedPredicate(cause),
-            );
+            let ProbabilityDocumentError::UndefinedPredicate(actual) =
+                timed_stop(TimedStop::Undefined(Box::new(finding)))
+            else {
+                panic!("the original undefined predicate is retained")
+            };
+            assert_eq!(actual, cause);
         }
     }
 

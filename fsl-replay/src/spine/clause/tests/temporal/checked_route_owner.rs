@@ -52,11 +52,13 @@ fn remove_valuation(mut request: ClauseRunRequest, position: u64) -> ClauseRunRe
     request
 }
 
-fn window_report(report: &ClauseRunReport) -> &crate::spine::FiniteWindowReport {
-    report
-        .finite_window
-        .as_ref()
-        .expect("a finite-window verdict reports its basis, support and premises")
+fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
+    snapshot_window_report(
+        report
+            .finite_window
+            .as_ref()
+            .expect("a finite-window verdict reports its basis, support and premises"),
+    )
 }
 
 fn support_of_position_two() -> Vec<FiniteWindowSupport> {

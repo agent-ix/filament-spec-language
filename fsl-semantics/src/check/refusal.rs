@@ -19,6 +19,8 @@ use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 mod native_operations;
+mod retained;
+pub use retained::RetainedCheckRefusal;
 
 /// FR-113: why a protocol's `ProtocolClause` checker refused one scoped
 /// anchor, or a name it declares. Each variant's `span` is the refusal's

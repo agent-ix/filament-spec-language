@@ -24,6 +24,7 @@ use fsl_semantics::check::{
     UnaryTemporal,
 };
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
+use ix_trace_rs::implements;
 
 use super::{
     front_end, ClauseDisposition, ClauseRunRefusal, ClauseRunReport, ClauseRunSource,
@@ -478,7 +479,9 @@ pub(super) fn run_subject_observing(
     {
         let mut report = subject_report(
             node,
-            Ok(TemporalOutcome::Pending),
+            Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(
+                TemporalOutcome::Pending,
+            )),
             false,
             None,
             &BTreeMap::new(),
@@ -496,7 +499,7 @@ pub(super) fn run_subject_observing(
     }
     subject_report(
         node,
-        result,
+        result.map(fsl_eval::temporal::TemporalOutcomeView::Owned),
         inactive,
         letters.undefined_atom,
         &letters.atom_values,
@@ -509,16 +512,17 @@ pub(super) fn run_subject_observing(
 /// inactive, the last data-shortfall atom it read, the atom
 /// values it read (by node and position) for the decisive aggregate, and
 /// `usage`. The batch run and FR-820's carried state build it alike.
+#[implements("FR-330-AC-17")]
 pub(crate) fn subject_report(
     node: &TemporalClauseNode,
-    result: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+    result: Result<fsl_eval::temporal::TemporalOutcomeView, fsl_eval::temporal::TemporalRefusal>,
     inactive: bool,
     undefined_atom: Option<usize>,
     atom_values: &BTreeMap<(usize, u64), Option<bool>>,
     usage: ClauseRunUsage,
 ) -> ClauseRunReport {
     let (disposition, decisive) = match result {
-        Ok(outcome) => {
+        Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(outcome)) => {
             let decisive = decisive_aggregate(node, &outcome, atom_values);
             (
                 ClauseDisposition::Temporal(if inactive {
@@ -529,6 +533,10 @@ pub(crate) fn subject_report(
                 decisive,
             )
         }
+        Ok(fsl_eval::temporal::TemporalOutcomeView::FamilyIncomplete(cause)) => (
+            ClauseDisposition::Temporal(super::TemporalVerdict::SharedFamilyIncomplete(cause)),
+            None,
+        ),
         Err(_) => (
             ClauseDisposition::EvaluateFault(InternalFault::new(
                 "FR-330",

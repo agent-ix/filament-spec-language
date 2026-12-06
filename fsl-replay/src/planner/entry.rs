@@ -150,7 +150,8 @@ impl ResultEntry {
     pub fn read_from_bytes(mut self) -> Self {
         if self.certification == Some(Certification::Certified) {
             self.certification = Some(Certification::Uncertified);
-            if let TerminalValue::Proved { basis, .. } = self.record.value().clone() {
+            if let TerminalValue::Proved { basis, .. } = self.record.value() {
+                let basis = basis.clone();
                 self.record = TerminalRecord::with_backend(
                     self.record.request_index(),
                     self.backend.clone(),

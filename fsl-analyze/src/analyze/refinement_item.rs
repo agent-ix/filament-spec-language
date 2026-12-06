@@ -252,7 +252,7 @@ fn run(
             Ok(settled)
         };
         let settled = match settle_refinement(
-            &outcome,
+            outcome,
             &form.limits,
             &replay_request.subject,
             cancel,

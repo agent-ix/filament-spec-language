@@ -401,7 +401,10 @@ impl ClauseRunRecord {
             .and_then(|r| r.fields.as_ref())
             .map(FieldsView::Refusal)
             .or(match self.0.disposition.outcome.as_ref() {
-                Some(Outcome::Refused { fields, .. }) => fields.as_ref().map(FieldsView::Outcome),
+                Some(Outcome::Refused { fields, .. }) => fields
+                    .as_ref()
+                    .and_then(serde_json::Value::as_object)
+                    .map(FieldsView::Outcome),
                 _ => None,
             })
     }
@@ -553,7 +556,7 @@ pub enum NativeRunOutcome<'a> {
         /// The catalog cause.
         cause: &'a str,
         /// Cause-specific fields, when assigned.
-        fields: Option<&'a BTreeMap<String, String>>,
+        fields: Option<&'a serde_json::Value>,
         /// The source locus, when assigned.
         locus: Option<&'a CallLocusRecord>,
         /// The expression location, when assigned.
@@ -577,7 +580,7 @@ pub enum NativeRunOutcome<'a> {
         /// The catalog cause assigned to the code.
         cause: &'a str,
         /// Catalog-defined cause fields.
-        fields: Option<&'a BTreeMap<String, String>>,
+        fields: Option<&'a serde_json::Value>,
         /// The source occurrence index, when supplied by the cause.
         occurrence_index: Option<usize>,
         /// Exact typed FR-207 source path in its canonical wire form.
@@ -759,7 +762,20 @@ fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError>
             reason: "kernel refusal needs its catalog fields",
         });
     };
-    if fields.len() != required.len() || required.iter().any(|key| !fields.contains_key(*key)) {
+    let Some(fields) = fields.as_object() else {
+        return Err(NativeRunReadError::Invalid {
+            member: "disposition.outcome.fields",
+            reason: "kernel refusal catalog fields disagree",
+        });
+    };
+    if fields.len() != required.len()
+        || required.iter().any(|key| {
+            fields
+                .get(*key)
+                .and_then(serde_json::Value::as_str)
+                .is_none()
+        })
+    {
         return Err(NativeRunReadError::Invalid {
             member: "disposition.outcome.fields",
             reason: "kernel refusal catalog fields disagree",
@@ -3450,6 +3466,17 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
             counterexample,
             ..base
         },
+        TemporalVerdict::SharedWindowUndefined(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            ItemRecord {
+                position: Some(undefined.at.index()),
+                counterexample,
+                ..base
+            }
+        }
         TemporalVerdict::Indeterminate {
             reason:
                 Reason::MissingValuation { position, .. }
@@ -3471,6 +3498,8 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
         | TemporalVerdict::FamilyIncomplete(_)
+        | TemporalVerdict::SharedFamilyIncomplete(_)
+        | TemporalVerdict::SharedWindowFamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -3496,15 +3525,28 @@ pub fn temporal_disposition_json(
         &crate::spine_eval_api::SpineEvalTemporalRefusal,
     >,
     counterexample: Option<serde_json::Value>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<serde_json::Value, NativeRunResultError> {
-    use super::{TemporalUndefinedCause, TemporalVerdict};
+    use filament_semantic_value::catalog::Category as NativeCategory;
+    use fsl_eval::temporal::{TemporalOutcome, UndefinedCause};
     let (category, basis, truth, outcome, temporal) = match result {
         Ok(evaluated) => {
-            let verdict = super::clause::verdict(evaluated.clone());
-            let category = ClauseDisposition::Temporal(verdict.clone()).category();
-            let basis = verdict.basis().as_str();
-            match &verdict {
-                TemporalVerdict::Violated { at } => {
+            let category = match evaluated {
+                TemporalOutcome::Pending => NativeCategory::Pending,
+                TemporalOutcome::Undefined(undefined)
+                    if matches!(&undefined.cause, UndefinedCause::InsufficientData(_)) =>
+                {
+                    NativeCategory::Undefined
+                }
+                _ => evaluated.category(),
+            };
+            let basis = match category {
+                NativeCategory::Success | NativeCategory::Violation => "closed-scope",
+                NativeCategory::Pending => "unsettled",
+                _ => "unavailable",
+            };
+            match evaluated {
+                TemporalOutcome::Violated { at } => {
                     let found = counterexample.ok_or(NativeRunResultError::Counterexample)?;
                     (
                         category,
@@ -3512,41 +3554,60 @@ pub fn temporal_disposition_json(
                         Some(false),
                         None,
                         serde_json::json!({
-                            "kind": "violated", "position": at, "counterexample": found,
+                            "kind": "violated", "position": at.index(), "counterexample": found,
                         }),
                     )
                 }
-                TemporalVerdict::Undefined { at, cause }
-                    if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
+                TemporalOutcome::Undefined(undefined)
+                    if !matches!(&undefined.cause, UndefinedCause::InsufficientData(_)) =>
                 {
                     let found = counterexample.ok_or(NativeRunResultError::Counterexample)?;
                     (
                         category,
                         basis,
                         Some(false),
-                        Some(Outcome::undefined(cause.reason())),
+                        Some(Outcome::undefined(crate::undefined_reason(
+                            &undefined.cause,
+                        ))),
                         serde_json::json!({
-                            "kind": "undefined", "position": at, "counterexample": found,
+                            "kind": "undefined", "position": undefined.at.index(), "counterexample": found,
                         }),
                     )
                 }
                 _ => {
-                    let (wire, outcome) = temporal::verdict_wire(&verdict, None, None)?;
+                    let outcome = match evaluated {
+                        TemporalOutcome::Incomplete(incomplete) => {
+                            Some(Outcome::metered(incomplete))
+                        }
+                        TemporalOutcome::InsufficientData(_) | TemporalOutcome::Undefined(_) => {
+                            Some(Outcome::undefined("insufficient-data"))
+                        }
+                        TemporalOutcome::MissingFairnessPremise { .. } => Some(Outcome::refused(
+                            "unsupported_projection",
+                            "missing-fairness-premise",
+                            None,
+                        )),
+                        TemporalOutcome::WindowLimitReached(_) => {
+                            Some(Outcome::incomplete("max_window_values"))
+                        }
+                        _ => None,
+                    };
                     (
                         category,
                         basis,
-                        matches!(verdict, TemporalVerdict::Holds).then_some(true),
+                        matches!(evaluated, TemporalOutcome::Holds).then_some(true),
                         outcome,
-                        serde_json::to_value(wire)?,
+                        temporal::replay_outcome_wire(evaluated, Some(output_owner))?,
                     )
                 }
             }
         }
         Err(refused) => {
-            let refusal = super::clause::trace_refusal(refused.clone());
-            let category = ClauseDisposition::TemporalRefusal(refusal.clone()).category();
-            let (wire, outcome) =
-                temporal::refusal_wire(&refusal).ok_or(NativeRunResultError::Counterexample)?;
+            let (wire, outcome) = temporal::borrowed_refusal_wire(refused)
+                .ok_or(NativeRunResultError::Counterexample)?;
+            let category =
+                fsl_foundation::diagnostic::Code::from_code(refused.catalog_code().code())
+                    .map_or(NativeCategory::InternalFailure, |code| code.category());
             (
                 category,
                 "unavailable",
@@ -3913,10 +3974,14 @@ fn write_document(
     // FR-526: the result's place in its correction chain, settled from the
     // selection when the report does not already carry it.
     let correction = match selection {
-        Some(selection) => super::clause::run_correction(report, selection)?,
-        None => window.and_then(|window| window.correction.clone()),
+        Some(selection) => {
+            super::clause::run_correction(report, selection, output_owner.as_deref_mut())?
+        }
+        None => window
+            .and_then(|window| window.correction())
+            .map(std::borrow::Cow::Borrowed),
     };
-    let correction = correction.as_ref();
+    let correction = correction.as_deref();
     // FR-267 "Run identity wire": a compile-stage disposition names neither
     // a package nor a claim.
     let binding = report
@@ -3959,17 +4024,55 @@ fn write_document(
         ledger,
         limits: run_limits(selection),
         axes: report.axes(),
-        support: window.map(|window| {
-            window
-                .support
-                .iter()
-                .map(|pair| SupportWire {
-                    position: pair.position,
-                    atom: pair.atom.clone(),
-                })
-                .collect()
-        }),
-        late: window.and_then(|window| window.late.as_ref()).map(|late| {
+        support: window
+            .map(|window| -> Result<Vec<SupportWire>, NativeRunResultError> {
+                match window {
+                    super::FiniteWindowReportView::Owned(window) => Ok(window
+                        .support
+                        .iter()
+                        .map(|pair| SupportWire {
+                            position: pair.position,
+                            atom: pair.atom.clone(),
+                        })
+                        .collect()),
+                    super::FiniteWindowReportView::Shared(window) => {
+                        let owner = output_owner
+                            .as_deref_mut()
+                            .ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
+                        let bytes = window
+                            .evaluation
+                            .support
+                            .len()
+                            .checked_mul(std::mem::size_of::<SupportWire>())
+                            .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+                        owner
+                            .admit_output_materialization(bytes)
+                            .map_err(crate::CauseCodecError::OutputAdmission)?;
+                        let mut support = Vec::with_capacity(window.evaluation.support.len());
+                        for pair in &window.evaluation.support {
+                            owner
+                                .admit_work(1)
+                                .map_err(crate::CauseCodecError::OutputAdmission)?;
+                            let atom = window
+                                .atom_names
+                                .get(&fsl_semantics::check::FormulaNodeId::from_arena_index(
+                                    pair.atom.index(),
+                                ))
+                                .ok_or(NativeRunResultError::Counterexample)?;
+                            owner
+                                .admit_output_materialization(atom.len())
+                                .map_err(crate::CauseCodecError::OutputAdmission)?;
+                            support.push(SupportWire {
+                                position: pair.position.index(),
+                                atom: atom.clone(),
+                            });
+                        }
+                        Ok(support)
+                    }
+                }
+            })
+            .transpose()?,
+        late: window.and_then(|window| window.late()).map(|late| {
             late.iter()
                 .map(|entry| LateWire {
                     position: entry.position,
@@ -3982,13 +4085,13 @@ fn write_document(
         }),
         admitted_late: window
             .filter(|window| {
-                window.correction.as_ref().is_some_and(|correction| {
+                window.correction().is_some_and(|correction| {
                     matches!(correction.relation, super::RunRelation::Superseding(_))
-                }) || !window.admitted_late.is_empty()
+                }) || !window.admitted_late().is_empty()
             })
             .map(|window| {
                 window
-                    .admitted_late
+                    .admitted_late()
                     .iter()
                     .map(|entry| AdmittedWire {
                         position: entry.position,

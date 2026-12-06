@@ -271,14 +271,14 @@ fn settle_model_item_inner(
             let replay = |payload: &TemporalCounterexample| allocation.capture(replay(payload));
             let record = if stutter_closure {
                 fsl_replay::settle_model_check_over_stutter_closure(
-                    &outcome,
+                    outcome,
                     &limits,
                     &certificate,
                     cancel,
                     replay,
                 )
             } else {
-                fsl_replay::settle_model_check(&outcome, &limits, &certificate, cancel, replay)
+                fsl_replay::settle_model_check(outcome, &limits, &certificate, cancel, replay)
             };
             if let Some(report) = allocation.report() {
                 return report;
@@ -526,7 +526,7 @@ where
             let allocation = super::document::effect_decision::ReplayAllocation::default();
             let record = if legacy_diagnostics {
                 fsl_replay::settle_protocol_check(
-                    &outcome,
+                    outcome,
                     &limits,
                     &certificate,
                     cancel,
@@ -534,7 +534,7 @@ where
                 )
             } else {
                 fsl_replay::settle_protocol_verdict_before_diagnostics(
-                    &outcome,
+                    outcome,
                     &limits,
                     &certificate,
                     cancel,
@@ -2434,6 +2434,7 @@ mod tests {
             | Refusal::Incomplete(_)
             | Refusal::SpillStorage(_)
             | Refusal::Allocation { .. }
+            | Refusal::NativeExactBuild(_)
             | Refusal::Identity(_) => None,
         }
     }
@@ -2831,6 +2832,12 @@ pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> 
         },
         None => Refusal::Failed(stop.cause),
     }
+}
+
+/// Retain the original exact-product construction source through settlement.
+#[implements("FR-286-AC-43")]
+pub(crate) fn native_exact_build_issue(issue: fsl_replay::ExactProbBuildIssue) -> Refusal {
+    Refusal::NativeExactBuild(issue)
 }
 
 /// Preserve the original physical native clause failure at an engine boundary.

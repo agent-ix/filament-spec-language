@@ -82,14 +82,14 @@ pub enum HoldsStop {
 /// What [`evaluate_observed`] returns: the evaluator's result and, when a
 /// condition stopped the run, why (the result is then the stop's fault).
 #[derive(Debug)]
-pub struct ObservedRun {
+pub struct ObservedRun<O = TemporalOutcome> {
     /// A completed guarded clause over a closed trace or a lasso whose every
     /// guard was false. No instance exists, even though the formula scan
     /// holds. Open prefixes, unresolved guards and formula-at-position calls
     /// never establish this fact.
     pub inactive: bool,
     /// The evaluator's result.
-    pub result: Result<TemporalOutcome, TemporalRefusal>,
+    pub result: Result<O, TemporalRefusal>,
     /// The condition stop that ended the run, if one did.
     pub stopped: Option<HoldsStop>,
     /// The first undefined reading, with its locus, trace position and cause.
@@ -927,10 +927,14 @@ impl CarriedWindow {
         let earlier = self.undefined.clone();
         let undefined = match (&result, letters.undefined, earlier) {
             (Ok(evaluation), fresh, earlier)
-                if let super::finite_window::WindowVerdict::Undefined(named) = &evaluation.verdict => [fresh, earlier]
-                .into_iter()
-                .flatten()
-                .find(|first| first.position == named.at),
+                if let super::finite_window::WindowVerdict::Undefined(named) =
+                    &evaluation.verdict =>
+            {
+                [fresh, earlier]
+                    .into_iter()
+                    .flatten()
+                    .find(|first| first.position == named.at)
+            }
             (_, fresh, _) => fresh,
         };
         if result.is_err() {

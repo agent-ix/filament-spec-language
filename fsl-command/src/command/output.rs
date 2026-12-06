@@ -810,7 +810,7 @@ pub(super) fn clause_report(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<RunResult> {
     project_clause_incomplete(&mut report, output_owner)?;
-    settle_correction(&mut report, selection)?;
+    settle_correction(&mut report, selection, output_owner)?;
     let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
         &report,
         Some(selection),
@@ -891,7 +891,7 @@ pub(super) fn clause_report_with_extraction(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<RunResult> {
     project_clause_incomplete(&mut report, output_owner)?;
-    settle_correction(&mut report, selection)?;
+    settle_correction(&mut report, selection, output_owner)?;
     if let Some(regions) =
         extraction_original_regions(&report, selection, &extraction, map, output_owner)?
     {
@@ -909,12 +909,20 @@ pub(super) fn clause_report_with_extraction(
 
 /// FR-526: a timestamped run settles its correction relation before any
 /// result document is written; a refused relation writes none.
+#[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
 fn settle_correction(
     report: &mut fsl_replay::spine::ClauseRunReport,
     selection: &fsl_replay::spine::ClauseRunSelection,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<()> {
-    fsl_replay::spine::settle_run_correction(report, selection)
-        .map_err(RunCause::TemporalCorrection)?;
+    fsl_replay::spine::settle_run_correction(report, selection, output_owner).map_err(
+        |failure| match failure {
+            fsl_replay::spine::NativeRunResultError::Correction(refusal) => {
+                RunCause::TemporalCorrection(refusal)
+            }
+            other => RunCause::ClauseOutput(other),
+        },
+    )?;
     Ok(())
 }
 

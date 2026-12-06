@@ -172,7 +172,10 @@ fn position_of(
                 cancel,
             )
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-        if readings.contains(&PredicateReading::False) {
+        if readings
+            .iter()
+            .any(|reading| matches!(reading, PredicateReading::False))
+        {
             return Ok(ReadFrom::Later);
         }
     }

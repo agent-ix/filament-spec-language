@@ -18,6 +18,7 @@ use crate::result::{InputSettlement, ReplayResult};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_semantics::check::CheckedHybridClaim;
+use ix_trace_rs::implements;
 
 /// A cause settled by FSL's own replay or Kani mapping, never by a provider
 /// (ADR-029 PL-7). The wire spells only the kind; the typed payload exists
@@ -266,25 +267,23 @@ impl TerminalRecord {
     /// a refusal settles through [`TerminalValue::from_replay_refusal`]. A
     /// witness-arm result is not a plugin counterexample's replay and
     /// settles `failed`.
+    #[implements("FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6", "FR-289-AC-7")]
     pub fn from_plugin_counterexample(
         request_index: RequestIndex,
         plugin: BackendId,
-        replay: &Result<ReplayResult, ReplayRefusal>,
+        replay: Result<ReplayResult, ReplayRefusal>,
     ) -> Self {
         let (value, evidence) = match replay {
             Ok(ReplayResult::Input(arm))
                 if arm.settlement() == InputSettlement::ReproducedWithoutWitness
                     && arm.category() == Category::Violation =>
             {
-                (
-                    TerminalValue::Refuted,
-                    Some(ReplayResult::Input(arm.clone())),
-                )
+                (TerminalValue::Refuted, Some(ReplayResult::Input(arm)))
             }
             Ok(ReplayResult::Input(arm)) => (
-                match arm.disagreement() {
+                match arm.into_disagreement() {
                     Some(cause) => {
-                        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(cause.clone()))
+                        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(cause))
                     }
                     // Reproduced, yet not a violation: nothing was refuted.
                     None => TerminalValue::Failed,
@@ -296,7 +295,7 @@ impl TerminalRecord {
             Ok(ReplayResult::ModelGraph(_)) => (TerminalValue::Failed, None),
             Ok(ReplayResult::ProtocolAnalysis(_)) => (TerminalValue::Failed, None),
             Ok(ReplayResult::Hybrid(_)) => (TerminalValue::Failed, None),
-            Err(refusal) => (TerminalValue::from_replay_refusal(refusal), None),
+            Err(refusal) => (TerminalValue::from_replay_refusal(&refusal), None),
         };
         let mut record = Self::with_backend(request_index, plugin, value);
         record.replay = evidence;

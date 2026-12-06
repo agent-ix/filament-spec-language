@@ -46,7 +46,7 @@ pub(super) use fsl_foundation::serde_object::{omitted_not_null, present};
 
 /// A member present as a closed JSON object (Serde's derived struct decoder
 /// also accepts a positional array).
-fn present_object<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
+pub(super) fn present_object<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
@@ -229,10 +229,10 @@ pub(super) enum Outcome {
         /// Catalog-defined cause fields.
         #[serde(
             default,
-            deserialize_with = "present",
+            deserialize_with = "present_object",
             skip_serializing_if = "Option::is_none"
         )]
-        fields: Option<BTreeMap<String, String>>,
+        fields: Option<serde_json::Value>,
         /// The source occurrence index, when one is provided by the cause.
         #[serde(
             default,
@@ -299,11 +299,13 @@ impl Outcome {
 }
 
 /// A text-only field map, owned.
-pub(super) fn text_fields(fields: &BTreeMap<&'static str, String>) -> BTreeMap<String, String> {
-    fields
-        .iter()
-        .map(|(name, text)| ((*name).to_owned(), text.clone()))
-        .collect()
+pub(super) fn text_fields(fields: &BTreeMap<&'static str, String>) -> serde_json::Value {
+    serde_json::Value::Object(
+        fields
+            .iter()
+            .map(|(name, text)| ((*name).to_owned(), serde_json::Value::String(text.clone())))
+            .collect(),
+    )
 }
 
 /// A decoded zero-based byte offset with its one-based line and column.
@@ -671,7 +673,7 @@ pub enum FieldsView<'a> {
     /// The fields of a refusal record.
     Refusal(&'a BTreeMap<String, FieldValue>),
     /// The fields of a refused outcome.
-    Outcome(&'a BTreeMap<String, String>),
+    Outcome(&'a serde_json::Map<String, serde_json::Value>),
 }
 
 impl<'a> FieldsView<'a> {
@@ -682,7 +684,8 @@ impl<'a> FieldsView<'a> {
             Self::Refusal(fields) => fields.get(name).map(FieldValue::joined),
             Self::Outcome(fields) => fields
                 .get(name)
-                .map(|text| std::borrow::Cow::Borrowed(text.as_str())),
+                .and_then(serde_json::Value::as_str)
+                .map(std::borrow::Cow::Borrowed),
         }
     }
 

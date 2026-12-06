@@ -15,7 +15,7 @@ use crate::model_check::outcome::RunStats;
 use crate::model_check::state_graph::{LassoWitness, ModelPath, OpenCause, RunEnd};
 
 /// FR-181's decision for one instance of an HP-5 item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ExistentialOutcome {
     /// A witness lasso for every initial state, in initial-state order, on a
     /// run whose product exploration completed with no open node and no
@@ -78,7 +78,7 @@ pub enum ExistentialOutcome {
 }
 
 /// One instance of an HP-5 item with its decision.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ExistentialInstanceOutcome {
     /// The complete positive product of a fully explored witnessed outcome.
     pub certificate: Option<crate::ProductClosureCertificate>,

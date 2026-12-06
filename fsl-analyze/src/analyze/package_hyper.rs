@@ -228,7 +228,7 @@ impl<'a> PackageHyperSubject<'a> {
                 Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
             };
             let settled = fsl_replay::settle_package_hyper_check(
-                &outcome,
+                outcome,
                 &form.limits,
                 &form.requested_limits,
                 &certificate,
@@ -364,7 +364,7 @@ impl<'a> PackageHyperSubject<'a> {
             state_constraint: form.reductions.constraint.is_some(),
         };
         let mut reports = Vec::with_capacity(run.instances.len());
-        for instance in &run.instances {
+        for instance in run.instances {
             let settled = match fsl_replay::settle_package_existential(
                 certificate,
                 instance,

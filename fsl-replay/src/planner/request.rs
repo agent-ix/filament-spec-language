@@ -180,7 +180,7 @@ impl EnvironmentRecord {
 }
 
 /// What fills a slot.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum SlotFill {
     /// Nothing: the slot is unfilled, or settled by the planner.
     Unfilled,

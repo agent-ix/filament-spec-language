@@ -3391,8 +3391,7 @@ fn protocol_check_outcome(
             .iter()
             .find(|refusal| refusal.declaration == declaration)
         {
-            let refusal = refused.refusals.first().cloned();
-            if let Some(primary) = refusal.clone() {
+            if let Some(primary) = refused.refusals.first() {
                 // FR-096 / FR-884: protocol refusals carry the subject span
                 // on their typed cause. Keep the protocol declaration span
                 // only as a fallback for causes without a located subject.
@@ -3410,13 +3409,14 @@ fn protocol_check_outcome(
                 let subject_region = subject_region_of(&primary);
                 if first_failure.is_none() {
                     // Each refusal keeps the region of its own subject.
-                    first_failure = CheckRefusals::new(
-                        refused
-                            .refusals
-                            .iter()
-                            .map(|refusal| (refusal.clone(), subject_region_of(refusal))),
-                    )
-                    .map(|refusals| CompileRefusal::Check { refusals });
+                    first_failure =
+                        CheckRefusals::new(graph.retained_protocol_refusals(&declaration).map(
+                            |refusal| {
+                                let region = subject_region_of(&refusal);
+                                (refusal, region)
+                            },
+                        ))
+                        .map(|refusals| CompileRefusal::Check { refusals });
                 }
                 if let Some(limit) =
                     refused
@@ -3473,7 +3473,7 @@ fn protocol_check_outcome(
         let regions = |location: &filament_semantic_value::location::ExpressionLocation| {
             graph.region(location)
         };
-        let refusals = graph.unit_refusals().to_vec();
+        let refusals = graph.retained_unit_refusals().collect::<Vec<_>>();
         let mut refusal_regions: Vec<_> = refusals
             .iter()
             .map(|refusal| regions(&refusal.location))
@@ -3562,8 +3562,8 @@ fn attach_protocol_results(
 
 /// The check refusal over `located`, or the emitter's invariant refusal when
 /// the checker named none: a refused check always names a cause.
-fn check_failure(
-    located: impl IntoIterator<Item = (SemanticCheckRefusal, Option<SourceRegion>)>,
+fn check_failure<R: Into<fsl_semantics::check::RetainedCheckRefusal>>(
+    located: impl IntoIterator<Item = (R, Option<SourceRegion>)>,
 ) -> CompileRefusal {
     CheckRefusals::new(located).map_or(
         CompileRefusal::Emit(fsl_package::EmitRefusal::ProtocolResultInvariant, None),
@@ -4567,12 +4567,20 @@ impl<'a> Resolution<'a> {
         let graph = if graph.unit_refusals().is_empty() {
             graph
         } else {
-            let mut refusals = pending.report(graph.unit_refusals().to_vec());
-            let region = refusals
-                .first()
-                .and_then(|refusal| regions.refusal_region(refusal));
-            name_operand(&mut refusals, region.as_ref(), &frame.source_units);
-            graph.with_unit_refusals(refusals, region)
+            graph
+                .try_map_unit_refusals(|refusals| {
+                    let mut refusals = pending.report(refusals);
+                    let region = refusals
+                        .first()
+                        .and_then(|refusal| regions.refusal_region(refusal));
+                    name_operand(&mut refusals, region.as_ref(), &frame.source_units);
+                    (refusals, region)
+                })
+                .map_err(|graph| {
+                    Box::new(CompileRefusal::CheckerRefusalCustody {
+                        graph: Box::new(graph),
+                    })
+                })?
         };
         charged(cancel, &mut self.work.s4, || {
             pkg::CheckedPackage::link_with_prepared(

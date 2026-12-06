@@ -461,7 +461,7 @@ pub struct ProbabilityDocumentWireLocus {
 }
 
 /// A document never becomes accepted evidence when one of these occurs.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ProbabilityDocumentError {
     /// Independent original-subject admission retained its native cause.
     #[error("probability certificate subject admission stopped: {0:?}")]
