@@ -26,7 +26,13 @@
 pub mod accounting;
 mod attempt_outcome;
 pub use attempt_outcome::ConformanceAttemptOutcomeOutput;
+mod recording;
 use filament_semantic_value::catalog::CatalogCoded;
+pub(crate) use recording::{is_recording_result_entry, is_recording_result_member};
+pub use recording::{
+    read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
+    RecordingResultCause,
+};
 mod counterexample;
 mod refinement_replay;
 pub(crate) use counterexample::{
@@ -1381,7 +1387,11 @@ pub struct ProtocolConformanceOutput {
     /// The complete-global-conformance closure record.
     pub closure: ConformanceClosureOutput,
     /// The result joined from the obligations and closure.
-    pub global: ConformanceGlobalOutput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global: Option<ConformanceGlobalOutput>,
+    /// Final native lifecycle summaries, absent when authority is unavailable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance_recovery: Option<Vec<ConformanceInstanceRecoveryOutput>>,
     /// The protocol's per-channel `max_messages` bound and whether a send
     /// reached it, when the run has a channel (FR-225, FR-636).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1410,11 +1420,11 @@ impl ProtocolConformanceOutput {
     pub fn withhold_proofs(&mut self) {
         let proved = |label: &str| label == ResultLabel::Proved.as_str();
         let inconclusive = || ResultLabel::Inconclusive.as_str().to_owned();
-        if proved(&self.global.label) {
-            self.global.label = inconclusive();
-            self.global.basis = SettlementBasis::Unsettled.as_str().to_owned();
-            self.global.complete = false;
-            self.global.cause = Some(PROOF_NOT_CERTIFIED_KIND.to_owned());
+        if let Some(global) = self.global.as_mut().filter(|global| proved(&global.label)) {
+            global.label = inconclusive();
+            global.basis = SettlementBasis::Unsettled.as_str().to_owned();
+            global.complete = false;
+            global.cause = Some(PROOF_NOT_CERTIFIED_KIND.to_owned());
         }
         for prefix in self.prefixes.iter_mut().flatten() {
             if proved(&prefix.label) {
@@ -1432,12 +1442,46 @@ impl ProtocolConformanceOutput {
 /// The assessment of the first `observations` observations of a recording.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConformancePrefixOutput {
+    /// Original native disposition cause when this prefix lacks authority.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Box<ItemCause>>,
+    /// Original native disposition diagnostic; it establishes no provenance alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<ItemDiagnostic>,
+    /// Final summaries for this prefix, only when native authority is available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instance_recovery: Option<Vec<ConformanceInstanceRecoveryOutput>>,
     /// How many observations the prefix holds.
     pub observations: usize,
     /// The prefix's global label.
     pub label: String,
     /// One result per protocol obligation of the prefix.
     pub obligations: Vec<ConformanceObligationOutput>,
+}
+
+impl ConformancePrefixOutput {
+    /// Project an actual incomplete-input terminal without changing raw rows.
+    /// Other terminal families return `None` rather than manufacturing a disposition.
+    pub fn with_incomplete_input(mut self, terminal: &TerminalRecord) -> Option<Self> {
+        if !matches!(
+            terminal.value(),
+            TerminalValue::Declined {
+                cause: crate::proof_result::ProofRefusalCause::IncompleteInput,
+                ..
+            }
+        ) {
+            return None;
+        }
+        let projected = OutcomeItem::from_terminal(terminal);
+        let ItemCauseMember::Present { cause: Some(cause) } = projected.cause else {
+            return None;
+        };
+        self.label = "declined".to_owned();
+        self.cause = Some(cause);
+        self.diagnostic = Some(projected.diagnostic?);
+        self.instance_recovery = None;
+        Some(self)
+    }
 }
 
 /// The per-channel `max_messages` method bound a protocol run used.
@@ -1469,6 +1513,9 @@ pub struct ConformanceReplayOutput {
 #[implements("FR-990-AC-15")]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConformanceObligationOutput {
+    /// Distinct original attempts; required, including empty, on compensation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_outcomes: Option<Vec<ConformanceAttemptOutcomeOutput>>,
     /// The obligation's typed protocol identity.
     pub obligation: serde_json::Value,
     /// `satisfied`, `violated` or `pending`.
@@ -3803,6 +3850,16 @@ impl OutcomeDocumentRead {
 /// Why a complete `filament-outcome/1` document could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum OutcomeReadError {
+    /// A closed recording subtree violates its result contract.
+    #[error("invalid_result/{cause} at {pointer}")]
+    Recording {
+        /// Enclosing document/item location, separate from the entry pointer.
+        locus: String,
+        /// Stable catalog cause, separate from the enclosing item locus.
+        cause: RecordingResultCause,
+        /// Entry-relative RFC 6901 pointer.
+        pointer: String,
+    },
     /// The canonical JSON reader refused the input.
     #[error("invalid outcome JSON: {0}")]
     Canonical(#[from] filament_canonical::ReadError),
@@ -3852,6 +3909,14 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
             source,
         })?;
 
+    if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
+        for (index, item) in items.iter().enumerate() {
+            recording::read_at(item, &format!("/items/{index}"))?;
+            if let Some(record) = item.get("record") {
+                recording::read_at(record, &format!("/items/{index}/record"))?;
+            }
+        }
+    }
     let schema = outcome_schema().map_err(OutcomeReadError::SchemaDefinition)?;
     if let Err(errors) = schema.validate(&wire) {
         let error = errors
@@ -6757,6 +6822,7 @@ mod tests {
         let item =
             record(0, TerminalValue::Tested).with_protocol_conformance(ProtocolConformanceOutput {
                 obligations: vec![ConformanceObligationOutput {
+                    attempt_outcomes: None,
                     obligation: json!({"kind": "closure"}),
                     verdict: "satisfied".to_owned(),
                     cause: None,
@@ -6770,12 +6836,13 @@ mod tests {
                     premises: vec![json!({"kind": "execution", "identity": "w-1"})],
                     producer: "engine".to_owned(),
                 },
-                global: ConformanceGlobalOutput {
+                instance_recovery: None,
+                global: Some(ConformanceGlobalOutput {
                     label: "proved".to_owned(),
                     basis: "closed-scope".to_owned(),
                     complete: true,
                     cause: None,
-                },
+                }),
                 max_messages: None,
                 projections: Some(vec![ConformanceProjectionOutput {
                     role: "Buyer".to_owned(),

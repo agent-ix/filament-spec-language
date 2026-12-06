@@ -1433,35 +1433,41 @@ fn work<'a>(
                                 .as_ref()
                                 .and_then(|reference| binding.snapshots.get(reference));
                             let recording_identity = item.options.recording.as_ref().cloned();
-                            match recording {
-                                Some(recording) => {
-                                    crate::protocol_analysis::conformance::global_recording_item(
-                                        item.request_index,
-                                        package,
-                                        protocol.name.clone(),
-                                        _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
-                                            binding.capacities.clone()
-                                        }),
-                                        None,
-                                        recording_identity,
-                                        Some(recording),
-                                        item.options.population.clone(),
-                                        item.options.assessment
-                                            == Some(AssessmentMode::Incremental),
-                                        limits.replay,
-                                        _form.recording_compensation_limits,
-                                    )
-                                }
-                                None => {
-                                    crate::protocol_analysis::conformance::global_behavior_item(
-                                        item.request_index,
-                                        analysis,
-                                        binding.clone(),
-                                        *limits,
-                                        protocol,
-                                        _form,
-                                    )
-                                }
+                            if item.options.recording.is_some() {
+                                let subject = match crate::protocol_analysis::conformance::recording_subject(
+                                    input, binding, limits, _form,
+                                ) {
+                                    Ok(subject) => subject,
+                                    Err(refusal) => return crate::protocol_analysis::conformance::recording_subject_refusal(
+                                        item.request_index, refusal,
+                                    ),
+                                };
+                                crate::protocol_analysis::conformance::global_recording_item(
+                                    item.request_index,
+                                    package,
+                                    protocol.name.clone(),
+                                    _form.protocol.as_ref().map_or_else(Vec::new, |binding| {
+                                        binding.capacities.clone()
+                                    }),
+                                    subject,
+                                    recording_identity,
+                                    recording.map(Vec::as_slice),
+                                    item.options.population.clone(),
+                                    item.options.assessment == Some(AssessmentMode::Incremental),
+                                    limits.replay,
+                                    _form.recording_compensation_limits,
+                                    item.options.execution_instance.clone(),
+                                    item.options.workflow_bindings.clone(),
+                                )
+                            } else {
+                                crate::protocol_analysis::conformance::global_behavior_item(
+                                    item.request_index,
+                                    analysis,
+                                    binding.clone(),
+                                    *limits,
+                                    protocol,
+                                    _form,
+                                )
                             }
                         }
                     }

@@ -1290,6 +1290,33 @@ pub fn await_anchor(node: &CheckedSemanticNodeV2) -> Result<AwaitAnchor<'_>, Vie
     Ok(AwaitAnchor { kind, target })
 }
 
+/// The exact closed integer deadline carried by an admitted await or compensation.
+///
+/// # Errors
+/// Refuses absent, noninteger, negative, out-of-range or reversed bounds.
+pub fn within(node: &CheckedSemanticNodeV2) -> Result<(u64, u64), ViewRefusal> {
+    let deadline = required(node, "within")?;
+    let bound = |name| {
+        group_member(deadline, name)
+            .and_then(integer)
+            .ok_or_else(|| malformed(&node.node_id, "within"))
+    };
+    let lower = bound("lower")?;
+    let upper = bound("upper")?;
+    if lower > upper {
+        return Err(malformed(&node.node_id, "within"));
+    }
+    Ok((lower, upper))
+}
+
+/// The authored clock name carried by an admitted await control.
+///
+/// # Errors
+/// Refuses an absent or nontext clock member; no clock is inferred.
+pub fn await_clock(node: &CheckedSemanticNodeV2) -> Result<&str, ViewRefusal> {
+    text(required(node, "clock")?).ok_or_else(|| malformed(&node.node_id, "clock"))
+}
+
 /// The texts of the Group of texts `name` of `node`.
 fn group_texts<'n>(node: &'n Node, name: &'static str) -> Result<Vec<&'n str>, ViewRefusal> {
     members(node, name, required(node, name)?)?

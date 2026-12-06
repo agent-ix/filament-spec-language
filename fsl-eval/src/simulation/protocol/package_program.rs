@@ -4,6 +4,8 @@
 //! identities and slot descriptors; it never rebuilds `CheckedProtocol` or
 //! `CheckedBody`.
 
+mod recording;
+
 use std::collections::BTreeMap;
 
 use filament_eval::CallFailure;

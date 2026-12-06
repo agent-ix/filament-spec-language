@@ -5170,6 +5170,7 @@ mod tests {
                 cause: None,
                 basis: "explored".to_owned(),
                 witness: None,
+                attempt_outcomes: None,
                 violations: Vec::new(),
                 awaiting: Vec::new(),
             }],
@@ -5178,12 +5179,13 @@ mod tests {
                 premises: vec![serde_json::json!({"kind": "execution"})],
                 producer: "engine".to_owned(),
             },
-            global: fsl_replay::ConformanceGlobalOutput {
+            global: Some(fsl_replay::ConformanceGlobalOutput {
                 label: "proved".to_owned(),
                 basis: "closed-scope".to_owned(),
                 complete: true,
                 cause: None,
-            },
+            }),
+            instance_recovery: None,
             max_messages: None,
             projections: Some(vec![fsl_replay::ConformanceProjectionOutput {
                 role: "Buyer".to_owned(),

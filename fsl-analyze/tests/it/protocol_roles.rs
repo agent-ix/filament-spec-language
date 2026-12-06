@@ -2936,6 +2936,8 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
             bound,
             ReplayLimits::default(),
             &Cancel::new(),
+            None,
+            None,
         )
     };
     assert_eq!(
@@ -2949,6 +2951,8 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         Some(4),
         ReplayLimits::default().with_input_bytes(1),
         &Cancel::new(),
+        None,
+        None,
     )
     .expect_err("the real protocol payload exceeds one byte");
     assert_eq!(
@@ -2976,9 +2980,13 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         &[0],
     );
     let subject = world.subject();
+    let selected_instance =
+        fsl_foundation::WorkflowInstanceKey::try_new("test-runtime".to_owned(), vec![0, 255, 128])
+            .expect("original explicitly selected workflow");
     let recording = serde_json::json!({
         "format": "filament.protocol-recording/1",
         "protocol": "R",
+        "execution_instance": selected_instance,
         "observations": [{"kind": "event", "node": "R::Main::Work", "role": "w", "record": false}],
         "local_order": {"w": [0]},
         "correlations": [],
@@ -2997,6 +3005,8 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
             None,
             ReplayLimits::default().with_input_bytes(bound),
             &Cancel::new(),
+            Some(&selected_instance),
+            None,
         )
     };
     assert_eq!(
