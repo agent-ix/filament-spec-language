@@ -74,7 +74,14 @@ impl Typer<'_> {
                     cause: Box::new(CheckCause::MissingName(spelled)),
                 };
                 let mut misses = self.step_misses.borrow_mut();
-                if !misses.contains(&refusal) {
+                if !misses.iter().any(|existing| {
+                    existing.location == refusal.location
+                        && matches!(
+                            (existing.cause.as_ref(), refusal.cause.as_ref()),
+                            (CheckCause::MissingName(left), CheckCause::MissingName(right))
+                                if left == right
+                        )
+                }) {
                     misses.push(refusal);
                 }
                 ResolvedStep {
