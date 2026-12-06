@@ -758,6 +758,7 @@ pub fn checked_model_subject<'a>(
 /// # Errors
 /// Returns the first actual work/output denial, checked-size overflow, or host
 /// reservation failure. Debits for an already admitted prefix remain spent.
+#[implements("FR-128-AC-20")]
 pub fn copy_replay_documents<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -4620,6 +4621,7 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
     ///
     /// # Errors
     /// An absent or differently indexed terminal cannot satisfy a source link.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
     pub fn model_load_buffering_diagnostics(
         &self,
     ) -> Result<Option<&fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
@@ -4633,6 +4635,7 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
     ///
     /// # Errors
     /// An absent or differently indexed terminal cannot satisfy a source link.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
     pub fn protocol_load_buffering_diagnostics(
         &self,
     ) -> Result<Option<&fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
@@ -5385,6 +5388,7 @@ enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
     Terminal(fsl_replay::ModelCheckTerminalRetentionError<T>),
 }
 
+#[implements("FR-226-AC-6", "FR-226-AC-16")]
 fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     model: Box<ModelCheckRecord<T>>,
     index: RequestIndex,
