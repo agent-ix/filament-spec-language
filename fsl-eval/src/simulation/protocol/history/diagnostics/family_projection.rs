@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Controlled projection of the original boxed family under the request owner.
 
+use fsl_foundation::expression_location_wire::ExpressionLocationWire;
+use fsl_foundation::runtime_value_path_wire::{PathProjectionError, RuntimeValuePathWire};
 use ix_trace_rs::implements;
 
 use filament_exact::ValueFundingError;
@@ -25,6 +27,8 @@ pub(super) enum FamilyProjectionError {
     Owner(ProjectionStop),
     /// The native projector's original physical/caller error.
     Native(ValueFundingError<ModelKeyError>),
+    /// The original funded path/location preparation failure.
+    Path(PathProjectionError<ModelKeyError>),
     /// The native cause did not supply its controlled owner hook.
     Unavailable(ProjectionUnavailable),
 }
@@ -126,34 +130,59 @@ pub(super) fn project(
             locus,
         } => {
             let projected = producers.with_metadata_admission(|admission| {
-                let fields = incomplete_fields_with_funding(&*cause, &mut |request| {
+                let Some(path) = cause.value_path() else {
+                    return Ok(Err(ProjectionUnavailable));
+                };
+                let Some(semantic_location) = location.as_ref() else {
+                    return Ok(Err(ProjectionUnavailable));
+                };
+                let mut before = |request| {
                     admit_value_funding_request(
                         request,
                         admission,
                         &mut || ModelKeyError::Denied,
                         &mut || ModelKeyError::SizeOverflow,
                     )
-                })?;
+                };
+                let fields = incomplete_fields_with_funding(&*cause, &mut before)
+                    .map_err(PathProjectionError::Funding)?;
                 let fields = match fields {
                     Ok(fields) => fields,
-                    Err(original) => return Ok(Err(original)),
+                    Err(unavailable) => return Ok(Err(unavailable)),
                 };
-                admission
-                    .work(1)
-                    .map_err(|_| ValueFundingError::Policy(ModelKeyError::Denied))?;
-                Ok(Ok((cause.catalog_code(), fields, cause.occurrence_index())))
+                let value_path = RuntimeValuePathWire::project(path, &mut before)?;
+                let semantic_location =
+                    ExpressionLocationWire::project(semantic_location, &mut before)?;
+                before(filament_exact::ValueFundingRequest::Work { units: 1 }).map_err(
+                    |error| PathProjectionError::Funding(ValueFundingError::Policy(error)),
+                )?;
+                Ok(Ok((
+                    cause.catalog_code(),
+                    fields,
+                    cause.occurrence_index(),
+                    value_path,
+                    semantic_location,
+                )))
             });
-            match flatten(projected) {
-                Ok((code, fields, occurrence_index)) => Ok(DiagnosticEvaluation::Stopped {
-                    cause: DiagnosticStop::ProjectedFamilyIncomplete {
-                        code,
-                        fields,
-                        occurrence_index,
-                        source: cause,
-                    },
-                    location,
-                    locus,
-                }),
+            let projected = projected
+                .map_err(FamilyProjectionError::Owner)
+                .and_then(|value| value.map_err(FamilyProjectionError::Path))
+                .and_then(|value| value.map_err(FamilyProjectionError::Unavailable));
+            match projected {
+                Ok((code, fields, occurrence_index, value_path, semantic_location)) => {
+                    Ok(DiagnosticEvaluation::Stopped {
+                        cause: DiagnosticStop::ProjectedFamilyIncomplete {
+                            code,
+                            fields,
+                            occurrence_index,
+                            source: cause,
+                            value_path,
+                            location: semantic_location,
+                        },
+                        location,
+                        locus,
+                    })
+                }
                 Err(original) => Err((
                     DiagnosticEvaluation::FamilyIncomplete {
                         cause,
@@ -208,6 +237,116 @@ mod tests {
             location: None,
             locus: None,
         }
+    }
+
+    fn incomplete() -> DiagnosticEvaluation<ReferenceOrigins> {
+        use filament_semantic_value::{
+            incomplete::UnavailableObservation,
+            location::{ExpressionLocation, ExpressionOwner},
+            value_path::{
+                InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
+                ValuePathStep, ValuePathSubject,
+            },
+        };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 256,
+                output_bytes: 4096,
+            },
+        );
+        let cause = UnavailableObservation::new(3)
+            .attach_value_path(
+                RuntimeValuePath {
+                    observation: ObservationIdentity {
+                        authority: "source".into(),
+                        identity: "selected".into(),
+                    },
+                    subject: ValuePathSubject::Invocation {
+                        invocation: InvocationIdentity::Observation(ObservationIdentity {
+                            authority: "source".into(),
+                            identity: "invocation".into(),
+                        }),
+                        binding: InvocationBinding::Result,
+                    },
+                    steps: vec![ValuePathStep::Member("items".into())],
+                },
+                3,
+                &mut |request| owner.admit_value_funding(request),
+            )
+            .unwrap();
+        DiagnosticEvaluation::FamilyIncomplete {
+            cause: Box::new(cause),
+            location: Some(ExpressionLocation::root(ExpressionOwner::Expression).child(2)),
+            locus: None,
+        }
+    }
+
+    #[trace("FSpec-FR-331-AC-87", "FR-226-AC-13", "FR-226-AC-16")]
+    #[test]
+    fn incomplete_projection_preserves_original_on_each_request_owner_denial() {
+        let request = Cancel::new();
+        let _counting = request.count_charges();
+        let owner = DiagnosticBudget::new(1_000_000, LIMITS, &request);
+        let mut producers = Producers::new(&owner);
+        assert!(project(incomplete(), &mut producers).is_ok());
+        let measured = owner.usage();
+        assert!(measured.retained_bytes > 0 && measured.work_units > 0);
+        for (storage, work) in [
+            (0, measured.work_units),
+            (measured.retained_bytes - 1, measured.work_units),
+            (measured.retained_bytes, 0),
+            (measured.retained_bytes, measured.work_units - 1),
+            (measured.retained_bytes, measured.work_units),
+            (measured.retained_bytes + 1, measured.work_units + 1),
+        ] {
+            let mut limits = LIMITS;
+            limits.work_units = work;
+            let owner = DiagnosticBudget::new(storage, limits, &request);
+            let mut producers = Producers::new(&owner);
+            let original = incomplete();
+            let DiagnosticEvaluation::FamilyIncomplete {
+                cause,
+                location,
+                locus,
+            } = &original
+            else {
+                unreachable!()
+            };
+            let source = (&**cause
+                as *const dyn filament_semantic_value::incomplete::IncompleteCoded)
+                .cast::<()>();
+            let location = location.clone();
+            assert!(locus.is_none());
+            match project(original, &mut producers) {
+                Ok(_) => assert!(storage >= measured.retained_bytes && work >= measured.work_units),
+                Err((
+                    DiagnosticEvaluation::FamilyIncomplete {
+                        cause,
+                        location: retained_location,
+                        locus,
+                    },
+                    error,
+                )) => {
+                    assert!(storage < measured.retained_bytes || work < measured.work_units);
+                    assert!(matches!(error, FamilyProjectionError::Owner(_)));
+                    assert_eq!(
+                        (&*cause
+                            as *const dyn filament_semantic_value::incomplete::IncompleteCoded)
+                            .cast::<()>(),
+                        source
+                    );
+                    assert_eq!(retained_location, location);
+                    assert!(locus.is_none());
+                    assert_eq!(cause.occurrence_index(), Some(3));
+                    assert!(matches!(
+                        cause.value_path().unwrap().steps.last(),
+                        Some(filament_semantic_value::value_path::ValuePathStep::Index(3))
+                    ));
+                }
+                Err(_) => panic!("projection replaced the original semantic family"),
+            }
+        }
+        assert_eq!(request.charges(), 0);
     }
 
     #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
