@@ -746,6 +746,10 @@ pub enum IncompleteCause {
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The same original cause retained by its shared predicate outcome.
     RetainedFamilySemanticIncomplete(RetainedClauseSemanticIncomplete),
+    /// An already shared native cause moved from the producing request.
+    SharedFamilySemanticIncomplete(
+        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    ),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -804,6 +808,7 @@ impl IncompleteCause {
         match self {
             Self::FamilySemanticIncomplete(cause) => Some(cause),
             Self::RetainedFamilySemanticIncomplete(cause) => Some(cause.cause()),
+            Self::SharedFamilySemanticIncomplete(cause) => Some(cause.as_ref()),
             _ => None,
         }
     }
@@ -812,9 +817,9 @@ impl IncompleteCause {
     #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::FamilySemanticIncomplete(_) | Self::RetainedFamilySemanticIncomplete(_) => {
-                "family-semantic-incomplete"
-            }
+            Self::FamilySemanticIncomplete(_)
+            | Self::RetainedFamilySemanticIncomplete(_)
+            | Self::SharedFamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
@@ -842,7 +847,9 @@ impl IncompleteCause {
                 }));
         }
         match self {
-            Self::FamilySemanticIncomplete(_) | Self::RetainedFamilySemanticIncomplete(_) => {
+            Self::FamilySemanticIncomplete(_)
+            | Self::RetainedFamilySemanticIncomplete(_)
+            | Self::SharedFamilySemanticIncomplete(_) => {
                 unreachable!("family causes returned above")
             }
             Self::TimedOut
@@ -3845,6 +3852,144 @@ pub enum EnvelopeSourceRefusal {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    #[ix_trace_rs::trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15", "FR-069-AC-4")]
+    fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
+        use filament_semantic_value::catalog::projection::ProjectedFields;
+        use filament_semantic_value::value_path::{
+            InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
+            ValuePathStep, ValuePathSubject,
+        };
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+        use std::sync::Arc;
+
+        let make = || {
+            let observation = |identity: &str| ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: identity.to_owned(),
+            };
+            SemanticIncomplete {
+                code: "semantic_incomplete".to_owned(),
+                cause: "missing-value".to_owned(),
+                fields: IncompleteFields::Projected(Some(ProjectedFields::default())),
+                occurrence_index: Some(5),
+                value_path: Some(RuntimeValuePath {
+                    observation: observation("request"),
+                    subject: ValuePathSubject::Invocation {
+                        invocation: InvocationIdentity::Observation(observation("invocation")),
+                        binding: InvocationBinding::Parameter("actual".to_owned()),
+                    },
+                    steps: vec![
+                        ValuePathStep::Member("retained".to_owned()),
+                        ValuePathStep::MapKey(filament_exact::Value::Boolean(true)),
+                    ],
+                }),
+                source: None,
+            }
+        };
+        let original = Arc::new(make());
+        let original_pointer = Arc::as_ptr(&original);
+        let original_code = original.code.as_ptr();
+        let lifetime = Arc::downgrade(&original);
+        let terminal = TerminalRecord::incomplete(
+            RequestIndex::new(0),
+            BackendId::new("protocol"),
+            IncompleteCause::SharedFamilySemanticIncomplete(original),
+        );
+        assert_eq!(lifetime.strong_count(), 1, "the existing handle is moved");
+        let native = terminal
+            .value()
+            .incomplete_cause()
+            .unwrap()
+            .semantic_cause()
+            .unwrap();
+        assert!(std::ptr::eq(native, original_pointer));
+        assert_eq!(native.code.as_ptr(), original_code);
+        let owned = TerminalRecord::incomplete(
+            RequestIndex::new(0),
+            BackendId::new("protocol"),
+            IncompleteCause::FamilySemanticIncomplete(Box::new(make())),
+        );
+        assert_eq!(
+            terminal.value().measured_bytes(),
+            owned.value().measured_bytes()
+        );
+        assert!(terminal.value().measured_bytes() > 0);
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 256,
+            output_bytes: 65_536,
+        });
+        let wire = crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner).unwrap();
+        assert_eq!(
+            wire,
+            crate::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
+        );
+        assert_eq!(wire["cause"]["kind"], "family-semantic-incomplete");
+        assert_eq!(wire["cause"]["code"], "semantic_incomplete");
+        assert_eq!(wire["cause"]["cause"], "missing-value");
+        assert_eq!(wire["cause"]["fields"], serde_json::json!({}));
+        assert_eq!(wire["cause"]["occurrence_index"], 5);
+        assert_eq!(
+            wire["cause"]["value_path"]["root"]["observation"]["identity"],
+            "request"
+        );
+        assert_eq!(
+            wire["cause"]["value_path"]["steps"],
+            serde_json::json!([
+                {"tag": "member", "name": "retained"},
+                {"tag": "map_key", "key": {"kind": "boolean", "value": true}},
+            ])
+        );
+        let mut denied_output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 256,
+            output_bytes: 0,
+        });
+        assert!(matches!(
+            crate::OutcomeItem::wire_from_terminal_using(&terminal, &mut denied_output),
+            Err(crate::CauseCodecError::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
+            ))
+        ));
+        assert_eq!(denied_output.output_bytes(), 0);
+        assert!(std::ptr::eq(
+            terminal
+                .value()
+                .incomplete_cause()
+                .unwrap()
+                .semantic_cause()
+                .unwrap(),
+            original_pointer,
+        ));
+        let TerminalValue::Incomplete(cause) = terminal.into_value() else {
+            unreachable!();
+        };
+        let outer = TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::IncompleteShared(Arc::new(cause)),
+        );
+        assert_eq!(lifetime.strong_count(), 1);
+        assert_eq!(
+            wire,
+            crate::OutcomeItem::wire_from_terminal_using(&outer, &mut owner).unwrap()
+        );
+        assert!(std::ptr::eq(
+            outer
+                .value()
+                .incomplete_cause()
+                .unwrap()
+                .semantic_cause()
+                .unwrap(),
+            original_pointer,
+        ));
+        drop(outer);
+        assert_eq!(
+            lifetime.strong_count(),
+            0,
+            "the one native source is released"
+        );
+    }
 
     #[test]
     #[ix_trace_rs::trace("FR-630-AC-14", "FR-069-AC-4", "FSpec-FR-331-AC-87")]

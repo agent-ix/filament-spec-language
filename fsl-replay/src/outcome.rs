@@ -1952,7 +1952,8 @@ impl OutcomeItem {
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
                     IncompleteCause::FamilySemanticIncomplete(_)
-                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => {}
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_)
+                    | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -1990,7 +1991,8 @@ impl OutcomeItem {
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
                     IncompleteCause::FamilySemanticIncomplete(_)
-                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => {}
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_)
+                    | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
                 }
                 Some(item)
             }
@@ -2214,6 +2216,8 @@ impl OutcomeItem {
                 cause: Some(item_cause),
             } = &mut item.cause
             {
+                item_cause.code = Some(cause.code.to_owned());
+                item_cause.cause = Some(cause.cause.to_owned());
                 item_cause.fields = fields;
                 item_cause.value_path = value_path;
                 item_cause.occurrence_index = cause.occurrence_index;
