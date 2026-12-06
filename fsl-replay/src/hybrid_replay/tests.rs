@@ -860,8 +860,8 @@ mod settlement {
         result.settle(
             &unit.graph,
             claim(unit, name),
-            &mut output_owner,
             &mut HybridReplayMeter::new(work_units),
+            &mut output_owner,
         )
     }
 
