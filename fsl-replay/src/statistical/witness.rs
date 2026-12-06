@@ -25,6 +25,7 @@ use fsl_eval::simulation::{
     SampledReplay, SampledReplayRefusal, SampledStep, TransitionSystem,
 };
 use fsl_semantics::check::NegotiationOutcome;
+use ix_trace_rs::implements;
 
 use super::{SampledWitness, StatisticalProvenance, TestProvenance, WitnessValue};
 use crate::model_check::counterexample::{CounterexampleKind, ModelStep, TemporalCounterexample};
@@ -70,6 +71,8 @@ pub enum WitnessReadStop {
     },
     /// A claim predicate's read was refused with no value undefined.
     PredicateRefused(Box<ClauseOutcome>),
+    /// The original shared predicate read stopped without a value.
+    PredicateShared(std::sync::Arc<ClauseOutcome>),
     /// The recorded timed run is one the subject does not admit, or the
     /// subject stopped while it replayed.
     Record(Box<SampledReplayRefusal>),
@@ -228,6 +231,8 @@ impl SampledWitnessRefusal {
     /// replay, another sampler, a non-Markov step and the automaton limit
     /// each have their own; only an undecided successor, a refused predicate
     /// or another stop of the timed subject is a broken invariant.
+    /// Shared predicate stops retain their typed source without a static code.
+    #[implements("FR-090-AC-27")]
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         Some(match self {
             Self::NativeConstruction(stop) => stop.cause,
@@ -238,6 +243,8 @@ impl SampledWitnessRefusal {
             // This cause can carry a dynamic catalog code and fields. Callers
             // must preserve the typed stop instead of narrowing it to a code.
             Self::Read(WitnessReadStop::FamilyIncomplete(_)) => return None,
+            // The source may carry native fields or a physical allocation point.
+            Self::Read(WitnessReadStop::PredicateShared(_)) => return None,
             Self::Read(WitnessReadStop::AutomatonStates { .. }) => AUTOMATON_STATES,
             Self::Read(WitnessReadStop::PredicateRefused(_)) => BROKEN,
             Self::Read(WitnessReadStop::TimedUnsupported) => UNSUPPORTED,
@@ -485,6 +492,7 @@ mod tests {
     use filament_exact::{CancelCause, ObjectId, ObjectReference};
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_eval::simulation::model::{NotMarkov, ScheduledIdentity};
+    use ix_trace_rs::trace;
 
     use super::*;
 
@@ -492,6 +500,23 @@ mod tests {
         SampledWitnessRefusal::Draw(SampledReplayRefusal::Sample(Box::new(stop)))
             .catalog_code()
             .expect("ordinary sample stops have a static catalog code")
+    }
+
+    #[trace("FR-090-AC-27", "FSpec-FR-331-AC-74")]
+    #[test]
+    fn shared_predicate_stop_keeps_native_source_instead_of_a_static_code() {
+        use std::sync::Arc;
+        let source = Arc::new(ClauseOutcome::Allocation {
+            requested: 37,
+            location: None,
+        });
+        let refusal =
+            SampledWitnessRefusal::Read(WitnessReadStop::PredicateShared(Arc::clone(&source)));
+        assert_eq!(refusal.catalog_code(), None);
+        let SampledWitnessRefusal::Read(WitnessReadStop::PredicateShared(actual)) = refusal else {
+            unreachable!("the original shared stop is retained");
+        };
+        assert!(Arc::ptr_eq(&actual, &source));
     }
 
     /// FR-193 "Replay": each stop of a replay settles under its own code,
