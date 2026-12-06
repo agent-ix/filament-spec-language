@@ -2783,6 +2783,7 @@ mod tests {
                     cause: Some("violation".to_owned()),
                 },
                 trace_position: Some(3),
+                decisive_obligation: None,
                 native: None,
                 safe_output: None,
             },

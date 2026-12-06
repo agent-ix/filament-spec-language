@@ -2083,3 +2083,34 @@ pub fn materialize_recording_read_json(
         }
     }
 }
+
+/// Emit an actual borrowed structural node through the original shared native
+/// codec under the verified original operation controls. Codec text alone
+/// grants no occurrence or result authority.
+///
+/// # Errors
+/// Original owner, identity, work, storage and cancellation refusals.
+pub fn project_native_protocol_node_text<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    node: &filament_exact::NodeKey,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<String, NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    let bytes = scope.native_wire_bytes(node)?;
+    scope.work(bytes.len())?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        NativeProtocolPrefixRefusal::Fault("the original structural node writer emits UTF8")
+    })?;
+    scope.poll()?;
+    Ok(text)
+}

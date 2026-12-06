@@ -477,6 +477,45 @@ fn native_prefix_cancellation_during_funded_projection_preserves_cause() {
 #[trace("FR-895-AC-56", "FR-895-AC-59")]
 #[test]
 fn native_prefix_genuine_package_uses_same_raw_step_and_concrete_checkpoint() {
+    with_source_and_genuine_package_native(|source, _, package, package_budget, cancel, _, _| {
+        let (raw, expected_key) = raw_step(source, 0);
+        with_native_protocol_prefix(
+            package,
+            package_budget,
+            0,
+            &[read(&raw)],
+            cancel,
+            |prefix| {
+                assert_eq!(prefix.len(), 1);
+                assert_eq!(prefix.state_key(1), Some(&expected_key));
+                assert_eq!(
+                    crate::fill::v(
+                        prefix
+                            .checkpoint(0)
+                            .expect("original package checkpoint")
+                            .model(),
+                        "c"
+                    ),
+                    0
+                );
+            },
+        )
+        .expect("source and genuine package share native matching and full keys");
+    });
+}
+
+// Reuse the original genuine emission/supply fixture for native owner controls.
+fn with_source_and_genuine_package_native(
+    visit: impl FnOnce(
+        &ProtocolSystem<'_, Sc>,
+        &ReferenceBudget,
+        &ProtocolSystem<'_, Sc>,
+        &ReferenceBudget,
+        &Cancel,
+        &World,
+        &filament_exact::NodeKey,
+    ),
+) {
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_eval::simulation::protocol::ResolvedMemory;
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
@@ -484,7 +523,6 @@ fn native_prefix_genuine_package_uses_same_raw_step_and_concrete_checkpoint() {
     let source_budget = budget(WORK, STORAGE);
     let cancel = Cancel::new();
     let source = original(&world, Some(&source_budget), Some(&cancel));
-    let (raw, expected_key) = raw_step(&source, 0);
     let emission = fsl_package::emit_checked(&world.checked, EmitLimits::fixture())
         .expect("genuine package emission");
     let mut native = world.subject();
@@ -546,28 +584,29 @@ fn native_prefix_genuine_package_uses_same_raw_step_and_concrete_checkpoint() {
         .expect("actual package protocol")
         .with_identity_limits(package_budget.1);
     assert!(package.model().input().source_package().is_none());
-    with_native_protocol_prefix(
+    let package_view = bare
+        .protocol_execution_named("R")
+        .expect("actual package protocol view")
+        .expect("R");
+    let package_key = bare
+        .node_key(
+            &package_view
+                .controls
+                .first()
+                .expect("authored control")
+                .node
+                .node_id,
+        )
+        .expect("original admitted package control key");
+    visit(
+        &source,
+        &source_budget,
         &package,
         &package_budget,
-        0,
-        &[read(&raw)],
         &cancel,
-        |prefix| {
-            assert_eq!(prefix.len(), 1);
-            assert_eq!(prefix.state_key(1), Some(&expected_key));
-            assert_eq!(
-                crate::fill::v(
-                    prefix
-                        .checkpoint(0)
-                        .expect("original package checkpoint")
-                        .model(),
-                    "c"
-                ),
-                0
-            );
-        },
-    )
-    .expect("source and genuine package share native matching and full keys");
+        &world,
+        &package_key,
+    );
 }
 
 // An original engine graph supplies only genuine transitions/keys to the raw
@@ -1802,5 +1841,80 @@ fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_contr
         );
         assert_eq!(fresh.0.lock().unwrap().consumed().work, 0);
         assert_eq!(fresh.0.lock().unwrap().consumed().storage, 0);
+    }
+}
+
+#[test]
+#[trace("FR-895-AC-56", "FR-895-AC-57", "FR-895-AC-58")]
+fn native_prefix_node_text_source_package_roundtrip_and_original_first_denial() {
+    for denied_kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+        with_source_and_genuine_package_native(
+            |source, source_budget, package, package_budget, cancel, world, package_key| {
+                let source_key = world
+                    .checked
+                    .graph()
+                    .protocol_node_keys("R")
+                    .expect("original checked control keys")
+                    .nodes
+                    .values()
+                    .find(|key| *key == package_key)
+                    .expect("genuine emitted package control retains its original source key");
+                let expected =
+                    serde_json::to_string(&fsl_foundation::node_wire::NodeId(source_key.clone()))
+                        .expect("existing shared node wire fixture outside new owner boundary");
+                let locus = NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(9),
+                    form: "original-deciding-element-node-text",
+                };
+                let cases = [
+                    (source, source_budget, source_key),
+                    (package, package_budget, package_key),
+                ];
+                let mut errors = Vec::new();
+                for (system, allowance, key) in cases {
+                    let actual = fsl_replay::project_native_protocol_node_text(
+                        system, allowance, cancel, key, locus,
+                    )
+                    .expect("funded original node text");
+                    assert_eq!(actual, expected);
+                    assert_eq!(
+                        fsl_replay::read_native_protocol_node_key(
+                            system, allowance, cancel, &actual, locus
+                        )
+                        .expect("original sibling node reader roundtrip"),
+                        *key
+                    );
+                    let mut ledger = allowance.0.lock().expect("codec released original ledger");
+                    let consumed = ledger.consumed();
+                    let remaining = match denied_kind {
+                        NativeJoinChargeKind::Work => WORK - consumed.work,
+                        NativeJoinChargeKind::Storage => STORAGE - consumed.storage,
+                    };
+                    ledger
+                        .accounted_charge(denied_kind, u128::from(remaining), locus)
+                        .expect("spend actual original remaining allowance");
+                    drop(ledger);
+                    let failure = fsl_replay::project_native_protocol_node_text(
+                        system, allowance, cancel, key, locus,
+                    )
+                    .expect_err("funded codec stops at original next unpaid request");
+                    assert!(
+                        matches!(&failure, NativeProtocolPrefixRefusal::Budget { denied, locus: Some(actual), .. }
+                        if denied.kind == denied_kind && *actual == locus)
+                    );
+                    errors.push(failure);
+                }
+                cancel.cancel(CancelCause::Requested);
+                for ((system, allowance, key), failure) in cases.into_iter().zip(errors) {
+                    assert_eq!(
+                        fsl_replay::project_native_protocol_node_text(
+                            system, allowance, cancel, key, locus
+                        ),
+                        Err(failure),
+                        "original first unpaid remains before later cancellation"
+                    );
+                }
+            },
+        );
     }
 }

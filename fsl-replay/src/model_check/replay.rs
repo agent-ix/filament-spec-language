@@ -83,7 +83,7 @@ mod task_product;
 mod timed;
 mod undefined;
 pub use native_wire::{
-    replay_model_wire, replay_protocol_wire, admit_native_protocol_charge, admit_recording_read_charge, clone_recording_read_json, materialize_recording_read_json, admit_native_protocol_json_ownership, project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned, with_native_protocol_prefix, CheckedItemSource,
+    replay_model_wire, replay_protocol_wire, admit_native_protocol_charge, admit_recording_read_charge, clone_recording_read_json, materialize_recording_read_json, project_native_protocol_node_text, admit_native_protocol_json_ownership, project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned, with_native_protocol_prefix, CheckedItemSource,
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
 };
 pub use task_product::replay_task_product_counterexample;

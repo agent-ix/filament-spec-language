@@ -11,15 +11,15 @@ use super::{Observation, ObservationKind, RecordingRefusal};
 /// Original admitted recording fields moved from the raw assessor, before wire output.
 /// Closure and decided rows remain owned by the same RecordingAssessment.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct AdmittedRecording {
-    pub input_bytes: usize,
-    pub recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
-    pub protocol: String,
-    pub execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
-    pub observations: Vec<Observation>,
-    pub local_order: BTreeMap<String, Vec<usize>>,
-    pub correlations: Vec<super::Correlation>,
-    pub lifecycle: Option<Value>,
+pub(crate) struct AdmittedRecording {
+    pub(super) input_bytes: usize,
+    pub(super) recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
+    pub(super) protocol: String,
+    pub(super) execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    pub(super) observations: Vec<Observation>,
+    pub(super) local_order: BTreeMap<String, Vec<usize>>,
+    pub(super) correlations: Vec<super::Correlation>,
+    pub(super) lifecycle: Option<Value>,
 }
 
 /// Opaque owned facts produced by the original recording operation before wire output.
@@ -2940,6 +2940,43 @@ fn retain_selected<M: MemoryModel>(
     Ok(SelectedWorkflow::OnEach(carrier.cloned()))
 }
 
+/// Borrow the original decisive checked subject while its actual facade is live.
+/// Absence of an aggregate binding grants no substitute witness identity.
+fn deciding_key<'a>(
+    assessment: &'a super::RecordingAssessment,
+    protocol: &'a super::CheckedProtocol<'_>,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<Option<&'a NodeKey>, RecordingRefusal> {
+    use super::Subject;
+    let Some(decisive) = assessment.decisive_obligation() else {
+        return Ok(None);
+    };
+    charge(NativeJoinChargeKind::Work, 1)?;
+    let key = match &decisive.publication_key.subject {
+        Subject::Communication { target, .. } | Subject::CompiledEdge { target, .. } => {
+            &target.anchor
+        }
+        Subject::Enabledness(node)
+        | Subject::Constraint(node)
+        | Subject::Control(node)
+        | Subject::Window { node, .. }
+        | Subject::Compensation { effect: node, .. } => &node.anchor,
+        Subject::Channel(key) | Subject::Requirement(key) | Subject::ClosureFact(key) => key,
+        Subject::Closure => {
+            let Some((finish, _)) = protocol.finish.as_ref() else {
+                return Ok(None);
+            };
+            let controls = protocol.order_keys.control_subjects();
+            charge(NativeJoinChargeKind::Work, controls.len() as u128 + 1)?;
+            let Some(subject) = controls.get(finish) else {
+                return Ok(None);
+            };
+            &subject.anchor
+        }
+    };
+    Ok(Some(key))
+}
+
 /// Prepare the settled safe owner before any native/evidence phase can refuse.
 /// Admission fields remain absent until their actual retained storage is paid.
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
@@ -2956,6 +2993,8 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     locus: NativeJoinLocus,
     before_prefix: impl FnOnce(
         &super::RecordingAssessment,
+        &AdmittedRecording,
+        Option<&NodeKey>,
     )
         -> Result<Arc<fsl_replay::ProtocolConformanceOutput>, RecordingRefusal>,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
@@ -2977,7 +3016,8 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             + std::mem::size_of::<RecordingNativeFacts>()
             + 4 * std::mem::size_of::<usize>()) as u128,
     )?;
-    assessment.safe_output = Some(before_prefix(&assessment)?);
+    let deciding_key = deciding_key(&assessment, protocol, &mut charge)?;
+    assessment.safe_output = Some(before_prefix(&assessment, &document, deciding_key)?);
     let count = original_indices.map_or(document.observations.len(), |(_, count)| count);
     assessment.native = Some(Arc::new(RecordingNativeFacts {
         admitted: None,
