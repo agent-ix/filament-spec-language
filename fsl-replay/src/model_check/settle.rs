@@ -1347,6 +1347,13 @@ fn settle<T: SubjectTransition>(
                 None,
             ),
             Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
+                ..
+            }) => Row::stopped_run(
+                IncompleteCause::SharedFamilySemanticIncomplete(cause),
+                None,
+            ),
+            Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
             }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
