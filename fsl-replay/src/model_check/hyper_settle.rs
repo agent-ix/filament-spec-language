@@ -228,7 +228,7 @@ impl ProductMember {
 /// [`HyperSettleRefusal`] when a holding outcome lacks its original request,
 /// reconstruction fails, or a reduction cannot be represented.
 pub fn settle_hyper_check(
-    outcome: &HyperOutcome,
+    outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
     certificate: Option<&crate::ProductClosureRequest<'_>>,
@@ -251,7 +251,7 @@ pub fn settle_hyper_check(
 ///
 /// As [`settle_hyper_check`], using the independent relation checker.
 pub fn settle_model_relation_check(
-    outcome: &HyperOutcome,
+    outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
     certificate: &crate::ModelRelationClosureRequest<'_>,
@@ -273,7 +273,7 @@ pub fn settle_model_relation_check(
 /// # Errors
 /// As [`settle_hyper_check`], using independently rebuilt package originals.
 pub fn settle_package_hyper_check(
-    outcome: &HyperOutcome,
+    outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
     certificate: &crate::PackageHyperClosureRequest<'_>,
@@ -299,7 +299,7 @@ enum CertificateInputs<'a, 'p> {
 
 #[implements("FR-090-AC-27")]
 fn settle_hyper_check_with(
-    outcome: &HyperOutcome,
+    outcome: HyperOutcome,
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
     certificate: Option<CertificateInputs<'_, '_>>,
@@ -310,7 +310,9 @@ fn settle_hyper_check_with(
     let mut depth = None;
     let mut covers = None;
     let mut count = None;
-    let row = match outcome {
+    let exploration = Some(outcome.stats());
+    let mut retained_certificates = Vec::new();
+    let row = match &outcome {
         HyperOutcome::HoldsReduced { reductions, .. }
             if reductions
                 .iter()
@@ -327,14 +329,18 @@ fn settle_hyper_check_with(
         HyperOutcome::HoldsReduced {
             scope: super::hyper_outcome::HyperReducedScope::ClosedExecutions,
             reductions,
+            certificates,
             ..
-        } => Row::proof(
-            ProofBasis::Reduced {
-                reductions: reductions.clone(),
-            },
-            Certification::Certified,
-            SettlementBasis::ClosedScope,
-        ),
+        } => {
+            retained_certificates = certificates.clone();
+            Row::proof(
+                ProofBasis::Reduced {
+                    reductions: reductions.clone(),
+                },
+                Certification::Certified,
+                SettlementBasis::ClosedScope,
+            )
+        }
         HyperOutcome::Holds { certificates, .. }
         | HyperOutcome::HoldsReduced { certificates, .. } => {
             let request = certificate.ok_or(HyperSettleRefusal::CertificateRequestMissing)?;
@@ -402,9 +408,9 @@ fn settle_hyper_check_with(
                     }
                 }
             }
-            stopped.unwrap_or_else(|| {
+            let row = stopped.unwrap_or_else(|| {
                 Row::proof(
-                    match outcome {
+                    match &outcome {
                         HyperOutcome::HoldsReduced { reductions, .. } => ProofBasis::Reduced {
                             reductions: reductions.clone(),
                         },
@@ -413,7 +419,17 @@ fn settle_hyper_check_with(
                     Certification::Certified,
                     SettlementBasis::ClosedScope,
                 )
-            })
+            });
+            if matches!(
+                &row.value,
+                TerminalValue::Proved {
+                    certification: Certification::Certified,
+                    ..
+                }
+            ) {
+                retained_certificates = certificates.clone();
+            }
+            row
         }
         HyperOutcome::HoldsClosed { .. } => {
             Row::proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
@@ -486,33 +502,23 @@ fn settle_hyper_check_with(
             Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
         }
         HyperOutcome::Undecided { cause, .. } => Row::inconclusive(cause.inconclusive()),
-        HyperOutcome::Stopped {
-            cause,
-            limit,
-            count: reached,
-            ..
-        } => {
-            count = *reached;
-            Row::stopped_run(cause.clone(), *limit)
+        HyperOutcome::Stopped { .. } => {
+            let HyperOutcome::Stopped {
+                cause,
+                limit,
+                count: reached,
+                ..
+            } = outcome
+            else {
+                unreachable!("the selected stopped outcome owns its cause")
+            };
+            count = reached;
+            Row::stopped_run(cause, limit)
         }
     };
     Ok(HyperRecord {
-        certificates: if matches!(
-            row.value,
-            TerminalValue::Proved {
-                certification: Certification::Certified,
-                ..
-            }
-        ) {
-            match outcome {
-                HyperOutcome::Holds { certificates, .. }
-                | HyperOutcome::HoldsReduced { certificates, .. } => certificates.clone(),
-                _ => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        },
-        exploration: Some(outcome.stats()),
+        certificates: retained_certificates,
+        exploration,
         value: row.value,
         label: row.label,
         basis: row.basis,

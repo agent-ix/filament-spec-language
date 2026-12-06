@@ -132,7 +132,7 @@ pub struct StateGraphRecord {
 /// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-169-AC-19", "FR-160-AC-2")]
 pub fn settle_state_graph(
-    instance: &StateGraphInstanceOutcome,
+    instance: StateGraphInstanceOutcome,
     method: &StateGraphMethod,
     subject: &ModelSubject<'_>,
     claim: &CheckedStateGraphClaim,
@@ -140,6 +140,7 @@ pub fn settle_state_graph(
     cancel: &Cancel,
     replay: impl FnOnce(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<StateGraphRecord, fsl_eval::simulation::ExpansionStop> {
+    let walks_stopped = instance.walks_stopped;
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no
     // root is a fault of the request. The item settles `Failed` (or
@@ -153,14 +154,14 @@ pub fn settle_state_graph(
     // recompiled declaration to compare it with.
     match subject.simulation.source_package() {
         None if subject.simulation.input.admitted_package().is_some() => {}
-        None => return Ok(record_of(Row::failed(), instance, method, None, None)),
+        None => return Ok(record_of(Row::failed(), walks_stopped, method, None, None)),
         Some(package) => {
             let held = package
                 .graph()
                 .state_graph_claim(claim.name())
                 .is_some_and(|own| own.occurrence() == claim.occurrence());
             if !held {
-                return Ok(record_of(Row::failed(), instance, method, None, None));
+                return Ok(record_of(Row::failed(), walks_stopped, method, None, None));
             }
             if let Err(refusal) = StateGraphIdentity::resolve_for_run(
                 &subject.simulation,
@@ -191,7 +192,7 @@ pub fn settle_state_graph(
                     | ClauseRootRefusal::Unresolved(_)
                     | ClauseRootRefusal::Package(_) => Row::failed(),
                 };
-                return Ok(record_of(row, instance, method, None, None));
+                return Ok(record_of(row, walks_stopped, method, None, None));
             }
         }
     }
@@ -201,7 +202,7 @@ pub fn settle_state_graph(
     let Some(checked) =
         super::settle::checked_subject(&subject.simulation, subject.proof_bounds.clone())
     else {
-        return Ok(record_of(Row::failed(), instance, method, None, None));
+        return Ok(record_of(Row::failed(), walks_stopped, method, None, None));
     };
     let check = Certified {
         request: StateGraphCertificateRequest {
@@ -228,7 +229,7 @@ pub fn settle_state_graph(
             ..
         } if !one_per_initial(paths, initial) => Row::failed(),
         StateGraphOutcome::Witnessed { paths, certificate } => check.row(certificate, || {
-            replayed(replay(instance), || {
+            replayed(replay(&instance), || {
                 Row::proved(
                     ProofBasis::Witness {
                         sources: sources(paths),
@@ -251,7 +252,7 @@ pub fn settle_state_graph(
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: Some(_),
-        } => replayed(replay(instance), || {
+        } => replayed(replay(&instance), || {
             Row::proof(
                 ProofBasis::Reduced {
                     reductions: reductions.clone(),
@@ -289,36 +290,54 @@ pub fn settle_state_graph(
             paths,
             end: run_end,
             ..
-        } => replayed(replay(instance), || {
-            // Only a `WellDefinednessUnchecked` record states the run's end
-            // and the limit that stopped it.
-            end = Some(run_end.clone());
-            Row {
-                limit_reached: match run_end {
-                    RunEnd::Stopped { limit, .. } => *limit,
-                    RunEnd::Completed => None,
-                },
-                ..Row::inconclusive(InconclusiveCause::WellDefinednessUnchecked {
-                    sources: sources(paths),
-                })
-            }
-        })?,
-        StateGraphOutcome::Trapped { .. } => replayed(replay(instance), || {
+        } => {
+            let witness_sources = sources(paths);
+            let limit_reached = match run_end {
+                RunEnd::Stopped { limit, .. } => *limit,
+                RunEnd::Completed => None,
+            };
+            let replay_result = replay(&instance);
+            let StateGraphOutcome::WitnessedUnchecked { end: run_end, .. } = instance.outcome
+            else {
+                unreachable!("the selected unchecked witness retains its run end")
+            };
+            replayed(replay_result, || {
+                // Only a `WellDefinednessUnchecked` record states the run's end
+                // and the limit that stopped it.
+                end = Some(run_end);
+                Row {
+                    limit_reached,
+                    ..Row::inconclusive(InconclusiveCause::WellDefinednessUnchecked {
+                        sources: witness_sources,
+                    })
+                }
+            })?
+        }
+        StateGraphOutcome::Trapped { .. } => replayed(replay(&instance), || {
             Row::refuted(SettlementBasis::ClosedScope)
         })?,
-        StateGraphOutcome::PathPair { .. } => replayed(replay(instance), || {
+        StateGraphOutcome::PathPair { .. } => replayed(replay(&instance), || {
             Row::refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::Undefined {
             undefined: found, ..
-        } => replayed(replay(instance), || {
+        } => replayed(replay(&instance), || {
             undefined = Some(found.clone());
             Row::refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::NoDecision {
-            end: RunEnd::Stopped { cause, limit },
+            end: RunEnd::Stopped { .. },
             ..
-        } => Row::stopped_run(cause.clone(), *limit),
+        } => {
+            let StateGraphOutcome::NoDecision {
+                end: RunEnd::Stopped { cause, limit },
+                ..
+            } = instance.outcome
+            else {
+                unreachable!("the selected stopped run owns its cause")
+            };
+            Row::stopped_run(cause, limit)
+        }
         StateGraphOutcome::NoDecision {
             end: RunEnd::Completed,
             open,
@@ -348,14 +367,14 @@ pub fn settle_state_graph(
         StateGraphOutcome::NoInitialState => Row::inconclusive(InconclusiveCause::NoInitialState),
         StateGraphOutcome::NoInstance => Row::inconclusive(InconclusiveCause::NoInstance),
     };
-    Ok(record_of(row, instance, method, end, undefined))
+    Ok(record_of(row, walks_stopped, method, end, undefined))
 }
 
 /// `row` as the terminal record of `instance` under `method`.
 #[implements("FR-621-AC-25")]
 fn record_of(
     row: Row,
-    instance: &StateGraphInstanceOutcome,
+    walks_stopped: u64,
     method: &StateGraphMethod,
     end: Option<RunEnd>,
     undefined: Option<GraphUndefined>,
@@ -373,7 +392,7 @@ fn record_of(
         limit_reached: row.limit_reached,
         seed: method.seed,
         witness_samples: method.limits.witness_samples,
-        walks_stopped: instance.walks_stopped,
+        walks_stopped,
         end,
         undefined,
     }
