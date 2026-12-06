@@ -113,13 +113,24 @@ fn indeterminate(at: u64, reason: TemporalIndeterminateReason) -> TemporalVerdic
 #[test]
 fn a_fixed_sample_watermark_settles_a_silent_deadline() {
     let before = Progressed::new(Unit::FixedEventually, &[0], 0, complete(0)).run();
-    assert_eq!(
-        outcome(&before),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 3 }
-    );
+    match outcome(&before) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(3));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
 
     let at_deadline = Progressed::new(Unit::FixedEventually, &[0], 3, complete(3)).run();
-    assert_eq!(outcome(&at_deadline), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&at_deadline) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(
         window(&at_deadline).basis,
         SettlementBasis::DecisiveCounterexample
@@ -128,15 +139,26 @@ fn a_fixed_sample_watermark_settles_a_silent_deadline() {
     let closed = Progressed::new(Unit::FixedEventually, &[0], 3, complete(3))
         .scope(CLOSED)
         .run();
-    assert_eq!(outcome(&closed), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&closed) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(window(&closed).basis, SettlementBasis::ClosedScope);
 
     // One tick short of the deadline settles nothing.
     let short = Progressed::new(Unit::FixedEventually, &[0], 2, complete(2)).run();
-    assert_eq!(
-        outcome(&short),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 3 }
-    );
+    match outcome(&short) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(3));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
 }
 
 /// TC-1299 rows 3 and 4: an event-position watermark is a premise that
@@ -145,13 +167,23 @@ fn a_fixed_sample_watermark_settles_a_silent_deadline() {
 #[test]
 fn an_event_position_watermark_is_a_premise_that_advances_nothing() {
     let open = Progressed::new(Unit::EventEventually, &[0], 3, complete(3)).run();
-    assert_eq!(outcome(&open), &TemporalVerdict::PendingNextEvent { at: 0 });
+    match outcome(&open) {
+        TemporalVerdict::PendingNextEvent { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected PendingNextEvent, got {actual:?}"),
+    };
     assert_eq!(window(&open).premises.watermark, 3);
 
     let closed = Progressed::new(Unit::EventEventually, &[0], 0, complete(0))
         .scope(CLOSED)
         .run();
-    assert_eq!(outcome(&closed), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&closed) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// TC-1299 rows 5 and 6: the deadline position participates at `W = D` and a
@@ -160,10 +192,15 @@ fn an_event_position_watermark_is_a_premise_that_advances_nothing() {
 #[test]
 fn the_deadline_position_participates_and_the_next_does_not() {
     let at_three = Progressed::new(Unit::FixedEventually, &[0, 0, 0, 1], 3, complete(3)).run();
-    assert_eq!(outcome(&at_three), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&at_three), TemporalVerdict::Holds));
 
     let at_four = Progressed::new(Unit::FixedEventually, &[0, 0, 0, 0, 1], 4, complete(4)).run();
-    assert_eq!(outcome(&at_four), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&at_four) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// TC-1299 rows 7 and 8: an incomplete input applies no false extension even
@@ -184,10 +221,12 @@ fn an_incomplete_input_applies_no_false_extension() {
     let complete_input = Progressed::new(Unit::FixedAlways, &[1], 5, complete(5))
         .scope(CLOSED)
         .run();
-    assert_eq!(
-        outcome(&complete_input),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+    match outcome(&complete_input) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// TC-1299 rows 9 to 11: an open event-position scope settles only on a
@@ -196,24 +235,28 @@ fn an_incomplete_input_applies_no_false_extension() {
 #[test]
 fn an_open_event_position_scope_settles_only_on_a_decisive_fact() {
     let witness = Progressed::new(Unit::EventEventually, &[0, 1, 0], 2, complete(2)).run();
-    assert_eq!(outcome(&witness), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&witness), TemporalVerdict::Holds));
     assert_eq!(window(&witness).basis, SettlementBasis::DecisiveWitness);
 
     let counterexample = Progressed::new(Unit::EventAlways, &[1, 0, 1], 2, complete(2)).run();
-    assert_eq!(
-        outcome(&counterexample),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+    match outcome(&counterexample) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(
         window(&counterexample).basis,
         SettlementBasis::DecisiveCounterexample
     );
 
     let undecided = Progressed::new(Unit::EventAlways, &[1, 1, 1], 2, complete(2)).run();
-    assert_eq!(
-        outcome(&undecided),
-        &TemporalVerdict::PendingNextEvent { at: 0 }
-    );
+    match outcome(&undecided) {
+        TemporalVerdict::PendingNextEvent { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected PendingNextEvent, got {actual:?}"),
+    };
 }
 
 /// TC-1299 row 12: a past operator reaching before position 0 is missing
@@ -233,7 +276,12 @@ fn a_past_operator_before_position_zero_follows_the_lower_boundary() {
     let origin = Progressed::new(Unit::EventOnce, &[0, 0], 1, complete(1))
         .scope(CLOSED)
         .run();
-    assert_eq!(outcome(&origin), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&origin) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// TC-1299 rows 13 to 15: a `Finite` trace without progress is FR-327's
@@ -243,9 +291,14 @@ fn a_past_operator_before_position_zero_follows_the_lower_boundary() {
 #[test]
 fn a_finite_trace_is_unchanged_and_inconsistent_progress_is_refused() {
     let holds = report(finite(Unit::FixedEventually, "Sample", &[0, 0, 0, 1]));
-    assert_eq!(outcome(&holds), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&holds), TemporalVerdict::Holds));
     let violated = report(finite(Unit::FixedEventually, "Sample", &[0, 0, 0, 0]));
-    assert_eq!(outcome(&violated), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&violated) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 
     let watermark = Progressed::new(Unit::FixedEventually, &[0, 0], 0, complete(1)).run();
     assert_admit_invalid_value(&watermark);
@@ -256,10 +309,16 @@ fn a_finite_trace_is_unchanged_and_inconsistent_progress_is_refused() {
     // The refusals did not shorten the assertions: the accepted boundary is
     // the last position's coordinate.
     let accepted = Progressed::new(Unit::FixedEventually, &[0, 0], 1, complete(1)).run();
-    assert_eq!(
-        outcome(&accepted),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 3 }
-    );
+    match outcome(&accepted) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(3));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
 
     let infinite = request(
         Unit::Infinite,
@@ -534,7 +593,12 @@ fn the_ledger_retains_progress_for_both_shapes() {
     let first = Progressed::new(Unit::FixedEventually, &[0], 3, complete(3))
         .ledger(ProgressLedger::new())
         .run();
-    assert_eq!(outcome(&first), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&first) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     let ledger = first
         .ledger
         .expect("an accepted request returns its updated ledger");
@@ -559,18 +623,22 @@ fn the_ledger_retains_progress_for_both_shapes() {
     let at_three = Progressed::new(Unit::EventEventually, &[0], 3, complete(3))
         .ledger(ProgressLedger::new())
         .run();
-    assert_eq!(
-        outcome(&at_three),
-        &TemporalVerdict::PendingNextEvent { at: 0 }
-    );
+    match outcome(&at_three) {
+        TemporalVerdict::PendingNextEvent { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected PendingNextEvent, got {actual:?}"),
+    };
     let retained = at_three.ledger.expect("the updated ledger");
     let at_nine = Progressed::new(Unit::EventEventually, &[0], 9, complete(9))
         .ledger(retained)
         .run();
-    assert_eq!(
-        outcome(&at_nine),
-        &TemporalVerdict::PendingNextEvent { at: 0 }
-    );
+    match outcome(&at_nine) {
+        TemporalVerdict::PendingNextEvent { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected PendingNextEvent, got {actual:?}"),
+    };
     let binding = at_nine
         .ledger
         .as_ref()
@@ -600,7 +668,12 @@ fn a_distant_watermark_reads_only_the_samples_the_clause_reaches() {
         complete(1_000_000_000_000),
     )
     .run();
-    assert_eq!(outcome(&distant), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&distant) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(distant.usage.temporal_visits, near.usage.temporal_visits);
 }
 
@@ -629,11 +702,16 @@ fn a_reach_past_the_work_budget_is_incomplete_without_materializing_samples() {
 #[test]
 fn silent_samples_anchor_no_on_each_activation() {
     let holds = Progressed::new(Unit::FixedEach, &[1, 1], 5, complete(5)).run();
-    assert_eq!(outcome(&holds), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&holds), TemporalVerdict::Holds));
     // The control: the observed anchors still decide. The last observation
     // reads `p` false with a silent false sample after it.
     let violated = Progressed::new(Unit::FixedEach, &[1, 0], 5, complete(5)).run();
-    assert_eq!(outcome(&violated), &TemporalVerdict::Violated { at: 1 });
+    match outcome(&violated) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(1));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// FR-504 "Open scope" and "Incomplete input": under an open scope an
@@ -650,10 +728,16 @@ fn an_open_fixed_sample_obligation_is_indeterminate_once_the_watermark_reaches_t
         ProgressCompleteness::Incomplete,
     )
     .run();
-    assert_eq!(
-        outcome(&before),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 3 }
-    );
+    match outcome(&before) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(3));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
     let at = Progressed::new(
         Unit::FixedEventually,
         &[0],
@@ -673,6 +757,6 @@ fn an_open_fixed_sample_obligation_is_indeterminate_once_the_watermark_reaches_t
 #[test]
 fn a_fixed_sample_witness_inside_the_seen_horizon_is_decisive() {
     let witness = Progressed::new(Unit::FixedEventually, &[0, 1], 3, complete(3)).run();
-    assert_eq!(outcome(&witness), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&witness), TemporalVerdict::Holds));
     assert_eq!(window(&witness).basis, SettlementBasis::DecisiveWitness);
 }
