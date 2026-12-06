@@ -58,7 +58,9 @@ pub enum CauseCodecError {
     ProofBasisIntegerCopy(filament_exact::IntegerReserveError),
     /// A typed identity copy retained its original native failure.
     #[error("proof basis identity copy refused: {0:?}")]
-    ProofBasisIdentityCopy(filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>),
+    ProofBasisIdentityCopy(
+        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
+    ),
     /// The admitted native proof projection could not reserve its storage.
     #[error("proof basis projection could not allocate {requested} bytes")]
     ProofBasisAllocation { requested: usize },
@@ -1440,7 +1442,19 @@ mod tc235_path_tests {
         };
         let receiver = path(InvocationBinding::Receiver);
         let parameter = path(InvocationBinding::Parameter("flags".to_owned()));
-        assert!(InvocationBinding::Parameter("flags".to_owned()) < InvocationBinding::Receiver);
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            },
+        );
+        assert_eq!(
+            fsl_foundation::runtime_value_path::runtime_value_path_cmp_with_funding(
+                &parameter, &receiver, &mut owner,
+            )
+            .unwrap(),
+            std::cmp::Ordering::Less,
+        );
         let encode = |path: &RuntimeValuePath| {
             serde_json::to_value(RuntimeValuePathWire::of(path).unwrap()).unwrap()
         };
@@ -1492,7 +1506,9 @@ mod tc235_path_tests {
         let wire: RuntimeValuePathWire = serde_json::from_value(missing_parameter).unwrap();
         assert!(matches!(
             wire.validate_shape(),
-            Err(CauseCodecError::Shape("invocation_binding"))
+            Err(fsl_foundation::value_wire::ValueWireError::Shape(
+                "invocation_binding"
+            ))
         ));
         let mut unknown_binding = receiver_json;
         unknown_binding["root"]["subject"]["binding"] = serde_json::json!("context");
