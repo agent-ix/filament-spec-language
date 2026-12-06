@@ -1301,6 +1301,7 @@ mod counter_tests {
     /// Spill mode reads each binding at the initial state and eight returned
     /// successors instead, while exploring the same four states and eight edges.
     #[test]
+    #[trace("NFR-141-AC-31")]
     fn safety_atom_counts_distinguish_cached_and_spilled_reads() {
         let parser = ParserContext::new();
         let safety = ring_safety(2, 2, &parser).expect("builds");
@@ -1313,7 +1314,7 @@ mod counter_tests {
     }
 
     #[test]
-    #[trace("NFR-141-AC-10")]
+    #[trace("NFR-141-AC-31")]
     fn smallest_size_counter_totals_are_fixed() {
         let parser = ParserContext::new();
         let ring = ring_state_graph(2, 2, false, &parser).expect("builds");
