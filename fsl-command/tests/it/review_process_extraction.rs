@@ -314,12 +314,22 @@ fn request(
     opening_receipt["stamp"] = json!(0);
     let mut observation = event(variant);
     observation["stamp"] = json!(stamp);
+    if matches!(variant, EventVariant::Receipt) {
+        observation["position"]["sample"]["event_identity"] = json!({"integer": "25"});
+    }
     let receipt_sample = &opening_receipt["position"]["sample"];
     let review_sample = &observation["position"]["sample"];
-    assert_ne!(
-        receipt_sample["source_authority_identity"],
-        review_sample["source_authority_identity"]
-    );
+    if matches!(variant, EventVariant::Receipt) {
+        assert_eq!(
+            receipt_sample["source_authority_identity"],
+            review_sample["source_authority_identity"]
+        );
+    } else {
+        assert_ne!(
+            receipt_sample["source_authority_identity"],
+            review_sample["source_authority_identity"]
+        );
+    }
     assert_ne!(
         receipt_sample["event_identity"],
         review_sample["event_identity"]
