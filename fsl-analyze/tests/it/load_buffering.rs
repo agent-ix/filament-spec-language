@@ -102,12 +102,13 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
         attempt.instances[0].transition.clone()
     };
     let warned = record(&case, Ra, &mut output_admission);
-    assert_eq!(
-        &*warned.warnings,
+    assert_native_warnings(
+        &warned.warnings,
         &[RecordWarning::LoadBufferingShape {
             load: transition("Both/t/T/Lx"),
             store: transition("Both/t/T/Sy"),
-        }]
+        }],
+        &mut output_admission,
     );
     assert_eq!(warned.warnings[0].code(), "memory.load-buffering-shape");
 
@@ -121,7 +122,7 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
         "{outcome:?}"
     );
     let settled = case.settle(&selection, outcome, false, None, &mut output_admission);
-    assert_eq!(&*settled.warnings, &*warned.warnings);
+    assert_native_warnings(&settled.warnings, &warned.warnings, &mut output_admission);
     assert_eq!(settled.label, ResultLabel::Proved);
     assert_eq!(settled.basis, SettlementBasis::ClosedScope);
     assert!(
@@ -2269,4 +2270,28 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
     );
     assert_eq!(cancel.charges(), settled_charges);
     assert_eq!(cancel.tripped(), None);
+}
+
+fn assert_native_warnings(
+    actual: &[RecordWarning],
+    expected: &[RecordWarning],
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_replay::{shared_wire::TransitionIdentity, RecordedWarningView};
+    fn view(warning: &RecordWarning) -> RecordedWarningView<TransitionIdentity<'_>> {
+        match warning {
+            RecordWarning::LoadBufferingShape { load, store } => {
+                RecordedWarningView::LoadBufferingShape {
+                    load: TransitionIdentity::borrowed(load),
+                    store: TransitionIdentity::borrowed(store),
+                }
+            }
+        }
+    }
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert!(view(actual)
+            .equal_using(&view(expected), output_owner)
+            .expect("the same parent request admits native warning comparison"));
+    }
 }
