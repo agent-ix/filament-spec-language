@@ -1662,7 +1662,11 @@ fn a_reachable_deadline_miss_is_bad_state_or_unchecked_when_locked() {
     let certificate = forged_deadline_miss_certificate(&world, "OFp");
     let (rule, at) = rejected(verdict(&world, "OFp", &certificate, correctness_limits()));
     assert_eq!(rule, CertificateRule::BadState);
-    assert_task_rejection(at, node_at(3), format_args!("task-product certificate"));
+    assert_task_rejection(
+        (rule, at),
+        (CertificateRule::BadState, node_at(3)),
+        format_args!("task-product certificate"),
+    );
     let mut locked = certificate;
     locked.nodes[3].locked = true;
     assert_task_verdict(
