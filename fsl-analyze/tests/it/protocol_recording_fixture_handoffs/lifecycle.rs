@@ -244,3 +244,148 @@ fn genuine_source_and_package_recovery_record_requires_its_declared_integer_fiel
         "/observations/5/record",
     );
 }
+
+#[test]
+#[trace("FSpec-FR-737-AC-8", "FR-895-AC-54")]
+fn genuine_source_and_package_retry_joins_the_actual_first_attempt() {
+    with_fixture_routes(|route, _, system, budget, cancel, definition| {
+        let recording = super::authored_retry_checkpoint(system, budget, cancel, definition);
+        let selected = WorkflowInstanceKey::try_new("test/workflow".into(), b"w-1".to_vec())
+            .expect("authored opaque workflow key");
+        let assessed = recording_assessment_native(
+            system,
+            &serde_json::to_vec(&recording).unwrap(),
+            &fsl_semantics::model::observation::DocumentRef {
+                authority: "test".into(),
+                identity: "recording".into(),
+            },
+            &Default::default(),
+            Some(&selected),
+            None,
+            budget,
+            cancel,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::PreparationOutput(0),
+                form: "recording-retry-fixture",
+            },
+        )
+        .unwrap_or_else(|error| panic!("{route}: {error}"));
+        let facts = assessed.native_facts().expect("actual original admission");
+        assert!(
+            facts.evidence_refusal().is_none(),
+            "{route}: {}",
+            diagnostic(facts)
+        );
+        assert!(
+            facts.prefix_refusal().is_none(),
+            "{route}: {}",
+            diagnostic(facts)
+        );
+        assert!(
+            facts.owner_refusal().is_none(),
+            "{route}: {}",
+            diagnostic(facts)
+        );
+        let rows = facts
+            .instance_recovery()
+            .unwrap_or_else(|| panic!("{route}: {}", diagnostic(facts)));
+        assert_eq!(rows.len(), 1, "{route}");
+        assert_eq!(rows[0].instance, selected, "{route}");
+        assert_eq!(
+            rows[0].outcome,
+            ConformanceRecoveryOutcome::Recovered,
+            "{route}"
+        );
+        let compensation = assessed
+            .obligations
+            .iter()
+            .find(|row| row.obligation.kind == "compensation")
+            .unwrap();
+        assert_eq!(compensation.witness, [1, 4, 5, 6], "{route}");
+        let attempts = compensation.attempt_outcomes.as_deref().unwrap();
+        assert_eq!(attempts.len(), 2, "{route}");
+        assert_eq!(attempts[0].observation, 4, "{route}");
+        assert_eq!(attempts[0].outcome, "failed", "{route}");
+        assert_eq!(attempts[1].observation, 5, "{route}");
+        assert_eq!(attempts[1].outcome, "successful", "{route}");
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
+fn genuine_source_and_package_incremental_retains_original_full_horizon() {
+    with_fixture_routes(|route, _, system, budget, cancel, definition| {
+        let recording = super::authored_retry_checkpoint(system, budget, cancel, definition);
+        let selected =
+            WorkflowInstanceKey::try_new("test/workflow".into(), b"w-1".to_vec()).unwrap();
+        let (settled, prefixes) =
+            fsl_analyze::protocol_analysis::recording::recording_assessment_native_prefixes(
+                system,
+                &serde_json::to_vec(&recording).unwrap(),
+                &fsl_semantics::model::observation::DocumentRef {
+                    authority: "test".into(),
+                    identity: "recording".into(),
+                },
+                &Default::default(),
+                Some(&selected),
+                None,
+                budget,
+                cancel,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::PreparationOutput(0),
+                    form: "recording-incremental-fixture",
+                },
+            )
+            .unwrap_or_else(|error| panic!("{route}: {error}"));
+        let facts = settled
+            .native_facts()
+            .expect("actual settled original owner");
+        assert!(
+            facts.owner_refusal().is_none(),
+            "{route}: {}",
+            diagnostic(facts)
+        );
+        assert!(
+            facts.evidence_refusal().is_none(),
+            "{route}: {}",
+            diagnostic(facts)
+        );
+        let summary = facts
+            .instance_recovery()
+            .unwrap_or_else(|| panic!("{route}: {}", diagnostic(facts)));
+        assert_eq!(summary.len(), 1, "{route}");
+        assert_eq!(
+            summary[0].outcome,
+            ConformanceRecoveryOutcome::Recovered,
+            "{route}"
+        );
+        let prefixes = prefixes.expect("all requested prefix owners actually prepared");
+        assert_eq!(prefixes.len(), 7, "seven actual original observations");
+        assert!(
+            std::sync::Arc::ptr_eq(prefixes.last().unwrap(), &settled),
+            "full prefix shares the actual settled owner"
+        );
+        for prefix in &prefixes[..6] {
+            let partial = prefix.native_facts().expect("actual partial admission");
+            assert!(
+                partial.instance_recovery().is_none(),
+                "partial history has no full N/L authority"
+            );
+            assert!(
+                partial.owner_refusal().is_none(),
+                "{route}: {}",
+                diagnostic(partial)
+            );
+        }
+        let compensation = settled
+            .obligations
+            .iter()
+            .find(|row| row.obligation.kind == "compensation")
+            .unwrap();
+        assert_eq!(
+            compensation.witness,
+            [1, 4, 5, 6],
+            "original witness association survives prefix preparation"
+        );
+    });
+}
