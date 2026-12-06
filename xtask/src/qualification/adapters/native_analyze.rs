@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Listed source-backed native analysis and its complete typed outcome.
+//! Listed native analysis inputs and their complete typed outcome.
 
 use fsl_command::command::{CommandLimits, RunLimits};
 use ix_trace_rs::implements;
@@ -15,15 +15,6 @@ pub(super) fn execute(
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution, Failure> {
-    let document = fsl_command::unique_json::read(bytes)
-        .map_err(|message| Failure::decode("/input/files", message))?;
-    let request = super::object(&document["request"], "/request")?;
-    if request.contains_key("package") || !request.contains_key("program") {
-        return Err(Failure::decode(
-            "/request",
-            "native analysis requires a source-backed program",
-        ));
-    }
     let directory = super::listed_request_directory(inputs, file, bytes, &[])?;
     let limits = command_limits(operands)?;
     let cancel = fsl_replay::Cancel::new();
@@ -151,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-350-AC-27", "FR-567-AC-12")]
+    #[trace("FR-567-AC-12")]
     fn package_request_reaches_public_analyze_with_its_listed_handoff_files() {
         let bytes = serde_json::to_vec(&json!({
             "format":"native-analyze/1",
