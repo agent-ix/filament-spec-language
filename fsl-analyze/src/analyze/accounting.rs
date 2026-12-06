@@ -247,12 +247,17 @@ pub(crate) fn value_stop(
     accounting: &mut ItemAccounting,
     value: &TerminalValue,
 ) -> Result<(), AccountingError> {
-    if let TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-        limit,
-        value,
-        ..
-    }) = value
-    {
+    if let Some(cause) = value.incomplete_cause() {
+        incomplete_stop(accounting, cause)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn incomplete_stop(
+    accounting: &mut ItemAccounting,
+    cause: &fsl_replay::IncompleteCause,
+) -> Result<(), AccountingError> {
+    if let fsl_replay::IncompleteCause::LimitReached { limit, value, .. } = cause {
         reached(
             accounting,
             Some(fsl_replay::ReachedLimit {

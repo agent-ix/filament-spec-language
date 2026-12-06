@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::Cancel;
-use fsl_analyze::analyze::{analyze_items, AnalyzeRecord, Engines};
+use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, AnalyzeRecord, DeadlineSupply, Engines};
 use fsl_analyze::protocol_analysis::{
     self, projection_item, realizability_item, realize, realize_tampered, replay_counterexample,
     replay_strategy, ProjectionRequest, ProtocolAnalysisArtifact, RealizabilityOutcome,
@@ -1341,7 +1341,9 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &open.admitted,
         open.request(64),
     ));
-    let mut engine_output_admission = request_output_admission(&sound.request(64));
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut engine_output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("they register"),
         items,
@@ -1525,7 +1527,9 @@ fn a_declined_item_writes_no_protocol_analysis_record() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let mut missing = fixture.request(64);
     missing.definition_key = None;
-    let mut engine_output_admission = request_output_admission(&missing);
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut engine_output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("they register"),
         vec![realizability_item(
@@ -1760,7 +1764,9 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
         (&[("Other", 1)][..], "unknown-member"),
         (&[("Bound", 1), ("Bound", 2)][..], "duplicate-member"),
     ] {
-        let mut engine_output_admission = request_output_admission(&bound(capacities));
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut engine_output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &Engines::fsl().expect("they register"),
             vec![realizability_item(
@@ -1911,7 +1917,9 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
 
     let hidden = worked("exactly-once-premise", PICK, "");
     let loss = worked("at-most-once", PICK, CANCELLED);
-    let mut engine_output_admission = request_output_admission(&hidden.request(64));
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut engine_output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("engines register"),
         vec![
@@ -2281,7 +2289,10 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
     let (cancel, polls) = crate::protocol_projection::cancel_after_polls(usize::MAX);
     cancel.cancel(CancelCause::Requested);
 
-    let mut engine_output_admission = request_output_admission(&request);
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+
+    let mut engine_output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![realizability_item(
@@ -2320,7 +2331,10 @@ fn realizability_stops_at_the_cancelled_work_poll() {
     let request = fixture.request(64);
     let (cancel, polls) = crate::protocol_projection::cancel_after_polls(3);
 
-    let mut engine_output_admission = request_output_admission(&request);
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+
+    let mut engine_output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![realizability_item(
