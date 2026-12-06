@@ -844,6 +844,7 @@ fn native_limit_code(record: &crate::diagnostic::LimitExceeded) -> CatalogCode {
     CatalogCode::new("stage_limit_exceeded", record.kind().catalog_cause())
 }
 
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
 fn scalar_cap(grant: &DiagnosticGrant, record: &Incomplete) -> u64 {
     let limits = &grant.scalar_limits;
     match record.limit_kind {
@@ -857,6 +858,7 @@ fn scalar_cap(grant: &DiagnosticGrant, record: &Incomplete) -> u64 {
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         LimitKind::LiveOccurrences => record.limit,
     }
 }

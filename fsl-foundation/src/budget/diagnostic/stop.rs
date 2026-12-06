@@ -143,7 +143,7 @@ impl From<crate::diagnostic::DiagnosticFrameError> for DiagnosticStop {
 
 /// The actual native cap that governed this incomplete record. An injected
 /// denial's raw `limit` is preserved separately; it does not replace the cap.
-/// LiveOccurrences is session policy rather than an eleventh scalar setting.
+/// LiveOccurrences is session policy rather than a scalar setting.
 #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
 pub fn diagnostic_configured_limit(meter: &Meter, record: &Incomplete) -> u64 {
     let limits = meter.limits();
@@ -158,7 +158,8 @@ pub fn diagnostic_configured_limit(meter: &Meter, record: &Incomplete) -> u64 {
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
-        // This is an evaluation-session policy, not an eleventh scalar grant.
+        LimitKind::ProjectionBytes => limits.projection_bytes,
+        // This is an evaluation-session policy, not a scalar grant.
         LimitKind::LiveOccurrences => record.limit,
     }
 }
