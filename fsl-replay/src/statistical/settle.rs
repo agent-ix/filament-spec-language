@@ -556,16 +556,22 @@ mod tests {
 
     /// `record`'s outcome item, as the wire writes it.
     fn wire(record: StatisticalRecord) -> serde_json::Value {
-        let terminal = record.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
-        serde_json::to_value(OutcomeItem::from_terminal(&terminal)).expect("an item")
+        let mut terminal = record.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+        serde_json::to_value(OutcomeItem::from_terminal(&mut terminal)).expect("an item")
     }
 
-    fn incomplete(limit: ModelCheckLimit, value: u64) -> TerminalValue {
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
-        })
+    fn assert_limit(actual: &TerminalValue, limit: ModelCheckLimit, value: u64) {
+        let TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: actual_limit,
+            value: actual_value,
+            required,
+        }) = actual
+        else {
+            panic!("expected a limit-reached terminal, got {actual:?}");
+        };
+        assert_eq!(*actual_limit, limit);
+        assert_eq!(*actual_value, value);
+        assert_eq!(*required, None);
     }
 
     /// EN-4 preserves terminal validation's diagnostic when its raw payload
@@ -646,9 +652,12 @@ mod tests {
             let StatisticalOutcome::Completed(verdict) = &outcome else {
                 unreachable!("a completed outcome")
             };
-            let expected = TerminalValue::Measured(verdict.clone());
+            let original = std::ptr::from_ref(verdict.as_ref());
             let record = settle(outcome);
-            assert_eq!(record.value, expected);
+            let TerminalValue::Measured(actual) = &record.value else {
+                panic!("a completed run must remain measured");
+            };
+            assert_eq!(std::ptr::from_ref(actual.as_ref()), original);
             assert_eq!(record.measured(), Some(decision));
             assert_eq!(record.category(), category);
             assert_eq!(record.diagnostic, None);
@@ -662,7 +671,7 @@ mod tests {
             value: 5,
         }));
         let max_samples = ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples);
-        assert_eq!(budget.value, incomplete(max_samples, 5));
+        assert_limit(&budget.value, max_samples, 5);
         assert_eq!(max_samples.setting(), "statistical.max_samples");
         assert_eq!(max_samples.as_str(), "max_samples");
         assert_eq!(budget.category(), Category::Incomplete);
@@ -685,14 +694,12 @@ mod tests {
             )),
             exhausted,
         );
-        assert_eq!(
-            metered.value,
-            incomplete(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits
-                },
-                4_096
-            )
+        assert_limit(
+            &metered.value,
+            ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            },
+            4_096,
         );
         let json = wire(metered);
         assert_eq!(json["result"], "incomplete");
@@ -715,29 +722,28 @@ mod tests {
             )),
             exhausted,
         );
-        assert_eq!(
-            occurrences.value,
-            incomplete(
-                ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::ValueOccurrences
-                },
-                7
-            )
+        assert_limit(
+            &occurrences.value,
+            ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::ValueOccurrences,
+            },
+            7,
         );
         let json = wire(occurrences);
         assert_eq!(json["cause"]["limit"], "value_occurrences");
         assert_eq!(json["cause"]["value"], 7);
         assert_eq!(json["cause"]["setting"], "accounting.value_occurrences");
-        assert_eq!(
-            expansion(Some(ExpansionLimit::MaxCandidates), exhausted).value,
-            incomplete(ModelCheckLimit::MaxCandidates, 2)
+        assert_limit(
+            &expansion(Some(ExpansionLimit::MaxCandidates), exhausted).value,
+            ModelCheckLimit::MaxCandidates,
+            2,
         );
         let candidates = wire(expansion(Some(ExpansionLimit::MaxCandidates), exhausted));
         assert_eq!(candidates["cause"]["limit"], "max_candidates");
         assert_eq!(candidates["cause"]["value"], 2);
         assert_eq!(candidates["cause"]["setting"], "expansion.max_candidates");
         let internal = expansion(None, BROKEN);
-        assert_eq!(internal.value, TerminalValue::Failed);
+        assert!(matches!(internal.value, TerminalValue::Failed));
         assert_eq!(internal.diagnostic, Some(BROKEN));
         assert_eq!(internal.category(), Category::InternalFailure);
         let refused = CatalogCode::new("unsupported_construct", "not-yet-implemented");
@@ -748,32 +754,33 @@ mod tests {
         }
         .is_internal_failure());
         let own = expansion(None, refused);
-        assert_eq!(own.value, TerminalValue::Failed);
+        assert!(matches!(own.value, TerminalValue::Failed));
         assert_eq!(own.diagnostic, Some(refused));
 
-        assert_eq!(
-            settle(stopped(StatisticalStop::AutomatonStates { value: 1 << 20 })).value,
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxAutomatonStates,
-                value: 1 << 20,
-                required: None,
-            })
+        assert_limit(
+            &settle(stopped(StatisticalStop::AutomatonStates { value: 1 << 20 })).value,
+            ModelCheckLimit::MaxAutomatonStates,
+            1 << 20,
         );
-        assert_eq!(
+        assert!(matches!(
             settle(stopped(StatisticalStop::Cancelled(CancelCause::Requested))).value,
             TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested
             })
-        );
+        ));
 
+        let not_markov = Box::new(not_markov());
+        let original = std::ptr::from_ref(not_markov.as_ref());
         let not_markov_record = settle(StatisticalOutcome::Unsupported {
-            cause: StatisticalUnsupported::NotMarkov(Box::new(not_markov())),
+            cause: StatisticalUnsupported::NotMarkov(not_markov),
             provenance: provenance(),
         });
-        assert_eq!(
-            not_markov_record.value,
-            TerminalValue::Unsupported(UnavailabilityCause::NotMarkov(Box::new(not_markov())))
-        );
+        let TerminalValue::Unsupported(UnavailabilityCause::NotMarkov(actual)) =
+            &not_markov_record.value
+        else {
+            panic!("the not-Markov cause must be retained");
+        };
+        assert_eq!(std::ptr::from_ref(actual.as_ref()), original);
         assert_eq!(not_markov_record.category(), Category::Unsupported);
         assert!(wire(not_markov_record).get("basis").is_none());
         let total = Integer::from(7_i64);
@@ -842,14 +849,14 @@ mod tests {
             settle_statistical_refusal(StatisticalRefusal::Workers),
             Err(UnsettledRefusal::Workers)
         );
-        assert_eq!(
+        assert!(matches!(
             settled(StatisticalRefusal::NoTest).value,
             TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             settled(StatisticalRefusal::NoInstance).value,
             TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
-        );
+        ));
         let precision = settled(StatisticalRefusal::ConfidenceBeyondPrecision);
         let TerminalValue::Unsupported(cause) = &precision.value else {
             panic!("unsupported: {precision:?}")
@@ -916,13 +923,11 @@ mod tests {
             "statistical",
             "x",
         )));
-        assert_eq!(internal.value, TerminalValue::Failed);
+        assert!(matches!(internal.value, TerminalValue::Failed));
         assert_eq!(internal.diagnostic, Some(BROKEN));
-        let terminal = internal
-            .clone()
-            .into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+        let mut terminal = internal.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
         assert_eq!(terminal.diagnostic(), Some(BROKEN));
-        let json = wire(internal);
+        let json = serde_json::to_value(OutcomeItem::from_terminal(&mut terminal)).unwrap();
         assert_eq!(json["result"], "failed");
         assert_eq!(json["cause"]["kind"], "established-invariant-broken");
         assert_eq!(json["cause"]["code"], "runtime_invariant");
@@ -972,7 +977,7 @@ mod tests {
                 Integer::from(1_i64),
             )),
         }));
-        assert_eq!(refused.value, TerminalValue::Failed);
+        assert!(matches!(refused.value, TerminalValue::Failed));
         assert_eq!(
             refused.diagnostic,
             Some(CatalogCode::new("integer_out_of_domain", "outside-domain"))
@@ -994,30 +999,24 @@ mod tests {
             }))
         };
         let exhausted_text = exhausted(LimitKind::TextInputBytes);
-        assert_eq!(
-            exhausted_text.value,
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::TextInputBytes,
-                },
-                value: 9,
-                required: None,
-            })
+        assert_limit(
+            &exhausted_text.value,
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::TextInputBytes,
+            },
+            9,
         );
         assert_eq!(
             wire(exhausted_text)["cause"]["setting"],
             AccountingSetting::TextInputBytes.name()
         );
         let exhausted_work = exhausted(LimitKind::WorkUnits);
-        assert_eq!(
-            exhausted_work.value,
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::WorkUnits,
-                },
-                value: 9,
-                required: None,
-            })
+        assert_limit(
+            &exhausted_work.value,
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::WorkUnits,
+            },
+            9,
         );
         assert_eq!(
             wire(exhausted_work)["cause"]["setting"],
@@ -1031,7 +1030,7 @@ mod tests {
             }),
         ] {
             let record = predicate(broken);
-            assert_eq!(record.value, TerminalValue::Failed);
+            assert!(matches!(record.value, TerminalValue::Failed));
             assert_eq!(record.diagnostic, Some(BROKEN));
         }
     }
@@ -1044,9 +1043,9 @@ mod tests {
     #[test]
     fn a_measured_item_writes_its_decision_and_no_basis() {
         let item = |decision| {
-            let record = settle(completed(decision))
+            let mut record = settle(completed(decision))
                 .into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
-            OutcomeItem::from_terminal(&record)
+            OutcomeItem::from_terminal(&mut record)
         };
         let rejected = item(Decision::Rejected);
         let json = serde_json::to_value(&rejected).expect("an item");
