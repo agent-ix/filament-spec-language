@@ -2803,6 +2803,9 @@ impl TerminalRecord {
         mut self: Box<Self>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Box<Self>, (Box<Self>, fsl_foundation::budget::OutputAdmissionFailure)> {
+        if self.value.category() != Category::Success {
+            return Ok(self);
+        }
         let TerminalValue::Proved { certification, .. } = self.value.native_value() else {
             return Ok(self);
         };
