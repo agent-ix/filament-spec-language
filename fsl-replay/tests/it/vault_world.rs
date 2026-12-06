@@ -1101,7 +1101,7 @@ mod tp4 {
                 certificate: Some(certificate),
             },
             &CertificateCheckLimits::default(),
-            &mut settlement_output_owner(),
+            &mut super::settlement_output_owner(),
             &Cancel::new(),
         )
         .expect("the fixture native construction succeeds");
@@ -1150,7 +1150,7 @@ mod tp4 {
                 certificate: Some(bounded_certificate),
             },
             &CertificateCheckLimits::default(),
-            &mut settlement_output_owner(),
+            &mut super::settlement_output_owner(),
             &Cancel::new(),
         )
         .expect("the fixture native construction succeeds");
@@ -1197,7 +1197,7 @@ mod tp4 {
                 },
                 None,
                 &CertificateCheckLimits::default(),
-                &mut settlement_output_owner(),
+                &mut super::settlement_output_owner(),
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds");
@@ -1492,7 +1492,7 @@ mod tp4 {
                 },
                 cross_check,
                 &CertificateCheckLimits::default(),
-                &mut settlement_output_owner(),
+                &mut super::settlement_output_owner(),
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds");
@@ -1581,7 +1581,7 @@ mod tp4 {
                     },
                     Some(run.clone()),
                     &CertificateCheckLimits::default(),
-                    &mut settlement_output_owner(),
+                    &mut super::settlement_output_owner(),
                     &Cancel::new(),
                 )
                 .expect("the fixture native construction succeeds")
@@ -1752,43 +1752,53 @@ mod tp4 {
             })
         };
         let tested = TerminalRecord::tested(index, BackendId::new("cvc5"));
-        assert_eq!(
+        assert!(matches!(
             TerminalRecord::tested(index, BackendId::new("cvc5"))
                 .with_cross_check(z3("z3"))
                 .map_err(|e| e.refusal),
             Err(CrossCheckRefusal::NoTableRow)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             TerminalRecord::tested(index, BackendId::new("cvc5"))
                 .with_cross_check(z3(""))
                 .map_err(|e| e.refusal),
             Err(CrossCheckRefusal::EmptyTool)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             TerminalRecord::tested(index, BackendId::new("cvc5"))
                 .with_cross_check(CrossCheckRun::Absent {
                     tool: String::new()
                 })
                 .map_err(|e| e.refusal),
             Err(CrossCheckRefusal::EmptyTool)
-        );
+        ));
         let checks_proof = TerminalRecord::proved(index, BackendId::new("kani"), 1);
-        assert_eq!(
+        assert!(matches!(
             TerminalRecord::proved(index, BackendId::new("kani"), 1)
                 .with_cross_check(z3("z3"))
                 .map_err(|e| e.refusal),
             Err(CrossCheckRefusal::NotAnSmtProof)
-        );
+        ));
         // FR-290-AC-16, FSpec FR-331: a refused cross-check keeps the item's
         // one terminal record, unchanged.
         let refused = TerminalRecord::proved(index, BackendId::new("kani"), 1)
             .with_cross_check(z3("z3"))
             .expect_err("a proof FR-331 gives no cross_check refuses one");
-        assert_eq!(refused.record, checks_proof);
+        assert_eq!(refused.record.request_index(), checks_proof.request_index());
+        assert_eq!(refused.record.backend(), checks_proof.backend());
+        assert!(matches!(
+            refused.record.value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Checks { success_checks: 1 },
+                certification: fsl_replay::Certification::Certified,
+            }
+        ));
         let refused = TerminalRecord::tested(index, BackendId::new("cvc5"))
             .with_cross_check(z3("z3"))
             .expect_err("no table row");
-        assert_eq!(refused.record, tested);
+        assert_eq!(refused.record.request_index(), tested.request_index());
+        assert_eq!(refused.record.backend(), tested.backend());
+        assert!(matches!(refused.record.value(), TerminalValue::Tested));
 
         for cause in [
             json!({"kind": "solver-inconclusive", "tool": "z3", "primary": "proved", "cross_check": "refuted"}),
@@ -1797,9 +1807,8 @@ mod tp4 {
             json!({"kind": "cross-check-disagreement", "tool": "z3", "primary": "proved"}),
             json!({"kind": "cross-check-disagreement", "tool": "z3", "primary": "proved", "cross_check": "refuted", "extra": 1}),
         ] {
-            assert_eq!(
-                InconclusiveCause::read_cross_check_disagreement(&cause),
-                None,
+            assert!(
+                InconclusiveCause::read_cross_check_disagreement(&cause).is_none(),
                 "{cause}"
             );
         }
@@ -1845,7 +1854,7 @@ mod tp4 {
                     certificate: None,
                 },
                 &limits,
-                &mut settlement_output_owner(),
+                &mut super::settlement_output_owner(),
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds"),
@@ -1887,15 +1896,15 @@ mod tp4 {
                         certificate,
                     },
                     &overlaid_limits,
-                    &mut settlement_output_owner(),
+                    &mut super::settlement_output_owner(),
                     &Cancel::new(),
                 )
                 .expect("the fixture native construction succeeds"),
                 TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                     rule: CertificateRule::ShapeMismatch,
-                    at: CertificateLocus::Query {
-                        part: fsl_replay::QueryPart::Unrolling,
-                    },
+                    at,
+                }) if matches!(at.as_locus(), CertificateLocus::Query {
+                    part: fsl_replay::QueryPart::Unrolling,
                 })
             ));
         }
@@ -1910,15 +1919,15 @@ mod tp4 {
                     certificate: None,
                 },
                 &overlaid_limits,
-                &mut settlement_output_owner(),
+                &mut super::settlement_output_owner(),
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds"),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::ShapeMismatch,
-                at: CertificateLocus::Query {
-                    part: fsl_replay::QueryPart::Unrolling,
-                },
+                at,
+            }) if matches!(at.as_locus(), CertificateLocus::Query {
+                part: fsl_replay::QueryPart::Unrolling,
             })
         ));
 
@@ -1932,7 +1941,7 @@ mod tp4 {
                     certificate: None,
                 },
                 &overlaid_limits,
-                &mut settlement_output_owner(),
+                &mut super::settlement_output_owner(),
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds"),
@@ -2047,7 +2056,7 @@ mod tp4 {
                     certificate: Some(certificate),
                 },
                 &limits,
-                &mut settlement_output_owner(),
+                &mut super::settlement_output_owner(),
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds"),
@@ -2134,7 +2143,7 @@ mod tp4 {
                 proof: proof.into_bytes(),
             },
         };
-        assert_eq!(
+        assert!(matches!(
             check_smt_proof(
                 &request,
                 &SmtProofBasis::BoundedComplete { depth: 3 },
@@ -2143,13 +2152,10 @@ mod tp4 {
                 &Cancel::new(),
             ),
             Err(fsl_replay::CertificateRejection {
-                rule: CertificateRule::ProofStepInvalid,
-                at: CertificateLocus::ProofStep {
-                    part: fsl_replay::QueryPart::Unrolling,
-                    index: 3,
-                },
-            })
-        );
+                rule,
+                at,
+            }) if rule == CertificateRule::ProofStepInvalid && matches!(at, CertificateLocus::ProofStep { part: fsl_replay::QueryPart::Unrolling, index: 3 })
+        ));
     }
 
     /// FR-314-AC-6: a rejected temporal proof settles inconclusive rather
@@ -2172,7 +2178,7 @@ mod tp4 {
                 }),
             },
             &CertificateCheckLimits::default(),
-            &mut settlement_output_owner(),
+            &mut super::settlement_output_owner(),
             &Cancel::new(),
         )
         .expect("the fixture native construction succeeds");
@@ -2180,9 +2186,9 @@ mod tp4 {
             settled,
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::QueryMismatch,
-                at: CertificateLocus::Query {
-                    part: fsl_replay::QueryPart::Unrolling,
-                },
+                at,
+            }) if matches!(at.as_locus(), CertificateLocus::Query {
+                part: fsl_replay::QueryPart::Unrolling,
             })
         ));
     }
@@ -2215,7 +2221,7 @@ mod tp4 {
                 }),
             },
             &CertificateCheckLimits::default(),
-            &mut settlement_output_owner(),
+            &mut super::settlement_output_owner(),
             &Cancel::new(),
         )
         .expect("the fixture native construction succeeds");
@@ -2265,7 +2271,7 @@ mod tp4 {
                 },
                 None,
                 &CertificateCheckLimits::default(),
-                &mut settlement_output_owner(),
+                &mut super::settlement_output_owner(),
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds");
@@ -2317,9 +2323,9 @@ mod tp4 {
             rejected.value(),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::QueryMismatch,
-                at: CertificateLocus::Query {
-                    part: fsl_replay::QueryPart::Unrolling,
-                },
+                at,
+            }) if matches!(at.as_locus(), CertificateLocus::Query {
+                part: fsl_replay::QueryPart::Unrolling,
             })
         ));
     }
@@ -2403,15 +2409,15 @@ mod tp4 {
                     certificate: Some(certificate),
                 },
                 &CertificateCheckLimits::default(),
-                &mut settlement_output_owner(),
+                &mut super::settlement_output_owner(),
                 &Cancel::new(),
             )
             .expect("the fixture native construction succeeds"),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
                 rule: CertificateRule::QueryMismatch,
-                at: CertificateLocus::Query {
-                    part: fsl_replay::QueryPart::Base,
-                },
+                at,
+            }) if matches!(at.as_locus(), CertificateLocus::Query {
+                part: fsl_replay::QueryPart::Base,
             })
         ));
     }
