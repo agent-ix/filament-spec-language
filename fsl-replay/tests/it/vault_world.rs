@@ -1607,65 +1607,97 @@ mod tp4 {
         };
         let index = RequestIndex::new(0);
         let backend = || BackendId::new("cvc5");
-        let records = [
-            (
-                "incomplete",
-                TerminalRecord::incomplete(index, backend(), IncompleteCause::TimedOut),
-            ),
-            ("failed", TerminalRecord::failed(index, backend())),
-            (
-                "failed tool run",
-                TerminalRecord::tool_failed(index, backend(), ToolFailure::Crash),
-            ),
-            (
-                "unsupported",
-                TerminalRecord::unsupported(index, backend(), UnavailabilityCause::SolverAbsent),
-            ),
-            (
-                "declined",
-                TerminalRecord::declined(
-                    index,
-                    backend(),
-                    ProofRefusalCause::Refused,
-                    DeclineCode::Fsl(fsl_replay::Code::InvalidRequest),
+        let records = || {
+            [
+                (
+                    "incomplete",
+                    TerminalRecord::incomplete(index, backend(), IncompleteCause::TimedOut),
                 ),
-            ),
-            (
-                "replay-parity",
-                TerminalRecord::inconclusive(
-                    index,
-                    backend(),
-                    InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
-                        proved: Verdict::from_category(Category::Violation),
-                        replayed: Verdict::from_category(Category::Inconclusive),
-                    }),
+                ("failed", TerminalRecord::failed(index, backend())),
+                (
+                    "failed tool run",
+                    TerminalRecord::tool_failed(index, backend(), ToolFailure::Crash),
                 ),
-            ),
-        ];
-        for (name, record) in records {
-            for verdict in [
-                CrossCheckVerdict::Proved,
-                CrossCheckVerdict::Refuted,
-                CrossCheckVerdict::Inconclusive,
-            ] {
-                let settled = record
-                    .clone()
+                (
+                    "unsupported",
+                    TerminalRecord::unsupported(
+                        index,
+                        backend(),
+                        UnavailabilityCause::SolverAbsent,
+                    ),
+                ),
+                (
+                    "declined",
+                    TerminalRecord::declined(
+                        index,
+                        backend(),
+                        ProofRefusalCause::Refused,
+                        DeclineCode::Fsl(fsl_replay::Code::InvalidRequest),
+                    ),
+                ),
+                (
+                    "replay-parity",
+                    TerminalRecord::inconclusive(
+                        index,
+                        backend(),
+                        InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
+                            proved: Verdict::from_category(Category::Violation),
+                            replayed: Verdict::from_category(Category::Inconclusive),
+                        }),
+                    ),
+                ),
+            ]
+        };
+        for verdict in [
+            CrossCheckVerdict::Proved,
+            CrossCheckVerdict::Refuted,
+            CrossCheckVerdict::Inconclusive,
+        ] {
+            for (name, mut record) in records() {
+                let expected_item = serde_json::to_value(OutcomeItem::from_terminal(&mut record))
+                    .expect("the item serializes");
+                let mut settled = record
                     .with_cross_check(CrossCheckRun::Ran(CrossCheck {
                         tool: "z3".to_owned(),
                         verdict,
                     }))
                     .unwrap_or_else(|e| panic!("{name} beside Z3 {verdict:?}: {:?}", e.refusal));
-                assert_eq!(settled, record, "{name} beside {verdict:?}");
+                assert_eq!(settled.request_index(), index);
+                assert_eq!(settled.backend(), Some(&backend()));
+                assert!(settled.cross_check().is_none());
+                assert!(settled.warnings().next().is_none());
+                assert!(settled.replay_result().is_none());
+                match (name, settled.value()) {
+                    ("incomplete", TerminalValue::Incomplete(IncompleteCause::TimedOut))
+                    | ("failed", TerminalValue::Failed)
+                    | ("failed tool run", TerminalValue::ToolFailed(ToolFailure::Crash))
+                    | (
+                        "unsupported",
+                        TerminalValue::Unsupported(UnavailabilityCause::SolverAbsent),
+                    )
+                    | (
+                        "declined",
+                        TerminalValue::Declined {
+                            cause: ProofRefusalCause::Refused,
+                            code: DeclineCode::Fsl(fsl_replay::Code::InvalidRequest),
+                        },
+                    ) => {}
+                    (
+                        "replay-parity",
+                        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
+                            DisagreementCause::NoValue { proved, replayed },
+                        )),
+                    ) => {
+                        assert_eq!(*proved, Verdict::from_category(Category::Violation));
+                        assert_eq!(*replayed, Verdict::from_category(Category::Inconclusive));
+                    }
+                    _ => panic!("{name} changed beside {verdict:?}: {:?}", settled.value()),
+                }
                 // FR-286 round trip: the serialized item is the record's own
                 // and carries no `cross_check` member.
-                let item = serde_json::to_value(OutcomeItem::from_terminal(&settled))
+                let item = serde_json::to_value(OutcomeItem::from_terminal(&mut settled))
                     .expect("the item serializes");
-                assert_eq!(
-                    item,
-                    serde_json::to_value(OutcomeItem::from_terminal(&record))
-                        .expect("the item serializes"),
-                    "{name} beside {verdict:?}"
-                );
+                assert_eq!(item, expected_item, "{name} beside {verdict:?}");
                 assert!(
                     item.get("cross_check").is_none(),
                     "{name} beside {verdict:?}"
