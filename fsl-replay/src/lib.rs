@@ -423,9 +423,9 @@ pub use model_check::hyper_replay::{
     check_match_witness, replay_hyper_trace_tuple, replay_model_relation_tuple, HyperReplayRequest,
 };
 pub use model_check::hyper_settle::{
-    settle_hyper_check, settle_hyper_form, settle_hyper_smt, settle_model_relation_check,
-    settle_package_hyper_check, HyperRecord, HyperSettleRefusal, LimitOrigin, ProductMember,
-    UsedLimit,
+    settle_hyper_check, settle_hyper_check_with_source, settle_hyper_form, settle_hyper_smt,
+    settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal,
+    LimitOrigin, ProductMember, UsedLimit,
 };
 pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMethod};
 pub use model_check::hyper_smt_query::{

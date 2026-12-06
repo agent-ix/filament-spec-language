@@ -261,6 +261,39 @@ pub fn settle_hyper_check(
         &mut OutputAdmission,
     ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
+    settle_hyper_check_with_source(
+        outcome,
+        limits,
+        requested,
+        certificate,
+        output,
+        cancel,
+        replay,
+    )
+    .map(|(record, _)| record)
+}
+
+/// Settle through the canonical checker and return uncommitted holding evidence.
+///
+/// A rejected or stopped `Holds`/`HoldsReduced` source is returned unchanged
+/// when its certificates were not retained by the record. A proof commits its
+/// evidence to the record and returns `None`, as do non-holding outcomes.
+/// The same output owner funds all settlement and replay materialization.
+///
+/// # Errors
+/// As [`settle_hyper_check`]. Errors do not return the outcome.
+pub fn settle_hyper_check_with_source(
+    outcome: HyperOutcome,
+    limits: &ModelCheckLimits,
+    requested: &[ModelCheckLimit],
+    certificate: Option<&crate::ProductClosureRequest<'_>>,
+    output: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &HyperCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
+) -> Result<(HyperRecord, Option<HyperOutcome>), HyperSettleRefusal> {
     settle_hyper_check_with(
         outcome,
         limits,
@@ -300,6 +333,7 @@ pub fn settle_model_relation_check(
         cancel,
         replay,
     )
+    .map(|(record, _)| record)
 }
 
 /// Settle package universal hyper evidence through the shared certificate and replay gates.
@@ -329,6 +363,7 @@ pub fn settle_package_hyper_check(
         cancel,
         replay,
     )
+    .map(|(record, _)| record)
 }
 
 #[derive(Clone, Copy)]
@@ -367,42 +402,35 @@ fn settle_hyper_check_with(
         &HyperCounterexample,
         &mut OutputAdmission,
     ) -> Result<ModelTraceSettlement, ReplayRefusal>,
-) -> Result<HyperRecord, HyperSettleRefusal> {
+) -> Result<(HyperRecord, Option<HyperOutcome>), HyperSettleRefusal> {
     let mut counterexample = None;
     let mut depth = None;
     let mut covers = None;
     let mut count = None;
     let exploration = Some(outcome.stats());
     let mut retained_certificates = Vec::new();
-    let row = match &outcome {
+    let mut outcome = Some(outcome);
+    let original = outcome.as_ref().expect("the unsettled outcome is present");
+    let mut row = match original {
         HyperOutcome::HoldsReduced { reductions, .. }
             if reductions
                 .iter()
                 .any(|reduction| matches!(reduction, crate::AppliedReduction::Symmetry { .. })) =>
         {
             Row::proof(
-                ProofBasis::Reduced {
-                    reductions: reductions.clone(),
-                },
+                ProofBasis::Exhaustive,
                 Certification::Uncertified,
                 SettlementBasis::ClosedScope,
             )
         }
         HyperOutcome::HoldsReduced {
             scope: super::hyper_outcome::HyperReducedScope::ClosedExecutions,
-            reductions,
-            certificates,
             ..
-        } => {
-            retained_certificates = certificates.clone();
-            Row::proof(
-                ProofBasis::Reduced {
-                    reductions: reductions.clone(),
-                },
-                Certification::Certified,
-                SettlementBasis::ClosedScope,
-            )
-        }
+        } => Row::proof(
+            ProofBasis::Exhaustive,
+            Certification::Certified,
+            SettlementBasis::ClosedScope,
+        ),
         HyperOutcome::Holds { certificates, .. }
         | HyperOutcome::HoldsReduced { certificates, .. } => {
             let request = certificate.ok_or(HyperSettleRefusal::CertificateRequestMissing)?;
@@ -471,19 +499,11 @@ fn settle_hyper_check_with(
             }
             let row = stopped.unwrap_or_else(|| {
                 Row::proof(
-                    match &outcome {
-                        HyperOutcome::HoldsReduced { reductions, .. } => ProofBasis::Reduced {
-                            reductions: reductions.clone(),
-                        },
-                        _ => ProofBasis::Exhaustive,
-                    },
+                    ProofBasis::Exhaustive,
                     Certification::Certified,
                     SettlementBasis::ClosedScope,
                 )
             });
-            if is_certified_proof(&row.value) {
-                retained_certificates = certificates.clone();
-            }
             row
         }
         HyperOutcome::HoldsClosed { .. } => {
@@ -565,6 +585,8 @@ fn settle_hyper_check_with(
                 count: reached,
                 ..
             } = outcome
+                .take()
+                .expect("the stopped outcome still owns its cause")
             else {
                 unreachable!("the selected stopped outcome owns its cause")
             };
@@ -572,22 +594,54 @@ fn settle_hyper_check_with(
             Row::stopped_run(cause, limit)
         }
     };
-    Ok(HyperRecord {
-        certificates: retained_certificates,
-        exploration,
-        value: row.value,
-        label: row.label,
-        basis: row.basis,
-        execution: row.execution,
-        truth: row.truth,
-        method: EXPLICIT_STATE,
-        depth,
-        covers,
-        limits: used(limits, requested),
-        limit_reached: row.limit_reached,
-        count,
-        counterexample,
-    })
+    // Complete evidence custody only after the checker releases its borrows.
+    let holding_source = match outcome.as_mut() {
+        Some(HyperOutcome::Holds { certificates, .. }) => {
+            if is_certified_proof(&row.value) {
+                retained_certificates = std::mem::take(certificates);
+                None
+            } else {
+                outcome.take()
+            }
+        }
+        Some(HyperOutcome::HoldsReduced {
+            certificates,
+            reductions,
+            ..
+        }) => {
+            if let TerminalValue::Proved { basis, .. } = &mut row.value {
+                *basis = ProofBasis::Reduced {
+                    reductions: std::mem::take(reductions),
+                };
+                if is_certified_proof(&row.value) {
+                    retained_certificates = std::mem::take(certificates);
+                }
+                None
+            } else {
+                outcome.take()
+            }
+        }
+        _ => None,
+    };
+    Ok((
+        HyperRecord {
+            certificates: retained_certificates,
+            exploration,
+            value: row.value,
+            label: row.label,
+            basis: row.basis,
+            execution: row.execution,
+            truth: row.truth,
+            method: EXPLICIT_STATE,
+            depth,
+            covers,
+            limits: used(limits, requested),
+            limit_reached: row.limit_reached,
+            count,
+            counterexample,
+        },
+        holding_source,
+    ))
 }
 
 /// Whether the native verdict permits retaining its checked certificates.
@@ -1063,6 +1117,66 @@ mod shared_family_tests {
         assert_eq!(cause.cause, "missing-value");
         assert_eq!(cause.occurrence_index, Some(2));
         assert_eq!(output.output_bytes(), charged);
+    }
+}
+
+#[cfg(test)]
+mod holding_source_tests {
+    use super::*;
+    use crate::{AppliedReduction, HyperReducedScope, RunStats};
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
+    fn committed_closed_proof_moves_its_original_reductions_into_the_record() {
+        let reductions = vec![AppliedReduction::CopySwap {
+            classes: vec![vec!["left".to_owned(), "right".to_owned()]],
+        }];
+        let original = reductions.as_ptr();
+        let AppliedReduction::CopySwap { classes } = &reductions[0] else {
+            unreachable!("the fixture selects copy-swap")
+        };
+        let original_name = classes[0][0].as_ptr();
+        let stats = RunStats {
+            product_states: 7,
+            ..RunStats::default()
+        };
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let (record, source) = settle_hyper_check_with_source(
+            HyperOutcome::HoldsReduced {
+                certificates: Vec::new(),
+                scope: HyperReducedScope::ClosedExecutions,
+                reductions,
+                stats,
+            },
+            &ModelCheckLimits::default(),
+            &[],
+            None,
+            &mut output,
+            &Cancel::new(),
+            |_, _| unreachable!("a closed proof has no counterexample"),
+        )
+        .expect("closed execution scope is certified without a product certificate");
+        assert!(source.is_none());
+        assert_eq!(record.exploration, Some(stats));
+        let TerminalValue::Proved {
+            basis: ProofBasis::Reduced { reductions },
+            certification: Certification::Certified,
+        } = record.value
+        else {
+            panic!("the closed proof keeps its reduced certification")
+        };
+        assert_eq!(reductions.as_ptr(), original);
+        let AppliedReduction::CopySwap { classes } = &reductions[0] else {
+            panic!("the original reduction must survive settlement")
+        };
+        assert_eq!(classes[0][0], "left");
+        assert_eq!(classes[0][0].as_ptr(), original_name);
+        assert_eq!(output.output_bytes(), 0);
     }
 }
 
