@@ -47,7 +47,11 @@ fn settled(
     let node = &world.package.graph().temporal_clauses()[0];
     let clause_node = node.identity().clone();
     let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
-    let replay = |counterexample: &TemporalCounterexample| {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let replay = |counterexample: &TemporalCounterexample, _replay_owner| {
         crate::model_intake_support::replay_model_trace(
             request(
                 &world.package,
@@ -93,11 +97,12 @@ fn settled(
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause"),
+        &mut output_owner,
         &Cancel::new(),
         replay,
     )
     .expect("the fixture native construction succeeds");
-    (replay(payload).expect("replays"), record)
+    (replay(payload, &mut output_owner).expect("replays"), record)
 }
 
 fn strong(clause: &CheckedTemporalClause, granularity: FairnessGranularity) -> FairnessConstraint {
@@ -170,7 +175,7 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     );
     assert_eq!(StrongFairnessHint::CODE, "fairness.strong-would-exclude");
 
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(&record.value, TerminalValue::Refuted));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(record.counterexample.as_ref(), Some(&counterexample));
     assert_eq!(record.hints, replayed.hints);
@@ -293,7 +298,7 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
     );
     let hints = hints_of(&fixture, counterexample);
     let record = crate::strong_fairness::settle_en1(&fixture, &outcome, is_one);
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(&record.value, TerminalValue::Refuted));
     assert_eq!(
         record.counterexample.as_ref(),
         Some(counterexample.as_ref())
@@ -345,7 +350,7 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     assert_eq!(fixture.values(counterexample, "c"), [0, 2, 0]);
     let hints = hints_of(&fixture, counterexample);
     let record = crate::strong_fairness::settle_en1(&fixture, &outcome, is_one);
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(&record.value, TerminalValue::Refuted));
     assert_eq!(
         record.counterexample.as_ref(),
         Some(counterexample.as_ref())
