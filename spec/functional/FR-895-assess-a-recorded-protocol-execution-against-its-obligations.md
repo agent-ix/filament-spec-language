@@ -172,15 +172,53 @@ with `limit-reached`; the refused observation adds or changes no entry.
 **Result.** The item settles with the FR-360 labels:
 
 - `proved`, basis `closed-scope`, when every obligation is `satisfied`;
-- `refuted` when any obligation is `violated`. The counterexample is the
-  recording's prefix up to the first violating observation in causal order,
-  with an FSpec FR-351 record whose `trace_position` is that observation's
-  index;
+- `refuted` when any obligation is `violated`. An observation-decided
+  counterexample is the recording's prefix up to the first violating
+  observation in causal order, with an FSpec FR-351 record whose
+  `trace_position` is that observation's actual index. A closed-absence
+  decision follows the rule below;
 - `inconclusive`, cause `open-history`, otherwise.
 
 The record lists every obligation's verdict, with FR-893's outcome facts
 and FR-894's duplicate kinds. Every causal-order verdict, `satisfied` or
 `violated`, names its two observations as `witness` `[receiving, sending]`.
+
+**Closed-absence counterexamples.** When a refutation is decided by missing
+evidence under that obligation's existing closed-recording rule and has no
+deciding observation, the producer SHALL retain the actual deciding obligation,
+its `missing` cause, empty witness and actual closing evidence. Missing Finish
+requires the declared Finish and complete closure scope; a missing window-clock
+reading follows the window rule, which requires a closed recording and does
+not acquire the Finish rule's complete-scope prerequisite. An open counterpart
+remains pending. Native lifecycle coverage is independent of these verdicts:
+complete coverage of a live instance's observed event prefix need not include
+Finish and does not turn a missing Finish into an input error.
+
+The separating witness SHALL omit `trace_position` for exactly this decision
+with no observation position. Its deciding element is the canonical identity
+of the actual checked obligated node, including the declared Finish for its
+absence or the actual await/compensation subject for a missing clock reading.
+The producer SHALL retain that checked association before publication sorting,
+including for aggregate obligation rows; a rendered row, protocol definition,
+recording label or another observation supplies no substitute node or position.
+If that actual binding is unavailable, the producer SHALL retain the typed
+unavailable boundary rather than publish a substitute witness. Its value path
+copies the caller's assessed root with empty `steps`; inapplicable quantifier,
+collection index and comparison components remain absent.
+
+The counterexample SHALL retain the closed causal scope that establishes that
+absence, including its actual closure and premises. For a batch absence that
+scope is the final observation prefix, not a default whole-wrapper replacement
+for an unavailable position. Observation-decided counterexamples retain their
+actual shorter prefix when applicable. The existing recording fields may be
+re-encoded from admitted typed values with exact semantic identities and original
+observation-index associations; input whitespace, escape and numeric token
+spellings are not retention requirements. Original-byte duplicate, header and
+identity admission still precedes retention. No sparse observation array, new
+index wire, closure observation, index zero or prefix-length sentinel is added.
+Replay SHALL check the actual decisive checked subject, absence prerequisites,
+closed causal scope and optional position, rather than accept `refuted` plus
+an absent position alone.
 
 **Enabledness predecessors.** Each rule below is one requirement.
 
@@ -402,6 +440,7 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-57 | Preconsumed original native allowance remains consumed. A preexisting first unpaid/poisoned state performs no new work/allocation; later calls retain its original resource, amount, configured bound and non-owning locus without implicit resume. Requested/Deadline cancellation before entry or during a later owned-entry visit preserves the same original cause and returns no authoritative prefix. Checked logical/capacity overflow and injected allocator failure retain their distinct existing failures and original requested amount; later cancellation does not replace an earlier failure. | Test |
 | FR-895-AC-58 | Container/entry/key/chunk/Arc/scratch admission occurs before each relevant reserve or initialized append, including appends within spare capacity. Moving a funded key buffer into its Arc wrapper does not rebill its bytes; a second copied key does. Reallocation retains its existing full physical request without refund or logical prefix rebilling. Increasing spare capacity alone changes no logical retained footprint. An ownership-walk task-stack denial occurs before its growth; no post-charge estimator is used. | Test |
 | FR-895-AC-59 | Sc supplies constant zero dynamic component ownership without invoking its serializer for the footprint, while retaining its original full-key bytes. A memory owner without a funded ownership hook returns the original typed unsupported capability boundary and never executes as Sc. Existing FR-255 retained-byte, engine/model/evaluation and result-admission controls preserve their own units, effective limits, stops and cumulative scopes. | Test |
+| FR-895-AC-60 | Original source and genuine-package recordings with actual complete native coverage of an origin event prefix, no registrations, a declared but unobserved Finish and a closed complete closure scope retain the raw refuted closure obligation with `missing`, witness `[]`, the actual checked Finish node and no separating-witness trace position. The corresponding open recording stays pending. A closed missing window-clock reading retains its actual await/compensation subject and absent position under the window rule without importing the Finish complete-scope prerequisite; an actual evaluated reading retains its actual index. Counterexample and replay preserve the exact deciding checked association, actual closed causal scope and original index associations. An observed violation retains its actual causal prefix; no zero, prefix length, other observation, full-wrapper fallback or invented node supplies missing evidence. Semantic re-encoding preserves admitted facts while original raw duplicate/header/identity defects still refuse. | Test |
 
 ## Dependencies
 

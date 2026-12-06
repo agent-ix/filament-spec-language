@@ -40,6 +40,16 @@ modes, selected by the item.
 
 - **Over a recording.** With a `recording` member, the item is assessed in
   replay mode (FR-895): one recorded history, one verdict per obligation.
+  The item SHALL carry FSpec FR-331's existing `assessed_root`, the caller's
+  exact FR-207 root with `observation` and an `object` subject. Missing root,
+  observation, subject or required object-subject member settles `declined`
+  `invalid-input`, `invalid_runtime_input`/`missing-member`, naming the absent
+  member before execution. An extra root member or another subject tag refuses
+  before consumption. Source and package routes resolve it against the actual
+  selected graph and retain it in the admitted request and canonical operation
+  identity. The witness copies it exactly; no workflow key, protocol definition
+  or recording reference derives either root component. This member is
+  inapplicable to global conformance over every behaviour.
   An item with a `recording` also takes `assessment`, `batch` (the default)
   or `incremental`; any other word, or `assessment` on an item with no
   `recording`, is refused `invalid-request` naming `/items/<n>/assessment`.
@@ -165,6 +175,7 @@ recording, where replay mode reports it as `unexpected`.
 | FR-896-AC-9 | Over AC-7's fixture with a second protocol clause `Other` declared, a request whose `subject.protocol` binds `Other` holds two `global-conformance` items claiming `Flow`: the first inherits that subject and settles `declined` `invalid-input` with `invalid_runtime_input`/`invalid-value` naming `temporal.subject.protocol`, carrying no `obligations`, `closure`, `global`, `projections` or `counterexample`; the second, whose `temporal.subject` binds `Flow` to `p`, settles `proved`. | Test (TC-2532) |
 | FR-896-AC-10 | The protocol deadlock item of AC-7's fixture (`claim` `Flow`, `temporal.item_kind` `deadlock-freedom`) with no `subject.protocol` settles `declined` `invalid-input` with `invalid_runtime_input`/`invalid-value` naming `temporal.subject.protocol`. | Test (TC-2532) |
 | FR-896-AC-11 | The order fixture, whose `Order` channel is `exactly-once-premise`, settles `proved`, `uncertified`; with that channel `at-most-once` and no `requires temporal`, `proved`, `certified`. | Test (TC-2532) |
+| FR-896-AC-12 | Source and genuine-package recording-mode global-conformance items admit the caller's exact `assessed_root` object root and retain it in request identity and the separating witness; two roots leave the checked protocol definition key unchanged and change the witness root exactly. Missing root, observation, subject or required object-subject member settles declined invalid-input with invalid_runtime_input/missing-member naming that member. Extra root members, another subject tag and assessed_root on every-behaviour global conformance refuse before consumption; workflow, definition and recording identities cannot replace the caller root. | Test |
 
 ## Dependencies
 
