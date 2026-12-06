@@ -306,6 +306,7 @@ pub fn evaluate_reward_in_graph(
 pub struct S6aRewardEvaluator;
 
 impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
+    #[implements("FR-090-AC-27")]
     fn evaluate(
         &self,
         graph: &fsl_semantics::CheckedGraph,
@@ -317,6 +318,7 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
         use filament_semantic_value::catalog::CatalogCode;
         use fsl_foundation::diagnostic::{kernel_refusal_record, refusal_record, Code};
 
+        #[implements("FR-090-AC-27")]
         fn failure(
             diagnostic_code: Code,
             catalog: CatalogCode,
@@ -327,6 +329,7 @@ impl fsl_semantics::RewardEvaluator for S6aRewardEvaluator {
                 catalog,
                 fields: fields.into_iter().collect(),
                 semantic_incomplete: None,
+                meter_incomplete: None,
             }
         }
 
