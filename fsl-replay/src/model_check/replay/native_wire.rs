@@ -2092,6 +2092,7 @@ pub fn materialize_recording_read_json(
 ///
 /// # Errors
 /// Original owner, identity, work, storage and cancellation refusals.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn project_native_protocol_node_text<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
