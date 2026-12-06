@@ -309,14 +309,15 @@ fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResu
     if !certification_is_valid {
         return Err(PlannerResultPairError::Invalid("/result/certification"));
     }
+    if value != "proved" && (has("certification") || has("conclusion")) {
+        return Err(PlannerResultPairError::Invalid("/result"));
+    }
     let valid = match value {
         "proved" => !has("cause") && !has("diagnostic") && !has("mismatch"),
         "refuted" => {
             has("mismatch")
                 && !has("cause")
                 && !has("diagnostic")
-                && !has("certification")
-                && !has("conclusion")
         }
         "incomplete" => has("cause") && !has("diagnostic") && !has("mismatch"),
         "unsupported" => (has("cause") ^ has("diagnostic")) && !has("mismatch"),
