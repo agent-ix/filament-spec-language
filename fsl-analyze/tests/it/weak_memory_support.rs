@@ -606,8 +606,8 @@ impl Case {
         max_store_buffer: Option<u64>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &Cancel,
-    ) -> fsl_replay::model_check::settle::SettledModelCheck<ProtocolTransition> {
-        fsl_replay::model_check::settle::settle_protocol_check_with_source(
+    ) -> fsl_replay::SettledModelCheck<ProtocolTransition> {
+        fsl_replay::settle_protocol_check_with_source(
             outcome,
             &ModelCheckLimits::default(),
             &fsl_analyze::model_check::protocol_certificate_request(
