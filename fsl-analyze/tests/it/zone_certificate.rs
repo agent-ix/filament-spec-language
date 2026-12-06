@@ -43,12 +43,12 @@ fn no_late_reply() -> (crate::timed_world::World, Certificate) {
 fn a_safety_certificate_rejects_an_unexpected_non_zeno_member() {
     let (world, mut certificate) = no_late_reply();
     certificate.non_zeno = Some(fsl_replay::NonZeno::Assumed);
-    assert_eq!(
-        verdict(&world, &certificate),
-        rejected(
+    assert_verdict(
+        &(verdict(&world, &certificate)),
+        &(rejected(
             CertificateRule::NonZenoMismatch,
             CertificateLocus::NonZenoMember,
-        )
+        )),
     );
 }
 
@@ -61,6 +61,38 @@ pub(crate) fn verdict(
 
 pub(crate) fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdict {
     ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })
+}
+
+/// Compare the complete native fields used by these concrete zone-check controls.
+pub(crate) fn assert_verdict(actual: &ZoneCertificateVerdict, expected: &ZoneCertificateVerdict) {
+    match (actual, expected) {
+        (ZoneCertificateVerdict::Accepted, ZoneCertificateVerdict::Accepted) => {}
+        (ZoneCertificateVerdict::Rejected(actual), ZoneCertificateVerdict::Rejected(expected)) => {
+            assert_eq!(actual.rule, expected.rule);
+            match (&actual.at, &expected.at) {
+                (CertificateLocus::ZoneNode { node }, CertificateLocus::ZoneNode { node: expected }) => assert_eq!(node, expected),
+                (CertificateLocus::ZoneComponent { component }, CertificateLocus::ZoneComponent { component: expected }) => assert_eq!(component, expected),
+                (CertificateLocus::ZoneEdge { edge, verdict }, CertificateLocus::ZoneEdge { edge: expected, verdict: expected_verdict }) => {
+                    assert_eq!(edge, expected);
+                    assert!(verdict.is_none() && expected_verdict.is_none(), "zone fixture expects no step verdict");
+                }
+                (CertificateLocus::CertificateMember(member), CertificateLocus::CertificateMember(expected)) => assert_eq!(member, expected),
+                (CertificateLocus::NonZenoMember, CertificateLocus::NonZenoMember) => {}
+                (CertificateLocus::ModelState(key), CertificateLocus::ModelState(expected)) => assert_eq!(key, expected),
+                (CertificateLocus::Entry { index }, CertificateLocus::Entry { index: expected }) => assert_eq!(index, expected),
+                _ => panic!("the concrete zone locus fields differ or require an explicit fixture oracle: {:?}, {:?}", actual.at, expected.at),
+            }
+        }
+        (ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached { limit, value, required }),
+         ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached { limit: expected_limit, value: expected_value, required: expected_required })) => {
+            assert_eq!(limit, expected_limit);
+            assert_eq!(value, expected_value);
+            assert_eq!(required, expected_required);
+        }
+        (ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted), ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted)) => {}
+        (ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled { source }), ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled { source: expected })) => assert_eq!(source, expected),
+        _ => panic!("the concrete zone verdict fields differ or require an explicit fixture oracle: {actual:?}, {expected:?}"),
+    }
 }
 
 pub(crate) fn node(index: usize) -> CertificateLocus {
@@ -102,15 +134,15 @@ fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
 #[test]
 fn a_node_zone_that_is_not_its_own_closure_is_malformed_at_its_node() {
     let (world, certificate) = no_late_reply();
-    assert_eq!(
-        verdict(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    assert_verdict(
+        &(verdict(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let target = certificate.nodes.len() - 1;
     let forged = with_unclosed_zone(&certificate, target);
-    assert_eq!(
-        verdict(&world, &forged),
-        rejected(CertificateRule::Malformed, node(target))
+    assert_verdict(
+        &(verdict(&world, &forged)),
+        &(rejected(CertificateRule::Malformed, node(target))),
     );
 }
 
@@ -166,15 +198,14 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             ModelCheckLimit::CertificateMaxBytes,
         ),
     ] {
-        assert_eq!(
-            check(&world, &forged, limits),
-            Ok(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit,
-                    value: 1,
-                    required: None
-                }
-            ))
+        assert_verdict(
+            &((check(&world, &forged, limits))
+                .expect("the original certificate check returns a verdict")),
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
+                limit,
+                value: 1,
+                required: None,
+            })),
         );
     }
 }
@@ -190,16 +221,17 @@ fn an_honest_certificate_is_accepted_at_exactly_its_edge_budget() {
         certificate.nodes.len() > 1 && edges > 0,
         "the fixture has nodes and edges"
     );
-    assert_eq!(
-        check(
+    assert_verdict(
+        &((check(
             &world,
             &certificate,
             CertificateCheckLimits {
                 max_certificate_edges: edges,
                 ..CertificateCheckLimits::default()
-            }
-        ),
-        Ok(ZoneCertificateVerdict::Accepted)
+            },
+        ))
+        .expect("the original certificate check returns a verdict")),
+        &(ZoneCertificateVerdict::Accepted),
     );
 }
 
@@ -271,14 +303,14 @@ fn without_node(certificate: &Certificate, removed: usize) -> Certificate {
 #[test]
 fn the_search_certificates_are_accepted() {
     let (world, certificate) = no_late_reply();
-    assert_eq!(
-        verdict(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    assert_verdict(
+        &(verdict(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let deadlock_free = proved(deadlock(&world));
-    assert_eq!(
-        verdict(&world, &deadlock_free),
-        ZoneCertificateVerdict::Accepted
+    assert_verdict(
+        &(verdict(&world, &deadlock_free)),
+        &(ZoneCertificateVerdict::Accepted),
     );
 }
 
@@ -338,7 +370,10 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         CertificateCheckLimits::default(),
         &Cancel::new(),
     );
-    assert_eq!(check, Ok(rejected(CertificateRule::BadState, node(0))));
+    assert_verdict(
+        &((check).expect("the original certificate check returns a verdict")),
+        &(rejected(CertificateRule::BadState, node(0))),
+    );
 }
 
 /// Part of FR-245-AC-2 and FR-245-AC-7 (TC-700, TC-1197): each tampering of
@@ -354,6 +389,11 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
 #[trace("TC-700", "TC-1197", "FR-245-AC-7")]
 #[test]
 fn each_tampering_is_rejected_at_its_rule_and_locus() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let (world, certificate) = no_late_reply();
     let last = certificate.nodes.len() - 1;
     assert!(!certificate.initials.contains(&last));
@@ -362,12 +402,12 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         DivergentTarget::Quiescent(0)
     );
     let removed = without_node(&certificate, last);
-    assert_eq!(
-        verdict(&world, &removed),
-        rejected(
+    assert_verdict(
+        &(verdict(&world, &removed)),
+        &(rejected(
             CertificateRule::SuccessorMissing,
-            node(first_source(&certificate, last))
-        )
+            node(first_source(&certificate, last)),
+        )),
     );
 
     let mut shrunk = certificate.clone();
@@ -378,12 +418,12 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         .expect("an edge out of the initial node")
         .to;
     shrunk.nodes[send].zone = Zone::zero(shrunk.nodes[send].zone.dim());
-    assert_eq!(
-        verdict(&world, &shrunk),
-        rejected(
+    assert_verdict(
+        &(verdict(&world, &shrunk)),
+        &(rejected(
             CertificateRule::SuccessorMissing,
-            node(first_source(&certificate, send))
-        )
+            node(first_source(&certificate, send)),
+        )),
     );
 
     let mut lowered = certificate.clone();
@@ -391,12 +431,12 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         .clone()
         .expect("x is compared from above");
     lowered.lu_bounds.upper[0] = Some(upper.sub(&filament_exact::Integer::one()));
-    assert_eq!(
-        verdict(&world, &lowered),
-        rejected(
+    assert_verdict(
+        &(verdict(&world, &lowered)),
+        &(rejected(
             CertificateRule::Malformed,
-            CertificateLocus::CertificateMember(CertificateMember::Bounds)
-        )
+            CertificateLocus::CertificateMember(CertificateMember::Bounds),
+        )),
     );
 
     let mut cut = certificate.clone();
@@ -408,9 +448,9 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
     let target = cut.edges[edge].to;
     cut.admitted.as_mut().unwrap().path = vec![edge];
     cut.admitted.as_mut().unwrap().target = DivergentTarget::Quiescent(target);
-    assert_eq!(
-        verdict(&world, &cut),
-        rejected(CertificateRule::WitnessFails, node(target))
+    assert_verdict(
+        &(verdict(&world, &cut)),
+        &(rejected(CertificateRule::WitnessFails, node(target))),
     );
 
     let mut misplaced = certificate.clone();
@@ -429,11 +469,16 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
     assert_written_rejection(
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: CertificateRule::InitialMissing,
-            at: CertificateLocus::ModelState(state_key),
+            at: fsl_replay::SharedCertificateLocus::try_new(
+                CertificateLocus::ModelState(state_key),
+                &mut output_admission,
+            )
+            .expect("the actual fixture request admits its original locus"),
         }),
         "initial-missing",
         "StateLocus",
         &written,
+        &mut output_admission,
     );
 }
 
@@ -494,15 +539,14 @@ fn identity_and_budgets_are_checked_first() {
             ModelCheckLimit::CertificateMaxBytes,
         ),
     ] {
-        assert_eq!(
-            check(&world, &certificate, limits),
-            Ok(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit,
-                    value: 1,
-                    required: None
-                }
-            ))
+        assert_verdict(
+            &((check(&world, &certificate, limits))
+                .expect("the original certificate check returns a verdict")),
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
+                limit,
+                value: 1,
+                required: None,
+            })),
         );
     }
     assert_eq!(
@@ -523,17 +567,16 @@ fn identity_and_budgets_are_checked_first() {
 fn a_locked_node_is_checked_for_divergence() {
     let world = lock();
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
-    assert_eq!(
-        verdict(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    assert_verdict(
+        &(verdict(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let mut no_admitted = certificate.clone();
     no_admitted.admitted = None;
-    assert_ne!(
+    assert!(!matches!(
         verdict(&world, &no_admitted),
-        ZoneCertificateVerdict::Accepted,
-        "a non-state-graph certificate still requires its divergence witness"
-    );
+        ZoneCertificateVerdict::Accepted
+    ));
     let locked = certificate
         .nodes
         .iter()
@@ -541,9 +584,9 @@ fn a_locked_node_is_checked_for_divergence() {
         .expect("a locked node");
     let mut unmarked = certificate.clone();
     unmarked.nodes[locked].locked = false;
-    assert_eq!(
-        verdict(&world, &unmarked),
-        rejected(CertificateRule::BadState, node(locked))
+    assert_verdict(
+        &(verdict(&world, &unmarked)),
+        &(rejected(CertificateRule::BadState, node(locked))),
     );
     // The variant's certificate: the same graph over the variant's state
     // keys (`A` and `B`) and transition identities (`go` and `ping`), whose reset compares `x` with 0 from below, so its
@@ -602,9 +645,9 @@ fn a_locked_node_is_checked_for_divergence() {
         });
     }
     reset_bounds.lu_bounds.lower[0] = Some(filament_exact::Integer::zero());
-    assert_eq!(
-        verdict(&resetting, &reset_bounds),
-        rejected(CertificateRule::BadState, node(locked))
+    assert_verdict(
+        &(verdict(&resetting, &reset_bounds)),
+        &(rejected(CertificateRule::BadState, node(locked))),
     );
 }
 
@@ -615,6 +658,11 @@ fn a_locked_node_is_checked_for_divergence() {
 #[trace("TC-1197", "FR-245-AC-7")]
 #[test]
 fn zone_loci_are_written_in_their_fr331_forms() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let schema = provider_definition("CertificateRejected");
     for (rule, spelled, locus, member, index) in [
         (CertificateRule::BadState, "bad-state", node(3), "node", 3),
@@ -636,9 +684,12 @@ fn zone_loci_are_written_in_their_fr331_forms() {
             0,
         ),
     ] {
-        let mut cause = written_cause(TerminalValue::Inconclusive(
-            InconclusiveCause::CertificateRejected { rule, at: locus },
-        ));
+        let locus = fsl_replay::SharedCertificateLocus::try_new(locus, &mut output_admission)
+            .expect("the actual fixture request admits its original locus");
+        let mut cause = written_cause(
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at: locus }),
+            &mut output_admission,
+        );
         assert_eq!(
             cause,
             serde_json::json!(
@@ -690,13 +741,13 @@ fn a_zone_proof_settles_through_the_core_checker() {
         .expect("the fixture native construction succeeds")
     };
     let record = settle(&proof);
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        (record.value).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::ZoneCertified,
             certification: fsl_replay::Certification::Certified,
         }
-    );
+    ));
     let ZoneCheckOutcome::Holds { certificate, stats } = &proof else {
         panic!("a proof");
     };
@@ -706,12 +757,14 @@ fn a_zone_proof_settles_through_the_core_checker() {
         stats: *stats,
     };
     let record = settle(&tampered);
-    assert_eq!(
-        record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::SuccessorMissing,
-            at: node(first_source(certificate, last)),
-        })
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+        record.value.native_value()
+    else {
+        panic!("the original successor rejection is retained");
+    };
+    assert_eq!(*rule, CertificateRule::SuccessorMissing);
+    assert!(
+        matches!(at.as_locus(), CertificateLocus::ZoneNode { node } if *node == u64::try_from(first_source(certificate, last)).expect("small node index"))
     );
 }
 
@@ -741,13 +794,13 @@ fn a_settles_proof_settles_through_the_core_checker() {
         )
         .expect("the fixture native construction succeeds")
     };
-    assert_eq!(
-        settle(&proof).value,
+    assert!(matches!(
+        (settle(&proof).value).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::ZoneCertified,
             certification: fsl_replay::Certification::Certified,
         }
-    );
+    ));
     let ZoneCheckOutcome::Holds { certificate, stats } = &proof else {
         panic!("a proof");
     };
@@ -757,7 +810,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
         stats: *stats,
     };
     assert!(matches!(
-        settle(&tampered).value,
+        settle(&tampered).value.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
     ));
 }
@@ -825,9 +878,9 @@ fn a_successor_is_matched_by_its_post_state() {
         proved(claim(&det, ZoneCheckLimits::default(), &Cancel::new())),
         &nondet,
     );
-    assert_eq!(
-        verdict(&nondet, &certificate),
-        rejected(CertificateRule::SuccessorMissing, node(0))
+    assert_verdict(
+        &(verdict(&nondet, &certificate)),
+        &(rejected(CertificateRule::SuccessorMissing, node(0))),
     );
 }
 
@@ -916,9 +969,9 @@ fn an_admitted_path_is_one_some_behaviour_takes() {
     certificate.admitted.as_mut().unwrap().start = 0;
     certificate.admitted.as_mut().unwrap().path = vec![go];
     certificate.admitted.as_mut().unwrap().target = DivergentTarget::Quiescent(target);
-    assert_eq!(
-        verdict(&locked, &certificate),
-        rejected(CertificateRule::WitnessFails, node(0))
+    assert_verdict(
+        &(verdict(&locked, &certificate)),
+        &(rejected(CertificateRule::WitnessFails, node(0))),
     );
 }
 
@@ -1033,9 +1086,9 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
         .iter()
         .position(|listed| listed.locked)
         .expect("the locked node");
-    assert_eq!(
-        verdict(&resetting, &moved),
-        rejected(CertificateRule::BadState, node(locked))
+    assert_verdict(
+        &(verdict(&resetting, &moved)),
+        &(rejected(CertificateRule::BadState, node(locked))),
     );
 }
 
@@ -1080,12 +1133,12 @@ fn every_constant_is_exact_at_the_scale() {
     );
     certificate.scale = filament_exact::Integer::one();
     certificate.lu_bounds.upper[0] = Some(filament_exact::Integer::from(3_i64));
-    assert_eq!(
-        verdict(&real, &certificate),
-        rejected(
+    assert_verdict(
+        &(verdict(&real, &certificate)),
+        &(rejected(
             CertificateRule::Malformed,
-            CertificateLocus::CertificateMember(CertificateMember::Scale)
-        )
+            CertificateLocus::CertificateMember(CertificateMember::Scale),
+        )),
     );
 }
 
@@ -1125,27 +1178,26 @@ fn a_cycle_that_leaves_a_clock_unreset_is_accepted() {
             panic!("a cycle witness, got {:?}", certificate.admitted);
         };
         assert!(!cycle.is_empty());
-        assert_eq!(
-            verdict(&world, certificate),
-            ZoneCertificateVerdict::Accepted
+        assert_verdict(
+            &(verdict(&world, certificate)),
+            &(ZoneCertificateVerdict::Accepted),
         );
         let listed = u64::try_from(certificate.edges.len()).expect("a small count");
-        assert_eq!(
-            check(
+        assert_verdict(
+            &((check(
                 &world,
                 certificate,
                 CertificateCheckLimits {
                     max_certificate_edges: listed,
                     ..CertificateCheckLimits::default()
                 },
-            ),
-            Ok(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxEdges,
-                    value: listed,
-                    required: None,
-                }
             ))
+            .expect("the original certificate check returns a verdict")),
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::CertificateMaxEdges,
+                value: listed,
+                required: None,
+            })),
         );
     }
 }
@@ -1216,19 +1268,20 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
         .expect("the fixture native construction succeeds")
         .value
     };
-    assert_eq!(
-        settle(fsl_replay::ZoneCertificateRefusal::ObligationMismatch {
+    assert!(matches!(
+        (settle(fsl_replay::ZoneCertificateRefusal::ObligationMismatch {
             certificate: Box::new(certificate.obligation.clone()),
             item: Box::new(certificate.obligation.clone()),
-        }),
+        }))
+        .native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
             fsl_foundation::diagnostic::Code::StaleDependency
         ))
-    );
-    assert_eq!(
-        settle(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
+    ));
+    assert!(matches!(
+        (settle(fsl_replay::ZoneCertificateRefusal::UnsupportedItem)).native_value(),
         TerminalValue::Failed
-    );
+    ));
 }
 
 /// FSpec FR-418-AC-10 (TC-700): every certificate lists `initials`, never
@@ -1238,18 +1291,18 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
 #[test]
 fn a_certificate_with_no_initials_is_malformed_at_initials() {
     let (world, certificate) = no_late_reply();
-    assert_eq!(
-        verdict(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    assert_verdict(
+        &(verdict(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let mut tampered = certificate;
     tampered.initials.clear();
-    assert_eq!(
-        verdict(&world, &tampered),
-        rejected(
+    assert_verdict(
+        &(verdict(&world, &tampered)),
+        &(rejected(
             CertificateRule::Malformed,
-            CertificateLocus::CertificateMember(CertificateMember::Initials)
-        )
+            CertificateLocus::CertificateMember(CertificateMember::Initials),
+        )),
     );
 }
 
@@ -1391,9 +1444,9 @@ fn a_strict_guard_at_the_reset_value_is_not_an_advancing_cycle() {
          time invariant Bounded when { true } { self.x <= 1 ms }\n",
     );
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
-    assert_eq!(
-        verdict(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    assert_verdict(
+        &(verdict(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let ping = certificate
         .edges
@@ -1464,9 +1517,9 @@ fn a_guard_on_a_never_reset_clock_is_not_an_advancing_cycle() {
          time invariant Bounded when { true } { self.x <= 1 ms }\n",
     );
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
-    assert_eq!(
-        verdict(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    assert_verdict(
+        &(verdict(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let ping = certificate
         .edges
@@ -1564,9 +1617,9 @@ fn bounds_below_a_quantifier_family_constant_are_rejected() {
     assert_eq!(honest.scale, filament_exact::Integer::from(1_i64));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(0)]);
     assert_eq!(honest.lu_bounds.upper, [bound(0), bound(0), bound(1)]);
-    assert_eq!(
-        family_verdict(&sibling, &honest),
-        ZoneCertificateVerdict::Accepted
+    assert_verdict(
+        &(family_verdict(&sibling, &honest)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let bounds = rejected(
         CertificateRule::Malformed,
@@ -1592,7 +1645,7 @@ fn bounds_below_a_quantifier_family_constant_are_rejected() {
         forged.lu_bounds.lower[place] = None;
         forged.lu_bounds.upper[place] = None;
     }
-    assert_eq!(family_verdict(&real, &forged), bounds);
+    assert_verdict(&(family_verdict(&real, &forged)), &(bounds));
     // One family bound alone, one below its constant.
     for (lower, value) in [(true, 4), (false, -1)] {
         let mut lowered = proved(family_claim(&sibling));
@@ -1602,7 +1655,7 @@ fn bounds_below_a_quantifier_family_constant_are_rejected() {
             &mut lowered.lu_bounds.upper
         };
         side[1] = bound(value);
-        assert_eq!(family_verdict(&sibling, &lowered), bounds, "{lower}");
+        assert_verdict(&(family_verdict(&sibling, &lowered)), &(bounds));
     }
 }
 

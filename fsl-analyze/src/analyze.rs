@@ -1763,6 +1763,29 @@ impl ItemDetail {
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The actual request owner refused retaining the original closed-form stop.
+    #[error("closed-form source retention refused: {failure:?}")]
+    ClosedFormRetention {
+        /// Original checked scheduling subject.
+        subject: fsl_replay::ScheduleSubject,
+        /// Original native outcome, restored before returning denial.
+        original: fsl_replay::ClosedFormOutcome,
+        /// Native miss projection established before source retention.
+        miss: Option<serde_json::Value>,
+        /// Native accounting retained without substituting a successful record.
+        accounting: Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
+        /// Original request admission failure.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// A provider returned a shared proof before the trust policy's owning phase.
+    #[error("hybrid trust certification encountered a prematurely shared proof")]
+    HybridCertificationPhase(fsl_replay::HybridSettlement),
+    /// A protocol proof was shared before unchecked-premise certification was applied.
+    #[error("protocol premise certification encountered a prematurely shared proof")]
+    ProtocolCertificationPhase(ModelCheckRecord<ProtocolTransition>),
     /// The actual owner denied certification-policy retention; all original records remain in request order.
     #[error("certification policy source retention refused: {failure:?}")]
     CertificationRetention {
@@ -1794,6 +1817,14 @@ pub enum AnalyzeRefusal {
         original: fsl_eval::simulation::model::ModelKeyError,
         /// The classification supplied by the original checker.
         code: fsl_foundation::Code,
+    },
+    /// The request could not retain a graph value for both native and terminal output.
+    #[error("state graph value retention refused: {failure:?}")]
+    GraphValueRetention {
+        /// The original report in its original allocation, including evidence and native metadata.
+        original: Box<GraphReport>,
+        /// The originating request's actual admission refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// The request could not retain a zone value for both native and terminal output.
     #[error("zone value retention refused: {failure:?}")]
@@ -2113,11 +2144,23 @@ impl AnalyzeRefusal {
                     )
                     .with_details(Some(details))])
             }
-            Self::CertificationRetention { failure, .. }
+            Self::HybridCertificationPhase(_) | Self::ProtocolCertificationPhase(_) => {
+                let code = fsl_foundation::Code::RuntimeInvariant;
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some("established-invariant-broken"),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
+            }
+            Self::ClosedFormRetention { failure, .. }
+            | Self::CertificationRetention { failure, .. }
             | Self::TaskProofRetention { failure, .. }
             | Self::CertificateRetention { failure, .. }
             | Self::GraphStopRetention { failure, .. }
-            | Self::ZoneValueRetention { failure, .. } => {
+            | Self::ZoneValueRetention { failure, .. }
+            | Self::GraphValueRetention { failure, .. } => {
                 let (code, cause) = fsl_replay::output_admission_catalog(failure);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -3167,14 +3210,6 @@ pub(crate) enum Refusal {
     /// `incomplete`: the request's subject exhausted a resource bound before
     /// the engine ran.
     Incomplete(fsl_replay::IncompleteCause),
-    /// `incomplete` after request output admission refused, with the original
-    /// native catalog pair and counters retained as diagnostic detail.
-    IncompleteWithDiagnostic {
-        /// The output owner's code and cause.
-        catalog: CatalogCode,
-        /// The original limit, consumed amount, request, and source locus.
-        detail: Box<serde_json::Map<String, serde_json::Value>>,
-    },
     /// `unsupported` with the refusal's own diagnostic.
     Unsupported(CatalogCode),
     /// `unsupported` with structured details naming the unavailable package fact.
@@ -5576,12 +5611,26 @@ fn settle(
                 ..AnalyzeRecord::of(index, terminal(settlement))
             }
         }
-        EngineReport::StateGraph(graph) => {
-            let settlement = terminal(TerminalRecord::of_state_graph(
+        EngineReport::StateGraph(mut graph) => {
+            let terminal_record = match TerminalRecord::of_state_graph(
                 index,
                 backend,
-                &graph.record,
-            ));
+                graph.record,
+                output_admission,
+            ) {
+                Ok((terminal, original)) => {
+                    graph.record = original;
+                    terminal
+                }
+                Err((original, failure)) => {
+                    graph.record = original;
+                    return Err(AnalyzeRefusal::GraphValueRetention {
+                        original: graph,
+                        failure,
+                    });
+                }
+            };
+            let settlement = terminal(terminal_record);
             AnalyzeRecord {
                 state_graph: Some(graph),
                 ..AnalyzeRecord::of(index, settlement)
@@ -5726,14 +5775,6 @@ fn settle(
         }
         EngineReport::Refused(Refusal::Incomplete(cause)) => record(
             terminal(TerminalRecord::incomplete(index, backend, cause)),
-            None,
-        ),
-        EngineReport::Refused(Refusal::IncompleteWithDiagnostic { catalog, detail }) => record(
-            terminal(
-                TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
-                    .with_diagnostic(Some(catalog))
-                    .with_diagnostic_detail(*detail),
-            ),
             None,
         ),
         EngineReport::Refused(Refusal::Allocation {

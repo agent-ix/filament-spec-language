@@ -18,6 +18,11 @@ use super::*;
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r39_a_closure_forged_for_a_false_relation_is_rejected_violating_member() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     const NONDETERMINISTIC: &str =
         "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let vault = Vault::Custom(NONDETERMINISTIC);
@@ -31,9 +36,9 @@ fn r39_a_closure_forged_for_a_false_relation_is_rejected_violating_member() {
         panic!("a false relation cannot certify");
     };
     assert_eq!(rejection.rule, CertificateRule::ViolatingMember);
-    let record = fixture.settle(proof, ModelCheckLimits::default());
+    let record = fixture.settle(proof, ModelCheckLimits::default(), &mut output_admission);
     assert!(matches!(
-        record.value,
+        record.value.native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected { .. })
     ));
 }

@@ -929,7 +929,10 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
     ));
     let record = analyzed(&violated);
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(*terminal.value(), TerminalValue::Refuted);
+    assert!(matches!(
+        (*terminal.value()).native_value(),
+        TerminalValue::Refuted
+    ));
     let counterexample = record.counterexample().expect("the replayed lasso");
     assert!(counterexample.lasso.is_some(), "{counterexample:?}");
     assert!(matches!(
@@ -938,13 +941,13 @@ fn the_item_settles_from_its_liveness_half_once_safety_is_proved() {
     ));
 
     let holds = analyzed(&polling(false, true));
-    assert_eq!(
-        *holds.terminal().expect("a terminal record").value(),
+    assert!(matches!(
+        (*holds.terminal().expect("a terminal record").value()).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified,
         }
-    );
+    ));
 }
 
 /// FR-144's settlement of the item from both halves (TC-1170), over the
@@ -993,7 +996,7 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-        &record.value
+        record.value.native_value()
     else {
         panic!("the safety rejection must retain its original typed locus: {record:?}");
     };

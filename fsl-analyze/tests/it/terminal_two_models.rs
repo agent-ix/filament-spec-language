@@ -444,7 +444,7 @@ fn package_state_graph_value(
     let terminal = record
         .terminal()
         .expect("the package claim has a terminal outcome");
-    if *terminal.value() == fsl_replay::TerminalValue::Failed {
+    if matches!(terminal.value(), fsl_replay::TerminalValue::Failed) {
         panic!(
             "the package state-graph route failed: {:?}",
             terminal.diagnostic()
@@ -610,7 +610,7 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
         );
         reset_start(&mut world, if terminal_at_start { 1 } else { 0 }, 1);
         let source_run = source_state_graph_run(&world, claim_name);
-        let source = source_run.items[0][0].outcome.clone();
+        let source = &source_run.items[0][0].outcome;
         let (package, package_run, package_record) =
             package_state_graph_value(&world, &handoff(&world), claim_name);
         match name {
@@ -719,7 +719,10 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                     matches!(source, fsl_replay::StateGraphOutcome::Undefined { .. }),
                     "source: {source:?}"
                 );
-                assert_eq!(package, fsl_replay::TerminalValue::Refuted);
+                assert!(matches!(
+                    (package).native_value(),
+                    fsl_replay::TerminalValue::Refuted
+                ));
             }
             other => panic!("unknown fixture {other}"),
         }
@@ -1582,7 +1585,10 @@ fn a_vault_only_deadlock_item_settles_refuted_and_replays_on_both_routes() {
     let world = two_models(&terminals).reading_vault_only();
     for record in settled_records(&world) {
         let (_, value) = crate::derived_request_support::settled(&record);
-        assert_eq!(value, fsl_replay::TerminalValue::Refuted, "{record:?}");
+        assert!(matches!(
+            (value).native_value(),
+            fsl_replay::TerminalValue::Refuted
+        ));
         let found = record.model_check.expect("EN-1's record");
         let counterexample = found
             .counterexample

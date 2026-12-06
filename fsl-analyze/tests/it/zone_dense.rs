@@ -211,7 +211,7 @@ fn symmetry_permutes_each_timer_with_its_clock() {
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            &record.value,
+            record.value.native_value(),
             TerminalValue::Proved {
                 basis: ProofBasis::Reduced { .. },
                 certification: fsl_replay::Certification::Uncertified,
@@ -455,15 +455,15 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
         |_| panic!("no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    let TerminalValue::Unsupported(cause) = &record.value else {
+    let TerminalValue::Unsupported(cause) = record.value.native_value() else {
         panic!("expected V-8, got {record:?}");
     };
-    assert_eq!(
-        *cause,
+    assert!(matches!(
+        cause,
         UnavailabilityCause::UnsupportedReduction {
-            reduction: ReductionKind::PartialOrder
+            reduction: ReductionKind::PartialOrder,
         }
-    );
+    ));
     assert_eq!(cause.as_str(), "unsupported-requested-capability");
 }
 
@@ -531,10 +531,10 @@ fn strong_fairness_reads_enabledness_between_positions() {
             .any(|reason| matches!(reason, ComponentReason::Strong { .. })),
         "{components:?}"
     );
-    assert_eq!(
+    assert!(matches!(
         check(&strong, &certificate, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Accepted)
-    );
+    ));
 }
 
 /// FSpec FR-430 applies symmetry to EN-6's search. The time-lock-freedom
@@ -600,7 +600,7 @@ fn symmetry_admission_is_judged_before_the_search() {
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            record.value,
+            record.value.native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::SymmetryBroken { .. })
         ),
         "{record:?}"

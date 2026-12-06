@@ -320,7 +320,7 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
         PlanResult::NativeEvaluation(original) => native_evaluation_value(original)?,
         PlanResult::NativeEvaluationShared(original) => native_evaluation_value(original.as_ref())?,
         PlanResult::AnalyzeRefused(refusal) => {
-            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Plan))?
+            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Analyze))?
         }
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();

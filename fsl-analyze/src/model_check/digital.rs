@@ -266,7 +266,8 @@ pub fn check_digital<L: ModelLetters>(
         | ModelCheckOutcome::RecoveryView { .. }
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         | ModelCheckOutcome::BoundReached { .. }
-        | ModelCheckOutcome::Stopped { .. } => None,
+        | ModelCheckOutcome::Stopped { .. }
+        | ModelCheckOutcome::StoppedShared { .. } => None,
     };
     Ok(DigitalCheckOutcome { outcome, non_zeno })
 }

@@ -133,19 +133,21 @@ impl Fixture {
         &self,
         proof: ProductClosureCertificate,
         limits: ModelCheckLimits,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> fsl_replay::HyperRecord {
         let request = ProductClosureRequest {
             subject: self.checked_subject(),
             meter: UNLIMITED,
         };
         settle_hyper_check(
-            &HyperOutcome::Holds {
+            HyperOutcome::Holds {
                 certificates: vec![proof],
                 stats: RunStats::default(),
             },
             &limits,
             &[ModelCheckLimit::MaxRelationTuples],
             Some(&request),
+            output_owner,
             &Cancel::new(),
             |_| panic!("a holding certificate never replays a counterexample"),
         )
@@ -221,6 +223,11 @@ fn assert_state_rejection(
 #[trace("FR-163-AC-1", "FR-163-AC-10", "FR-182-AC-17")]
 #[test]
 fn hp1_det_certificate_is_deterministic_and_independently_certified() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
     let proof = fixture.proof(ModelCheckLimits::default());
     let repeated = fixture.proof(ModelCheckLimits::default());
@@ -261,20 +268,20 @@ fn hp1_det_certificate_is_deterministic_and_independently_certified() {
     let expected = &subject.executions[0].transitions[0];
     assert_eq!(edge["pre_state"], state_locus(&expected.pre_state)["key"]);
     assert_eq!(edge["post_state"], state_locus(&expected.post_state)["key"]);
-    assert_eq!(
+    assert!(matches!(
         fixture
             .check(&proof, ModelCheckLimits::default())
             .expect("independent check"),
         ProductClosureCheck::Accepted
-    );
-    let record = fixture.settle(proof, ModelCheckLimits::default());
-    assert_eq!(
-        record.value,
+    ));
+    let record = fixture.settle(proof, ModelCheckLimits::default(), &mut output_admission);
+    assert!(matches!(
+        record.value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
-            certification: Certification::Certified
+            certification: Certification::Certified,
         }
-    );
+    ));
     assert!(record.counterexample.is_none());
     assert_eq!(record.certificates.len(), 1);
 }
@@ -451,14 +458,14 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     else {
         panic!("expected first unpaid tuple");
     };
-    assert_eq!(
-        cause,
+    assert!(matches!(
+        &cause,
         IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxRelationTuples,
             value: 63,
             required: None,
         }
-    );
+    ));
     assert_eq!(tuple.count, 64);
     let false_at_last = Fixture::new(Vault::Secure,
         "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { not (pre(x.self.h) = 1 and pre(x.self.l) = 1 and x.i = 1 and pre(y.self.h) = 1 and pre(y.self.l) = 1 and y.i = 1) }");
@@ -487,8 +494,25 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
             executions[1].transitions[7].clone()
         ]
     );
-    let record = fixture.settle(proof.clone(), tight);
-    assert_eq!(record.value, TerminalValue::Incomplete(cause));
+    let record = fixture.settle(proof.clone(), tight, &mut output_admission);
+    let (
+        Some(IncompleteCause::LimitReached {
+            limit,
+            value,
+            required,
+        }),
+        IncompleteCause::LimitReached {
+            limit: expected_limit,
+            value: expected_value,
+            required: expected_required,
+        },
+    ) = (record.value.incomplete_cause(), &cause)
+    else {
+        panic!("both the checker and settlement preserve their exact limit stop");
+    };
+    assert_eq!(limit, expected_limit);
+    assert_eq!(value, expected_value);
+    assert_eq!(required, expected_required);
     assert_eq!(record.count, Some(64));
     assert!(record.counterexample.is_none());
     assert!(record.certificates.is_empty());
@@ -655,6 +679,11 @@ fn assert_tuple_conforms(cause: serde_json::Value) {
 #[trace("FR-163-AC-6", "FR-163-AC-12")]
 #[test]
 fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     const NONDETERMINISTIC: &str =
         "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let true_text = "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { true }";
@@ -731,12 +760,12 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
             );
             assert!(edge["result"].is_null());
         }
-        let record = fixture.settle(proof, ModelCheckLimits::default());
+        let record = fixture.settle(proof, ModelCheckLimits::default(), &mut output_admission);
         assert!(matches!(
-            record.value,
+            record.value.native_value(),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected { .. })
         ));
-        let cause = written_cause(record.value);
+        let cause = written_cause(record.value, &mut output_admission);
         assert_eq!(
             cause,
             serde_json::json!({"type": "certificate-rejected", "rule": spelled, "at": wire})
@@ -938,6 +967,11 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
 #[trace("FR-163-AC-4", "FR-182-AC-17")]
 #[test]
 fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
     let proof = fixture.proof(ModelCheckLimits::default());
     for (limit, states, transitions) in [
@@ -951,26 +985,34 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
             },
             ..ModelCheckLimits::default()
         };
-        assert_eq!(
-            fixture.check(&proof, limits).expect("graph limit"),
-            ProductClosureCheck::Stopped {
-                cause: IncompleteCause::LimitReached {
-                    limit,
-                    value: 1,
-                    required: None
+        let ProductClosureCheck::Stopped {
+            cause:
+                IncompleteCause::LimitReached {
+                    limit: checked_limit,
+                    value,
+                    required,
                 },
-                tuple: None
-            }
-        );
-        let record = fixture.settle(proof.clone(), limits);
-        assert_eq!(
-            record.value,
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit,
-                value: 1,
-                required: None
-            })
-        );
+            tuple,
+        } = fixture.check(&proof, limits).expect("graph limit")
+        else {
+            panic!("the graph checker preserves the exact stopped row");
+        };
+        assert_eq!(checked_limit, limit);
+        assert_eq!(value, 1);
+        assert_eq!(required, None);
+        assert!(tuple.is_none());
+        let record = fixture.settle(proof.clone(), limits, &mut output_admission);
+        let Some(IncompleteCause::LimitReached {
+            limit: actual_limit,
+            value,
+            required,
+        }) = record.value.incomplete_cause()
+        else {
+            panic!("the settlement retains the exact graph stop");
+        };
+        assert_eq!(*actual_limit, limit);
+        assert_eq!(*value, 1);
+        assert_eq!(*required, None);
         assert_eq!(record.count, None);
         assert!(record.counterexample.is_none());
     }

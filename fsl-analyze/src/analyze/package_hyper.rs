@@ -384,6 +384,7 @@ impl<'a> PackageHyperSubject<'a> {
         };
         let mut reports = Vec::with_capacity(run.instances.len());
         for instance in run.instances {
+            let exploration = instance.stats;
             let settled = match fsl_replay::settle_package_existential(
                 certificate,
                 instance,
@@ -442,7 +443,7 @@ impl<'a> PackageHyperSubject<'a> {
                 backend_evidence: None,
                 record: settled.record,
                 instance: None,
-                exploration: instance.stats,
+                exploration,
                 counterexample: if refuted { wire.clone() } else { None },
                 evidence: if !refuted { wire } else { None },
                 certificate_document: None,

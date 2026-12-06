@@ -3827,7 +3827,15 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 (&Finding::ConstraintBoundary, &mut constrained),
                 (&Finding::InstanceBoundLimited, &mut instance_limited),
             ] {
-                if state.findings.contains(finding) {
+                if state.findings.iter().any(|actual| {
+                    matches!(
+                        (actual, finding),
+                        (Finding::BoundLimited, Finding::BoundLimited)
+                            | (Finding::MessagesBoundLimited, Finding::MessagesBoundLimited)
+                            | (Finding::ConstraintBoundary, Finding::ConstraintBoundary)
+                            | (Finding::InstanceBoundLimited, Finding::InstanceBoundLimited)
+                    )
+                }) {
                     set.insert(state.reconstruction.model_key.clone());
                 }
             }

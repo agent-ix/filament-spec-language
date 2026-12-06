@@ -142,9 +142,9 @@ fn timed_hidden_candidates_die_by_time_and_the_certificate_is_accepted() {
         certificate.edges
     );
     assert!(!single_positions(&certificate).is_empty());
-    assert_eq!(
-        checked(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &(checked(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
 }
 
@@ -293,9 +293,9 @@ fn timed_hidden_a_stutter_and_a_guarded_step_split_the_zone() {
     .unwrap_or_else(|refusals| panic!("{refusals:?}"))
     .with_abstract_hidden_initials(&abstract_document, &[false, true]);
     let certificate = certified(&world);
-    assert_eq!(
-        checked(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &(checked(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
 
     // The certificate carries the union of rows across guard-split zones.
@@ -386,9 +386,9 @@ fn timed_hidden_candidates_with_different_resets_keep_independent_clock_blocks()
     .unwrap_or_else(|refusals| panic!("{refusals:?}"))
     .with_abstract_hidden_initials(&abstract_document, &[false, true]);
     let certificate = certified(&world);
-    assert_eq!(
-        checked(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &(checked(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let part = certificate.refinement.as_ref().expect("refinement part");
     assert!(part.positions.iter().any(|position| {
@@ -497,9 +497,9 @@ fn timed_hidden_simultaneous_deaths_are_one_edge_the_checker_accepts() {
         "{:?}",
         certificate.edges
     );
-    assert_eq!(
-        checked(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &(checked(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
 }
 
@@ -656,9 +656,9 @@ fn timed_hidden_a_time_locked_dead_region_is_a_required_locked_node() {
     let index = unwitnessed_edge(&certificate, |edge| {
         matches!(edge.silent, Some(SilentMove::Dies { .. })) && certificate.nodes[edge.to].locked
     });
-    assert_eq!(
-        checked(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &(checked(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let altered = without_edge(&certificate, index);
     match checked(&world, &altered) {
@@ -955,10 +955,10 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
         |_| panic!("an undecided producer outcome has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        (record.value).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoAdmittedBehaviour)
-    );
+    ));
     assert!(
         record.counterexample.is_none(),
         "the edge is not a refutation"
@@ -1073,9 +1073,9 @@ fn dead_locked_initial() -> Refining {
 fn timed_hidden_a_dead_initial_entry_is_required_and_locked() {
     let world = dead_locked_initial();
     let certificate = certified(&world);
-    assert_eq!(
-        checked(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &(checked(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     let dead = *certificate.initials.last().expect("two initial nodes");
     assert!(certificate.nodes[dead].locked);
@@ -1202,9 +1202,9 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
             .any(|edge| matches!(&edge.silent, Some(SilentMove::Dies { .. }))),
         "a candidate dies"
     );
-    assert_eq!(
-        checked(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &(checked(&world, &certificate)),
+        &(ZoneCertificateVerdict::Accepted),
     );
     // ADR-020 CT-4: no core checker covers the liveness half.
     let outcome = both_halves(&world);
@@ -1224,13 +1224,13 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
         |_| panic!("a holding half replays no lasso"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        (record.value).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified,
         }
-    );
+    ));
 }
 
 /// The surviving candidate is the only run once the other is dead: it keeps

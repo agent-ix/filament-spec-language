@@ -386,16 +386,6 @@ pub enum ModelCheckRefusal {
         /// The first capture, in source order, that a `holds` condition reads.
         capture: String,
     },
-    /// A clause that reads a protocol step identity runs over an
-    /// `activation on each` subject (FSpec FR-828 "Instance scope of an
-    /// obligation"): its reads are evaluated inside one obligation instance
-    /// bound to one protocol instance lifetime, which FR-338's instance
-    /// bookkeeping does not provide yet, so the engine returns no verdict.
-    #[error("clause `{clause}` reads a step identity over an `activation on each` subject")]
-    StepReadInstanceScope {
-        /// The clause's name.
-        clause: String,
-    },
     /// The clause has no property automaton: a past operator over a future
     /// one, or more atoms than a letter holds.
     #[error("the clause has no property automaton: {0}")]
@@ -991,24 +981,6 @@ pub(super) fn refuse_capture_read(
     })
 }
 
-/// FSpec FR-828 "Instance scope of an obligation": refuse a clause that reads
-/// a step identity over an `activation on each` subject, before any state is
-/// explored.
-pub(super) fn refuse_instance_scoped_step_read(
-    item: ModelCheckItem<'_>,
-    on_each: bool,
-) -> Result<(), ModelCheckRefusal> {
-    let ModelCheckItem::Clause { clause, letters } = item else {
-        return Ok(());
-    };
-    if on_each && letters.step_reads().reads_any() {
-        return Err(ModelCheckRefusal::StepReadInstanceScope {
-            clause: clause.name().to_owned(),
-        });
-    }
-    Ok(())
-}
-
 /// FR-126: decide `request`'s item over every behaviour of its subject,
 /// polling `cancel` before every expansion and every atom evaluation.
 ///
@@ -1263,7 +1235,8 @@ fn first_refuted_instance<'a>(
             | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
             | ModelCheckOutcome::BoundReached { .. }
             | ModelCheckOutcome::Undecided { .. }
-            | ModelCheckOutcome::Stopped { .. } => None,
+            | ModelCheckOutcome::Stopped { .. }
+            | ModelCheckOutcome::StoppedShared { .. } => None,
         };
         if let (
             Some(position),
@@ -1337,6 +1310,14 @@ fn combine_runs_with_earlier<'a>(
             outcome: earlier,
             cancel: true,
         },
+        ModelCheckOutcome::StoppedShared { cause, .. }
+            if matches!(cause.as_ref(), IncompleteCause::Cancelled { .. }) =>
+        {
+            InstanceVerdict::RunStop {
+                outcome: earlier,
+                cancel: true,
+            }
+        }
         // A limit here is not a run stop: the later refutation is already
         // found.
         ModelCheckOutcome::FingerprintComplete { .. }
@@ -1346,7 +1327,8 @@ fn combine_runs_with_earlier<'a>(
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         | ModelCheckOutcome::BoundReached { .. }
         | ModelCheckOutcome::Undecided { .. }
-        | ModelCheckOutcome::Stopped { .. } => InstanceVerdict::NotProved(earlier),
+        | ModelCheckOutcome::Stopped { .. }
+        | ModelCheckOutcome::StoppedShared { .. } => InstanceVerdict::NotProved(earlier),
     };
     let both = NonZeroUsize::MIN.saturating_add(1);
     let mut fold = InstanceFold::new(both);
@@ -1433,6 +1415,15 @@ fn restat(
             limit,
             stats,
         } => ModelCheckOutcome::Stopped {
+            cause,
+            limit,
+            stats: change(stats),
+        },
+        ModelCheckOutcome::StoppedShared {
+            cause,
+            limit,
+            stats,
+        } => ModelCheckOutcome::StoppedShared {
             cause,
             limit,
             stats: change(stats),

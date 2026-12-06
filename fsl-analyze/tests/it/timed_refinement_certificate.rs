@@ -256,6 +256,11 @@ fn the_treq_certificate_is_a_refinement_form_the_checker_accepts() {
 #[trace("TC-1170", "FR-430-AC-8")]
 #[test]
 fn the_locked_undo_post_state_is_a_locked_entry_node() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = dead_undo(true);
     let certificate = certified(&world);
     let reserved = reserved(&certificate);
@@ -281,9 +286,9 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
     assert_eq!(part.taken[*undo], Some(Taken::Failing));
     let source = certificate.edges[*undo].from;
     assert!(certificate.nodes[source].automaton_state < reserved);
-    assert_eq!(
-        verdict(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &verdict(&world, &certificate),
+        &ZoneCertificateVerdict::Accepted,
     );
     assert_eq!(certified(&world), certificate, "two runs agree");
 
@@ -302,12 +307,14 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
         "{:?}",
         rejection.at
     );
-    let cause = written_cause(TerminalValue::Inconclusive(
-        InconclusiveCause::CertificateRejected {
+    let cause = written_cause(
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: rejection.rule,
-            at: rejection.at,
-        },
-    ));
+            at: fsl_replay::SharedCertificateLocus::try_new(rejection.at, &mut output_admission)
+                .expect("the actual fixture request admits the original step locus"),
+        }),
+        &mut output_admission,
+    );
     assert_valid(
         &provider_definition("CertificateRejected"),
         &cause,
