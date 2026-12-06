@@ -9294,10 +9294,14 @@ mod tests {
 
     /// FR-286-AC-21: owner-denied replay has no result row. QSL-3899 also
     /// requires the unchanged native denial counters in its diagnostic.
-    #[trace("FR-286-AC-21")]
+    #[trace("FR-286-AC-21", "FR-286-AC-43")]
     #[test]
     fn replay_output_admission_preserves_native_denial_details() {
         use fsl_foundation::budget::OutputAdmissionFailure;
+        let schema_document: Value = serde_json::from_str(OUTCOME_SCHEMA_1).unwrap();
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema_document).unwrap();
 
         for (failure, kind) in [
             (
@@ -9333,7 +9337,20 @@ mod tests {
                 } => (*limit, *consumed, *requested),
             };
             let (code, cause) = crate::execute::output_admission_catalog(original);
-            let document = json_of(&OutcomeDocument::from_replay_refusal(&refusal));
+            let outcome = OutcomeDocument::from_replay_refusal(&refusal);
+            // Arch's QSL-3899 ruling retains only this legacy three-member
+            // owner form; it is not an AC-19 schema-conformance assertion.
+            let document = serde_json::to_value(&outcome).unwrap();
+            assert!(!schema.is_valid(&document));
+            if consumed > 9_007_199_254_740_991 {
+                assert!(matches!(outcome.to_bytes(), Err(OutcomeWriteError(
+                    fsl_foundation::canonical_json::CanonicalJsonError::UnsafeInteger { pointer, value }
+                )) if pointer == "/diagnostics/0/details/consumed" && value == consumed.to_string()));
+            } else {
+                let (bytes, actual) = encoded_wire(&outcome);
+                assert_eq!(actual, document);
+                assert!(matches!(read_outcome_document(&bytes), Err(OutcomeReadError::Schema { .. })));
+            }
             assert_eq!(document["category"], code.category().as_str());
             assert_eq!(document["last_stage"], "S8");
             assert_eq!(document["result"], Value::Null);
@@ -9362,6 +9379,14 @@ mod tests {
                 if *actual == requested
             ));
         }
+        // Physical allocation remains on the positive canonical/schema/reader
+        // path; the owner-form exception never weakens the shared validator.
+        let physical = json_of(&OutcomeDocument::from_replay_refusal(
+            &ReplayRefusal::WitnessCodec(crate::CauseCodecError::ProofBasisAllocation { requested: 4096 })
+        ));
+        assert_eq!(physical["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(physical["diagnostics"][0]["cause"], "allocation-failed");
+        assert_eq!(physical["diagnostics"][0]["details"], json!({"requested": "4096"}));
     }
 
     /// FSpec FR-286-AC-21: a refused replay outcome has no result row.
