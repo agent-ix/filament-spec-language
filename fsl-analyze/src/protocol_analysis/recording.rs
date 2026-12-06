@@ -1510,6 +1510,7 @@ pub(crate) fn assess_selected_recording_native<
 /// Retain every requested raw prefix before the one settled native qualification.
 /// None for prefixes means preparation refused; the retained settled owner carries
 /// that actual refusal and must not publish a successful empty incremental list.
+#[implements("FR-895-AC-58", "FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
 pub(crate) fn assess_selected_recording_native_prefixes<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,
@@ -1701,6 +1702,7 @@ fn resolve_protocol<'a>(
     }
 }
 
+#[implements("FR-895-AC-58")]
 fn prefix_population_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     population: Option<&[ActivatedRolePopulation]>,
     admitted: &AdmittedRecording,
@@ -1944,6 +1946,7 @@ fn assess_with_input_retained<'a>(
 }
 
 #[implements("FR-990-AC-12")]
+#[implements("FR-895-AC-58")]
 fn assess_admitted_input<'tables>(
     package: &CheckedPackage<'_, '_>,
     protocol: &CheckedProtocol<'_>,
@@ -5810,6 +5813,7 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
 /// Preserves original admission/resource refusals; absent prefixes accompany the
 /// settled owner's actual preparation refusal, never a successful empty result.
 #[cfg(feature = "test-support")]
+#[implements("FSpec-FR-737-AC-10", "FR-895-AC-58")]
 pub fn recording_assessment_native_prefixes<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,
