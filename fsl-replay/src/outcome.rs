@@ -3473,6 +3473,46 @@ where
 }
 
 impl OutcomeDiagnostic {
+    /// Project the original codec failure through its catalog pair and native
+    /// detail helpers, borrowing its request-owner refusal without replacement.
+    /// QSL-3899 requires this transport; no broader funding claim is made.
+    pub fn from_cause_codec_error(error: &crate::CauseCodecError) -> Self {
+        let (code, cause) = error.catalog();
+        let diagnostic = Self::new(Some(cause), code.as_str(), None, error.to_string());
+        if let Some(failure) = error.output_admission_failure() {
+            return diagnostic.with_output_admission_details(failure);
+        }
+        if let Some(requested) = error.native_requested_bytes() {
+            return diagnostic.with_details(Some(native_allocation_details(requested, None)));
+        }
+        use filament_semantic_value::declaration::{EnvironmentFailure, EnvironmentLimitKind, StorageUnit};
+        let storage = match error {
+            crate::CauseCodecError::Storage { failure, .. }
+            | crate::CauseCodecError::ValueWire(fsl_foundation::value_wire::ValueWireError::Storage { failure, .. }) => Some(failure),
+            _ => None,
+        };
+        let details = match storage {
+            Some(EnvironmentFailure::Allocation(request) | EnvironmentFailure::Capacity(request)) => {
+                let mut details = native_allocation_details(request.amount(), None);
+                details.insert("unit".to_owned(), match request.unit() {
+                    StorageUnit::Bytes => "bytes",
+                    StorageUnit::AdditionalElements => "additional-elements",
+                }.into());
+                Some(details)
+            }
+            Some(EnvironmentFailure::Limit(limit)) => Some(serde_json::Map::from_iter([
+                ("limit_kind".to_owned(), match limit.kind() {
+                    EnvironmentLimitKind::AncestorSteps => "ancestor_steps",
+                    EnvironmentLimitKind::WorkUnits => "work_units",
+                }.into()),
+                ("limit".to_owned(), limit.configured_bound().to_string().into()),
+                ("required".to_owned(), limit.actual().to_string().into()),
+            ])),
+            Some(EnvironmentFailure::Refused(_)) | None => None,
+        };
+        diagnostic.with_details(details)
+    }
+
     /// Attach the original request output owner's counters without changing
     /// its catalog classification. Shared by replay and analyze retention.
     /// QSL-3899's owner-forwarding ruling requires these native counters;
@@ -5303,9 +5343,9 @@ impl OutcomeDocument {
         Self::from_replay_row(result, 0, Ok(row))
     }
 
-    /// An FR-286 internal-failure outcome when one FR-323 result row failed
-    /// to serialize. The row position identifies which row could not be
-    /// written; no partial replay result is retained.
+    /// An FR-286 outcome when one FR-323 result row failed to serialize.
+    /// Original owner and native failures retain their classification; the
+    /// row position identifies the failed row, without a partial result.
     pub fn from_replay_output_failure(
         row_position: usize,
         error: &crate::result::CauseCodecError,
@@ -5792,14 +5832,10 @@ fn replay_row_output_failure(
     row_position: usize,
     error: &crate::result::CauseCodecError,
 ) -> OutcomeDocument {
-    OutcomeDocument::new(Operation::Replay, None, Category::InternalFailure).with_diagnostics(vec![
-        OutcomeDiagnostic::new(
-            Some("output-failure"),
-            Code::OutputFailure.as_str(),
-            None,
-            format!("replay result row at position {row_position} did not serialize: {error}"),
-        ),
-    ])
+    let mut diagnostic = OutcomeDiagnostic::from_cause_codec_error(error);
+    diagnostic.message = format!("replay result row at position {row_position} did not serialize: {error}");
+    OutcomeDocument::new(Operation::Replay, None, error.catalog().0.category())
+        .with_diagnostics(vec![diagnostic])
 }
 
 fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
