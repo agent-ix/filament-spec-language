@@ -652,6 +652,7 @@ mod proof_view_tests {
     use super::*;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
+    use std::sync::Arc;
 
     #[test]
     #[trace("FR-290-AC-16", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
@@ -669,10 +670,19 @@ mod proof_view_tests {
             let value = TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 5 },
                 certification: Certification::Certified,
-            }
-            .cap_certification_from_bytes();
+            };
+            owner
+                .admit_output_materialization(TerminalValue::retention_bytes())
+                .unwrap();
+            let original = Arc::new(value);
+            let original_basis = std::ptr::from_ref(original.proof_basis().unwrap());
+            let value = TerminalValue::Shared(Arc::clone(&original)).cap_certification_from_bytes();
             assert_eq!(value.certification(), Some(Certification::Uncertified));
-            let original_basis = std::ptr::from_ref(value.proof_basis().unwrap());
+            assert_eq!(original.certification(), Some(Certification::Certified));
+            assert!(matches!(
+                original.proof_basis(),
+                Some(ProofBasis::BoundedComplete { depth: 5 })
+            ));
             let prefix = (owner.work_units(), owner.output_bytes());
             let record =
                 TerminalRecord::with_backend(RequestIndex::new(7), BackendId::new("cvc5"), value)
