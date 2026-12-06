@@ -624,6 +624,91 @@ fn protocol_and_cst_vectors_execute_against_independent_oracles() {
 }
 
 #[test]
+#[trace("FR-350-AC-43", "FSpec-FR-322-AC-667")]
+fn induction_expression_vectors_execute_through_the_pinned_compile_route() {
+    let (fspec, corpus) = published_corpus();
+    let report = qualify(fspec.path(), corpus.path(), &["V1-EXPR-028"]);
+    assert_eq!(
+        capability_outcome(&report, "V1-EXPR-028"),
+        "passed",
+        "{report}"
+    );
+    for id in ["V1-EXPR-028-positive", "V1-EXPR-028-refusal"] {
+        assert_eq!(
+            vector_outcome(&report, "V1-EXPR-028", id),
+            "passed",
+            "{id}: {report}"
+        );
+    }
+}
+
+#[test]
+#[trace(
+    "FR-350-AC-43",
+    "FR-350-AC-73",
+    "FSpec-FR-336-AC-1",
+    "FSpec-FR-336-AC-4"
+)]
+fn linked_assembly_tool_vectors_execute_through_the_public_adapter() {
+    let (fspec, corpus) = published_corpus();
+    let mut value = read_corpus(corpus.path());
+    value["vectors"] = Value::Array(
+        value["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|vector| {
+                vector["id"] == "V1-PROT-003-linked-assembly-positive"
+                    || vector["id"] == "V1-PROT-003-linked-assembly-refusal"
+            })
+            .cloned()
+            .collect(),
+    );
+    value["results"] = Value::Array(
+        value["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|result| {
+                result["vector_id"] == "V1-PROT-003-linked-assembly-positive"
+                    || result["vector_id"] == "V1-PROT-003-linked-assembly-refusal"
+            })
+            .cloned()
+            .collect(),
+    );
+    write_corpus(corpus.path(), &value);
+    let report = qualify(fspec.path(), corpus.path(), &["V1-PROT-003"]);
+    assert_eq!(
+        capability_outcome(&report, "V1-PROT-003"),
+        "passed",
+        "{report}"
+    );
+    for id in [
+        "V1-PROT-003-linked-assembly-positive",
+        "V1-PROT-003-linked-assembly-refusal",
+    ] {
+        assert_eq!(
+            vector_outcome(&report, "V1-PROT-003", id),
+            "passed",
+            "{id}: {report}"
+        );
+    }
+    let row = report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["capability_id"] == "V1-PROT-003")
+        .unwrap();
+    for class in ["positive", "refusal"] {
+        assert_eq!(row["vector_counts"][class]["executed"], 1, "{class}");
+        assert_eq!(
+            row["vector_counts"][class]["outcomes"]["passed"], 1,
+            "{class}"
+        );
+    }
+}
+
+#[test]
 #[trace("FR-350-AC-66", "FR-350-AC-67", "FR-350-AC-68")]
 fn protocol_and_recovery_oracle_mutations_fail_comparison() {
     for (capability, pointer, replacement) in [

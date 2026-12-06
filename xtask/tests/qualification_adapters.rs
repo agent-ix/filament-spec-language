@@ -25,6 +25,39 @@ use tempfile::TempDir;
 const COUNTER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction digits using v(x: Int[0,9], y: Int[0,9]): Integer pure { x * 10 + y }\n";
 const FALSE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction negative using v(x: Int[0,9]): Boolean pure { x < 0 }\n";
 
+#[test]
+#[trace("FSpec-FR-322-AC-667")]
+fn published_checked_package_schema_accepts_typed_induction_body() {
+    let schema: Value = serde_json::from_slice(
+        filament_specification::published_file("proposals/checked-package-v2/schema.json")
+            .expect("published checked-package schema"),
+    )
+    .expect("schema JSON");
+    let validator = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .with_document("urn:filament:checked-package:v2".to_owned(), schema)
+        .compile(&json!({"$ref":"urn:filament:checked-package:v2#/$defs/InductionBody"}))
+        .expect("induction body definition resolves in the pinned schema");
+    let reference = json!({
+        "term": "reference",
+        "target": {"package":"pkg", "path":["F", "step"], "ordinal":0}
+    });
+    let body = json!({
+        "term":"aggregate",
+        "members":[
+            {"term":"binding", "name":"property", "value":reference},
+            {"term":"binding", "name":"base", "value":reference},
+            {"term":"binding", "name":"step", "value":reference},
+            {"term":"binding", "name":"order", "value":reference}
+        ]
+    });
+    assert!(validator.is_valid(&body), "{body}");
+
+    let mut reordered = body.clone();
+    reordered["members"].as_array_mut().unwrap().swap(0, 1);
+    assert!(!validator.is_valid(&reordered), "{reordered}");
+}
+
 fn replay_with_packages(
     request: fsl_replay::ReplayRequestWire,
     limits: fsl_replay::ReplayLimits,
