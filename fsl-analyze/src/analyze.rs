@@ -7775,7 +7775,8 @@ mod tests {
             )
             .expect("the declared fixture request admits");
             let records = terminal_records(records);
-            serde_json::to_value(OutcomeItem::from_terminal(&records[0])).expect("serializes")
+            OutcomeItem::wire_from_terminal_using(&records[0], &mut output_admission)
+                .expect("the declared output owner admits the original terminal")
         };
 
         let unbounded = written(refusing(|| Refusal::RequiresBound));
