@@ -225,7 +225,7 @@ fn settle_existential_read(
                     Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                 }
             },
-            Err(refusal) => Row::refused(&refusal)?,
+            Err(refusal) => Row::refused(refusal)?,
         })
     };
     let row = match instance.outcome {
