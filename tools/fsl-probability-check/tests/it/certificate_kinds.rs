@@ -229,13 +229,11 @@ fn measure_bounds_are_checked_over_a_prefix(one_state: ExactProbLimits) {
     assert!(request.is_none(), "{request:?}");
     assert!(
         matches!(&stopped, fsl_analyze::analyze::Settlement::Terminal(record)
-        if record.value() == &fsl_replay::TerminalValue::Incomplete(
-            fsl_replay::IncompleteCause::LimitReached {
+        if matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
                 value: 1,
                 required: None,
-            }
-        )),
+            }))),
         "one state settles nothing: {stopped:?}"
     );
 
@@ -424,7 +422,7 @@ fn a_finite_horizon_quantile_certificate_is_accepted() {
     );
     assert!(certificate.is_none());
     assert!(
-        matches!(&settlement,fsl_analyze::analyze::Settlement::Terminal(record) if record.value()==&fsl_replay::TerminalValue::Refuted),
+        matches!(&settlement,fsl_analyze::analyze::Settlement::Terminal(record) if matches!(record.value().native_value(), fsl_replay::TerminalValue::Refuted)),
         "{settlement:?}"
     );
 }

@@ -4775,6 +4775,31 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
     }
 }
 
+/// Assert every retained support row without copying the evaluator's report.
+fn assert_window_support(window: &fsl_replay::spine::FiniteWindowReportView, labels: &[&str]) {
+    use fsl_replay::spine::FiniteWindowReportView;
+    match window {
+        FiniteWindowReportView::Owned(report) => {
+            assert_eq!(report.support.len(), labels.len());
+            for (row, label) in report.support.iter().zip(labels) {
+                assert_eq!(row.position, 1);
+                assert_eq!(row.atom, *label);
+            }
+        }
+        FiniteWindowReportView::Shared(report) => {
+            assert_eq!(report.evaluation.support.len(), labels.len());
+            for (row, label) in report.evaluation.support.iter().zip(labels) {
+                assert_eq!(row.position.index(), 1);
+                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(row.atom.index());
+                assert_eq!(
+                    report.atom_names.get(&atom).map(String::as_str),
+                    Some(*label)
+                );
+            }
+        }
+    }
+}
+
 /// The byte-only adapter retains actual loci and obeys caller source and
 /// finite progress/work boundaries, independently of command file intake.
 fn package_window_adapter_controls(
@@ -5033,9 +5058,10 @@ fn package_window_adapter_controls(
     );
     let legacy_window = legacy.finite_window.as_ref().unwrap();
     let full_window = full.finite_window.as_ref().unwrap();
-    assert_eq!(legacy_window.support, full_window.support);
-    assert_eq!(legacy_window.atom_regions, expected_regions);
-    assert_eq!(legacy_window.atom_regions, full_window.atom_regions);
+    assert_window_support(legacy_window, labels);
+    assert_window_support(full_window, labels);
+    assert_eq!(legacy_window.atom_regions(), &expected_regions);
+    assert_eq!(legacy_window.atom_regions(), full_window.atom_regions());
     // FR-267 "Run identity wire": both library producers over the admitted
     // package bind it, and the claim they drove.
     let bound = full.binding.as_deref().expect("the sampled run binds");
@@ -5077,17 +5103,8 @@ fn package_window_adapter_controls(
         );
     }
     let window = full.finite_window.as_ref().unwrap();
-    assert_eq!(
-        window.support,
-        labels
-            .iter()
-            .map(|label| replay::FiniteWindowSupport {
-                position: 1,
-                atom: (*label).to_owned(),
-            })
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(window.atom_regions, expected_regions);
+    assert_window_support(window, labels);
+    assert_eq!(window.atom_regions(), &expected_regions);
     let checked = crate::support::front_end::checked(
         source_identity.clone(),
         "unit.native",
@@ -5118,10 +5135,7 @@ fn package_window_adapter_controls(
     )
     .expect("the carried ledger accepts the same facts");
     assert_eq!(repeated.ledger, full.ledger);
-    assert_eq!(
-        repeated.finite_window.as_ref().unwrap().support,
-        window.support
-    );
+    assert_window_support(repeated.finite_window.as_ref().unwrap(), labels);
     let bounded = run(&sources, None, 2, accounting).unwrap();
     assert!(matches!(
         bounded.disposition,
@@ -5827,9 +5841,9 @@ fn a_package_clause_run_applies_the_callers_limits_as_the_source_run_does() {
     }
 }
 
-/// FR-255-AC-31: a replay of a clause over a model, with the caller's
-/// `emit.output_bytes` at 1, returns `stage_limit_exceeded` with bound 1 and
-/// that setting. The package route emits nothing, so only the source route is bounded.
+/// FR-255-AC-31: a clause run over a model under the caller's one-byte
+/// `emit.output_bytes` ceiling stops at output, retaining the output-byte
+/// limit and the consumed counter in its refusal.
 #[test]
 #[trace("FR-255-AC-31")]
 fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
@@ -5846,13 +5860,26 @@ fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
         },
     );
     assert_eq!(code, 22, "{value}");
-    let text = value.to_string();
-    assert!(text.contains("stage_limit_exceeded"), "{value}");
-    assert!(text.contains("emit.output_bytes"), "{value}");
-    let fields = &value["disposition"]["refusal"]["fields"];
-    assert_eq!(fields["bound"], "1", "{value}");
-    assert_eq!(fields["actual"], "2", "{value}");
-    assert_eq!(fields["setting"], "emit.output_bytes", "{value}");
+    assert_eq!(value["stage"].as_str(), Some("output"), "{value}");
+    assert_eq!(value["basis"].as_str(), Some("unavailable"), "{value}");
+    assert_eq!(
+        value["code"].as_str(),
+        Some("stage_limit_exceeded"),
+        "{value}"
+    );
+    assert_eq!(
+        value["cause"].as_str(),
+        Some("output-bytes-exceeded"),
+        "{value}"
+    );
+    let details = &value["details"];
+    assert_eq!(
+        details["limit_kind"].as_str(),
+        Some("output_bytes"),
+        "{value}"
+    );
+    assert_eq!(details["limit"].as_u64(), Some(1), "{value}");
+    assert_eq!(details["consumed"].as_u64(), Some(0), "{value}");
 }
 
 /// FR-255-AC-32: a `tl_lowering` cross-evaluation charges the caller's

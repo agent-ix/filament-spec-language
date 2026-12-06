@@ -2364,7 +2364,6 @@ fn checked_invariant_and_call_fault_both_report_the_same_internal_failure_shape(
         checked_invariant_evaluation,
         compiled.package.graph(),
         sources,
-        &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
     );
     let fault = match mapped {
         Err(fault) => match *fault {
@@ -2461,7 +2460,6 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
         )),
         graph,
         sources,
-        &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
     )
     .expect("Completed(true) maps to Ok");
     let disposition = ClauseDisposition::Evaluate(mapped);
@@ -2479,7 +2477,6 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
         )),
         graph,
         sources,
-        &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
     )
     .expect("Completed(false) maps to Ok");
     let disposition = ClauseDisposition::Evaluate(mapped);
@@ -2497,7 +2494,6 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
         )),
         graph,
         sources,
-        &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
     )
     .expect("Undefined maps to Ok");
     let disposition = ClauseDisposition::Evaluate(mapped);
@@ -2521,7 +2517,6 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
         )),
         graph,
         sources,
-        &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
     )
     .expect("Incomplete maps to Ok");
     let disposition = ClauseDisposition::Evaluate(mapped);

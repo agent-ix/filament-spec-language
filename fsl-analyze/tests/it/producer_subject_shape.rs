@@ -53,16 +53,10 @@ fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
     let cancel = Cancel::new();
     let terminating = link();
     let system = ModelSystem::new(terminating.subject().simulation).unwrap();
-    assert_eq!(
-        acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel),
-        Ok(true)
-    );
+    assert!(acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel).unwrap());
     let world = health();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    assert_eq!(
-        acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel),
-        Ok(false)
-    );
+    assert!(!acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel).unwrap());
 }
 
 #[trace("FR-1051-AC-26")]
@@ -72,22 +66,12 @@ fn the_state_and_edge_ceilings_stop_at_the_hand_counted_graph() {
     let world = link();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let read = |states, edges| acyclic_model_graph(&system, &limits(states, edges), &cancel);
-    assert_eq!(read(LINK_STATES, LINK_EDGES), Ok(true));
-    assert_eq!(
-        read(LINK_STATES - 1, LINK_EDGES),
-        Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::States,
-            bound: (LINK_STATES - 1) as u64,
-            actual: LINK_STATES as u64,
-        })
+    assert!(read(LINK_STATES, LINK_EDGES).unwrap());
+    assert!(
+        matches!(read(LINK_STATES - 1, LINK_EDGES), Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::States, bound, actual }) if bound == (LINK_STATES - 1) as u64 && actual == LINK_STATES as u64)
     );
-    assert_eq!(
-        read(LINK_STATES, LINK_EDGES - 1),
-        Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::Edges,
-            bound: (LINK_EDGES - 1) as u64,
-            actual: LINK_EDGES as u64,
-        })
+    assert!(
+        matches!(read(LINK_STATES, LINK_EDGES - 1), Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::Edges, bound, actual }) if bound == (LINK_EDGES - 1) as u64 && actual == LINK_EDGES as u64)
     );
 }
 
@@ -119,7 +103,7 @@ fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
     assert!(matches!(
         &producer,
         Err(ProbabilityDocumentError::Build(issue))
-            if **issue == ExactProbBuildIssue::UndecidedSuccessor
+            if matches!(issue.as_ref(), ExactProbBuildIssue::UndecidedSuccessor)
     ));
 
     let stopped = Cancel::new();
@@ -130,8 +114,8 @@ fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
         IdentityLimits::default(),
         &stopped,
     );
-    assert_eq!(
+    assert!(matches!(
         producer,
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-    );
+    ));
 }

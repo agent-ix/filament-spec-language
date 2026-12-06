@@ -226,7 +226,10 @@ fn missed_state_predicate_bounds_retain_independently_replayed_native_refutation
         let fsl_analyze::analyze::Settlement::Terminal(terminal) = settlement else {
             panic!("native state-event refutation must settle a terminal record");
         };
-        assert_eq!(terminal.value(), &fsl_replay::TerminalValue::Refuted);
+        assert!(matches!(
+            terminal.value().native_value(),
+            fsl_replay::TerminalValue::Refuted
+        ));
         assert!(terminal.exact_certificate_document().is_none());
     }
 }

@@ -108,7 +108,7 @@ pub struct DigitalRequest<'r, 's, 'a, L> {
 
 /// EN-1's digital-clock outcome and its non-Zeno premise, if the result was
 /// decided by the liveness SCC phase (FR-235).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct DigitalCheckOutcome {
     /// The ordinary EN-1 result.
     pub outcome: ModelCheckOutcome,
@@ -264,9 +264,11 @@ pub fn check_digital<L: ModelLetters>(
         | ModelCheckOutcome::Reduction { .. }
         | ModelCheckOutcome::Memory { .. }
         | ModelCheckOutcome::RecoveryView { .. }
+        | ModelCheckOutcome::StoppedShared { .. }
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         | ModelCheckOutcome::BoundReached { .. }
-        | ModelCheckOutcome::Stopped { .. } => None,
+        | ModelCheckOutcome::Stopped { .. }
+        | ModelCheckOutcome::StoppedShared { .. } => None,
     };
     Ok(DigitalCheckOutcome { outcome, non_zeno })
 }

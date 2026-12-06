@@ -875,7 +875,7 @@ where
                             return Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
                         }
                         PredicateReading::Refused(cause) => {
-                            return Err(Error::Product(ProductRefusal::PredicateRefused(cause)))
+                            return Err(Error::Product(ProductRefusal::PredicateShared(cause)))
                         }
                     }
                 }
@@ -898,7 +898,7 @@ where
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause).into())
                 }
                 PredicateReading::Refused(outcome) => {
-                    Err(Error::Product(ProductRefusal::PredicateRefused(outcome)))
+                    Err(Error::Product(ProductRefusal::PredicateShared(outcome)))
                 }
             },
             None => Err(ProbabilityDocumentError::MalformedMember("predicate_states").into()),
@@ -1660,7 +1660,7 @@ where
             if let Some(cause) = self.cancel.tripped() {
                 return Err(ProbabilityDocumentError::Cancelled(cause).into());
             }
-            let outcome = finding.refused_evaluation().ok_or_else(|| {
+            let outcome = finding.retained_refused_evaluation().ok_or_else(|| {
                 Error::Product(ProductRefusal::Internal(
                     filament_semantic_value::catalog::InternalFault::new(
                         "general-long-run",
@@ -1668,9 +1668,7 @@ where
                     ),
                 ))
             })?;
-            return Err(Error::Product(ProductRefusal::PredicateRefused(
-                outcome.clone(),
-            )));
+            return Err(Error::Product(ProductRefusal::PredicateShared(outcome)));
         }
         let actions = self
             .timed

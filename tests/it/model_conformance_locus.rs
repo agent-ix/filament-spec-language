@@ -114,9 +114,15 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
         let counterpart = CompileRefusal::Check {
             // Only the first refusal keeps its region: imported origins, not
             // regions, decide the projected diagnostics.
-            refusals: fsl_replay::spine::CheckRefusals::at_first(
-                refusals.iter().map(|located| located.refusal.clone()).collect(),
-                refusals.first_region().cloned(),
+            refusals: fsl_replay::spine::CheckRefusals::new(
+                refusals.iter().enumerate().map(|(index, located)| {
+                    (
+                        located.refusal.clone(),
+                        (index == 0)
+                            .then(|| refusals.first_region().cloned())
+                            .flatten(),
+                    )
+                }),
             )
             .expect("a check refusal is never empty"),
         };

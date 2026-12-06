@@ -47,13 +47,8 @@ fn arithmetic_type_mismatch_retains_operator_and_operand_types() {
         fsl_foundation::diagnostic::Code::IllTyped
     );
     assert_eq!(refusals[0].cause.cause(), Some("type-mismatch"));
-    assert_eq!(
-        *refusals[0].cause,
-        CheckCause::OperandTypeMismatch {
-            operator: BinaryOperator::Add,
-            left_type: Box::new(filament_exact::ValueType::Integer),
-            right_type: Box::new(filament_exact::ValueType::String),
-        }
+    assert!(
+        matches!(refusals[0].cause.as_ref(), CheckCause::OperandTypeMismatch { operator: found_operator, left_type: found_left_type, right_type: found_right_type } if found_operator == &(BinaryOperator::Add) && matches!(found_left_type.as_ref(), filament_exact::ValueType::Integer) && matches!(found_right_type.as_ref(), filament_exact::ValueType::String))
     );
 }
 

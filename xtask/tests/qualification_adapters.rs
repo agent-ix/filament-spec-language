@@ -22,6 +22,13 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+fn fixture_output_owner() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 16 * 1024 * 1024,
+    })
+}
+
 const COUNTER: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction digits using v(x: Int[0,9], y: Int[0,9]): Integer pure { x * 10 + y }\n";
 const FALSE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction negative using v(x: Int[0,9]): Boolean pure { x < 0 }\n";
 
@@ -126,7 +133,7 @@ fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_s
                 UnavailabilityCause,
             };
 
-            let item = OutcomeItem::from_terminal(&TerminalRecord::unsupported(
+            let item = OutcomeItem::from_terminal(&mut TerminalRecord::unsupported(
                 RequestIndex::new(0),
                 BackendId::new("fsl-en-5"),
                 UnavailabilityCause::SolverAbsent,
@@ -1577,11 +1584,13 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
             Some(fsl_replay::EvaluatedValue::Boolean(false))
         );
     }
-    let row: Value = serde_json::from_str(&native.to_function_json().unwrap()).unwrap();
+    let mut owner = fixture_output_owner();
+    let row: Value =
+        serde_json::from_str(&native.to_function_json(Some(&mut owner)).unwrap()).unwrap();
     fixture.value["vectors"][0]["expected"] =
         json!({"disposition":"value", "value":{"results":[row]}});
     fixture.expected_output = Some(
-        fsl_replay::OutcomeDocument::from_replay(&Ok(native))
+        fsl_replay::OutcomeDocument::from_replay_with_row(&native, row)
             .to_bytes()
             .unwrap(),
     );
@@ -1942,7 +1951,9 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_zero_evaluation_charge
         stop.context.phase,
         filament_semantic_value::supplied_stop::SuppliedPhase::Admission
     );
-    let expected: Value = serde_json::from_str(&native.to_function_json().unwrap()).unwrap();
+    let mut owner = fixture_output_owner();
+    let expected: Value =
+        serde_json::from_str(&native.to_function_json(Some(&mut owner)).unwrap()).unwrap();
     let mismatch = report(&fixture.execute(&[]));
     assert_eq!(
         mismatch["capabilities"][0]["outcome"], "incomplete",
@@ -2148,7 +2159,9 @@ fn use_witness(fixture: &mut Fixture) -> fsl_replay::ReplayResult {
     let invocation = wire["source"]["invocation"].clone();
     wire["source"] = json!({"kind":"witness", "invocation":invocation, "transcript":transcript});
     fs::write(path, serde_json::to_vec(&wire).unwrap()).unwrap();
-    let row: Value = serde_json::from_str(&result.to_function_json().unwrap()).unwrap();
+    let mut owner = fixture_output_owner();
+    let row: Value =
+        serde_json::from_str(&result.to_function_json(Some(&mut owner)).unwrap()).unwrap();
     fixture.value["vectors"][0]["expected"] =
         json!({"disposition":"value", "value":{"results":[row]}});
     result
@@ -2190,7 +2203,7 @@ fn genuine_witness_replay_retains_record_absence_regions_and_disagreement() {
     assert_eq!(passed.outcome.code, 0, "{}", passed.outcome.stdout);
     assert_eq!(
         passed.outputs["V1-TOOL-004-operation"],
-        fsl_replay::OutcomeDocument::from_replay(&Ok(native))
+        fsl_replay::OutcomeDocument::from_replay_with_row(&native, row.clone())
             .to_bytes()
             .unwrap()
     );

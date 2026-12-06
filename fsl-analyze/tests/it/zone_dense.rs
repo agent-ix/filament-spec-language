@@ -180,6 +180,12 @@ fn receivers(counterexample: &fsl_replay::TemporalCounterexample) -> Vec<&'stati
 #[trace("TC-1170", "FR-430-AC-3")]
 #[test]
 fn symmetry_permutes_each_timer_with_its_clock() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+
     let world = timers(false);
     let plain = deadlock(&world);
     assert!(matches!(plain, ZoneCheckOutcome::Holds { .. }), "{plain:?}");
@@ -197,14 +203,15 @@ fn symmetry_permutes_each_timer_with_its_clock() {
     assert_eq!(groups, stabiliser);
     let record = settle_zone_check(
         ZoneItem::Outcome(&reduced),
+        &mut output_admission,
         &Cancel::new(),
         |_| panic!("a reduced proof has no certificate"),
-        |_| panic!("a proof has no counterexample"),
+        |_, _owner| panic!("a proof has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            &record.value,
+            record.value.native_value(),
             TerminalValue::Proved {
                 basis: ProofBasis::Reduced { .. },
                 certification: fsl_replay::Certification::Uncertified,
@@ -406,6 +413,12 @@ fn a_state_and_its_swapped_image_canonicalise_equal() {
 #[trace("TC-1170", "FR-430-AC-3")]
 #[test]
 fn partial_order_reduction_and_a_constraint_are_not_applied() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+
     let world = timers(false);
     let unsupported = |reductions: Reductions| match deadlock_with(&world, &reductions) {
         ZoneCheckOutcome::Reduction {
@@ -436,20 +449,21 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
     let outcome = deadlock_with(&world, &por);
     let record = settle_zone_check(
         ZoneItem::Outcome(&outcome),
+        &mut output_admission,
         &Cancel::new(),
         |_| panic!("no certificate"),
-        |_| panic!("no counterexample"),
+        |_, _owner| panic!("no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    let TerminalValue::Unsupported(cause) = &record.value else {
+    let TerminalValue::Unsupported(cause) = record.value.native_value() else {
         panic!("expected V-8, got {record:?}");
     };
-    assert_eq!(
-        *cause,
+    assert!(matches!(
+        cause,
         UnavailabilityCause::UnsupportedReduction {
-            reduction: ReductionKind::PartialOrder
+            reduction: ReductionKind::PartialOrder,
         }
-    );
+    ));
     assert_eq!(cause.as_str(), "unsupported-requested-capability");
 }
 
@@ -517,10 +531,10 @@ fn strong_fairness_reads_enabledness_between_positions() {
             .any(|reason| matches!(reason, ComponentReason::Strong { .. })),
         "{components:?}"
     );
-    assert_eq!(
+    assert!(matches!(
         check(&strong, &certificate, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Accepted)
-    );
+    ));
 }
 
 /// FSpec FR-430 applies symmetry to EN-6's search. The time-lock-freedom
@@ -554,6 +568,12 @@ fn symmetry_is_refused_where_no_reduced_graph_is_read() {
 #[trace("TC-1170", "FR-430-AC-3")]
 #[test]
 fn symmetry_admission_is_judged_before_the_search() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+
     let broken = timers_over(
         false,
         "always holds(not t.inflight)",
@@ -572,14 +592,15 @@ fn symmetry_admission_is_judged_before_the_search() {
     assert_eq!(stats.symbolic_states, 0);
     let record = settle_zone_check(
         ZoneItem::Outcome(&outcome),
+        &mut output_admission,
         &Cancel::new(),
         |_| panic!("no certificate"),
-        |_| panic!("no counterexample"),
+        |_, _owner| panic!("no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            record.value,
+            record.value.native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::SymmetryBroken { .. })
         ),
         "{record:?}"

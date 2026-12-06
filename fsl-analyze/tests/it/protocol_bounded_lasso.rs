@@ -298,19 +298,16 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
     assert!(loop_len >= 2, "a fork and a join");
     let later = fork_join("eventually[0,1] holds(k.v = 1)");
     let mut letters = LassoLetters::of(&payload, |position| position == 1);
-    assert_eq!(
-        at_origin(&later, &mut letters),
-        Ok(TemporalOutcome::Holds),
+    assert!(
+        matches!(at_origin(&later, &mut letters), Ok(TemporalOutcome::Holds)),
         "position 1 is at distance 0 from position 0"
     );
     let beyond = fork_join("eventually[1,1] holds(k.v = 1)");
     let mut letters = LassoLetters::of(&payload, |position| position == 1);
-    assert_eq!(
-        at_origin(&beyond, &mut letters),
-        Ok(TemporalOutcome::Violated {
-            at: TemporalPosition::new(0)
-        })
-    );
+    match at_origin(&beyond, &mut letters) {
+        Ok(TemporalOutcome::Violated { at }) => assert_eq!(at.index(), 0),
+        actual => panic!("expected violated outcome, got {actual:?}"),
+    };
 }
 
 /// A fair fork/join cycle has no counted transition. The interval in this
@@ -319,6 +316,12 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
 #[trace("FR-126-AC-35")]
 #[test]
 fn tp4_interval_proof_uses_protocol_counted_transitions() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let case = fork_join_tp4("always eventually[1,1] holds(k.v = 0)");
     let outcome = case.check("P", &CellV(is_zero));
     assert!(
@@ -326,7 +329,7 @@ fn tp4_interval_proof_uses_protocol_counted_transitions() {
         "a fair zero-counted loop never reaches interval distance one: {outcome:?}"
     );
     assert_eq!(
-        case.label("P", &CellV(is_zero), &outcome),
+        case.label("P", &CellV(is_zero), outcome, &mut protocol_owner),
         ResultLabel::Refuted
     );
 }
@@ -1290,7 +1293,10 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
         )
         .unwrap()
     };
-    assert_eq!(check(&certificate), TemporalCertificateCheck::Accepted);
+    assert!(matches!(
+        check(&certificate),
+        TemporalCertificateCheck::Accepted
+    ));
     let payload = echo_lasso(&case);
     let canonical = &payload.prefix[0].post_state;
     let concrete = &payload.prefix[2].post_state;
@@ -1353,7 +1359,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
     let fsl_replay::ProofCertificate::Component(certificate) = certificate else {
         unreachable!()
     };
-    assert_eq!(
+    assert!(matches!(
         fsl_replay::check_protocol_components(
             &request,
             &certificate,
@@ -1362,7 +1368,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
         )
         .unwrap(),
         fsl_replay::TemporalCertificateCheck::Accepted
-    );
+    ));
     let failing = Case::new(&body.replace(
         "always eventually holds(k.v = 0)",
         "eventually holds(k.v = 1)",
@@ -1714,6 +1720,12 @@ fn a_protocol_subject_refuses_a_closure_step_before_executing_the_prefix() {
 #[trace("TC-525", "FR-127-AC-1")]
 #[test]
 fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     use fsl_replay::{
         CertificateLocus, CertificateRejection, CertificateRule, Certification, ModelCheckLimit,
         ModelCheckLimits, ProofBasis, ProofCertificate, ResultLabel, TemporalCertificateCheck,
@@ -1725,28 +1737,21 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     let letters = CellV(is_zero);
 
     let fair = build("");
-    let outcome = fair.check("Echo", &letters);
+    let fair_outcome = fair.check("Echo", &letters);
     let ModelCheckOutcome::Holds {
         certificate: ProofCertificate::Closure(certificate),
         ..
-    } = &outcome
+    } = &fair_outcome
     else {
         panic!(
             "the default scheduler excludes the loop: {:?}",
-            outcome.stats()
+            fair_outcome.stats()
         );
     };
-    assert_eq!(
+    assert!(matches!(
         closure_check_over(&fair, "Echo", &letters, certificate),
         TemporalCertificateCheck::Accepted
-    );
-    assert_eq!(
-        fair.record("Echo", &letters, &outcome).value,
-        TerminalValue::Proved {
-            basis: ProofBasis::Exhaustive,
-            certification: Certification::Certified,
-        }
-    );
+    ));
 
     let adversarial = build("scheduling adversarial;");
     let outcome = adversarial.check("Echo", &letters);
@@ -1772,7 +1777,7 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
         [StepKind::Duplicate, StepKind::Lose]
     );
     assert_eq!(
-        adversarial.label("Echo", &letters, &outcome),
+        adversarial.label("Echo", &letters, outcome, &mut protocol_owner),
         ResultLabel::Refuted
     );
 
@@ -1836,7 +1841,7 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
 
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = certificate.states.len() - 1;
-    assert_eq!(
+    crate::protocol_counted_steps::assert_protocol_certificate_fields(
         fsl_replay::check_protocol_closure(
             &fsl_analyze::model_check::protocol_certificate_request(
                 fair.subject("Echo"),
@@ -1848,7 +1853,7 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
                 None,
                 None,
                 None,
-                None
+                None,
             )
             .expect("the protocol item names its package"),
             certificate,
@@ -1860,8 +1865,22 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
             limit: ModelCheckLimit::MaxStates,
             value: u64::try_from(certificate.states.len() - 1).expect("a small closure"),
             required: None,
-        })
+        }),
     );
+    match (fair
+        .record("Echo", &letters, fair_outcome, &mut protocol_owner)
+        .value)
+        .native_value()
+    {
+        TerminalValue::Proved {
+            basis: actual_basis,
+            certification: actual_certification,
+        } => {
+            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
+            assert_eq!(actual_certification, &(Certification::Certified));
+        }
+        actual => panic!("expected proved, got {actual:?}"),
+    };
 }
 
 /// FR-128 (`Echo`): the `on each` clause is false from the activation after

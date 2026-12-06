@@ -47,7 +47,7 @@ mod relation_input;
 pub use input::{
     BodyReads, ModelCheckInput, ModelEvaluator, ModelTerminal, ModelTerminalDeclaration,
     PackageModelInput, PackageRewards, PendingClauseForm, PendingPackageForm, ProtocolDefinition,
-    ProtocolNodeReadError, StateClauseEntry, TerminalWhen,
+    ProtocolNodeReadError, ReferenceBudget, StateClauseEntry, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
@@ -263,7 +263,7 @@ pub use contract::{
     BoundApplication, ContractClause, ContractClauseKind, DeclaredStates, DeclaredStatesRefusal,
     OperationCases, OperationStep, PreconditionCase, UndecidedContract,
 };
-pub(crate) use contracts::{verdict, Verdict};
+pub use contracts::{verdict, Verdict};
 use encode::declaration_text;
 pub use encode::{
     canonical_json, declaration_identity_text, encode_reference, package_value_json,
@@ -276,8 +276,9 @@ pub use footprints::{FootprintError, FootprintViolation, WithinStop};
 pub use frames::judge::{
     operation_identity_text, AbstractApplication, Judged, Judgement, Rejection, ResolvedStep,
 };
-pub(crate) use reference_bindings::ReferenceBinding;
+pub use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
+pub use walk::{rows_of, Row as ModelRow};
 mod hyper_letters;
 pub use hyper_letters::CheckedHyperLetters;
 pub use letters::{
@@ -290,7 +291,7 @@ pub use probabilistic::{
 };
 pub use refine::{RowReading, StateObservation};
 pub use state_predicate::PredicateReading;
-pub(crate) use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
+pub use symbolic::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 pub use task_automaton::{
     delay_valuation, AutomatonClock, AutomatonDiagonal, BoundedSubtraction, CertificationRefusal,
     ClockAtom, ClockCarry, ClockReset, ClockRole, EdgeKind, Guard, JobPhase, LiveJob, LiveJobKey,
@@ -828,6 +829,24 @@ impl ModelFinding {
             _ => None,
         }
     }
+
+    /// Retain the original refused source, without copying its typed payload.
+    #[implements("FR-187-AC-8", "FR-921-AC-29")]
+    pub fn retained_refused_evaluation(&self) -> Option<std::sync::Arc<ClauseOutcome>> {
+        let outcome = match self {
+            Self::ContractUndetermined { evaluation, .. } => &evaluation.owner[evaluation.index].1,
+            Self::ProtocolExpressionUndetermined { evaluation, .. } => evaluation,
+            _ => return None,
+        };
+        if matches!(
+            outcome.as_ref(),
+            ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_)
+        ) {
+            None
+        } else {
+            Some(std::sync::Arc::clone(outcome))
+        }
+    }
 }
 
 /// What a state or a successor set found (FR-120 "Contract clauses",
@@ -996,6 +1015,36 @@ fn model_findings_equal_for_request(
     model_findings_equal_with_funding(actual, recorded, &mut owner)
 }
 
+#[implements("FSpec-FR-331-AC-87")]
+fn model_traces_equal_for_request(
+    actual: &ModelTrace,
+    recorded: &ModelTrace,
+    output_admission: &std::sync::Mutex<OutputAdmission>,
+) -> Result<bool, ModelFindingCompareFailure> {
+    let mut owner = output_admission
+        .lock()
+        .map_err(|_| ModelFindingCompareFailure::OutputOwnerUnavailable)?;
+    if actual.effects != recorded.effects
+        || actual.attempted != recorded.attempted
+        || actual.boundary_partitions != recorded.boundary_partitions
+        || actual.trace.initial != recorded.trace.initial
+        || actual.trace.steps != recorded.trace.steps
+        || actual.trace.provenance != recorded.trace.provenance
+        || actual.trace.findings.len() != recorded.trace.findings.len()
+    {
+        return Ok(false);
+    }
+    for (actual, recorded) in actual.trace.findings.iter().zip(&recorded.trace.findings) {
+        if actual.state != recorded.state
+            || actual.depth != recorded.depth
+            || !model_findings_equal_with_funding(&actual.findings, &recorded.findings, &mut owner)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn clause_outcomes_equal(
     actual: &ClauseOutcome,
     recorded: &ClauseOutcome,
@@ -1039,6 +1088,15 @@ pub struct SharedClauseOutcome {
 }
 
 impl SharedClauseOutcome {
+    /// Retain an already shared outcome as one named conjunction entry.
+    #[implements("FR-187-AC-8", "FR-921-AC-29")]
+    pub fn from_shared(clause: String, outcome: std::sync::Arc<ClauseOutcome>) -> Self {
+        Self {
+            owner: std::sync::Arc::new(vec![(clause, outcome)]),
+            index: 0,
+        }
+    }
+
     pub(crate) fn from_owner(
         owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
         index: usize,
@@ -1047,10 +1105,7 @@ impl SharedClauseOutcome {
     }
 
     pub(crate) fn single(clause: String, outcome: ClauseOutcome) -> Self {
-        Self {
-            owner: std::sync::Arc::new(vec![(clause, std::sync::Arc::new(outcome))]),
-            index: 0,
-        }
+        Self::from_shared(clause, std::sync::Arc::new(outcome))
     }
 }
 
@@ -1598,7 +1653,44 @@ impl std::ops::DerefMut for EvaluationMeter<'_> {
         }
     }
 }
+/// The session policy shared by native protocol preparation and diagnostics.
+#[must_use]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub fn native_protocol_session_policy() -> filament_eval::SessionLimits {
+    crate::value::native_protocol_session_policy()
+}
+
 impl ModelSystem<'_> {
+    /// Compare ordered findings using this request's persistent output owner.
+    ///
+    /// # Errors
+    /// The owner is unavailable or exact typed cause comparison exceeds its
+    /// remaining allowance.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn findings_equal(
+        &self,
+        actual: &[ModelFinding],
+        recorded: &[ModelFinding],
+    ) -> Result<bool, ModelFindingCompareFailure> {
+        model_findings_equal_for_request(actual, recorded, &self.output_admission)
+    }
+
+    /// Compare the recorded trace, effects, attempted invocation and boundary
+    /// partitions using this request's persistent output owner. Operational
+    /// initial context is excluded, as in the original payload equality.
+    ///
+    /// # Errors
+    /// The owner is unavailable or exact typed finding comparison exceeds its
+    /// remaining allowance.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn traces_equal(
+        &self,
+        actual: &ModelTrace,
+        recorded: &ModelTrace,
+    ) -> Result<bool, ModelFindingCompareFailure> {
+        model_traces_equal_for_request(actual, recorded, &self.output_admission)
+    }
+
     /// Use this independently owned, already admitted system for diagnostics.
     ///
     /// Consumes the system; it cannot change a borrowed verdict evaluator.
@@ -1711,7 +1803,7 @@ impl ModelSystem<'_> {
     #[must_use]
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub fn native_protocol_session_policy(&self) -> filament_eval::SessionLimits {
-        crate::value::native_protocol_session_policy()
+        native_protocol_session_policy()
     }
 
     /// Preserve the first original diagnostic cause by move. A caller without
@@ -5361,7 +5453,7 @@ impl<'a> ModelSystem<'a> {
     /// Whether `population` overlaps the object type `parameter` (FR-125
     /// Instancing): one of its member types conforms to `parameter` or
     /// `parameter` conforms to one of them.
-    fn overlaps(
+    pub fn overlaps(
         &self,
         population: &fsl_semantics::model::state::StatePopulation,
         parameter: EffectiveId,
@@ -7428,6 +7520,64 @@ mod tests {
         assert_eq!(owner.lock().expect("request owner").work_units(), 2);
         assert!(matches!(
             model_findings_equal_for_request(&actual, &recorded, &owner),
+            Err(ModelFindingCompareFailure::SemanticIncomplete(
+                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
+                    filament_exact::ValueFundingError::Policy(
+                        fsl_foundation::budget::OutputAdmissionFailure::Work {
+                            limit: 3,
+                            consumed: 3,
+                            requested: 1,
+                        },
+                    ),
+                ),
+            ))
+        ));
+        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn trace_and_finding_comparisons_share_the_request_output_allowance() {
+        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 3,
+            output_bytes: 1024,
+        }));
+        let trace = || {
+            let initial = crate::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
+            ModelTrace {
+                initial_context: TraceInitial::default(),
+                trace: Trace {
+                    findings: vec![StateFindings {
+                        state: initial.clone(),
+                        depth: 0,
+                        findings: vec![incomplete_finding()],
+                    }],
+                    initial,
+                    steps: Vec::new(),
+                    provenance: None,
+                },
+                effects: Vec::new(),
+                attempted: None,
+                boundary_partitions: Vec::new(),
+            }
+        };
+        let actual = trace();
+        let mut recorded = trace();
+        recorded.trace.findings[0].depth = 1;
+        assert!(!model_traces_equal_for_request(&actual, &recorded, &owner)
+            .expect("finding depth differs without projecting a cause"));
+        assert_eq!(owner.lock().expect("request owner").work_units(), 0);
+        recorded.trace.findings[0].depth = 0;
+        recorded.initial_context.max_states = Some(7);
+        assert!(model_traces_equal_for_request(&actual, &recorded, &owner)
+            .expect("the recorded payload matches regardless of operational context"));
+        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
+        assert!(matches!(
+            model_findings_equal_for_request(
+                &actual.trace.findings[0].findings,
+                &recorded.trace.findings[0].findings,
+                &owner,
+            ),
             Err(ModelFindingCompareFailure::SemanticIncomplete(
                 fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
                     filament_exact::ValueFundingError::Policy(

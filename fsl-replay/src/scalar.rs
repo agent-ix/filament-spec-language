@@ -338,7 +338,7 @@ pub struct ValueClaim {
 /// same package, function, occurrence, bindings, limits and generated
 /// observation. It is built from the request before anything is decoded, so
 /// every outcome of the replay carries it, a refusal included.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ValueIdentity {
     /// The obligation the claim replays, as the request carried it.
     pub obligation: ObligationIdentity,
@@ -400,7 +400,7 @@ impl ValueIdentity {
 
 /// The identity of the claim a [`ScalarAgreement`] settles: the same value
 /// the replay's report carries as its `claim()`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum ScalarClaim {
     /// An operator-level claim: its operator, operands with their ranges,
     /// result range and limits.
@@ -415,7 +415,7 @@ pub enum ScalarClaim {
 /// outcome both the exact evaluation and the generated code reached, so the
 /// falsified harness item does not reproduce. It holds no predicate
 /// verdict.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ScalarAgreement {
     claim: Box<ScalarClaim>,
     outcome: ScalarOutcome,

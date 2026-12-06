@@ -157,14 +157,16 @@ fn a_partial_fair_lower_cannot_credit_an_omitted_target() {
     let Settlement::Terminal(record) = settlement else {
         panic!("the unproved prefix settles terminal: {settlement:?}");
     };
-    assert_eq!(
-        record.value(),
-        &TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
-            value: 2,
-            required: None,
-        }),
-        "the omitted target supplies no lower value: {record:?}"
+    assert!(
+        matches!(
+            record.value().incomplete_cause(),
+            Some(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
+                value: 2,
+                required: None,
+            })
+        ),
+        "the complete original max-states cause is retained: {record:?}"
     );
     assert!(requests.is_empty(), "no unproved document is emitted");
 }

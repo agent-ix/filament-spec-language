@@ -294,6 +294,12 @@ fn run_state_graph_subject(
         witness_samples: 0,
         ..ModelCheckLimits::default()
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
     let run = check_state_graph(
         StateGraphRequest {
             subject,
@@ -309,6 +315,7 @@ fn run_state_graph_subject(
             spill_memory_ceiling_bytes: None,
             retained: None,
         },
+        &mut output_owner,
         &Cancel::new(),
     )
     .map_err(|refusal| fail("check_state_graph", refusal))?;
@@ -1184,7 +1191,24 @@ mod tests {
         let exact = check_item_with_options(&world, item, None, None).expect("exact run");
         let spilled = check_item_with_options(&world, item, None, Some(1024)).expect("spill run");
 
-        assert_eq!(spilled, exact);
+        match (&spilled, &exact) {
+            (
+                ModelCheckOutcome::Holds {
+                    certificate: actual_certificate,
+                    stats: actual_stats,
+                },
+                ModelCheckOutcome::Holds {
+                    certificate: expected_certificate,
+                    stats: expected_stats,
+                },
+            ) => {
+                assert_eq!(actual_certificate, expected_certificate);
+                assert_eq!(actual_stats, expected_stats);
+            }
+            _ => panic!(
+                "both exhaustive runs must retain their complete closure certificate and counts"
+            ),
+        }
     }
 
     #[test]

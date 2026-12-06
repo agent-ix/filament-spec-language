@@ -370,13 +370,13 @@ fn a_strict_lock_at_the_close_stops_the_window_a_reached_one_completes() {
 fn a_lock_before_the_last_position_or_on_a_lasso_is_refused() {
     use fsl_eval::temporal::TemporalRefusal;
     let finite = TimedTrace::new(stamps(&[0, 2])).expect("a trace");
-    assert_eq!(
-        finite.locked_at(number(1), true).unwrap_err(),
-        TemporalRefusal::LockBeforeLastStamp
-    );
+    assert!(matches!(
+        finite.locked_at(number(1), true),
+        Err(TemporalRefusal::LockBeforeLastStamp)
+    ));
     let lasso = TimedTrace::lasso(stamps(&[0, 2]), 1, number(3)).expect("a lasso");
-    assert_eq!(
-        lasso.locked_at(number(9), true).unwrap_err(),
-        TemporalRefusal::LockedLasso
-    );
+    assert!(matches!(
+        lasso.locked_at(number(9), true),
+        Err(TemporalRefusal::LockedLasso)
+    ));
 }

@@ -14,7 +14,7 @@ use fsl_replay::{
     RecordedDiagnosticStream, TerminalRecord,
 };
 
-use super::super::AnalyzeRecord;
+use super::super::{AnalyzeRecord, ProtocolDiagnosticSource};
 
 /// The original raw record, its pre-H main outcome, its previous diagnostic
 /// field and its original unused consuming output reservation, all by move.
@@ -137,16 +137,13 @@ pub fn try_record_native_protocol_record(
         Ok(record) => record,
         Err((record, ())) => return Err((record, outcome, previous, output)),
     };
-    // This is only the existing projected Recorded handle (or inline fixed
-    // data), never a raw native box clone. Original reservation admits exactly
-    // these two handle references before H. Native payload construction
-    // qualifications remain with their original owners.
-    let projected = record
+    let has_projected = record
         .terminal_holder()
         .and_then(|terminal| terminal.load_buffering_diagnostics())
-        .cloned();
+        .is_some();
     if let Some(model) = record.protocol_check.as_mut() {
-        model.load_buffering_diagnostics = projected;
+        model.load_buffering_diagnostics =
+            has_projected.then_some(ProtocolDiagnosticSource::Terminal);
     }
     Ok((record, outcome, previous, output))
 }
@@ -155,14 +152,15 @@ pub fn try_record_native_protocol_record(
 /// independent H. There is no source fallback for the strict-package route.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
-    record: AnalyzeRecord,
+    mut record: AnalyzeRecord,
     system: ProtocolSystem<'_, M>,
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = system.model().native_protocol_session_policy();
-    let outcome = record.outcome_item_using(system.model().source_package());
+    let outcome = record.outcome_item_using(system.model().source_package(), output_owner);
     consume_prepared_record(record, outcome, || {
         if applicable {
             let (stream, output) = diagnostics.produce_with_output(
@@ -184,15 +182,16 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
 /// never a model paired with reconstructed Program, subject or certificate.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::analyze) fn consume_protocol_preparation(
-    record: AnalyzeRecord,
+    mut record: AnalyzeRecord,
     preparation: ProtocolPreparation<'_>,
     max_live_instances: u64,
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = preparation.model().native_protocol_session_policy();
-    let outcome = record.outcome_item_using(preparation.model().source_package());
+    let outcome = record.outcome_item_using(preparation.model().source_package(), output_owner);
     consume_prepared_record(record, outcome, || {
         if applicable {
             let (stream, output) = diagnostics.produce_preparation_with_output(
@@ -215,14 +214,15 @@ pub(in crate::analyze) fn consume_protocol_preparation(
 /// Native cache errors remain with that model's actual consuming producer.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::analyze) fn consume_model_prepared_protocol(
-    record: AnalyzeRecord,
+    mut record: AnalyzeRecord,
     model: fsl_eval::simulation::model::ModelSystem<'_>,
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = model.native_protocol_session_policy();
-    let outcome = record.outcome_item_using(model.source_package());
+    let outcome = record.outcome_item_using(model.source_package(), output_owner);
     consume_prepared_record(record, outcome, || {
         if applicable {
             (
@@ -240,13 +240,14 @@ pub(in crate::analyze) fn consume_model_prepared_protocol(
 /// main refusal remains separate from the fixed required-context native cause.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::analyze) fn consume_unprepared_protocol(
-    record: AnalyzeRecord,
+    mut record: AnalyzeRecord,
     session: SessionLimits,
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
-    let outcome = record.outcome_item_using(None);
+    let outcome = record.outcome_item_using(None, output_owner);
     consume_prepared_record(record, outcome, || {
         (
             applicable.then(|| diagnostics.produce_unavailable_context(identity, session)),

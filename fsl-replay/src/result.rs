@@ -1000,6 +1000,10 @@ impl WitnessArmResult {
     pub fn settlement(&self) -> WitnessSettlement {
         self.settlement
     }
+    /// Move the original disagreement from a completed witness replay.
+    pub fn into_disagreement(self) -> Option<DisagreementCause> {
+        self.disagreement
+    }
     /// The typed disagreement cause, present only when settlement went
     /// `Inconclusive`.
     pub fn disagreement(&self) -> Option<&DisagreementCause> {
@@ -1148,6 +1152,10 @@ impl InputArmResult {
     /// Whether this arm settled without a witness or went inconclusive.
     pub fn settlement(&self) -> InputSettlement {
         self.settlement
+    }
+    /// Move the original disagreement from a completed input replay.
+    pub fn into_disagreement(self) -> Option<DisagreementCause> {
+        self.disagreement
     }
     /// The typed disagreement cause, present only when settlement went
     /// `Inconclusive`.
@@ -1325,10 +1333,8 @@ impl ObservedTemporalResult {
 
     #[implements("FR-072-AC-5")]
     fn measured_bytes(&self) -> usize {
-        let outcome_bytes = match &self.outcome {
-            TemporalOutcome::Undefined(undefined) => format!("{:?}", undefined.cause).len(),
-            TemporalOutcome::Incomplete(incomplete) => incomplete.next_charge.to_string().len(),
-            TemporalOutcome::FamilyIncomplete(cause) => std::mem::size_of_val(cause)
+        let family_bytes = |cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete| {
+            std::mem::size_of_val(cause)
                 .saturating_add(cause.code.len())
                 .saturating_add(cause.cause.len())
                 .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
@@ -1337,7 +1343,13 @@ impl ObservedTemporalResult {
                             bytes.saturating_add(key.len()).saturating_add(value.len())
                         })
                     })
-                })),
+                }))
+        };
+        let outcome_bytes = match &self.outcome {
+            TemporalOutcome::Undefined(undefined) => format!("{:?}", undefined.cause).len(),
+            TemporalOutcome::Incomplete(incomplete) => incomplete.next_charge.to_string().len(),
+            TemporalOutcome::FamilyIncomplete(cause) => family_bytes(cause),
+            TemporalOutcome::FamilyIncompleteShared(cause) => family_bytes(cause),
             TemporalOutcome::MissingFairnessPremise { constraint } => {
                 constraint.operation().name().len()
             }
@@ -1789,60 +1801,75 @@ mod tests {
     fn bounded_family_incomplete_result_counts_owned_field_bytes() {
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
 
-        let fields = Some(projected_test_fields());
-        let replay = || {
-            let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
-                code: "semantic_incomplete".to_owned(),
-                cause: "missing-value".to_owned(),
-                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
-                    fields.clone(),
-                ),
-                occurrence_index: Some(2),
-                value_path: None,
-                source: None,
-            });
-            ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
+        for shared in [false, true] {
+            let fields = Some(projected_test_fields());
+            let replay = || {
+                let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
+                        fields.clone(),
+                    ),
+                    occurrence_index: Some(2),
+                    value_path: None,
+                    source: None,
+                });
+                let outcome = if shared {
+                    outcome
+                        .try_share_family(&mut OutputAdmission::new(
+                            fsl_foundation::budget::OutputAdmissionLimits {
+                                work_units: 100_000,
+                                output_bytes: 100_000,
+                            },
+                        ))
+                        .expect("the fixture retains its original cause")
+                } else {
+                    outcome
+                };
+                ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
+                    ObservedTemporalKind::Formula,
+                    TemporalPosition::new(0),
+                    outcome,
+                    None,
+                    charges(),
+                ))
+            };
+
+            let result = replay();
+            let measured = measured_encoded_bytes(&result);
+            let expected_field_bytes = "field".len() + "Aλ".len();
+            let without_fields = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
                 ObservedTemporalKind::Formula,
                 TemporalPosition::new(0),
-                outcome,
+                TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                    occurrence_index: Some(2),
+                    value_path: None,
+                    source: None,
+                }),
                 None,
                 charges(),
-            ))
-        };
+            ));
+            assert_eq!(
+                measured - measured_encoded_bytes(&without_fields),
+                expected_field_bytes
+            );
 
-        let result = replay();
-        let measured = measured_encoded_bytes(&result);
-        let expected_field_bytes = "field".len() + "Aλ".len();
-        let without_fields = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
-            ObservedTemporalKind::Formula,
-            TemporalPosition::new(0),
-            TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
-                code: "semantic_incomplete".to_owned(),
-                cause: "missing-value".to_owned(),
-                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-                occurrence_index: Some(2),
-                value_path: None,
-                source: None,
-            }),
-            None,
-            charges(),
-        ));
-        assert_eq!(
-            measured - measured_encoded_bytes(&without_fields),
-            expected_field_bytes
-        );
-
-        let exact = ReplayLimits::default()
-            .with_input_bytes(u64::try_from(measured).expect("small family-incomplete result"));
-        assert!(read_bounded(replay(), exact).is_ok());
-        let one_short = ReplayLimits::default()
-            .with_input_bytes(u64::try_from(measured - 1).expect("small family-incomplete result"));
-        assert!(matches!(
-            read_bounded(replay(), one_short),
-            Err(BoundExceeded { bound, actual })
-                if bound == one_short.input_bytes
-                    && actual == u128::try_from(measured).expect("small family-incomplete result")
-        ));
+            let exact = ReplayLimits::default()
+                .with_input_bytes(u64::try_from(measured).expect("small family-incomplete result"));
+            assert!(read_bounded(replay(), exact).is_ok());
+            let one_short = ReplayLimits::default().with_input_bytes(
+                u64::try_from(measured - 1).expect("small family-incomplete result"),
+            );
+            assert!(matches!(
+                read_bounded(replay(), one_short),
+                Err(BoundExceeded { bound, actual })
+                    if bound == one_short.input_bytes
+                        && actual == u128::try_from(measured).expect("small family-incomplete result")
+            ));
+        }
     }
 
     fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
@@ -2033,12 +2060,14 @@ mod tests {
             };
             let limits = ReplayLimits::default().with_input_bytes(1);
             assert!(read_bounded(make("9"), limits).is_ok(), "{arm}");
-            assert_eq!(
-                read_bounded(make("99"), limits),
-                Err(BoundExceeded {
-                    bound: 1,
-                    actual: 2
-                }),
+            assert!(
+                matches!(
+                    read_bounded(make("99"), limits),
+                    Err(BoundExceeded {
+                        bound: 1,
+                        actual: 2
+                    })
+                ),
                 "{arm}"
             );
         }
@@ -2101,12 +2130,10 @@ mod tests {
             charges(),
         );
         assert_eq!(disagreeing.settlement(), WitnessSettlement::Inconclusive);
-        assert_eq!(
-            disagreeing.disagreement(),
-            Some(&DisagreementCause::Verdicts {
-                proved: Verdict::from_category(Category::Success),
-                replayed: Verdict::from_category(Category::Refusal),
-            })
+        assert!(
+            matches!(disagreeing.disagreement(), Some(DisagreementCause::Verdicts { proved, replayed })
+            if *proved == Verdict::from_category(Category::Success)
+                && *replayed == Verdict::from_category(Category::Refusal))
         );
         // A disagreement never carries a decisive record.
         assert!(disagreeing.record().is_none());
@@ -2143,12 +2170,9 @@ mod tests {
             charges(),
         );
         assert_eq!(witness.settlement(), WitnessSettlement::Inconclusive);
-        assert_eq!(
-            witness.disagreement(),
-            Some(&DisagreementCause::NoValue {
-                proved: violation,
-                replayed: violation,
-            })
+        assert!(
+            matches!(witness.disagreement(), Some(DisagreementCause::NoValue { proved, replayed })
+            if *proved == violation && *replayed == violation)
         );
         assert!(witness.record().is_none());
         assert_eq!(witness.value(), None);
@@ -2183,6 +2207,10 @@ mod tests {
     #[trace("TC-191", "FR-072-AC-3", "FR-072-AC-5")]
     #[test]
     fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        });
         let first = WitnessArmResult::settle(
             Verdict::from_category(Category::Success),
             Verdict::from_category(Category::Success),
@@ -2194,7 +2222,9 @@ mod tests {
         );
 
         // "Serialize": read the record's own typed fields back out.
-        let read_back_record = first.record().unwrap().clone();
+        let read_back_record =
+            crate::execute::clone_witness_with_funding(first.record().unwrap(), &mut owner)
+                .unwrap();
 
         // "Read": re-`settle` an independent, second result from exactly
         // those read-back fields -- not from the fixture's own constants --
@@ -2204,15 +2234,28 @@ mod tests {
             Verdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
-            agrees(read_back_record.clone()),
+            agrees(
+                crate::execute::clone_witness_with_funding(&read_back_record, &mut owner).unwrap(),
+            ),
             regions(),
             charges(),
         );
-        assert_eq!(round_tripped.record(), Some(&read_back_record));
+        assert!(crate::execute::separating_records_equal_with_funding(
+            round_tripped
+                .record()
+                .expect("the decisive record survives"),
+            &read_back_record,
+            &mut owner,
+        )
+        .unwrap());
         assert_eq!(round_tripped.record().unwrap().index, Some(2));
-        assert_eq!(
-            round_tripped.record().unwrap().value_path,
-            record(vec!["outer", "items", "member"]).value_path
+        assert!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &round_tripped.record().unwrap().value_path,
+                &record(vec!["outer", "items", "member"]).value_path,
+                &mut owner,
+            )
+            .unwrap()
         );
         assert_eq!(
             round_tripped.record().unwrap().trace_position,
@@ -2228,13 +2271,21 @@ mod tests {
             regions(),
             charges(),
         );
-        // Same rendered `{:?}` shape modulo the path text, but `PartialEq`
-        // (derived, structural) says unequal because the value path
-        // differs -- never computed by comparing `to_string()` output.
-        assert_ne!(first, second);
-        assert_ne!(
-            first.record().unwrap().value_path,
-            second.record().unwrap().value_path
+        // The whole records differ because their native value paths differ;
+        // both decisions use typed funded comparisons, never rendered text.
+        assert!(!crate::execute::separating_records_equal_with_funding(
+            first.record().unwrap(),
+            second.record().unwrap(),
+            &mut owner,
+        )
+        .unwrap());
+        assert!(
+            !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &first.record().unwrap().value_path,
+                &second.record().unwrap().value_path,
+                &mut owner,
+            )
+            .unwrap()
         );
 
         // FR-072-AC-5: an oversized encoding refuses. B3: `read_bounded`

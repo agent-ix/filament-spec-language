@@ -42,7 +42,7 @@ fn category_success_and_violation_are_usable_through_the_facade() {
         success,
         Category::Success,
         Some(EvaluatedValue::Boolean(true)),
-        &WitnessCheck::Agrees(None),
+        WitnessCheck::Agrees(None),
         Vec::new(),
         charges(),
     );
@@ -57,7 +57,7 @@ fn category_success_and_violation_are_usable_through_the_facade() {
         violation,
         Category::Violation,
         Some(EvaluatedValue::Boolean(false)),
-        &WitnessCheck::Agrees(None),
+        WitnessCheck::Agrees(None),
         Vec::new(),
         charges(),
     );

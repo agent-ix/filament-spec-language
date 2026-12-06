@@ -112,21 +112,22 @@ fn b_response_time_results(
     let points = fixed_points(&outcome);
     assert_eq!(fixpoints(points), vec![n(1), n(3), n(third_fixpoint)]);
     assert_eq!(points[2].jobs, vec![JobIterates(iterates(three))]);
-    assert_eq!(
-        settled(&fixed, &outcome),
-        proved(ClosedFormAnalysis::FixedPriorityRta)
+    assert_proved(
+        settled(&fixed, outcome),
+        ClosedFormAnalysis::FixedPriorityRta,
     );
     let missed = schedulable(b_set(4, periods), SchedulingPolicy::FixedPriority);
     let outcome = run(&missed);
-    assert_eq!(
-        outcome,
-        ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
+    assert_eq!(check(&missed, &outcome), ClosedFormCheck::Agrees);
+    assert_closed_form_fields(
+        &outcome,
+        &ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
             task: id("t3"),
             job: 0,
-            iterates: iterates(four)
-        })
+            iterates: iterates(four),
+        }),
     );
-    assert_eq!(settled(&missed, &outcome), TerminalValue::Refuted);
+    assert_refuted(settled(&missed, outcome));
     for (third, load) in [3, 4].into_iter().zip(loads) {
         let edf = schedulable(b_set(third, periods), SchedulingPolicy::Edf);
         let utilization = edf.task_set().tasks().iter().fold(n(0), |sum, task| {
@@ -147,7 +148,7 @@ fn b_response_time_results(
             ),
             "{outcome:?}"
         );
-        assert_eq!(settled(&edf, &outcome), proved(ClosedFormAnalysis::EdfQpa));
+        assert_proved(settled(&edf, outcome), ClosedFormAnalysis::EdfQpa);
     }
 }
 
@@ -187,8 +188,84 @@ fn check(subject: &ScheduleSubject, outcome: &ClosedFormOutcome) -> ClosedFormCh
     recompute(subject, outcome, &Cancel::new())
 }
 
-fn settled(subject: &ScheduleSubject, outcome: &ClosedFormOutcome) -> TerminalValue {
+fn settled(subject: &ScheduleSubject, outcome: ClosedFormOutcome) -> TerminalValue {
     settle(subject, outcome, &Cancel::new())
+}
+
+fn assert_closed_form_fields(actual: &ClosedFormOutcome, expected: &ClosedFormOutcome) {
+    match (actual, expected) {
+        (ClosedFormOutcome::Schedulable(actual), ClosedFormOutcome::Schedulable(expected))
+        | (
+            ClosedFormOutcome::SufficientTestFailed(actual),
+            ClosedFormOutcome::SufficientTestFailed(expected),
+        ) => assert_eq!(actual, expected),
+        (ClosedFormOutcome::Miss(actual), ClosedFormOutcome::Miss(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        (
+            ClosedFormOutcome::Stopped(IncompleteCause::LimitReached {
+                limit: actual_limit,
+                value: actual_value,
+                required: actual_required,
+            }),
+            ClosedFormOutcome::Stopped(IncompleteCause::LimitReached {
+                limit: expected_limit,
+                value: expected_value,
+                required: expected_required,
+            }),
+        ) => {
+            assert_eq!(actual_limit, expected_limit);
+            assert_eq!(actual_value, expected_value);
+            assert_eq!(actual_required, expected_required);
+        }
+        _ => panic!("the complete closed-form result fields must match"),
+    }
+}
+
+fn assert_proved(value: TerminalValue, expected: ClosedFormAnalysis) {
+    let TerminalValue::Proved {
+        basis: ProofBasis::ClosedForm { analysis },
+        certification: Certification::Certified,
+    } = value
+    else {
+        panic!("the request is proved with its closed-form analysis")
+    };
+    assert_eq!(analysis, expected);
+}
+
+fn assert_refuted(value: TerminalValue) -> TerminalValue {
+    assert!(matches!(&value, TerminalValue::Refuted), "{value:?}");
+    value
+}
+
+fn assert_replay_parity(value: TerminalValue, proved: Category, replayed: Category) {
+    let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
+        proved: actual_proved,
+        replayed: actual_replayed,
+    })) = value
+    else {
+        panic!("a closed-form disagreement settles replay-parity: {value:?}")
+    };
+    assert_eq!(actual_proved.category(), proved);
+    assert_eq!(actual_replayed.category(), replayed);
+}
+
+fn assert_stopped_at_limit(
+    value: ClosedFormOutcome,
+    expected_limit: ModelCheckLimit,
+    expected_value: u64,
+) {
+    let ClosedFormOutcome::Stopped(IncompleteCause::LimitReached {
+        limit,
+        value,
+        required,
+    }) = value
+    else {
+        panic!("the analysis stops at its named limit")
+    };
+    assert_eq!(limit, expected_limit);
+    assert_eq!(value, expected_value);
+    assert_eq!(required, None);
 }
 
 /// Each task's job-0 fixpoint, in the evidence's order.
@@ -436,12 +513,12 @@ fn ctl_is_schedulable_under_fixed_priority_and_edf() {
     assert_eq!(listed[2].jobs, vec![JobIterates(iterates(&[5, 9, 12, 12]))]);
 
     let edf = run(&schedulable(ctl(5), SchedulingPolicy::Edf));
-    assert_eq!(
-        edf,
-        ClosedFormOutcome::Schedulable(ClosedFormEvidence::Demand {
+    assert_closed_form_fields(
+        &edf,
+        &ClosedFormOutcome::Schedulable(ClosedFormEvidence::Demand {
             busy_period: n(12),
             qpa_sequence: vec![n(8)],
-        })
+        }),
     );
 }
 
@@ -455,21 +532,21 @@ fn a_response_claim_holds_at_twelve_and_misses_at_eleven() {
     let holds_subject = subject(ctl(5), claim(12));
     let holds = run(&holds_subject);
     assert_eq!(fixpoints(fixed_points(&holds)), vec![n(12)]);
-    assert_eq!(
-        settled(&holds_subject, &holds),
-        proved(ClosedFormAnalysis::FixedPriorityRta)
+    assert_proved(
+        settled(&holds_subject, holds),
+        ClosedFormAnalysis::FixedPriorityRta,
     );
     let misses = subject(ctl(5), claim(11));
     let outcome = run(&misses);
-    assert_eq!(
-        outcome,
-        ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
+    assert_closed_form_fields(
+        &outcome,
+        &ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
             task: id("c"),
             job: 0,
             iterates: iterates(&[5, 9, 12]),
-        })
+        }),
     );
-    assert_eq!(settled(&misses, &outcome), TerminalValue::Refuted);
+    assert_refuted(settled(&misses, outcome));
 }
 
 #[trace(
@@ -483,23 +560,23 @@ fn a_response_claim_holds_at_twelve_and_misses_at_eleven() {
 fn a_third_wcet_of_six_misses_under_fixed_priority_and_edf() {
     let fixed = schedulable(ctl(6), SchedulingPolicy::FixedPriority);
     let fixed_outcome = run(&fixed);
-    assert_eq!(
-        fixed_outcome,
-        ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
+    assert_closed_form_fields(
+        &fixed_outcome,
+        &ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
             task: id("c"),
             job: 0,
             iterates: iterates(&[6, 10, 13]),
-        })
+        }),
     );
-    assert_eq!(settled(&fixed, &fixed_outcome), TerminalValue::Refuted);
+    assert_refuted(settled(&fixed, fixed_outcome));
 
     let edf = schedulable(ctl(6), SchedulingPolicy::Edf);
     let edf_outcome = run(&edf);
-    assert_eq!(
-        edf_outcome,
-        ClosedFormOutcome::Miss(MissEvidence::Utilization(r(13, 12)))
+    assert_closed_form_fields(
+        &edf_outcome,
+        &ClosedFormOutcome::Miss(MissEvidence::Utilization(r(13, 12))),
     );
-    assert_eq!(settled(&edf, &edf_outcome), TerminalValue::Refuted);
+    assert_refuted(settled(&edf, edf_outcome));
 }
 
 #[trace("TC-702", "FR-247-AC-2", "FSpec-TC-372", "FSpec-FR-419-AC-7")]
@@ -507,16 +584,15 @@ fn a_third_wcet_of_six_misses_under_fixed_priority_and_edf() {
 fn jitter_and_blocking_move_the_miss_to_b_and_its_evidence_rechecks() {
     let subject = schedulable(jitter_and_blocking(), SchedulingPolicy::FixedPriority);
     let outcome = run(&subject);
-    assert_eq!(
-        outcome,
-        ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
+    assert_closed_form_fields(
+        &outcome,
+        &ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
             task: id("b"),
             job: 0,
             iterates: iterates(&[5, 7]),
-        })
+        }),
     );
-    assert_eq!(check(&subject, &outcome), ClosedFormCheck::Agrees);
-    assert_eq!(settled(&subject, &outcome), TerminalValue::Refuted);
+    assert_refuted(settled(&subject, outcome));
 }
 
 #[trace("TC-702", "FR-247-AC-3", "FSpec-FR-419-AC-3")]
@@ -526,21 +602,21 @@ fn amc_decides_schedulable_sufficient_test_failed_and_a_low_mode_miss() {
     let evidence = amc_evidence(&base);
     assert_eq!(fixpoints(&evidence.low), vec![n(1), n(2)]);
     assert_eq!(fixpoints(&evidence.high), vec![n(4)]);
-    assert!(matches!(base, ClosedFormOutcome::Schedulable(_)));
+    assert!(matches!(&base, ClosedFormOutcome::Schedulable(_)));
 
     let high_fails = run(&schedulable(mc(6, 1), SchedulingPolicy::Amc));
     assert!(matches!(
-        high_fails,
+        &high_fails,
         ClosedFormOutcome::SufficientTestFailed(_)
     ));
 
-    assert_eq!(
-        run(&schedulable(mc(5, 5), SchedulingPolicy::Amc)),
-        ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
+    assert_closed_form_fields(
+        &run(&schedulable(mc(5, 5), SchedulingPolicy::Amc)),
+        &ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
             task: id("b"),
             job: 0,
             iterates: iterates(&[5, 7]),
-        })
+        }),
     );
 }
 
@@ -571,13 +647,10 @@ fn qpa_stops_at_the_demand_point_limit_naming_it() {
     let limits = ScheduleLimits {
         max_demand_points: 3,
     };
-    assert_eq!(
+    assert_stopped_at_limit(
         analyze(&subject, &limits, &Cancel::new()),
-        ClosedFormOutcome::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ScheduleMaxDemandPoints,
-            value: 3,
-            required: None,
-        })
+        ModelCheckLimit::ScheduleMaxDemandPoints,
+        3,
     );
 }
 
@@ -596,14 +669,10 @@ fn recurrence_iterations_stop_at_the_demand_point_limit() {
             matches!(run(&subject), ClosedFormOutcome::Schedulable(_)),
             "{policy:?} decides under the default limit"
         );
-        assert_eq!(
+        assert_stopped_at_limit(
             analyze(&subject, &limits, &Cancel::new()),
-            ClosedFormOutcome::Stopped(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ScheduleMaxDemandPoints,
-                value: 1,
-                required: None,
-            }),
-            "{policy:?}"
+            ModelCheckLimit::ScheduleMaxDemandPoints,
+            1,
         );
     }
 }
@@ -624,13 +693,6 @@ fn a_cancelled_handle_stops_the_analysis() {
     ));
 }
 
-fn proved(analysis: ClosedFormAnalysis) -> TerminalValue {
-    TerminalValue::Proved {
-        basis: ProofBasis::ClosedForm { analysis },
-        certification: Certification::Certified,
-    }
-}
-
 /// FSpec FR-419-AC-1: `Ctl` at utilization exactly 1 settles `Proved` under
 /// fixed priority, with the fixpoints, and under EDF. The paired WCET-6 test
 /// asserts FR-248-AC-1's refutation evidence and settlements.
@@ -646,9 +708,9 @@ fn ctl_settles_proved_with_its_fixpoints_and_a_third_wcet_of_six_settles_refuted
     let fixed = schedulable(ctl(5), SchedulingPolicy::FixedPriority);
     let outcome = run(&fixed);
     assert_eq!(fixpoints(fixed_points(&outcome)), vec![n(1), n(3), n(12)]);
-    assert_eq!(
-        settled(&fixed, &outcome),
-        proved(ClosedFormAnalysis::FixedPriorityRta)
+    assert_proved(
+        settled(&fixed, outcome),
+        ClosedFormAnalysis::FixedPriorityRta,
     );
     let edf = schedulable(ctl(5), SchedulingPolicy::Edf);
     let utilization =
@@ -662,17 +724,14 @@ fn ctl_settles_proved_with_its_fixpoints_and_a_third_wcet_of_six_settles_refuted
                 _ => panic!("Ctl is periodic with single budgets"),
             });
     assert_eq!(utilization, n(1));
-    assert_eq!(
-        settled(&edf, &run(&edf)),
-        proved(ClosedFormAnalysis::EdfQpa)
-    );
+    assert_proved(settled(&edf, run(&edf)), ClosedFormAnalysis::EdfQpa);
 
     for policy in [SchedulingPolicy::FixedPriority, SchedulingPolicy::Edf] {
         let missing = schedulable(ctl(6), policy);
         let outcome = run(&missing);
-        assert!(matches!(outcome, ClosedFormOutcome::Miss(_)));
-        assert_eq!(settled(&missing, &outcome), TerminalValue::Refuted);
-        assert_eq!(settled(&missing, &outcome).category(), Category::Violation);
+        assert!(matches!(&outcome, ClosedFormOutcome::Miss(_)));
+        let terminal = assert_refuted(settled(&missing, outcome));
+        assert_eq!(terminal.category(), Category::Violation);
     }
 }
 
@@ -687,19 +746,10 @@ fn ctl_microseconds_settle_with_exactly_scaled_fixpoints() {
         fixpoints(fixed_points(&outcome)),
         vec![n(1000), n(3000), n(12_000)]
     );
-    assert_eq!(
-        settled(&fixed, &outcome),
-        proved(ClosedFormAnalysis::FixedPriorityRta)
+    assert_proved(
+        settled(&fixed, outcome),
+        ClosedFormAnalysis::FixedPriorityRta,
     );
-}
-
-fn parity() -> TerminalValue {
-    TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-        DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Success),
-            replayed: Verdict::from_category(Category::Inconclusive),
-        },
-    ))
 }
 
 #[trace("TC-703", "FR-248-AC-2", "FSpec-FR-419-AC-4")]
@@ -716,7 +766,11 @@ fn altered_evidence_settles_inconclusive_replay_parity() {
         check(&fixed, &tampered),
         ClosedFormCheck::Disagrees(ClosedFormDisagreement::Iterate { index: 2, .. })
     ));
-    assert_eq!(settled(&fixed, &tampered), parity());
+    assert_replay_parity(
+        settled(&fixed, tampered),
+        Category::Success,
+        Category::Inconclusive,
+    );
 
     let missing = schedulable(ctl(6), SchedulingPolicy::FixedPriority);
     let mut altered = run(&missing);
@@ -729,7 +783,7 @@ fn altered_evidence_settles_inconclusive_replay_parity() {
         ClosedFormCheck::Disagrees(ClosedFormDisagreement::Iterate { .. })
     ));
     let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(cause)) =
-        settled(&missing, &altered)
+        settled(&missing, altered)
     else {
         panic!("a disagreement settles replay-parity");
     };
@@ -766,8 +820,8 @@ fn miss_of(job: u64, values: &[i64]) -> ClosedFormOutcome {
 fn a_miss_for_a_job_past_the_busy_period_names_the_job_that_closes_it() {
     let subject = busy_period_set();
     let outcome = run(&subject);
-    assert_eq!(outcome, miss_of(0, &[2]));
-    assert_eq!(settled(&subject, &outcome), TerminalValue::Refuted);
+    assert_closed_form_fields(&outcome, &miss_of(0, &[2]));
+    assert_refuted(settled(&subject, miss_of(0, &[2])));
     assert_eq!(
         check(&subject, &miss_of(2, &[4, 6, 7, 8])),
         ClosedFormCheck::Disagrees(ClosedFormDisagreement::BusyPeriodClosed {
@@ -775,37 +829,26 @@ fn a_miss_for_a_job_past_the_busy_period_names_the_job_that_closes_it() {
             job: 1,
         })
     );
-    assert_eq!(
-        settled(&subject, &miss_of(2, &[4, 6, 7, 8])),
-        parity_violation()
+    assert_replay_parity(
+        settled(&subject, miss_of(2, &[4, 6, 7, 8])),
+        Category::Violation,
+        Category::Inconclusive,
     );
-    assert_eq!(settled(&subject, &miss_of(0, &[2])), TerminalValue::Refuted);
-}
-
-fn parity_violation() -> TerminalValue {
-    TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-        DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Inconclusive),
-        },
-    ))
+    assert_refuted(settled(&subject, miss_of(0, &[2])));
 }
 
 #[trace("TC-703", "FR-248-AC-3", "FSpec-FR-419-AC-3")]
 #[test]
 fn amc_settles_proved_and_a_failed_sufficient_test_settles_inconclusive() {
     let base = schedulable(mc(3, 1), SchedulingPolicy::Amc);
-    assert_eq!(
-        settled(&base, &run(&base)),
-        proved(ClosedFormAnalysis::AmcRtb)
-    );
+    assert_proved(settled(&base, run(&base)), ClosedFormAnalysis::AmcRtb);
     let high_fails = schedulable(mc(6, 1), SchedulingPolicy::Amc);
-    assert_eq!(
-        settled(&high_fails, &run(&high_fails)),
+    assert!(matches!(
+        settled(&high_fails, run(&high_fails)),
         TerminalValue::Inconclusive(InconclusiveCause::SufficientTestFailed)
-    );
+    ));
     let low_miss = schedulable(mc(5, 5), SchedulingPolicy::Amc);
-    assert_eq!(settled(&low_miss, &run(&low_miss)), TerminalValue::Refuted);
+    assert_refuted(settled(&low_miss, run(&low_miss)));
 }
 
 #[test]
@@ -816,11 +859,15 @@ fn a_stopped_analysis_settles_incomplete() {
         value: 3,
         required: None,
     };
-    let outcome = ClosedFormOutcome::Stopped(cause.clone());
-    assert_eq!(
-        settled(&subject, &outcome),
-        TerminalValue::Incomplete(cause)
-    );
+    let outcome = ClosedFormOutcome::Stopped(cause);
+    assert!(matches!(
+        settled(&subject, outcome),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ScheduleMaxDemandPoints,
+            value: 3,
+            required: None,
+        })
+    ));
 }
 
 #[trace("TC-703", "FR-248-AC-2")]

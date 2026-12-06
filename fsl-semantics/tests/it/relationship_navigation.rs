@@ -820,9 +820,11 @@ fn assert_old_field_refusal(declarations: &str) {
         panic!("{declarations} is refused");
     };
     assert_eq!(refusals.len(), 1, "{declarations}: {refusals:?}");
-    assert_eq!(
-        refusals[0].cause,
-        Box::new(CheckCause::IllTyped(IllTypedCause::TypeMismatch)),
+    assert!(
+        matches!(
+            refusals[0].cause.as_ref(),
+            CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+        ),
         "{declarations}"
     );
     assert_eq!(refusals[0].location.path(), vec![0], "{declarations}");

@@ -64,14 +64,13 @@ fn assert_kind(kind: &str, hint: &str, document: &OutcomeDocument) {
     );
 }
 
-fn check_source(text: &str) -> OutcomeDocument {
+fn check_source(text: &str) -> command::CheckOutcome {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("unit.fsl");
     std::fs::write(&path, text).unwrap();
     let outcome = command::check_outcome(&path, &CheckInputs::default());
-    let document = outcome.document().clone();
     drop(directory);
-    document
+    outcome
 }
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n";
@@ -84,7 +83,7 @@ fn the_model_producer_text_holds_its_hint() {
          model Config = \"example/config-version\";\n\
          invariant NoCycle using v on Config::ConfigVersion at current {{ not reaches(self, self, parent) }}\n"
     );
-    assert_kind("model", MODEL, &check_source(&unit));
+    assert_kind("model", MODEL, check_source(&unit).document());
 }
 
 #[test]
@@ -95,7 +94,7 @@ fn the_library_producer_text_holds_its_hint() {
          import \"test/geometry\" as g;\n\
          function h using v(): Boolean pure {{ true }}\n"
     );
-    assert_kind("library", LIBRARY, &check_source(&unit));
+    assert_kind("library", LIBRARY, check_source(&unit).document());
 }
 
 #[test]

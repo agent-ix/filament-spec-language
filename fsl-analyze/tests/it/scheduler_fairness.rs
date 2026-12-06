@@ -33,10 +33,9 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
-    replay_protocol_trace, settle_protocol_check, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
-    ReplayRefusal, ResultLabel, TemporalCounterexample,
+    replay_protocol_trace, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal,
+    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ProofCertificate,
+    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::check::{
@@ -228,10 +227,11 @@ impl Chatter {
     }
 
     /// FR-217's replay of `payload` against this unit.
-    fn replay(
-        &self,
-        payload: TemporalCounterexample<ProtocolTransition>,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    fn replay<P>(&self, payload: P) -> Result<ModelTraceReplayResult, ReplayRefusal>
+    where
+        P: fsl_replay::FamilyPayload
+            + std::borrow::Borrow<TemporalCounterexample<ProtocolTransition>>,
+    {
         let unit = unit_text(&self.body).into_bytes();
         let node = &self.checked.graph().temporal_clauses()[self.clause_index];
         let clause_node = node.identity().clone();
@@ -273,9 +273,14 @@ impl Chatter {
     /// FR-127's record of `outcome`, its counterexample replayed by FR-217.
     fn settle(
         &self,
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
-    ) -> ModelCheckRecord<ProtocolTransition> {
-        settle_protocol_check(
+        outcome: ModelCheckOutcome<ProtocolTransition>,
+    ) -> fsl_replay::SettledModelCheck<ProtocolTransition> {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_owner =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        fsl_replay::settle_protocol_check_with_source(
             outcome,
             &ModelCheckLimits::default(),
             &fsl_analyze::model_check::protocol_certificate_request(
@@ -288,8 +293,11 @@ impl Chatter {
                 None,
             )
             .expect("the protocol item names its package"),
+            &mut output_owner,
             &Cancel::new(),
-            |payload| self.replay(payload.clone()),
+            |payload, _replay_owner: &mut fsl_foundation::budget::OutputAdmission| {
+                self.replay(payload)
+            },
         )
         .expect("the fixture native construction succeeds")
     }
@@ -432,8 +440,8 @@ fn chatter_carries_three_scheduler_constraints_and_no_fair_counterexample() {
         panic!("{outcome:?}");
     };
     assert!(stats.product_states > 0, "{stats:?}");
-    let record = chatter.settle(&outcome);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    let record = chatter.settle(outcome);
+    assert_eq!(record.record().label, ResultLabel::Proved, "{record:?}");
 }
 
 /// Part of FR-212-AC-2 (TC-657), and FR-217-AC-4 (TC-662): with `scheduling
@@ -545,10 +553,16 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         .iter()
         .all(|step| step.transition.node() != Some("Both/s/Sender/Done")));
 
-    let record = adversarial.settle(&outcome);
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    let record = adversarial.settle(outcome);
+    assert_eq!(record.record().label, ResultLabel::Refuted, "{record:?}");
+    let outcome = record
+        .into_source()
+        .expect("restore the same original violated outcome");
+    let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+        panic!("the original violated variant is preserved");
+    };
     let replayed = adversarial
-        .replay(counterexample.as_ref().clone())
+        .replay(counterexample.as_ref())
         .expect("the lasso replays");
     assert!(
         matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
@@ -616,12 +630,23 @@ fn a_safety_verdict_is_the_same_with_and_without_the_scheduler() {
     for members in ["", "scheduling adversarial;"] {
         let chatter = Chatter::new(members, BOUNDED, &AT_MOST_ONE);
         let outcome = chatter.check().expect("the subject checks");
-        let ModelCheckOutcome::Holds { certificate, stats } = &outcome else {
-            panic!("{members}: {outcome:?}");
+        assert!(
+            matches!(&outcome, ModelCheckOutcome::Holds { .. }),
+            "{members}: {outcome:?}"
+        );
+        let record = chatter.settle(outcome);
+        assert_eq!(
+            record.record().label,
+            ResultLabel::Proved,
+            "{members}: {record:?}"
+        );
+        let outcome = record
+            .into_source()
+            .expect("restore the same original holding outcome");
+        let ModelCheckOutcome::Holds { certificate, stats } = outcome else {
+            panic!("the original holding variant is preserved");
         };
-        let record = chatter.settle(&outcome);
-        assert_eq!(record.label, ResultLabel::Proved, "{members}: {record:?}");
-        explored.push((certificate.clone(), *stats));
+        explored.push((certificate, stats));
     }
     assert_eq!(explored[0], explored[1]);
 }
@@ -1564,10 +1589,12 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         Some(&claim),
     )
     .expect("the package route resolves the checked claim");
-    assert_eq!(
-        check_protocol_components(&request, &certificate, &limits, &Cancel::new())
-            .expect("the package-route checker admits"),
-        TemporalCertificateCheck::Accepted,
+    assert!(
+        matches!(
+            check_protocol_components(&request, &certificate, &limits, &Cancel::new())
+                .expect("the package-route checker admits"),
+            TemporalCertificateCheck::Accepted
+        ),
         "the checker reconstructs the authored branch fairness target from the package"
     );
     let mut forged = certificate;

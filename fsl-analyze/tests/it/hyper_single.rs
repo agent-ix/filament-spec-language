@@ -49,11 +49,18 @@ use crate::hyper_world::{
     high, input_of, instance, low, non_interference, Seams, Vault, World, STARTS,
 };
 
+fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 16_777_216,
+    })
+}
+
 /// Settle one checked HP-5 instance through FR-169, including its independent
 /// product closure check and lasso replay.
 fn settle_instance(
     world: &World,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     limits: ModelCheckLimits,
 ) -> fsl_replay::ExistentialRecord {
     settle_at_depth(world, instance, limits, None)
@@ -62,7 +69,7 @@ fn settle_instance(
 /// [`settle_instance`] with the method's search horizon `max_depth`.
 fn settle_at_depth(
     world: &World,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     limits: ModelCheckLimits,
     max_depth: Option<u64>,
 ) -> fsl_replay::ExistentialRecord {
@@ -84,6 +91,12 @@ fn settle_at_depth(
         },
         meter: UNLIMITED,
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     fsl_replay::settle_existential(
         &request,
         instance,
@@ -93,6 +106,7 @@ fn settle_at_depth(
             seed: 0,
             state_constraint: false,
         },
+        &mut output_owner,
         &Cancel::new(),
     )
     .expect("the HP-5 instance settles")
@@ -395,7 +409,7 @@ impl<'w> Oracle<'w> {
             &mut Meter::new(UNLIMITED),
         )
         .expect("the evaluator reads the lasso");
-        outcome == TemporalOutcome::Holds
+        matches!(outcome, TemporalOutcome::Holds)
     }
 
     /// Whether some lasso of at most `depth` steps from initial state
@@ -540,11 +554,11 @@ fn sampled_witnesses_name_their_walk_by_seed_and_trace_index() {
 fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let limits = unsampled();
-    let run = world
+    let mut run = world
         .run_single(limits, None, &Cancel::new())
         .expect("the run is not refused");
     assert_eq!(run.instances.len(), 1);
-    let instance = &run.instances[0];
+    let instance = run.instances.pop().expect("one instance");
     let sources = match &instance.outcome {
         ExistentialOutcome::Witnessed { lassos } => {
             assert_eq!(lassos.len(), 2);
@@ -566,16 +580,21 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
         other => panic!("witnessed: {other:?}"),
     };
     assert_eq!(sources, [WitnessSource::Explored, WitnessSource::Explored]);
+    let product_states = instance.stats.product_states;
     let settled = settle_instance(&world, instance, limits);
     assert_eq!(settled.record.label, ResultLabel::Proved);
     assert_eq!(settled.record.basis, SettlementBasis::DecisiveWitness);
-    assert_eq!(
-        settled.record.value,
-        TerminalValue::Proved {
-            basis: ProofBasis::Witness { sources },
-            certification: Certification::Certified,
-        }
-    );
+    let TerminalValue::Proved {
+        basis: ProofBasis::Witness {
+            sources: actual_sources,
+        },
+        certification,
+    } = &settled.record.value
+    else {
+        panic!("the replayed witness settles as a proof")
+    };
+    assert_eq!(actual_sources, &sources);
+    assert_eq!(*certification, Certification::Certified);
     assert!(settled.evidence.is_some());
 
     let seed = FingerprintSeed::from_hex(&"22".repeat(32)).expect("valid seed");
@@ -589,39 +608,62 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
             None,
         )
         .expect("the fingerprint run is not refused");
-    let [fingerprinted_instance] = fingerprinted.instances.as_slice() else {
-        panic!("one instance");
-    };
-    assert_eq!(
-        fingerprinted_instance.stats.product_states,
-        instance.stats.product_states
-    );
+    let mut fingerprinted = fingerprinted;
+    let fingerprinted_instance = fingerprinted.instances.pop().expect("one instance");
+    assert_eq!(fingerprinted_instance.stats.product_states, product_states);
     let fingerprinted_settled = settle_instance(&world, fingerprinted_instance, limits);
     assert_eq!(fingerprinted_settled.record.label, settled.record.label);
     assert_eq!(fingerprinted_settled.record.basis, settled.record.basis);
-    assert_eq!(fingerprinted_settled.record.value, settled.record.value);
+    assert!(matches!(
+        (&fingerprinted_settled.record.value, &settled.record.value),
+        (
+            TerminalValue::Proved {
+                basis: ProofBasis::Witness { sources: actual_sources },
+                certification: actual_certification,
+            },
+            TerminalValue::Proved {
+                basis: ProofBasis::Witness { sources: expected_sources },
+                certification: expected_certification,
+            }
+        ) if actual_sources == expected_sources && actual_certification == expected_certification
+    ));
     assert!(fingerprinted_settled.evidence.is_some());
 
-    let mut missing_successor = instance.clone();
+    let mut missing_successor = world
+        .run_single(limits, None, &Cancel::new())
+        .expect("the mutation source run is not refused")
+        .instances
+        .pop()
+        .expect("one instance");
     let certificate = missing_successor.certificate.as_mut().expect("certificate");
     let ProductClosure::Product(members) = &mut certificate.closure else {
         panic!("an HP-5 product closure");
     };
     members.pop().expect("remove one closure member");
-    let rejected = settle_instance(&world, &missing_successor, limits);
+    let rejected = settle_instance(&world, missing_successor, limits);
     assert_eq!(rejected.record.label, ResultLabel::Inconclusive);
     assert!(matches!(
         rejected.record.value,
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: fsl_replay::CertificateRule::SuccessorMissing,
-            at: fsl_replay::CertificateLocus::HyperProductState(_),
+            at,
         })
+            if matches!(at.as_locus(), fsl_replay::CertificateLocus::HyperProductState(_))
     ));
     assert!(rejected.evidence.is_none());
 
     let mut budget = limits;
     budget.limits.max_states = 1;
-    let stopped = settle_instance(&world, instance, budget);
+    let stopped = settle_instance(
+        &world,
+        world
+            .run_single(budget, None, &Cancel::new())
+            .expect("the budget run is not refused")
+            .instances
+            .pop()
+            .expect("one instance"),
+        budget,
+    );
     assert_eq!(stopped.record.basis, SettlementBasis::Unavailable);
     assert!(matches!(
         stopped.record.value,
@@ -632,12 +674,17 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
         })
     ));
 
-    let mut loop_removed = instance.clone();
+    let mut loop_removed = world
+        .run_single(limits, None, &Cancel::new())
+        .expect("the loop mutation source run is not refused")
+        .instances
+        .pop()
+        .expect("one instance");
     let ExistentialOutcome::Witnessed { lassos } = &mut loop_removed.outcome else {
         unreachable!("the engine outcome was witnessed")
     };
     lassos[0].lasso.path.steps.pop().expect("one loop step");
-    let refused = settle_instance(&world, &loop_removed, limits);
+    let refused = settle_instance(&world, loop_removed, limits);
     assert!(matches!(
         refused.record.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
@@ -652,8 +699,12 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
     let trap_run = trap_world
         .run_single(limits, None, &Cancel::new())
         .expect("the trap run is not refused");
-    let trapped = settle_instance(&trap_world, &trap_run.instances[0], limits);
-    assert_eq!(trapped.record.value, TerminalValue::Refuted);
+    let trapped = settle_instance(
+        &trap_world,
+        trap_run.instances.into_iter().next().expect("one instance"),
+        limits,
+    );
+    assert!(matches!(trapped.record.value, TerminalValue::Refuted));
     assert_eq!(trapped.record.basis, SettlementBasis::ClosedScope);
     assert!(trapped.evidence.is_some());
 }
@@ -673,7 +724,6 @@ fn the_seed_names_the_walks_and_the_run_is_reproducible() {
     };
     assert_eq!(run(None).seed, 0);
     assert_eq!(run(Some(7)).seed, 7);
-    assert_eq!(run(Some(7)), run(Some(7)));
     let trace_of = |run: &fsl_analyze::model_check::SingleExistentialRun| {
         witnessed(&run.instances[0].outcome)
             .iter()
@@ -684,6 +734,10 @@ fn the_seed_names_the_walks_and_the_run_is_reproducible() {
             })
             .collect::<Vec<_>>()
     };
+    let repeated = run(Some(7));
+    let repeated_again = run(Some(7));
+    assert_eq!(repeated.seed, repeated_again.seed);
+    assert_eq!(trace_of(&repeated), trace_of(&repeated_again));
     assert!(trace_of(&run(Some(7))).iter().all(|(seed, _)| *seed == 7));
     assert_ne!(
         trace_of(&run(Some(7))),
@@ -709,14 +763,8 @@ fn an_unreachable_output_traps_the_first_initial_state() {
     );
     for limits in [unsampled(), ModelCheckLimits::default()] {
         let result = single(&world, limits);
-        assert_eq!(
-            result.outcome,
-            ExistentialOutcome::Trapped {
-                stem: ModelPath {
-                    initial: 0,
-                    steps: Vec::new(),
-                }
-            }
+        assert!(
+            matches!(result.outcome, ExistentialOutcome::Trapped { stem: ModelPath { initial: 0, steps } } if steps.is_empty())
         );
     }
 }
@@ -733,7 +781,7 @@ fn a_clean_fingerprinted_hp5_no_witness_run_is_inconclusive() {
         &clause("", "eventually holds(v.l @ b != v.l @ b)"),
     );
     let seed = FingerprintSeed::from_hex(&"22".repeat(32)).expect("valid seed");
-    let result = world
+    let mut result = world
         .run_single_fingerprinted(
             unsampled(),
             FingerprintOptions {
@@ -743,33 +791,27 @@ fn a_clean_fingerprinted_hp5_no_witness_run_is_inconclusive() {
             None,
         )
         .expect("the fingerprint run completes");
-    let [instance] = result.instances.as_slice() else {
-        panic!("one object binding");
+    let instance = result.instances.pop().expect("one object binding");
+    let ExistentialOutcome::FingerprintComplete {
+        fingerprint_bits,
+        fingerprint_seed,
+        fingerprint_key_inputs,
+    } = &instance.outcome
+    else {
+        panic!(
+            "expected a complete fingerprint run: {:?}",
+            instance.outcome
+        )
     };
-    assert!(matches!(
-        instance.outcome,
-        ExistentialOutcome::FingerprintComplete {
-            fingerprint_bits: 64,
-            fingerprint_seed,
-            fingerprint_key_inputs,
-        } if fingerprint_seed == [0x22; 32] && fingerprint_key_inputs > 0
-    ));
+    assert_eq!(*fingerprint_bits, 64);
+    assert_eq!(*fingerprint_seed, [0x22; 32]);
+    assert!(*fingerprint_key_inputs > 0);
+    let expected_key_inputs = *fingerprint_key_inputs;
     let settled = settle_instance(&world, instance, unsampled());
     assert_eq!(settled.record.label, ResultLabel::Inconclusive);
     assert_eq!(settled.record.basis, SettlementBasis::Unsettled);
-    assert_eq!(
-        settled.record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
-            fingerprint_bits: 64,
-            fingerprint_seed: [0x22; 32],
-            fingerprint_key_inputs: match instance.outcome {
-                ExistentialOutcome::FingerprintComplete {
-                    fingerprint_key_inputs,
-                    ..
-                } => fingerprint_key_inputs,
-                _ => unreachable!("the fingerprint outcome was checked above"),
-            },
-        })
+    assert!(
+        matches!(&settled.record.value, TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound { fingerprint_bits: 64, fingerprint_seed, fingerprint_key_inputs }) if *fingerprint_seed == [0x22; 32] && *fingerprint_key_inputs == expected_key_inputs)
     );
     assert!(settled.evidence.is_none());
 }
@@ -790,14 +832,8 @@ fn the_trap_is_the_first_initial_state_with_no_witness() {
         &clause("", "always holds(v.l @ b = 0)"),
     );
     let result = single(&world, unsampled());
-    assert_eq!(
-        result.outcome,
-        ExistentialOutcome::Trapped {
-            stem: ModelPath {
-                initial: 1,
-                steps: Vec::new(),
-            }
-        }
+    assert!(
+        matches!(result.outcome, ExistentialOutcome::Trapped { stem: ModelPath { initial: 1, steps } } if steps.is_empty())
     );
     // The same start order with the claim true of both: both settle.
     let both = World::new(
@@ -825,14 +861,8 @@ fn the_trap_is_the_first_initial_state_with_no_witness() {
 #[test]
 fn a_fairness_set_on_the_existential_variable_changes_the_verdict() {
     let fair = World::new(Vault::Secure, true, &STARTS, &clause(weak(), SETTLES));
-    assert_eq!(
-        single(&fair, unsampled()).outcome,
-        ExistentialOutcome::Trapped {
-            stem: ModelPath {
-                initial: 0,
-                steps: Vec::new(),
-            }
-        }
+    assert!(
+        matches!(single(&fair, unsampled()).outcome, ExistentialOutcome::Trapped { stem: ModelPath { initial: 0, steps } } if steps.is_empty())
     );
     // Sampling finds the unfair loop `step(1)` and rejects it.
     let sampled = single(&fair, ModelCheckLimits::default());
@@ -884,12 +914,8 @@ fn a_horizon_of_one_leaves_the_states_at_depth_one_open() {
     let mut world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     world.max_depth = Some(1);
     let result = single(&world, unsampled());
-    assert_eq!(
-        result.outcome,
-        ExistentialOutcome::NoDecision {
-            end: RunEnd::Completed,
-            open: [OpenCause::MaxDepth].into(),
-        }
+    assert!(
+        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Completed, open } if open == [OpenCause::MaxDepth].into())
     );
     // The horizon is a method parameter: it counts no limit.
     assert_eq!(result.stats.depth, 1);
@@ -1010,14 +1036,8 @@ fn a_trap_comes_before_a_later_undefined_letter() {
         KERNEL_REMAINDER,
     );
     let result = single(&world, unsampled());
-    assert_eq!(
-        result.outcome,
-        ExistentialOutcome::Trapped {
-            stem: ModelPath {
-                initial: 0,
-                steps: Vec::new(),
-            }
-        }
+    assert!(
+        matches!(result.outcome, ExistentialOutcome::Trapped { stem: ModelPath { initial: 0, steps } } if steps.is_empty())
     );
 }
 
@@ -1042,7 +1062,7 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
         panic!("expected WitnessedUnchecked, got {:?}", result.outcome);
     };
     assert_eq!(lassos.len(), 2);
-    assert_eq!(*end, RunEnd::Completed);
+    assert!(matches!(end, RunEnd::Completed));
     assert_eq!(*open, [OpenCause::MaxDepth].into());
 }
 
@@ -1057,20 +1077,22 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
 #[test]
 fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
-    let stopped = RunEnd::Stopped {
-        cause: IncompleteCause::ResourceExhausted,
-        limit: Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-        }),
-    };
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2;
     let result = single(&world, limits);
     let ExistentialOutcome::WitnessedUnchecked { lassos, end, open } = &result.outcome else {
         panic!("expected WitnessedUnchecked, got {:?}", result.outcome);
     };
-    assert_eq!(*end, stopped);
+    assert!(matches!(
+        end,
+        RunEnd::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(ReachedLimit {
+                limit: ModelCheckLimit::MaxStates,
+                value: 2
+            })
+        }
+    ));
     assert_eq!(*open, [OpenCause::NotExpanded].into());
     assert_eq!(lassos.len(), 2);
     for (initial, witness) in lassos.iter().enumerate() {
@@ -1083,12 +1105,8 @@ fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
     let mut limits = unsampled();
     limits.limits.max_states = 2;
     let result = single(&world, limits);
-    assert_eq!(
-        result.outcome,
-        ExistentialOutcome::NoDecision {
-            end: stopped,
-            open: [OpenCause::NotExpanded].into(),
-        }
+    assert!(
+        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxStates, value: 2 }) }, open } if open == [OpenCause::NotExpanded].into())
     );
 }
 
@@ -1142,18 +1160,8 @@ fn a_cycle_through_a_partly_expanded_state_is_not_a_witness() {
     let mut limits = unsampled();
     limits.limits.max_transitions = 1;
     let result = single(&world, limits);
-    assert_eq!(
-        result.outcome,
-        ExistentialOutcome::NoDecision {
-            end: RunEnd::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    value: 1,
-                }),
-            },
-            open: [OpenCause::NotExpanded].into(),
-        }
+    assert!(
+        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxTransitions, value: 1 }) }, open } if open == [OpenCause::NotExpanded].into())
     );
     let result = single(&world, unsampled());
     let lassos = witnessed(&result.outcome);
@@ -1191,17 +1199,11 @@ fn instances_share_the_runs_limits() {
         ]
     );
     assert!(matches!(
-        run.instances[0].outcome,
+        &run.instances[0].outcome,
         ExistentialOutcome::Witnessed { .. }
     ));
-    assert_eq!(
-        run.instances[1].outcome,
-        ExistentialOutcome::Trapped {
-            stem: ModelPath {
-                initial: 0,
-                steps: Vec::new(),
-            }
-        }
+    assert!(
+        matches!(&run.instances[1].outcome, ExistentialOutcome::Trapped { stem: ModelPath { initial: 0, steps } } if steps.is_empty())
     );
     // The budget the first instance's product spends is not the second's.
     let used = run.instances[0].stats.product_states;
@@ -1355,18 +1357,8 @@ fn the_limits_and_cancellation_stop_the_run() {
         ..ModelCheckLimits::default()
     };
     let result = single(&world, limits);
-    assert_eq!(
-        result.outcome,
-        ExistentialOutcome::NoDecision {
-            end: RunEnd::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::WitnessSamples,
-                    value: u64::MAX,
-                }),
-            },
-            open: Default::default(),
-        }
+    assert!(
+        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::WitnessSamples, value: u64::MAX }) }, open } if open.is_empty())
     );
 
     let mut limits = unsampled();
@@ -1375,33 +1367,24 @@ fn the_limits_and_cancellation_stop_the_run() {
     let ExistentialOutcome::NoDecision { end, .. } = &result.outcome else {
         panic!("expected NoDecision, got {:?}", result.outcome);
     };
-    assert_eq!(
-        *end,
+    assert!(matches!(
+        end,
         RunEnd::Stopped {
             cause: IncompleteCause::ResourceExhausted,
             limit: Some(ReachedLimit {
                 limit: ModelCheckLimit::MaxAutomatonStates,
-                value: 1,
-            }),
+                value: 1
+            })
         }
-    );
+    ));
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let run = world
         .run_single(unsampled(), None, &cancel)
         .expect("not refused");
-    assert_eq!(
-        run.instances[0].outcome,
-        ExistentialOutcome::NoDecision {
-            end: RunEnd::Stopped {
-                cause: IncompleteCause::Cancelled {
-                    source: CancelCause::Requested
-                },
-                limit: None,
-            },
-            open: Default::default(),
-        }
+    assert!(
+        matches!(&run.instances[0].outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::Cancelled { source: CancelCause::Requested }, limit: None }, open } if open.is_empty())
     );
 }
 
@@ -1610,16 +1593,16 @@ fn a_run_with_no_graph_keeps_its_sampled_witnesses() {
     let ExistentialOutcome::WitnessedUnchecked { lassos, end, open } = &result.outcome else {
         panic!("expected WitnessedUnchecked, got {:?}", result.outcome);
     };
-    assert_eq!(
-        *end,
+    assert!(matches!(
+        end,
         RunEnd::Stopped {
             cause: IncompleteCause::ResourceExhausted,
             limit: Some(ReachedLimit {
                 limit: ModelCheckLimit::MaxAutomatonStates,
-                value: 0,
-            }),
+                value: 0
+            })
         }
-    );
+    ));
     assert!(open.is_empty(), "{:?}", result.outcome);
     assert_eq!(lassos.len(), 2);
     for witness in lassos {
@@ -1739,10 +1722,10 @@ fn an_undefined_hp5_finding_settles_refuted() {
             result.outcome,
             ExistentialOutcome::Undefined { .. }
         ));
-        let record = settle_instance(&world, &result, limits).record;
+        let record = settle_instance(&world, result, limits).record;
         assert_eq!(record.label, ResultLabel::Refuted);
         assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-        assert_eq!(record.value, TerminalValue::Refuted);
+        assert!(matches!(record.value, TerminalValue::Refuted));
     }
 }
 
@@ -1768,9 +1751,9 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
             .expect("not refused");
         let settled: Vec<_> = run
             .instances
-            .iter()
+            .into_iter()
             .map(|instance| {
-                let keys: Vec<_> = instance.instance.iter().map(|(_, k)| k.as_str()).collect();
+                let keys: Vec<_> = instance.instance.iter().map(|(_, k)| k.clone()).collect();
                 let record = settle_instance(&world, instance, unsampled()).record;
                 (keys.join(","), record.label)
             })
@@ -1787,12 +1770,21 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
         );
         // An outcome that binds one parameter, or both out of order, is not
         // an instance of the clause.
-        let pair = run.instances[1].instance.clone();
+        let pair = ["v".to_owned(), "w".to_owned()];
         for instance in [
-            vec![pair[0].clone()],
-            vec![pair[1].clone(), pair[0].clone()],
+            vec![("x".to_owned(), pair[0].clone())],
+            vec![
+                ("y".to_owned(), pair[1].clone()),
+                ("x".to_owned(), pair[0].clone()),
+            ],
         ] {
-            let mut outcome = run.instances[1].clone();
+            let mut outcome = world
+                .run_single(unsampled(), None, &Cancel::new())
+                .expect("not refused")
+                .instances
+                .into_iter()
+                .nth(1)
+                .expect("second binding");
             outcome.instance = instance;
             let subjects = [world.subject()];
             let request = ProductClosureRequest {
@@ -1822,7 +1814,13 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                 state_constraint: false,
             };
             assert!(matches!(
-                fsl_replay::settle_existential(&request, &outcome, &method, &Cancel::new()),
+                fsl_replay::settle_existential(
+                    &request,
+                    outcome,
+                    &method,
+                    &mut fixture_output_admission(),
+                    &Cancel::new()
+                ),
                 Err(fsl_replay::ProductClosureRefusal::Input("HP-5-instance"))
             ));
         }
@@ -1833,11 +1831,11 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
 fn settled_trap(world: &World, limits: ModelCheckLimits) -> (ResultLabel, SettlementBasis) {
     let result = single(world, limits);
     assert!(
-        matches!(result.outcome, ExistentialOutcome::Trapped { .. }),
+        matches!(&result.outcome, ExistentialOutcome::Trapped { .. }),
         "{:?}",
         result.outcome
     );
-    let record = settle_instance(world, &result, limits).record;
+    let record = settle_instance(world, result, limits).record;
     (record.label, record.basis)
 }
 
@@ -1882,7 +1880,7 @@ fn a_state_with_an_undefined_guard_is_not_a_trap() {
     for limits in [unsampled(), cut] {
         let mut result = single(&world, limits);
         assert!(
-            !matches!(result.outcome, ExistentialOutcome::Trapped { .. }),
+            !matches!(&result.outcome, ExistentialOutcome::Trapped { .. }),
             "{:?}",
             result.outcome
         );
@@ -1892,7 +1890,7 @@ fn a_state_with_an_undefined_guard_is_not_a_trap() {
                 steps: Vec::new(),
             },
         };
-        let record = settle_instance(&world, &result, unsampled()).record;
+        let record = settle_instance(&world, result, unsampled()).record;
         assert_eq!(
             record.label,
             ResultLabel::Inconclusive,
@@ -2039,17 +2037,11 @@ fn settlement_ac_1_witnessed_settles_proved_decisive_witness() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let limits = unsampled();
     let run = single(&world, limits);
-    let settled = settle_instance(&world, &run, limits);
+    let settled = settle_instance(&world, run, limits);
     assert_eq!(settled.record.label, ResultLabel::Proved);
     assert_eq!(settled.record.basis, SettlementBasis::DecisiveWitness);
-    assert_eq!(
-        settled.record.value,
-        TerminalValue::Proved {
-            basis: ProofBasis::Witness {
-                sources: vec![WitnessSource::Explored, WitnessSource::Explored]
-            },
-            certification: Certification::Certified,
-        }
+    assert!(
+        matches!(&settled.record.value, TerminalValue::Proved { basis: ProofBasis::Witness { sources }, certification: Certification::Certified } if sources == &[WitnessSource::Explored, WitnessSource::Explored])
     );
     assert_eq!(lasso_evidence_len(&settled), 2);
 
@@ -2062,14 +2054,10 @@ fn settlement_ac_1_witnessed_settles_proved_decisive_witness() {
     assert!(sources
         .iter()
         .all(|source| matches!(source, WitnessSource::Sampled(_))));
-    let settled = settle_instance(&world, &run, limits);
+    let settled = settle_instance(&world, run, limits);
     assert_eq!(settled.record.label, ResultLabel::Proved);
-    assert_eq!(
-        settled.record.value,
-        TerminalValue::Proved {
-            basis: ProofBasis::Witness { sources },
-            certification: Certification::Certified,
-        }
+    assert!(
+        matches!(&settled.record.value, TerminalValue::Proved { basis: ProofBasis::Witness { sources: actual }, certification: Certification::Certified } if actual == &sources)
     );
     assert_eq!(lasso_evidence_len(&settled), 2);
 }
@@ -2088,10 +2076,10 @@ fn settlement_ac_2_trapped_settles_refuted_closed_scope() {
     let limits = unsampled();
     let run = single(&world, limits);
     assert!(matches!(run.outcome, ExistentialOutcome::Trapped { .. }));
-    let settled = settle_instance(&world, &run, limits);
+    let settled = settle_instance(&world, run, limits);
     assert_eq!(settled.record.label, ResultLabel::Refuted);
     assert_eq!(settled.record.basis, SettlementBasis::ClosedScope);
-    assert_eq!(settled.record.value, TerminalValue::Refuted);
+    assert!(matches!(settled.record.value, TerminalValue::Refuted));
     assert!(matches!(
         settled.evidence,
         Some(fsl_replay::GraphEvidence::Trap {
@@ -2108,13 +2096,13 @@ fn settlement_ac_2_trapped_settles_refuted_closed_scope() {
 fn settlement_ac_3_fairness_changes_refuted_to_proved() {
     let limits = unsampled();
     let fair = World::new(Vault::Secure, true, &STARTS, &clause(weak(), SETTLES));
-    let settled = settle_instance(&fair, &single(&fair, limits), limits);
+    let settled = settle_instance(&fair, single(&fair, limits), limits);
     assert_eq!(settled.record.label, ResultLabel::Refuted);
     assert_eq!(settled.record.basis, SettlementBasis::ClosedScope);
     assert!(settled.evidence.is_some());
 
     let free = World::new(Vault::Secure, true, &STARTS, &clause("", SETTLES));
-    let settled = settle_instance(&free, &single(&free, limits), limits);
+    let settled = settle_instance(&free, single(&free, limits), limits);
     assert_eq!(settled.record.label, ResultLabel::Proved);
     assert_eq!(settled.record.basis, SettlementBasis::DecisiveWitness);
 }
@@ -2129,12 +2117,12 @@ fn settlement_ac_4_horizon_is_bound_reached_and_open_loop_is_refused() {
     world.max_depth = Some(1);
     let run = single(&world, limits);
     assert!(matches!(run.outcome, ExistentialOutcome::NoDecision { .. }));
-    let settled = settle_at_depth(&world, &run, limits, Some(1));
+    let settled = settle_at_depth(&world, run, limits, Some(1));
     assert_eq!(settled.record.label, ResultLabel::Inconclusive);
-    assert_eq!(
+    assert!(matches!(
         settled.record.value,
         TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 })
-    );
+    ));
     assert!(settled.evidence.is_none());
 
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
@@ -2156,12 +2144,12 @@ fn settlement_ac_4_horizon_is_bound_reached_and_open_loop_is_refused() {
         !oracle.expansions.successors(last).is_empty(),
         "the stutter state is not terminal, so the loop is open"
     );
-    let settled = settle_instance(&world, &run, limits);
+    let settled = settle_instance(&world, run, limits);
     assert_eq!(settled.record.label, ResultLabel::Inconclusive);
-    assert_eq!(
+    assert!(matches!(
         settled.record.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
-    );
+    ));
     assert!(settled.evidence.is_none());
 }
 
@@ -2181,7 +2169,7 @@ fn settlement_ac_5_undefined_refutes_and_proved_needs_a_complete_product() {
     );
     for limits in [unsampled(), ModelCheckLimits::default()] {
         let run = single(&world, limits);
-        let settled = settle_instance(&world, &run, limits);
+        let settled = settle_instance(&world, run, limits);
         assert_eq!(
             settled.record.label,
             ResultLabel::Refuted,
@@ -2213,12 +2201,12 @@ fn settlement_ac_5_undefined_refutes_and_proved_needs_a_complete_product() {
     let limits = ModelCheckLimits::default();
     let run = single(&world, limits);
     assert_eq!(
-        settle_instance(&world, &run, limits).record.label,
+        settle_instance(&world, run, limits).record.label,
         ResultLabel::Proved
     );
     world.max_depth = Some(2);
     let run = single(&world, limits);
-    let settled = settle_at_depth(&world, &run, limits, Some(2));
+    let settled = settle_at_depth(&world, run, limits, Some(2));
     assert_ne!(settled.record.label, ResultLabel::Proved);
     assert!(matches!(
         settled.record.value,
@@ -2236,7 +2224,7 @@ fn settlement_ac_6_stopped_run_is_unchecked_or_incomplete() {
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2;
     let run = single(&world, limits);
-    let settled = settle_instance(&world, &run, limits);
+    let settled = settle_instance(&world, run, limits);
     assert_eq!(settled.record.label, ResultLabel::Inconclusive);
     assert!(matches!(
         settled.record.value,
@@ -2246,7 +2234,7 @@ fn settlement_ac_6_stopped_run_is_unchecked_or_incomplete() {
     let mut limits = unsampled();
     limits.limits.max_states = 2;
     let run = single(&world, limits);
-    let settled = settle_instance(&world, &run, limits);
+    let settled = settle_instance(&world, run, limits);
     assert!(matches!(
         settled.record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {

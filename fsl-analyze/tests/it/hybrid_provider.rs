@@ -207,9 +207,11 @@ impl World {
 fn a_hybrid_item_with_no_provider_settles_hybrid_provider_absent() {
     let world = world();
     for record in world.settle(world.item(Vec::new(), Disposition::Unsupported)) {
-        assert_eq!(
-            record.value(),
-            &TerminalValue::Unsupported(UnavailabilityCause::HybridProviderAbsent),
+        assert!(
+            matches!(
+                (record.value()).native_value(),
+                TerminalValue::Unsupported(UnavailabilityCause::HybridProviderAbsent)
+            ),
             "{record:?}"
         );
         assert_eq!(
@@ -372,7 +374,10 @@ fn an_unsupported_verdict_settles_a_located_expression_form() {
 fn a_refuted_trace_that_does_not_reproduce_settles_replay_parity() {
     let world = world();
     for record in settle_on(&world, 1, entry_answer(refuted_entry(point_trace("0")))) {
-        assert_eq!(record.value(), &TerminalValue::Refuted, "{record:?}");
+        assert!(
+            matches!((record.value()).native_value(), TerminalValue::Refuted),
+            "{record:?}"
+        );
     }
     for record in settle_on(&world, 1, entry_answer(refuted_entry(point_trace("1")))) {
         assert!(
@@ -443,10 +448,10 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
                       "upper": {"numerator":"20", "denominator":"1"}}}),
         "the names resolve through the checked model: {wire}"
     );
-    assert_eq!(
-        DisagreementCause::from_json(&text, &world.package, Some(checked_model))
+    assert_disagreement(
+        &DisagreementCause::from_json(&text, &world.package, Some(checked_model))
             .expect("the checked model resolves the hybrid wire"),
-        *cause
+        cause,
     );
     assert!(matches!(
         cause.to_json(None),
@@ -470,10 +475,10 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
     let not_exact_wire: serde_json::Value =
         serde_json::from_str(&not_exact_text).expect("the not-exact wire is JSON");
     assert_eq!(not_exact_wire["disagreement"]["type"], "not-exact");
-    assert_eq!(
-        DisagreementCause::from_json(&not_exact_text, &world.package, Some(checked_model))
+    assert_disagreement(
+        &DisagreementCause::from_json(&not_exact_text, &world.package, Some(checked_model))
             .expect("not-exact decodes through the checked model"),
-        not_exact
+        &not_exact,
     );
 
     let success = Verdict::from_category(Category::Success);
@@ -525,10 +530,10 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
         let old_text = existing
             .to_json(None)
             .expect("existing disagreement arms remain encodable");
-        assert_eq!(
-            DisagreementCause::from_json(&old_text, &world.package, None)
+        assert_disagreement(
+            &DisagreementCause::from_json(&old_text, &world.package, None)
                 .expect("existing disagreement arms remain decodable"),
-            existing
+            &existing,
         );
     }
 }
@@ -724,4 +729,92 @@ fn flow_equations_are_walked_in_variable_declaration_order() {
         }
     );
     assert_eq!(gap.variable, Some(VariableIndex::new(0)));
+}
+
+fn assert_disagreement(
+    actual: &fsl_replay::DisagreementCause,
+    expected: &fsl_replay::DisagreementCause,
+) {
+    use fsl_replay::DisagreementCause;
+    match (actual, expected) {
+        (DisagreementCause::HybridTrace(actual), DisagreementCause::HybridTrace(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        (
+            DisagreementCause::Verdicts { proved, replayed },
+            DisagreementCause::Verdicts {
+                proved: expected_proved,
+                replayed: expected_replayed,
+            },
+        )
+        | (
+            DisagreementCause::NoValue { proved, replayed },
+            DisagreementCause::NoValue {
+                proved: expected_proved,
+                replayed: expected_replayed,
+            },
+        ) => assert_eq!((proved, replayed), (expected_proved, expected_replayed)),
+        (
+            DisagreementCause::Witness {
+                proved,
+                replayed,
+                given,
+                derived,
+                failure,
+            },
+            DisagreementCause::Witness {
+                proved: expected_proved,
+                replayed: expected_replayed,
+                given: expected_given,
+                derived: expected_derived,
+                failure: expected_failure,
+            },
+        ) => {
+            assert_eq!(
+                (proved, replayed, failure),
+                (expected_proved, expected_replayed, expected_failure)
+            );
+            assert!(derived.is_none() && expected_derived.is_none());
+            let (Some(actual), Some(expected)) = (given, expected_given) else {
+                panic!(
+                    "the existing witness fixture carries the original given record on both routes"
+                );
+            };
+            assert_eq!(actual.quantifier, expected.quantifier);
+            assert_eq!(actual.deciding_comparison, expected.deciding_comparison);
+            assert!(actual.operands.is_none() && expected.operands.is_none());
+            assert_eq!(actual.decision_path, expected.decision_path);
+            assert!(matches!(
+                (&actual.deciding_element, &expected.deciding_element),
+                (
+                    fsl_replay::DecidingElement::Value(filament_exact::Value::Boolean(false)),
+                    fsl_replay::DecidingElement::Value(filament_exact::Value::Boolean(false))
+                )
+            ));
+            assert_eq!(actual.index, expected.index);
+            assert_eq!(actual.trace_position, expected.trace_position);
+            assert_eq!(
+                actual.value_path.observation,
+                expected.value_path.observation
+            );
+            use fsl_replay::{InvocationIdentity, ValuePathSubject};
+            let (
+                ValuePathSubject::Invocation {
+                    invocation: InvocationIdentity::Observation(actual_invocation),
+                    binding: actual_binding,
+                },
+                ValuePathSubject::Invocation {
+                    invocation: InvocationIdentity::Observation(expected_invocation),
+                    binding: expected_binding,
+                },
+            ) = (&actual.value_path.subject, &expected.value_path.subject)
+            else {
+                panic!("the original witness names its observed invocation");
+            };
+            assert_eq!(actual_invocation, expected_invocation);
+            assert_eq!(actual_binding, expected_binding);
+            assert!(actual.value_path.steps.is_empty() && expected.value_path.steps.is_empty());
+        }
+        _ => panic!("disagreement differs: actual={actual:?}, expected={expected:?}"),
+    }
 }

@@ -78,6 +78,7 @@ fn zero() -> Rational {
 /// bounds the fresh exploration of a finite violation's endpoint and of a
 /// non-local time-lock.
 #[implements("FR-237-AC-17")]
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn settle(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
@@ -153,6 +154,7 @@ pub(super) fn settle(
                     };
                     match read {
                         LetterRead::NoValue => return Ok((no_value(), Vec::new())),
+                        LetterRead::Settled(settlement) => return Ok((settlement, Vec::new())),
                         LetterRead::Read(first) => ItemReads::Authored(first),
                     }
                 }
@@ -665,6 +667,7 @@ fn trace_of(
 
 /// FR-237 "Evaluation" under the timed profile: the formula over the timed
 /// lasso (FR-231), `false` at the origin reproducing.
+#[implements("FSpec-FR-331-AC-87")]
 fn timed_formula(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
@@ -696,6 +699,12 @@ fn timed_formula(
                 trace_position: payload.trace_position(),
             },
             Ok(TemporalOutcome::Holds) => disagrees(Category::Success),
+            Ok(TemporalOutcome::FamilyIncomplete(cause)) => {
+                ModelTraceSettlement::FamilyIncomplete(cause)
+            }
+            Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
+                ModelTraceSettlement::FamilyIncompleteShared(cause)
+            }
             Ok(_) => no_value(),
             Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
                 return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
@@ -723,6 +732,7 @@ fn timed_undefined_letter(
     read_first_undefined(&trace, formula, &mut letters)
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
     trace: &TimedTrace,
     formula: &FormulaReplay<'_>,
@@ -756,12 +766,15 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
             return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
-        Ok(
-            TemporalOutcome::Incomplete(_)
-            | TemporalOutcome::FamilyIncomplete(_)
-            | TemporalOutcome::WindowLimitReached(_),
-        )
-        | Err(_) => Ok(LetterRead::NoValue),
+        Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
+            ModelTraceSettlement::FamilyIncomplete(cause),
+        )),
+        Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
+            ModelTraceSettlement::FamilyIncompleteShared(cause),
+        )),
+        Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
+            Ok(LetterRead::NoValue)
+        }
         Ok(_) => Ok(LetterRead::Read(None)),
     }
 }

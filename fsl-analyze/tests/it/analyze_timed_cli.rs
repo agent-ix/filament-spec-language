@@ -2097,10 +2097,10 @@ fn a_zone_certificate_over_no_instance_is_refused() {
         &certificate,
         fsl_replay::CertificateCheckLimits::default(),
     );
-    assert_eq!(
+    assert!(matches!(
         checked,
         Err(ZoneCertificateRefusal::Vacuous(TimedVacuity::NoInstance))
-    );
+    ));
 }
 
 /// The Kernel-checked package of one claim over the operations `operations`

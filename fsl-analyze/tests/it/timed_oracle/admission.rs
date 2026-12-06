@@ -113,7 +113,7 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
-fn settle(world: &World, claim: &str) -> AnalyzeRecord {
+fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let request = ProductRequest {
         subject: ModelSubject {
@@ -128,14 +128,23 @@ fn settle(world: &World, claim: &str) -> AnalyzeRecord {
             .unwrap_or_else(|| panic!("the claim {claim} checks")),
         limits: ExactProbLimits::default(),
     };
-    let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    analyze_items(
+    let analysis_request = request;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
-    .remove(0)
+    .expect("the explicit analysis request admits its output")
+    .remove(0);
+    (record, output_admission)
 }
 
 fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, ProbabilityDocumentError> {
@@ -161,7 +170,7 @@ fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, Probabil
 /// EN-5 stops the claim `incomplete` naming `cause`, and the checker admits
 /// no certificate route for it.
 fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -174,7 +183,7 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
     assert_eq!(record.region_cause, Some(cause), "{claim}");
     assert!(record.exact_probabilistic.is_none(), "{claim}");
     let outcome = record
-        .outcome_item(&world.package)
+        .outcome_item(&world.package, &mut _record_output_owner)
         .expect("the analysis has a terminal outcome")
         .expect("the route-unavailable result spells without evidence");
     let wire = serde_json::to_value(outcome).expect("the incomplete outcome serializes");
@@ -195,7 +204,7 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
 /// EN-5 does not leave digital clocks for the claim, and the checker gives the
 /// digital route.
 fn assert_digital(world: &World, claim: &str) {
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert_eq!(record.region_cause, None, "{claim}: {record:#?}");
     let found = checker(world, claim);
     assert!(
@@ -205,7 +214,7 @@ fn assert_digital(world: &World, claim: &str) {
 }
 
 fn assert_digital_proof(world: &World, claim: &str) {
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -231,12 +240,14 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
         "under W",
         "probability <= 0.6 [ eventually holds(c.late) ]",
     ));
-    let record = settle(&world, "Overtake");
-    assert_eq!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Incomplete(
-            IncompleteCause::RouteUnavailableRegionMdp
-        )),
+    let (record, mut _record_output_owner) = settle(&world, "Overtake");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(
+                IncompleteCause::RouteUnavailableRegionMdp
+            ))
+        ),
         "{record:#?}"
     );
     assert_eq!(record.region_cause, Some(RegionCause::MixedDelays));
@@ -262,36 +273,44 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
         simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
         cancel: &Cancel,
     ) -> AnalyzeRecord {
+        let analysis_request = ProductRequest {
+            subject: ModelSubject {
+                simulation,
+                proof_bounds: Vec::new(),
+            },
+            claim: world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claim("Overtake")
+                .expect("claim"),
+            limits: ExactProbLimits::default(),
+        };
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("engines"),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                ProductRequest {
-                    subject: ModelSubject {
-                        simulation,
-                        proof_bounds: Vec::new(),
-                    },
-                    claim: world
-                        .package
-                        .graph()
-                        .probabilistic_model()
-                        .claim("Overtake")
-                        .expect("claim"),
-                    limits: ExactProbLimits::default(),
-                },
+                analysis_request,
             )],
             cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     }
     let mut empty_initial = world.request();
     empty_initial.initial.clear();
     let record = run(&world, empty_initial, &Cancel::new());
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("no initial record").value(),
-        &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
-    );
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
+    ));
     assert_eq!(record.region_cause, None);
     let mut missing_universe = world.request();
     missing_universe.initial.clear();
@@ -323,12 +342,12 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let record = run(&world, world.request(), &cancel);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("cancellation record").value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Deadline
         })
-    );
+    ));
     assert_eq!(record.region_cause, None);
     // Keep a real initial snapshot but remove every instance of Call.
     for bytes in world.snapshots.values_mut() {
@@ -339,10 +358,10 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     let mut simulation = world.request();
     simulation.universes[0].keys.clear();
     let record = run(&world, simulation, &Cancel::new());
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("no instance record").value(),
-        &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
-    );
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    ));
     assert_eq!(record.region_cause, None);
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
@@ -397,19 +416,29 @@ fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
         claim,
         limits: ExactProbLimits::default(),
     };
-    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let analysis_request = request;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines are admitted"),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Inconclusive(
-            fsl_replay::InconclusiveCause::NoInitialState
-        )),
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::NoInitialState
+            ))
+        ),
         "{record:#?}"
     );
     assert_eq!(record.region_cause, None, "{record:#?}");
@@ -529,12 +558,23 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
             claim,
             limits: ExactProbLimits::default(),
         };
+        let analysis_request = request;
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines are admitted"),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                analysis_request,
+            )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
         // `RequiresBound` settles `unsupported`, `unbounded-extent`.
         assert!(record.terminal().is_none(), "{name}: {record:#?}");
@@ -599,20 +639,33 @@ fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
             claim,
             limits: ExactProbLimits::default(),
         };
+        let analysis_request = request;
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the linked engines are admitted"),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                analysis_request,
+            )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     };
     let record = settle(true);
-    assert_eq!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Inconclusive(
-            fsl_replay::InconclusiveCause::NoInitialState
-        )),
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::NoInitialState
+            ))
+        ),
         "{record:#?}"
     );
     let record = settle(false);
@@ -658,7 +711,7 @@ fn admitted_rows_are_digital_for_the_engine_and_the_checker() {
 /// EN-5 builds the claim on the region process, and the checker gives the
 /// region route: the table's cause is built (QSL-3495 6.4).
 fn assert_region(world: &World, claim: &str) {
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert_eq!(record.region_cause, None, "{claim}: {record:#?}");
     let found = checker(world, claim);
     assert!(
@@ -699,7 +752,7 @@ fn a_free_subject_read_from_a_later_position_is_decided_on_regions() {
         "Later",
         "quantile 0.4 of (elapsed from holds(c.inflight) until holds(c.late) within 4 ms) <= 1 ms",
     ));
-    let record = settle(&world, "Later");
+    let (record, mut _record_output_owner) = settle(&world, "Later");
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -737,7 +790,7 @@ fn a_nested_window_over_free_delays_needs_regions() {
         "probability >= 0.4 [ eventually[0 ms, 4 ms] always[0 ms, 0 ms] holds(c.late) ]",
     ));
     assert_region(&dual, "Dual");
-    let record = settle(&dual, "Dual");
+    let (record, mut _record_output_owner) = settle(&dual, "Dual");
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -754,7 +807,7 @@ fn a_nested_window_over_free_delays_needs_regions() {
 /// the exact value `value` (the bound is read at that extremum).
 fn assert_region_proved(world: &World, claim: &str, value: Rational) {
     assert_region(world, claim);
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -770,7 +823,7 @@ fn assert_region_proved(world: &World, claim: &str, value: Rational) {
 /// The claim is decided on the region process and refuted.
 fn assert_region_refuted(world: &World, claim: &str) {
     assert_region(world, claim);
-    let record = settle(world, claim);
+    let (record, mut _record_output_owner) = settle(world, claim);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -918,7 +971,7 @@ fn a_strict_subject_takes_the_region_route() {
             "probability <= 0.5 [ eventually[0 ms, 4 ms] holds(c.late) ]",
         ),
     );
-    let record = settle(&world, "Strict");
+    let (record, mut _record_output_owner) = settle(&world, "Strict");
     assert_eq!(record.region_cause, None);
     let found = checker(&world, "Strict");
     assert!(
@@ -997,7 +1050,7 @@ fn a_strict_single_window_keeps_the_grid_walk() {
             "probability <= 0.5 [ eventually[1 ms, 4 ms] holds(c.phase = 1) ]",
         )),
     );
-    let record = settle(&strict_given, "Window");
+    let (record, mut _record_output_owner) = settle(&strict_given, "Window");
     assert_eq!(record.region_cause, None, "{record:#?}");
     let found = checker(&strict_given, "Window");
     assert!(

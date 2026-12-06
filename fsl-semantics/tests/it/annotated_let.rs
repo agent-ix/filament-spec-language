@@ -63,12 +63,12 @@ fn assert_refused_with(
 ) -> SemanticCheckRefusal {
     let refusals =
         check_in(header, declarations, CheckMode::Linked).expect_err("the unit is refused");
-    let first = refusals.first().expect("a refusal").clone();
+    let first = refusals.first().expect("a refusal");
     assert_eq!(first.cause.code(), code, "{declarations}: {refusals:?}");
     if cause.is_some() {
         assert_eq!(first.cause.cause(), cause, "{declarations}: {refusals:?}");
     }
-    first
+    refusals.into_iter().next().expect("a refusal")
 }
 
 fn assert_refused(declarations: &str, code: Code, cause: &str) -> SemanticCheckRefusal {

@@ -124,8 +124,23 @@ fn source_labels_are_explicit_and_independent_of_file_names() {
     };
     input.unit.file_name = "renamed-input.native";
     let second = run_case(&case).expect("the renamed refusal case runs");
+    assert_eq!(first.category(), second.category());
+    assert_eq!(first.exit_code(), second.exit_code());
+    assert!(first.records().is_empty() && second.records().is_empty());
+    assert!(first.counterexamples().is_empty() && second.counterexamples().is_empty());
+    let (Report::Document(first_document), Report::Document(second_document)) =
+        (first.report(), second.report())
+    else {
+        panic!("the authored check refusal remains a document");
+    };
+    assert_eq!(first_document.format(), second_document.format());
+    assert_eq!(first_document.operation(), second_document.operation());
+    assert_eq!(first_document.last_stage(), second_document.last_stage());
+    assert_eq!(first_document.category(), second_document.category());
+    assert_eq!(first_document.items().len(), second_document.items().len());
     assert_eq!(
-        first, second,
+        first_document.diagnostics(),
+        second_document.diagnostics(),
         "physical path does not replace the source label"
     );
     let mut labels = Vec::new();

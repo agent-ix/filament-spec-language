@@ -2997,13 +2997,13 @@ impl<'c> Builder<'_, '_, 'c> {
             return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
         }
         for finding in findings {
-            if let Some(fsl_eval::simulation::model::ClauseOutcome::Incomplete(error)) =
-                finding.refused_evaluation()
-            {
-                return Err(ProductRefusal::PredicateRefused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error.clone()),
-                )
-                .into());
+            if let Some(outcome) = finding.retained_refused_evaluation() {
+                if matches!(
+                    outcome.as_ref(),
+                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(_)
+                ) {
+                    return Err(ProductRefusal::PredicateShared(outcome).into());
+                }
             }
         }
         Ok(())
@@ -4018,10 +4018,14 @@ impl<'c> Builder<'_, '_, 'c> {
     /// Whether a predicate the claim reads compares a clock, so that a later
     /// region of an idle wait can change its letter.
     fn reads_clock(&self) -> bool {
-        self.form
-            .reads()
-            .iter()
-            .any(|(_, predicate)| predicate.clock_parts().into_iter().flatten().next().is_some())
+        self.form.reads().iter().any(|(_, predicate)| {
+            predicate
+                .clock_parts()
+                .into_iter()
+                .flatten()
+                .next()
+                .is_some()
+        })
     }
 
     #[implements("FR-204-AC-21")]
@@ -5233,7 +5237,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     }));
                 }
                 PredicateReading::Refused(outcome) => {
-                    return Err(ProductRefusal::PredicateRefused(outcome).into());
+                    return Err(ProductRefusal::PredicateShared(outcome).into());
                 }
             }
         }
@@ -5302,7 +5306,7 @@ impl<'c> Builder<'_, '_, 'c> {
             [PredicateReading::True] => Ok(Ok(true)),
             [PredicateReading::False] => Ok(Ok(false)),
             [PredicateReading::Refused(outcome)] => {
-                Err(ProductRefusal::PredicateRefused(outcome.clone()).into())
+                Err(ProductRefusal::PredicateShared(outcome.clone()).into())
             }
             [PredicateReading::Undefined { cause, .. }] => Ok(Err(Hit {
                 read: UndefinedRead::Predicate(super::PredicateRole::Activation),
@@ -5370,12 +5374,10 @@ impl<'c> Builder<'_, '_, 'c> {
                     phase,
                 }))
             }
-            Form::Deadline { kind, .. } => {
-                Ok(Some(MonitorState::Deadline {
-                    kind: *kind,
-                    phase: Self::read_letter(*kind, DeadlinePhase::Pending, truths),
-                }))
-            }
+            Form::Deadline { kind, .. } => Ok(Some(MonitorState::Deadline {
+                kind: *kind,
+                phase: Self::read_letter(*kind, DeadlinePhase::Pending, truths),
+            })),
             Form::WindowFormula { .. } => {
                 let formula = self.formula()?;
                 let mut places = self.tick_places(&state.clocks);

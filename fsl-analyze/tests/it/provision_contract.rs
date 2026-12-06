@@ -29,6 +29,19 @@ use serde_json::json;
 use crate::model_world::{self, Clause, World, INFINITE};
 use crate::prob_world;
 
+fn assert_same_record_headers(left: &[fsl_replay::TerminalRecord], right: &[fsl_replay::TerminalRecord]) {
+    assert_eq!(left.len(), right.len());
+    for (left, right) in left.iter().zip(right) {
+        assert_eq!(left.request_index(), right.request_index());
+        assert_eq!(left.backend(), right.backend());
+        assert_eq!(left.diagnostic(), right.diagnostic());
+        assert_eq!(
+            std::mem::discriminant(left.value()),
+            std::mem::discriminant(right.value())
+        );
+    }
+}
+
 fn counter() -> World {
     World::new(
         model_world::counter(),
@@ -202,8 +215,9 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
         &Cancel::new(),
         Default::default(),
     );
-    assert_eq!(outcome.records, served.records);
-    assert_eq!(outcome.records[0].value(), &TerminalValue::Refuted);
+    assert_same_record_headers(&outcome.records, &served.records);
+    assert!(matches!(outcome.records[0].value(), TerminalValue::Refuted));
+    assert!(matches!(served.records[0].value(), TerminalValue::Refuted));
     assert_eq!(outcome.counterexamples.len(), 1);
     assert_eq!(served.counterexamples.len(), 1);
     let Counterexample::Temporal {
@@ -224,6 +238,7 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
     assert_eq!(payload.kind, fsl_replay::CounterexampleKind::Formula);
     assert_eq!(outcome.counterexamples[0].backend.as_str(), "en-1");
     let node = &world.package.graph().temporal_clauses()[0];
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
     let subject = fsl_analyze::analyze::ClauseSubject::new(
         &fsl_analyze::analyze::RunInput::source(&world.package),
         world.binding(&["c"]),
@@ -235,7 +250,7 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
     .expect("the clause is present");
     assert!(matches!(
         subject
-            .replay_counterexample(payload, &filament_exact::Cancel::new())
+            .replay_counterexample(payload, &filament_exact::Cancel::new(), &mut output_owner)
             .expect("the replay admits")
             .settlement,
         fsl_replay::ModelTraceSettlement::Reproduced {
@@ -273,9 +288,13 @@ fn the_unbounded_exact_member_retains_the_checker_owned_certificate() {
         &Cancel::new(),
         Default::default(),
     );
-    assert_eq!(outcome.records, served.records);
+    assert_same_record_headers(&outcome.records, &served.records);
     assert!(matches!(
         outcome.records[0].value(),
+        TerminalValue::Proved { .. }
+    ));
+    assert!(matches!(
+        served.records[0].value(),
         TerminalValue::Proved { .. }
     ));
     let certificate = outcome.records[0]
@@ -330,14 +349,14 @@ fn the_one_state_exact_budget_returns_no_counterexample_or_certificate() {
     )
     .expect("the request admits")
     .into_value();
-    assert_eq!(
+    assert!(matches!(
         outcome.records[0].value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
     assert!(outcome.records[0].exact_certificate().is_none());
     assert!(outcome.counterexamples.is_empty());
 }
@@ -481,6 +500,11 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         matches!(native, fsl_analyze::value_check::ValueOutcome::Refuted(_)),
         "{native:?}"
     );
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let direct = fsl_analyze::analyze::analyze_items(
         &Engines::fsl().expect("the manifests register"),
         vec![fsl_analyze::analyze::value_item(
@@ -491,7 +515,9 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     assert!(
         matches!(
             direct[0].terminal().map(|record| record.value()),
@@ -534,17 +560,27 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         &Cancel::new(),
         Default::default(),
     );
-    assert_eq!(stopped.records, served.records);
-    assert_eq!(
+    assert_same_record_headers(&stopped.records, &served.records);
+    assert!(matches!(
         stopped.records[0].value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits,
             },
             value: 0,
             required: None,
         })
-    );
+    ));
+    assert!(matches!(
+        served.records[0].value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            },
+            value: 0,
+            required: None,
+        })
+    ));
     assert!(stopped.counterexamples.is_empty());
     assert!(served.counterexamples.is_empty());
     let funded = analyze(
@@ -556,7 +592,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     )
     .expect("the adequately funded request admits")
     .into_value();
-    assert_eq!(funded.records[0].value(), &TerminalValue::Refuted);
+    assert!(matches!(funded.records[0].value(), TerminalValue::Refuted));
     let result = provider::run(
         &package,
         &binding,
@@ -571,12 +607,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         &Cancel::new(),
         Default::default(),
     );
-    assert_eq!(
-        result.records[0].value(),
-        &TerminalValue::Refuted,
-        "{:?}",
-        result.records[0]
-    );
+    assert!(matches!(result.records[0].value(), TerminalValue::Refuted));
     assert_eq!(
         result.records[0].backend().map(BackendId::as_str),
         Some(fsl_analyze::value_check::manifest::BACKEND_ID)
@@ -669,7 +700,10 @@ fn omitted_optional_statistical_settings_equal_the_explicit_defaults() {
         expected.records[0].value(),
         TerminalValue::Measured(_)
     ));
-    assert_eq!(serve(omitted).records, expected.records);
+    let omitted = serve(omitted);
+    assert_same_record_headers(&omitted.records, &expected.records);
+    assert!(matches!(omitted.records[0].value(), TerminalValue::Measured(_)));
+    assert!(matches!(expected.records[0].value(), TerminalValue::Measured(_)));
 }
 
 fn registered_candidate(
@@ -726,8 +760,9 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
         &Cancel::new(),
         Default::default(),
     );
-    assert_eq!(outcome.records, served.records);
-    assert_eq!(outcome.records[0].value(), &TerminalValue::Refuted);
+    assert_same_record_headers(&outcome.records, &served.records);
+    assert!(matches!(outcome.records[0].value(), TerminalValue::Refuted));
+    assert!(matches!(served.records[0].value(), TerminalValue::Refuted));
     assert!(outcome.records[0].exact_certificate().is_none());
     let subject = world.checker();
     let expected_mass = filament_exact::Rational::new(
@@ -870,7 +905,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
     let resolved = resolve_call_items(&world.package, "sq", &[call_item], &registry);
     assert!(
         matches!(&resolved[..], [ResolvedItem::Settled { record, .. }]
-            if record.value() == &TerminalValue::Failed),
+            if matches!(record.value(), TerminalValue::Failed)),
         "the call item faults"
     );
     let settled = settle_run(

@@ -52,9 +52,11 @@ fn settles_is_proved_and_its_strict_variant_refuted() {
         let world = settles(t, "[0 ms, 3 ms]");
         let certificate = proved(decide(&world));
         assert!(certificate.components.is_some());
-        assert_eq!(
-            check(&world, &certificate, CertificateCheckLimits::default()),
-            Ok(ZoneCertificateVerdict::Accepted),
+        assert!(
+            matches!(
+                check(&world, &certificate, CertificateCheckLimits::default()),
+                Ok(ZoneCertificateVerdict::Accepted),
+            ),
             "T = {t}"
         );
     }
@@ -285,9 +287,11 @@ fn open_upper_intervals_are_decided_by_zone_search() {
     ] {
         let world = world(body);
         let certificate = proved(decide(&world));
-        assert_eq!(
-            check(&world, &certificate, CertificateCheckLimits::default()),
-            Ok(ZoneCertificateVerdict::Accepted),
+        assert!(
+            matches!(
+                check(&world, &certificate, CertificateCheckLimits::default()),
+                Ok(ZoneCertificateVerdict::Accepted),
+            ),
             "{body}"
         );
     }
@@ -354,10 +358,10 @@ temporal Boundary using tt over (c: M::Call) clock \"model-time\" on origin {{ {
     fn checked_verdict(world: &World, holds: bool) {
         if holds {
             let certificate = proved(decide(world));
-            assert_eq!(
+            assert!(matches!(
                 check(world, &certificate, CertificateCheckLimits::default()),
                 Ok(ZoneCertificateVerdict::Accepted)
-            );
+            ));
         } else {
             let counterexample = violated(decide(world));
             let settlement =
@@ -691,16 +695,15 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
                 panic!("expected temporal refusal, got {refusal:?}");
             };
             let start = text.find(interval).expect("interval source");
-            assert_eq!(
+            assert!(matches!(
                 cause.as_ref(),
-                &TemporalCause::InvalidTimedInterval {
-                    reason,
-                    span: Span {
-                        start,
-                        end: start + interval.len()
-                    }
-                }
-            );
+                TemporalCause::InvalidTimedInterval {
+                    reason: actual_reason,
+                    span: actual_span,
+                } if *actual_reason == reason
+                    && actual_span.start == start
+                    && actual_span.end == start + interval.len()
+            ));
             assert_eq!(cause.code(), Code::InvalidTimedModel);
             assert_eq!(cause.tag(), "invalid-interval");
         }

@@ -235,7 +235,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
         .evaluate(
             &QualifiedName::unqualified("TankLevel").expect("qualified name"),
             &observations,
-            &accounting,
+            &mut Meter::new(accounting),
             &Cancel::new(),
         )
         .expect("the JIT evaluates the clause");

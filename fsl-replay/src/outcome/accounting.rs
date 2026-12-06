@@ -406,6 +406,15 @@ pub enum AccountingCompositionReadError<E: std::error::Error + 'static> {
 /// A violation of accounting's identity, applicability or scalar contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AccountingError {
+    /// A retained native warning needs its actual request output owner.
+    #[error("retained warning accounting requires its originating output owner")]
+    OutputOwnerRequired,
+    /// Warning view storage exceeds the addressable initialized size.
+    #[error("retained warning view storage exceeds address space")]
+    WarningStorageOverflow,
+    /// The originating request cannot fund retained warning comparison/storage.
+    #[error("warning accounting admission refused: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// A native node reference contains an unheld operand or invalid index segment.
     #[error("native accounting requires document-held node operands")]
     NativeReference,
@@ -486,6 +495,51 @@ impl<W> AccountingRecord<W> {
     /// The actual fingerprint measurement, including zero inputs after setup.
     pub fn fingerprint(&self) -> Option<&FingerprintAccounting> {
         self.fingerprint.as_ref()
+    }
+
+    /// The original method, without projecting or copying accounting.
+    pub fn method(&self) -> Option<AccountingMethod> {
+        self.method
+    }
+
+    /// The original configured exploration depth.
+    pub fn max_depth(&self) -> Option<u64> {
+        self.max_depth.map(AccountingCount::get)
+    }
+
+    /// The original sampling seed.
+    pub fn seed(&self) -> Option<&AccountingSeed> {
+        self.seed.as_ref()
+    }
+
+    /// The original spill-memory ceiling.
+    pub fn spill_memory_ceiling_bytes(&self) -> Option<u64> {
+        self.spill_memory_ceiling_bytes.map(AccountingCount::get)
+    }
+
+    /// The original retained witness count.
+    pub fn witness_samples(&self) -> Option<u64> {
+        self.witness_samples.map(AccountingCount::get)
+    }
+
+    /// All original configured limits, preserving absence.
+    pub fn limits(&self) -> Option<&BTreeMap<String, AccountingCount>> {
+        self.limits.as_ref()
+    }
+
+    /// All original reached limits, preserving absence.
+    pub fn reached(&self) -> Option<&[String]> {
+        self.reached.as_deref()
+    }
+
+    /// The original constraint identity.
+    pub fn constraint(&self) -> Option<&CheckedNodeId> {
+        self.constraint.as_ref()
+    }
+
+    /// The original warning owners, without copying their payloads.
+    pub fn warnings(&self) -> Option<&[W]> {
+        self.warnings.as_deref()
     }
 
     fn result_only(&self) -> Result<(), AccountingError> {
@@ -791,14 +845,24 @@ impl ItemAccounting {
     pub fn push_warning_once(
         &mut self,
         warning: crate::RecordedWarning,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), AccountingError> {
-        if !self
-            .warnings
-            .as_ref()
-            .is_some_and(|warnings| warnings.contains(&warning))
-        {
-            self.push_warning(warning)?;
+        if let Some(warnings) = &self.warnings {
+            for existing in warnings {
+                if existing
+                    .equal_using(&warning, owner)
+                    .map_err(AccountingError::OutputAdmission)?
+                {
+                    return Ok(());
+                }
+            }
         }
+        if warning.is_load_buffering() {
+            owner
+                .admit_output_materialization(std::mem::size_of::<crate::RecordedWarning>())
+                .map_err(AccountingError::OutputAdmission)?;
+        }
+        self.push_warning(warning)?;
         Ok(())
     }
     /// Capture the actual final identity and warnings of an existing terminal owner.
@@ -808,6 +872,49 @@ impl ItemAccounting {
     /// Returns an exact-index or applicability violation.
     #[implements("FR-621-AC-37")]
     pub fn from_terminal(record: &crate::TerminalRecord) -> Result<Self, AccountingError> {
+        if record.retained_warning_count() != 0 {
+            return Err(AccountingError::OutputOwnerRequired);
+        }
+        Self::from_admitted_terminal(record)
+    }
+
+    /// Capture retained warning views only after the actual request admits them.
+    ///
+    /// # Errors
+    /// Preserves the original output denial or accounting identity refusal.
+    #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub fn from_terminal_using(
+        record: &crate::TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, AccountingError> {
+        Self::admit_warning_views(record, owner)?;
+        Self::from_admitted_terminal(record)
+    }
+
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub(super) fn admit_warning_views(
+        record: &crate::TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(), AccountingError> {
+        let count = record.retained_warning_count();
+        if count != 0 {
+            let bytes = count
+                .checked_mul(std::mem::size_of::<crate::RecordedWarning>())
+                .ok_or(AccountingError::WarningStorageOverflow)?;
+            owner
+                .admit_work(
+                    u64::try_from(count).map_err(|_| AccountingError::WarningStorageOverflow)?,
+                )
+                .map_err(AccountingError::OutputAdmission)?;
+            owner
+                .admit_output_materialization(bytes)
+                .map_err(AccountingError::OutputAdmission)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    fn from_admitted_terminal(record: &crate::TerminalRecord) -> Result<Self, AccountingError> {
         let settlement = if record.settled_by_disposition() {
             AccountingSettlement::Disposition
         } else {
@@ -955,7 +1062,7 @@ fn present_nonempty<'de, D: serde::Deserializer<'de>>(
 }
 
 /// The nested outcome view of the same owned accounting data.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct OutcomeAccounting {
     core: Result<Option<ItemAccounting>, AccountingError>,
 }
@@ -976,6 +1083,10 @@ impl Serialize for OutcomeAccounting {
 }
 
 impl OutcomeAccounting {
+    /// Borrow the already-built accounting core and its original error.
+    pub(super) fn core(&self) -> Result<Option<&ItemAccounting>, &AccountingError> {
+        self.core.as_ref().map(Option::as_ref)
+    }
     pub(super) fn is_empty(&self) -> bool {
         matches!(&self.core, Ok(None))
     }
@@ -997,6 +1108,13 @@ impl OutcomeAccounting {
     pub(super) fn from_terminal(record: &crate::TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_terminal(record).map(Some),
+        }
+    }
+
+    #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub(super) fn from_admitted_terminal(record: &crate::TerminalRecord) -> Self {
+        Self {
+            core: ItemAccounting::from_admitted_terminal(record).map(Some),
         }
     }
 

@@ -961,7 +961,7 @@ fn read_bool(
         PredicateReading::False => Ok(false),
         PredicateReading::Undefined { .. } => Err(ProbabilityWitnessError::Refused),
         PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
-            crate::ExactProbBuildIssue::Predicate(outcome),
+            crate::ExactProbBuildIssue::PredicateShared(outcome),
         ))),
     }
 }
@@ -1670,7 +1670,7 @@ fn undefined_read_matches(
         PredicateReading::Undefined { cause, .. } => Ok(cause == witness.evaluation.cause),
         PredicateReading::True | PredicateReading::False => Ok(false),
         PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
-            crate::ExactProbBuildIssue::Predicate(outcome),
+            crate::ExactProbBuildIssue::PredicateShared(outcome),
         ))),
     }
 }

@@ -1329,15 +1329,25 @@ fn with_package_settlement<R>(
                 analyzed.push(work.item(route, item));
             }
         }
-        let records = super::super::analyze_items_with_diagnostics(
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
+        let mut records = super::super::analyze_items_with_diagnostics(
             engines,
             analyzed,
             cancel,
             certification,
             limits.diagnostics,
+            &mut output_admission,
         )
         .map_err(|refusal| AnalyzeDocumentError::Refused(refusal))?;
-        let details = records.iter().map(super::super::ItemDetail::of).collect();
+        let details = records
+            .iter_mut()
+            .map(super::super::ItemDetail::of)
+            .collect();
         let item_diagnostics = records
             .iter()
             .filter(|record| !record.item_diagnostics.is_empty())
@@ -1373,12 +1383,6 @@ fn with_package_settlement<R>(
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
         let mut simulated = Vec::new();
-        let mut simulation_output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
-            },
-        );
         if let Some(model) = model_input.as_ref() {
             for item in &simulations {
                 match super::super::simulation_item::simulate(
@@ -1387,12 +1391,15 @@ fn with_package_settlement<R>(
                     &limits,
                     item,
                     cancel,
-                    &mut simulation_output_owner,
+                    &mut output_admission,
                 ) {
                     Ok(written) => simulated.push(written),
                     Err(super::super::simulation_item::SimulationFault::NativeConstruction(
                         outcome,
                     )) => return Err(AnalyzeDocumentError::NativeConstruction(outcome).into()),
+                    Err(super::super::simulation_item::SimulationFault::NativeConstructionShared(
+                        outcome,
+                    )) => return Err(AnalyzeDocumentError::NativeConstructionShared(outcome).into()),
                     Err(super::super::simulation_item::SimulationFault::Binding(failure)) => {
                         return Err(AnalyzeDocumentError::Refused(
                             super::super::AnalyzeRefusal::Binding(failure),
@@ -1425,6 +1432,7 @@ fn with_package_settlement<R>(
         }
         Ok(write_run(
             SettledParts {
+                output_admission,
                 records,
                 diagnostic_items,
                 counterexamples,
@@ -1455,7 +1463,7 @@ fn with_package_settlement<R>(
                     },
                 },
             },
-            &settled,
+            settled,
             &echoes,
             &targets,
             &item_routes,
@@ -1535,7 +1543,7 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-940-AC-39")]
 fn source_object_probability_route(
     package: &BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     items: &[ItemSelection],
 ) -> Result<bool, PackageRunError> {
@@ -4433,6 +4441,12 @@ impl<'a> WorkInputs<'_, 'a> {
                                 incremental: item.options.assessment
                                     == Some(super::super::request::AssessmentMode::Incremental),
                                 replay_limits: self.limits.replay,
+                                compensation_limits: match &item.form {
+                                    Some(ItemForm::Temporal(form)) => {
+                                        form.recording_compensation_limits
+                                    }
+                                    _ => crate::analyze::request::RecordingCompensationLimits::default(),
+                                },
                             },
                         )
                     }
@@ -4554,6 +4568,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         item.request_index,
                         item.claim.clone(),
                         selection,
+                        item.options.max_cases,
                     ),
                 }
             }
@@ -4699,9 +4714,12 @@ impl<'a> WorkInputs<'_, 'a> {
             if candidate.id().as_str() != expected {
                 built.diagnostic_grant_required = false;
                 built.work = Some(super::super::ItemWork::Engine(Box::new(
-                    move |_, _, _, _| {
-                        super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
-                            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                    move |_, _, _, _, _| {
+                        Ok(super::super::EngineReport::Refused(
+                            super::super::Refusal::Unsupported(
+                                fsl_route::NegotiationOutcome::UnsupportedRequestedCapability
+                                    .code(),
+                            ),
                         ))
                     },
                 )));

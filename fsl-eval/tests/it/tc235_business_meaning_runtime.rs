@@ -26,6 +26,10 @@ use filament_semantic_value::value_path::{
 };
 use fsl_eval::value::{CheckedPackageEvaluation, ClauseSetOutcome, QualifiedName};
 use fsl_forms::{BinaryOperator, ClauseKind, Expression, FunctionDeclaration, TypeForm};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::runtime_value_path::{
+    runtime_value_path_cmp_with_funding, runtime_value_path_equal_with_funding,
+};
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::IntakeLimits;
 use fsl_package::CheckedPackage;
@@ -1076,23 +1080,24 @@ fn tc235_m15_lifecycle_invariant_keeps_receiver_context() {
         inconsistent.evaluation.outcome,
         filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
     ));
-    assert_eq!(
-        inconsistent.receiver_path(),
-        Some(&RuntimeValuePath {
-            observation: ObservationIdentity {
+    let expected_receiver = RuntimeValuePath {
+        observation: ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "q1".to_owned(),
+        },
+        subject: ValuePathSubject::Invocation {
+            invocation: InvocationIdentity::Observation(ObservationIdentity {
                 authority: "test".to_owned(),
-                identity: "q1".to_owned(),
-            },
-            subject: ValuePathSubject::Invocation {
-                invocation: InvocationIdentity::Observation(ObservationIdentity {
-                    authority: "test".to_owned(),
-                    identity: "i1".to_owned(),
-                }),
-                binding: InvocationBinding::Receiver,
-            },
-            steps: Vec::new(),
-        })
-    );
+                identity: "i1".to_owned(),
+            }),
+            binding: InvocationBinding::Receiver,
+        },
+        steps: Vec::new(),
+    };
+    assert!(path_equal(
+        inconsistent.receiver_path().expect("receiver path"),
+        &expected_receiver
+    ));
 
     let (snapshots, invocations, invocation) = run(&[], &[(true, false)]);
     let wrong_context = lifecycle_observations(
@@ -1617,17 +1622,18 @@ fn tc235_m16_process_invariant_and_operation_clauses_evaluate_per_run() {
             &mut Meter::new(UNLIMITED),
         )
         .expect("admitted observations evaluate");
-    assert_eq!(
-        violation.receiver_path(),
-        Some(&RuntimeValuePath {
-            observation: ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "s1".to_owned(),
-            },
-            subject: ValuePathSubject::Object(runs[1].clone()),
-            steps: Vec::new(),
-        })
-    );
+    let expected_receiver = RuntimeValuePath {
+        observation: ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "s1".to_owned(),
+        },
+        subject: ValuePathSubject::Object(runs[1].clone()),
+        steps: Vec::new(),
+    };
+    assert!(path_equal(
+        violation.receiver_path().expect("receiver path"),
+        &expected_receiver
+    ));
 
     // Runs 2 and 3: `restart` on r1.
     let restart = |from: i64, to: i64| {
@@ -1877,6 +1883,26 @@ fn reads_of(evaluation: &fsl_eval::value::ClauseEvaluation) -> Vec<Option<Runtim
         .collect()
 }
 
+fn path_equal(left: &RuntimeValuePath, right: &RuntimeValuePath) -> bool {
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    runtime_value_path_equal_with_funding(left, right, &mut owner)
+        .expect("finite comparison admission")
+}
+
+fn assert_paths_equal(actual: &[Option<RuntimeValuePath>], expected: &[Option<RuntimeValuePath>]) {
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        match (actual, expected) {
+            (Some(actual), Some(expected)) => assert!(path_equal(actual, expected)),
+            (None, None) => {}
+            _ => panic!("path presence differs"),
+        }
+    }
+}
+
 /// TC-235 M22 (TC-1040 steps 6 to 8, FR-107-AC-7 and AC-11): the receiver
 /// and parameter reads of the `Orders` lifecycle are located at the
 /// invocation's receiver and parameter bindings.
@@ -1931,44 +1957,53 @@ fn tc235_m22_receiver_and_parameter_reads_are_located_at_their_bindings() {
         consistent.evaluation.outcome,
         filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
     ));
-    assert_eq!(
-        consistent.receiver_path(),
-        Some(&invocation_path("q1", receiver.clone(), vec![]))
-    );
+    assert!(path_equal(
+        consistent.receiver_path().expect("receiver path"),
+        &invocation_path("q1", receiver.clone(), vec![])
+    ));
     let placed = invocation_path("q1", receiver.clone(), vec![field_step("placed")]);
-    assert_eq!(
-        reads_of(&consistent),
-        vec![
+    assert_paths_equal(
+        &reads_of(&consistent),
+        &[
             Some(placed.clone()),
             Some(invocation_path(
                 "q1",
                 receiver.clone(),
-                vec![field_step("cancelled")]
+                vec![field_step("cancelled")],
             )),
-        ]
+        ],
     );
 
     // Step 7: `FlagsPlaced` reads the parameter `flags`.
     let flags_placed = evaluate("FlagsPlaced", &post);
     let parameter = invocation_path("q1", flags, vec![field_step("placed")]);
-    assert_eq!(reads_of(&flags_placed), vec![Some(parameter.clone())]);
-    assert_ne!(parameter, placed);
-    assert!(parameter < placed, "the parameter path orders first");
+    assert_paths_equal(&reads_of(&flags_placed), &[Some(parameter.clone())]);
+    assert!(!path_equal(&parameter, &placed));
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    assert_eq!(
+        runtime_value_path_cmp_with_funding(&parameter, &placed, &mut owner)
+            .expect("finite comparison admission"),
+        std::cmp::Ordering::Less,
+        "the parameter path orders first"
+    );
 
     // Step 8: `PlaceRequires` over `i1`, then over a pre-call observation.
     let required = admit("PlaceRequires", i1);
     let by_invocation = evaluate("PlaceRequires", &required);
-    assert_eq!(
-        by_invocation.receiver_path(),
-        Some(&invocation_path("p1", receiver.clone(), vec![]))
-    );
-    assert_eq!(
-        reads_of(&by_invocation),
-        vec![Some(invocation_path(
+    assert!(path_equal(
+        by_invocation.receiver_path().expect("receiver path"),
+        &invocation_path("p1", receiver.clone(), vec![])
+    ));
+    assert_paths_equal(
+        &reads_of(&by_invocation),
+        &[Some(invocation_path(
             "p1",
             receiver,
-            vec![field_step("placed")]
-        ))]
+            vec![field_step("placed")],
+        ))],
     );
 
     let (pre_ref, pre_bytes) = lifecycle_observation("p1", "pre", &[(false, false)]);
@@ -1992,8 +2027,8 @@ fn tc235_m22_receiver_and_parameter_reads_are_located_at_their_bindings() {
         },
     );
     let evaluation = evaluate("PlaceRequires", &pre_call);
-    assert_eq!(evaluation.receiver_path(), None);
-    assert_eq!(reads_of(&evaluation), vec![None]);
+    assert!(evaluation.receiver_path().is_none());
+    assert_paths_equal(&reads_of(&evaluation), &[None]);
 }
 
 /// `clause` admitted from a pre-call `input`.
@@ -2137,13 +2172,13 @@ fn a_context_collection_read_under_pre_call_has_no_path() {
     )
     .expect("the invocation admits");
     let located = evaluate(&by_invocation);
-    assert_eq!(
-        reads_of(&located)[0],
-        Some(invocation_path(
+    assert_paths_equal(
+        &reads_of(&located),
+        &[Some(invocation_path(
             "p1",
             InvocationBinding::Receiver,
             vec![ValuePathStep::Field("items".to_owned())],
-        ))
+        ))],
     );
 
     let pre_ref = snapshots
@@ -2171,8 +2206,8 @@ fn a_context_collection_read_under_pre_call_has_no_path() {
         },
     );
     let unlocated = evaluate(&by_pre_call);
-    assert_eq!(unlocated.receiver_path(), None);
+    assert!(unlocated.receiver_path().is_none());
     // `self.items`, then `x.placed` for the first and the second item (the
     // `forall` stops at the second, which is false).
-    assert_eq!(reads_of(&unlocated), vec![None, None, None]);
+    assert_paths_equal(&reads_of(&unlocated), &[None, None, None]);
 }

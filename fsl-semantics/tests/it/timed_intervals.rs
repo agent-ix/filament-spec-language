@@ -263,12 +263,9 @@ fn model_clock_defaults_equal_explicit_bindings_and_refuse_untimed_time() {
     );
     let (text, refusal) = counter("t", "clock \"model-time\" ");
     let cause = cause_of(refusal);
-    assert_eq!(
-        cause,
-        TemporalCause::ModelTimeOnUntimedModel {
-            model: "Counter".to_owned(),
-            span: first(&text, "\"model-time\""),
-        }
+    assert!(
+        matches!(&cause, TemporalCause::ModelTimeOnUntimedModel { model, span }
+        if model == "Counter" && *span == first(&text, "\"model-time\""))
     );
     assert_eq!(
         (cause.code(), cause.tag()),
@@ -474,25 +471,18 @@ fn timed_intervals_keep_their_openness_and_refuse_empty_or_inverted_bounds() {
         ),
     ] {
         let (text, cause) = refused(body);
-        assert_eq!(
-            cause,
-            TemporalCause::InvalidTimedInterval {
-                reason,
-                span: first(&text, interval),
-            },
+        assert!(
+            matches!(&cause, TemporalCause::InvalidTimedInterval { reason: found, span }
+            if *found == reason && *span == first(&text, interval)),
             "{body}"
         );
         assert_eq!(cause.code(), Code::InvalidTimedModel);
         assert_eq!(cause.tag(), "invalid-interval");
     }
     let (text, cause) = refused("eventually[1 s, 2 ms] holds(c.healthy)");
-    assert_eq!(
-        cause,
-        TemporalCause::InvalidTimedInterval {
-            reason: InvalidTimedInterval::Inverted,
-            span: first(&text, "[1 s, 2 ms]"),
-        }
-    );
+    assert!(matches!(&cause, TemporalCause::InvalidTimedInterval {
+        reason: InvalidTimedInterval::Inverted, span }
+        if *span == first(&text, "[1 s, 2 ms]")));
 }
 
 /// FR-234-AC-3: the punctual `always (holds(p) implies eventually[2 ms,
@@ -550,12 +540,9 @@ fn the_timed_profile_needs_a_model_time_binding_over_a_timed_model() {
     let body = "eventually[0 ms, 3 ms] holds(c.healthy)";
     let (text, _, outcome) = check_with(UNITS, OVER, "model-time", body, Vec::new());
     let cause = cause_of(outcome);
-    assert_eq!(
-        cause,
-        TemporalCause::ModelTimeOnUntimedModel {
-            model: "Config".to_owned(),
-            span: first(&text, "\"model-time\""),
-        }
+    assert!(
+        matches!(&cause, TemporalCause::ModelTimeOnUntimedModel { model, span }
+        if model == "Config" && *span == first(&text, "\"model-time\""))
     );
     assert_eq!(
         (cause.code(), cause.tag()),
@@ -564,11 +551,9 @@ fn the_timed_profile_needs_a_model_time_binding_over_a_timed_model() {
 
     let (text, _, outcome) = check_with(UNITS, OVER, "model-steps", body, vec![dense_ms()]);
     let cause = cause_of(outcome);
-    assert_eq!(
-        cause,
-        TemporalCause::TimedProfileModelSteps {
-            span: first(&text, "\"model-steps\""),
-        }
+    assert!(
+        matches!(&cause, TemporalCause::TimedProfileModelSteps { span }
+        if *span == first(&text, "\"model-steps\""))
     );
     assert_eq!(
         (cause.code(), cause.tag()),
@@ -579,11 +564,9 @@ fn the_timed_profile_needs_a_model_time_binding_over_a_timed_model() {
     let (text, _, outcome) = check_with(&units, "Loose", "model-time", body, vec![dense_ms()]);
     // FR-642 "Checking": a record trace subject has no model time source.
     let cause = cause_of(outcome);
-    assert_eq!(
-        cause,
-        TemporalCause::ModelTimeOnTraceSubject {
-            span: first(&text, "\"model-time\""),
-        }
+    assert!(
+        matches!(&cause, TemporalCause::ModelTimeOnTraceSubject { span }
+        if *span == first(&text, "\"model-time\""))
     );
     assert_eq!(
         (cause.code(), cause.tag()),
@@ -592,14 +575,9 @@ fn the_timed_profile_needs_a_model_time_binding_over_a_timed_model() {
     // FR-610 "Model binding names": `model-steps` binds no trace subject.
     let (text, _, outcome) = check_with(&units, "Loose", "model-steps", body, vec![dense_ms()]);
     let cause = cause_of(outcome);
-    assert_eq!(
-        cause,
-        TemporalCause::ClockRoleSpellsTick {
-            role: "model-steps".to_owned(),
-            profile: fsl_semantics::check::TemporalProfile::Timed,
-            span: first(&text, "\"model-steps\""),
-        }
-    );
+    assert!(matches!(&cause, TemporalCause::ClockRoleSpellsTick {
+        role, profile: TemporalProfile::Timed, span }
+        if role == "model-steps" && *span == first(&text, "\"model-steps\"")));
     assert_eq!(
         (cause.code(), cause.tag()),
         (Code::IllTyped, "type-mismatch")
@@ -628,14 +606,9 @@ fn a_unit_spelled_role_over_a_trace_subject_refuses_under_the_timed_profile() {
     };
     let (text, outcome) = timed_role("ms");
     let cause = cause_of(outcome);
-    assert_eq!(
-        cause,
-        TemporalCause::ClockRoleSpellsTick {
-            role: "ms".to_owned(),
-            profile: TemporalProfile::Timed,
-            span: first(&text, "\"ms\""),
-        }
-    );
+    assert!(matches!(&cause, TemporalCause::ClockRoleSpellsTick {
+        role, profile: TemporalProfile::Timed, span }
+        if role == "ms" && *span == first(&text, "\"ms\"")));
     assert_eq!(
         (cause.code(), cause.tag()),
         (Code::IllTyped, "type-mismatch")
@@ -656,32 +629,20 @@ fn a_unit_spelled_role_over_a_trace_subject_refuses_under_the_timed_profile() {
 #[test]
 fn timed_bounds_are_time_quantities_of_the_unit_graph() {
     let (text, cause) = refused("eventually[0, 3] holds(c.healthy)");
-    assert_eq!(
-        cause,
-        TemporalCause::UnitlessTimedBound {
-            span: first(&text, "[0, 3]")
-        }
-    );
+    assert!(matches!(&cause, TemporalCause::UnitlessTimedBound { span }
+        if *span == first(&text, "[0, 3]")));
     assert_eq!(
         (cause.code(), cause.tag()),
         (Code::IllTyped, "type-mismatch")
     );
     let (text, cause) = refused("eventually[3, *] holds(c.healthy)");
-    assert_eq!(
-        cause,
-        TemporalCause::UnitlessTimedBound {
-            span: first(&text, "[3, *]")
-        }
-    );
+    assert!(matches!(&cause, TemporalCause::UnitlessTimedBound { span }
+        if *span == first(&text, "[3, *]")));
     // A zero denominator is a temporal refusal at the bound, and the
     // clause's earliest refusal still wins over it.
     let (text, cause) = refused("eventually[0 ms, rational(1, 0) ms] holds(c.healthy)");
-    assert_eq!(
-        cause,
-        TemporalCause::ZeroDenominator {
-            span: first(&text, "rational(1, 0)")
-        }
-    );
+    assert!(matches!(&cause, TemporalCause::ZeroDenominator { span }
+        if *span == first(&text, "rational(1, 0)")));
     assert_eq!(
         (cause.code(), cause.tag()),
         (Code::UndefinedExpression, "unproved-nonzero")
@@ -713,12 +674,9 @@ fn timed_bounds_are_time_quantities_of_the_unit_graph() {
         let (text, cause) = refused(body);
         let mut at = first(&text, unit);
         at.end = at.start + unit.trim_end_matches(']').len();
-        assert_eq!(
-            cause,
-            TemporalCause::TimeQuantity {
-                cause: Box::new(expected),
-                span: at,
-            },
+        assert!(
+            matches!(&cause, TemporalCause::TimeQuantity { cause: found, span }
+            if found.as_ref() == &expected && *span == at),
             "{body}"
         );
     }

@@ -4,28 +4,26 @@
 
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::BackendId;
-use fsl_replay::{
-    Operation, OutcomeDocument, OutcomeItem, OutcomeStage, RequestIndex, TerminalRecord,
-    TerminalValue,
-};
+use fsl_replay::{OutcomeItem, RequestIndex, TerminalRecord, TerminalValue};
 use serde_json::json;
 
 /// The `cause` the outcome writer writes for an item settled `value`, under
 /// FR-331's member name `type` for the writer's `kind`.
-pub(crate) fn written_cause(value: TerminalValue) -> serde_json::Value {
-    let TerminalValue::Inconclusive(cause) = value else {
-        panic!("a rejected certificate settles inconclusive: {value:?}");
-    };
-    let item = OutcomeItem::from_terminal(&TerminalRecord::inconclusive(
-        RequestIndex::new(0),
-        BackendId::new("en-1"),
-        cause,
-    ));
-    let bytes = OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item])
-        .to_bytes()
-        .expect("the outcome encodes");
-    let document: serde_json::Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
-    let mut cause = document["items"][0]["cause"].clone();
+pub(crate) fn written_cause(
+    value: TerminalValue,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> serde_json::Value {
+    assert!(
+        matches!(value.native_value(), TerminalValue::Inconclusive(_)),
+        "a rejected certificate settles inconclusive: {value:?}"
+    );
+    let terminal = TerminalRecord::of_model_settlement::<
+        filament_semantic_value::model_transition::ModelTransition,
+    >(RequestIndex::new(0), BackendId::new("en-1"), value, None)
+    .expect("an inconclusive rejection needs no refutation evidence");
+    let mut entry = OutcomeItem::wire_from_terminal_using(&terminal, output_owner)
+        .expect("the actual fixture request admits the rejection wire");
+    let mut cause = entry["cause"].take();
     let kind = cause
         .as_object_mut()
         .and_then(|members| members.remove("kind"))

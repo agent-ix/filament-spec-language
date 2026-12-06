@@ -153,17 +153,16 @@ fn run_tokens_bind_call_members_independently_of_package_identity() {
         )
         .err()
         .expect("foreign package pairing key refuses before request construction");
-    assert_eq!(
-        refusal,
-        PluginReplayRefusal::ForeignRun {
-            received: second.context().run_token(),
-            run: first.context().run_token(),
-        }
-    );
+    assert!(matches!(
+        &refusal,
+        PluginReplayRefusal::ForeignRun { received, run }
+            if *received == second.context().run_token()
+                && *run == first.context().run_token()
+    ));
     let diagnostic = refusal.diagnostic(second_member.request_index().get());
     assert_eq!(diagnostic.code(), "invalid-request");
     assert_eq!(diagnostic.cause(), None);
     let record = refusal.record(second_member.request_index(), BackendId::new("acme"));
-    assert_eq!(record.value(), &TerminalValue::Failed);
+    assert!(matches!(record.value(), TerminalValue::Failed));
     assert_eq!(record.backend(), Some(&BackendId::new("acme")));
 }

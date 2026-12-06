@@ -2191,6 +2191,7 @@ fn schedules_at(
 /// rebuilt choices at its state, `None` when no enabled action there has that
 /// identity. Rows must name undecided states in strictly ascending key order
 /// and carry an FR-181 transition identity.
+#[implements("FR-1042-AC-14")]
 fn hinted_choices(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,
@@ -2198,24 +2199,24 @@ fn hinted_choices(
     rows: &[super::value_bounds::PolicyHint],
     cx: &mut Context<'_, '_>,
 ) -> Result<BTreeMap<ProbabilityProductKey, Option<usize>>, ProbabilityDocumentError> {
-    let malformed = ProbabilityDocumentError::MalformedMember("policy");
+    let malformed = || ProbabilityDocumentError::MalformedMember("policy");
     let mut hints = BTreeMap::new();
     for row in rows {
         cx.tick(CyclicMdpProbabilityPhase::Rows)?;
-        let key = decode_key(&row.state, cx.limits).map_err(|_| malformed.clone())?;
+        let key = decode_key(&row.state, cx.limits).map_err(|_| malformed())?;
         if hints.last_key_value().is_some_and(|(last, _)| *last >= key)
             || graph
                 .states
                 .get(&key)
                 .is_none_or(|state| state.terminal.is_some())
         {
-            return Err(malformed);
+            return Err(malformed());
         }
         let hinted = crate::Schedule::read_transition(
             row.choice.as_bytes(),
             filament_canonical::Limits::new(cx.limits.bytes),
         )
-        .map_err(|_| malformed.clone())?;
+        .map_err(|_| malformed())?;
         let schedules = schedules_at(system, captured, &key, cx)?;
         let index = schedules.iter().position(|schedule| *schedule == hinted);
         cx.reserve(
@@ -2592,10 +2593,10 @@ mod tests {
             write_probability_proof_document(&read, limits, &cancel).unwrap(),
             bytes
         );
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&bytes, limits, &cancel),
             Err(ProbabilityDocumentError::Unsupported)
-        );
+        ));
     }
 
     #[trace(
@@ -2682,25 +2683,15 @@ mod tests {
         let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = serde_json::json!(true);
         let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
-        assert_eq!(
-            read_value_bounds_probability_proof_document(&unknown, limits, &cancel),
-            Err(ProbabilityDocumentError::UnknownMember {
-                locus: ProbabilityDocumentWireLocus {
-                    path: vec![ProbabilityDocumentPathSegment::Member("unexpected".into())],
-                },
-            })
+        assert!(
+            matches!(read_value_bounds_probability_proof_document(&unknown, limits, &cancel), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
         );
 
         let mut missing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         missing.as_object_mut().unwrap().remove("objective");
         let missing = super::super::canonical(&missing, limits.bytes).unwrap();
-        assert_eq!(
-            read_value_bounds_probability_proof_document(&missing, limits, &cancel),
-            Err(ProbabilityDocumentError::MissingMemberAt {
-                locus: ProbabilityDocumentWireLocus {
-                    path: vec![ProbabilityDocumentPathSegment::Member("objective".into())],
-                },
-            })
+        assert!(
+            matches!(read_value_bounds_probability_proof_document(&missing, limits, &cancel), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
         );
     }
 

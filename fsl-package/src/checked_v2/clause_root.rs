@@ -63,49 +63,18 @@ fn capture_parameters(
     package: &CheckedPackageV2,
     declaration: &filament_contract_model::CheckedNodeId,
 ) -> Result<Vec<Option<NodeKey>>, InternalFault> {
-    use crate::checked_views::{
-        checked_predicate, temporal_subject, Activation, PredicateSelection,
-    };
+    use crate::checked_views::temporal_subject;
     let subject = temporal_subject(package, declaration).map_err(|_| NODE_ID_FAULT)?;
-    let mut captures = vec![None; subject.capture_names().len()];
-    if captures.is_empty() {
-        return Ok(captures);
-    }
-    let first = match subject.activation() {
-        Activation::Origin => 1,
-        Activation::Each { .. } => 2,
-    };
     let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
-    for leaf in subject.predicate_leaves() {
-        let predicate = checked_predicate(
-            package,
-            &PredicateSelection {
-                clause: declaration.clone(),
-                leaf: leaf.clone(),
-            },
-        )
-        .map_err(|_| NODE_ID_FAULT)?;
-        for binder in predicate.binders() {
-            let parameter = package
-                .parameter_declaration(binder)
-                .map_err(|_| NODE_ID_FAULT)?;
-            for (index, name) in subject.capture_names().iter().enumerate() {
-                if parameter.name.as_ref() == name
-                    && parameter.level.as_ref() == (first + index).to_string()
-                {
-                    let key = graph.key(binder).map_err(|_| NODE_ID_FAULT)?;
-                    if captures[index]
-                        .as_ref()
-                        .is_some_and(|previous| previous != &key)
-                    {
-                        return Err(NODE_ID_FAULT);
-                    }
-                    captures[index] = Some(key);
-                }
-            }
-        }
-    }
-    Ok(captures)
+    subject
+        .capture_parameters()
+        .iter()
+        .map(|parameter| {
+            parameter
+                .map(|parameter| graph.key(parameter).map_err(|_| NODE_ID_FAULT))
+                .transpose()
+        })
+        .collect()
 }
 
 /// `clause-root-unresolved`: a looked-up clause root names no `claim`

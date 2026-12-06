@@ -2394,7 +2394,7 @@ fn a_candidate_truncated_trace_is_not_judged_as_a_closed_trace() {
     ] {
         let result = counter_temporal_run(formula, 1);
 
-        assert_eq!(result.counterexample, None, "{formula}");
+        assert!(result.counterexample.is_none(), "{formula}");
         assert_eq!(
             result.evidence,
             ModelBasedTestEvidence::Incomplete,
@@ -2523,7 +2523,7 @@ fn a_precondition_expansion_over_the_bound_does_not_lose_a_counterexample() {
 fn a_precondition_run_over_the_bound_alone_is_incomplete() {
     let result = undefined_precondition_run(&[("two", &["t1", "t2"])]);
 
-    assert_eq!(result.counterexample, None);
+    assert!(result.counterexample.is_none());
     assert_eq!(result.evidence, ModelBasedTestEvidence::Incomplete);
     assert_eq!(
         result.cause,
@@ -2583,7 +2583,7 @@ fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBas
 fn a_trace_cut_by_the_step_setting_is_not_judged_as_a_closed_trace() {
     let result = stepped_temporal_run(2);
 
-    assert_eq!(result.counterexample, None);
+    assert!(result.counterexample.is_none());
     assert_eq!(result.evidence, ModelBasedTestEvidence::Incomplete);
     assert_eq!(
         result.cause,
@@ -2592,7 +2592,7 @@ fn a_trace_cut_by_the_step_setting_is_not_judged_as_a_closed_trace() {
     assert_eq!(result.max_trace_length, 2);
 
     let uncut = stepped_temporal_run(8);
-    assert_eq!(uncut.counterexample, None);
+    assert!(uncut.counterexample.is_none());
     assert_eq!(uncut.evidence, ModelBasedTestEvidence::Tested);
 }
 
@@ -3240,7 +3240,42 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     .unwrap();
     assert_eq!(first.result, ModelBasedTestEvidence::Tested);
     assert_eq!(first.counts.generated, 100);
-    assert_eq!(first, repeated);
+    assert_eq!(first.state_model, repeated.state_model);
+    assert_eq!(first.assignment, repeated.assignment);
+    assert_eq!(first.clause_node, repeated.clause_node);
+    assert_eq!(first.retained, repeated.retained);
+    assert_eq!(first.trace_evidence, repeated.trace_evidence);
+    assert_eq!(first.undefined, repeated.undefined);
+    assert_eq!(first.limits, repeated.limits);
+    assert_eq!(first.clause, repeated.clause);
+    assert_eq!(first.profile, repeated.profile);
+    assert_eq!(first.seed, repeated.seed);
+    assert_eq!(first.max_cases, repeated.max_cases);
+    assert_eq!(first.max_trace_length, repeated.max_trace_length);
+    assert_eq!(first.max_value_bits, repeated.max_value_bits);
+    assert_eq!(first.counts, repeated.counts);
+    assert_eq!(first.discarded_by, repeated.discarded_by);
+    assert_eq!(first.checks, repeated.checks);
+    assert_eq!(first.partitions, repeated.partitions);
+    assert_eq!(first.partition_coverage, repeated.partition_coverage);
+    assert!(first
+        .provenance
+        .cases
+        .iter()
+        .all(|case| case.assignment.is_none()));
+    assert!(repeated
+        .provenance
+        .cases
+        .iter()
+        .all(|case| case.assignment.is_none()));
+    assert_eq!(first.provenance, repeated.provenance);
+    assert_eq!(first.operations, repeated.operations);
+    assert_eq!(first.coverage, repeated.coverage);
+    assert_eq!(first.result, repeated.result);
+    assert_eq!(first.cause, repeated.cause);
+    assert!(first.counterexample.is_none());
+    assert!(repeated.counterexample.is_none());
+    assert_eq!(first.evidence, repeated.evidence);
 
     // A two-state prefix of 2^10_000 states must neither recurse through
     // the fields nor materialize the remaining Cartesian product.
@@ -3273,7 +3308,9 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     }
     let sampled = sample_model(&wide, 10_000, &sampler(), 7, 0, 0).unwrap();
     let repeated = sample_model(&wide, 10_000, &sampler(), 7, 0, 0).unwrap();
-    assert_eq!(sampled.trace, repeated.trace);
+    assert!(wide
+        .traces_equal(&sampled, &repeated)
+        .expect("the original model request funds complete trace comparison"));
     assert!(sampled.trace.steps.is_empty());
     #[cfg(feature = "test-support")]
     let before = wide.generated_initial_count();

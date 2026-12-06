@@ -833,12 +833,23 @@ fn settle_chain(count: usize) -> AnalyzeRecord {
     let mut item = request(&world, "Win");
     item.limits.max_clocks = 40;
     let engines = Engines::fsl().expect("the linked engines are admitted");
+    let analysis_request = item;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         &engines,
-        vec![exact_probabilistic_item(RequestIndex::new(0), item)],
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+        )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0)
 }
 
@@ -1650,14 +1661,14 @@ fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
             limits.model.limits.max_states = 1;
         });
         let terminal = stopped.terminal().expect("the configured stop is terminal");
-        assert_eq!(
+        assert!(matches!(
             terminal.value(),
-            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::ExactProbMaxStates,
                 value: 1,
                 required: None,
             })
-        );
+        ));
         assert!(terminal.exact_certificate_document().is_none());
         assert!(stopped.probabilistic_counterexample.is_none());
     }

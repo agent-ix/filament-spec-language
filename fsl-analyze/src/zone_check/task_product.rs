@@ -82,7 +82,7 @@ pub enum TaskProductSearchOutcome {
 }
 
 /// Why a task-product request could not enter the dedicated search.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum TaskProductSearchRefusal {
     /// A product node could not be encoded for coverage.
     #[error("a task-product state has no canonical finite key")]

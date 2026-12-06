@@ -25,6 +25,7 @@ use fsl_eval::temporal::{
 use fsl_semantics::check::{FormulaNode, SCALAR_LIMITS_UNLIMITED};
 use ix_trace_rs::trace;
 
+use crate::temporal_laws::assert_temporal_outcome;
 use crate::temporal_trace::{fixture, Fixture, EVENT};
 
 /// FR-327-AC-7's `A`: true at positions 0 and 1 and short of data (count 0,
@@ -231,26 +232,26 @@ fn a_false_activation_outranks_an_undefined_one_which_outranks_missing_data() {
         &format!("always[0,0] (holds(c.level != 1) and ({A}))"),
         &trace,
     );
-    assert_eq!(outcome, violated(1));
+    assert_temporal_outcome(&outcome, &violated(1));
     let (_, outcome) = settle(
         EACH,
         &format!("always[0,0] (holds(c.level != 2) and ({B}))"),
         &trace,
     );
-    assert_eq!(outcome, violated(2));
+    assert_temporal_outcome(&outcome, &violated(2));
 
     let (_, outcome) = settle(
         EACH,
         &format!("always[0,0] (holds(3 mod (1 - c.level) >= 0) and ({A}))"),
         &trace,
     );
-    assert_eq!(outcome, division_by_zero(1));
+    assert_temporal_outcome(&outcome, &division_by_zero(1));
     let (_, outcome) = settle(
         EACH,
         &format!("always[0,0] (holds(3 mod (2 - c.level) >= 0) and ({B}))"),
         &trace,
     );
-    assert_eq!(outcome, division_by_zero(2));
+    assert_temporal_outcome(&outcome, &division_by_zero(2));
 
     let (fx, outcome) = settle(
         EACH,
@@ -276,11 +277,11 @@ fn a_false_activation_outranks_an_undefined_one_which_outranks_missing_data() {
         &format!("always[0,0] (holds(3 mod (2 - c.level) >= 0) and ({A}))"),
         &[2],
     );
-    assert_eq!(outcome, division_by_zero(0));
+    assert_temporal_outcome(&outcome, &division_by_zero(0));
     let (_, outcome) = settle(
         EACH,
         &format!("always[0,0] (({A}) and holds(3 mod (2 - c.level) >= 0))"),
         &[2],
     );
-    assert_eq!(outcome, division_by_zero(0));
+    assert_temporal_outcome(&outcome, &division_by_zero(0));
 }

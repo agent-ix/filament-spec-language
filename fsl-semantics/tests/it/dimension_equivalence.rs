@@ -1312,19 +1312,19 @@ fn convert_causes(
 #[test]
 fn convert_across_a_dimension_equivalence_class_checks() {
     let direct = "dimension A ~ B by 1 ua = 1000 ub;";
-    assert_eq!(
+    assert!(matches!(
         convert_causes(direct, "convert<Quantity<ub>>(3 ua) = 3000 ub"),
         Ok(())
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         convert_causes(direct, "convert<Quantity<ua>>(1000 ub) = 1 ua"),
         Ok(())
-    );
+    ));
     let chained = "dimension A ~ B by 1 ua = 1 ub;\ndimension B ~ C by 1 ub = 1000 uc;";
-    assert_eq!(
+    assert!(matches!(
         convert_causes(chained, "convert<Quantity<uc>>(3 ua) = 3000 uc"),
         Ok(())
-    );
+    ));
 }
 
 /// FR-093 "Dimension equivalence": a conversion between units of two
@@ -1340,8 +1340,8 @@ fn convert_between_unrelated_dimensions_refuses_type_mismatch() {
         "convert<Quantity<uc>>(3 ua) = 3 uc",
     )
     .expect_err("C is in no class with A");
-    assert_eq!(
-        causes,
-        vec![CheckCause::IllTyped(IllTypedCause::TypeMismatch)]
-    );
+    assert!(matches!(
+        causes.as_slice(),
+        [CheckCause::IllTyped(IllTypedCause::TypeMismatch)]
+    ));
 }

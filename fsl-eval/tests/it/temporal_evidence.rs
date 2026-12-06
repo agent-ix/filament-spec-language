@@ -23,6 +23,7 @@ use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+use crate::temporal_laws::assert_temporal_outcome;
 use crate::temporal_trace::{fixture, fixture_within};
 
 const FIXED_PROFILE: &str = "filament.temporal.fixed-sample.false-extension/v1";
@@ -1137,7 +1138,7 @@ fn a_formula_nested_one_hundred_thousand_deep_evaluates_on_a_small_stack() {
         .join()
         .expect("evaluation does not overflow a 512 KiB stack");
     // An even number of negations over a true atom is true.
-    assert_eq!(outcome, TemporalOutcome::Holds);
+    assert_temporal_outcome(&outcome, &TemporalOutcome::Holds);
 }
 
 /// NFR-008-AC-4: a formula nested 100,000 deep under a bounded `always` is
@@ -1189,7 +1190,7 @@ fn deep_branching_quantification_evaluates_on_a_small_stack() {
             .expect("the deep clause checks")
     };
     let (outcome, work) = run(DEPTH);
-    assert_eq!(outcome, TemporalOutcome::Holds);
+    assert_temporal_outcome(&outcome, &TemporalOutcome::Holds);
     let (odd, odd_work) = run(DEPTH + 1);
     assert!(
         matches!(odd, TemporalOutcome::Violated { .. }),

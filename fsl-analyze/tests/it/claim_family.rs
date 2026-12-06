@@ -72,12 +72,21 @@ fn settle(
         .at_claim(package, item_kind, claim);
     let mut engines = Engines::default();
     engines.with(Engine::probe(PROBE)).expect("one engine");
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     Settled {
         record,
@@ -104,12 +113,21 @@ fn settle_many(
         .collect();
     let mut engines = Engines::default();
     engines.with(Engine::probe(PROBE)).expect("one engine");
-    let records = analyze_items(
-        &engines,
-        items,
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            items,
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     assert_eq!(records.len(), requests.len(), "one record per item");
     records
         .into_iter()
@@ -353,17 +371,26 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
         abstract_subject: None,
         max_cases: None,
     });
-    let record = analyze_items(
-        &Engines::fsl().expect("the linked engines register"),
-        vec![contract_item(
-            RequestIndex::new(0),
-            &world.package,
-            &code,
-            request,
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the linked engines register"),
+            vec![contract_item(
+                RequestIndex::new(0),
+                &world.package,
+                &code,
+                request,
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let terminal = record.terminal().expect("the arm settles the item");
     assert_eq!(
@@ -782,7 +809,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         provision: world.source_provision(),
         items,
         certification: Default::default(),
-        invocation: Some(fsl_foundation::witness::InvocationDocumentRef {
+        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "analyze".to_owned(),
             revision_namespace: "test".to_owned(),
@@ -802,13 +829,13 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
     assert_eq!(outcome.records.len(), 6);
     for (index, record) in outcome.records[..3].iter().enumerate() {
         assert_eq!(record.request_index(), RequestIndex::new(index));
-        assert_eq!(
+        assert!(matches!(
             record.value(),
-            &TerminalValue::Declined {
+            TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(fsl_foundation::diagnostic::Code::InvalidRequest),
             }
-        );
+        ));
         assert_eq!(
             record.diagnostic(),
             Some(filament_semantic_value::catalog::CatalogCode::new(
@@ -832,13 +859,13 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
     for (offset, (cause, backend)) in temporal_expectations.into_iter().enumerate() {
         let record = &outcome.records[offset + 3];
         assert_eq!(record.request_index(), RequestIndex::new(offset + 3));
-        assert_eq!(
+        assert!(matches!(
             record.value(),
-            &TerminalValue::Declined {
+            TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(fsl_foundation::diagnostic::Code::InvalidRequest),
             }
-        );
+        ));
         assert_eq!(
             record.diagnostic(),
             Some(filament_semantic_value::catalog::CatalogCode::new(

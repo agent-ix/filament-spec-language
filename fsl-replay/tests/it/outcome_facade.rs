@@ -16,13 +16,11 @@ use ix_trace_rs::trace;
 #[test]
 fn a_driver_writes_a_prove_document_through_the_facade() {
     let backend = BackendId::new("outcome-backend");
+    let mut proved = TerminalRecord::proved(RequestIndex::new(0), backend.clone(), 2);
+    let mut failed = TerminalRecord::failed(RequestIndex::new(1), backend);
     let items = vec![
-        OutcomeItem::from_terminal(&TerminalRecord::proved(
-            RequestIndex::new(0),
-            backend.clone(),
-            2,
-        )),
-        OutcomeItem::from_terminal(&TerminalRecord::failed(RequestIndex::new(1), backend)),
+        OutcomeItem::from_terminal(&mut proved),
+        OutcomeItem::from_terminal(&mut failed),
     ];
     let document = OutcomeDocument::settled(Operation::Prove, Some(OutcomeStage::S8), items);
     let written: serde_json::Value =
@@ -51,12 +49,12 @@ fn plugin_proof_json_keeps_the_trusted_certification() {
     let backend = BackendId::new("acme-prover");
     let basis = read_plugin_basis(&serde_json::json!({"type": "exhaustive"}))
         .expect("exhaustive is an admitted plugin basis");
-    let record = TerminalRecord::from_plugin_proof(RequestIndex::new(0), backend, basis)
+    let mut record = TerminalRecord::from_plugin_proof(RequestIndex::new(0), backend, basis)
         .expect("plugin proof settles as trusted");
     let document = OutcomeDocument::settled(
         Operation::Prove,
         Some(OutcomeStage::S8),
-        vec![OutcomeItem::from_terminal(&record)],
+        vec![OutcomeItem::from_terminal(&mut record)],
     );
     let written: serde_json::Value =
         serde_json::from_slice(&document.to_bytes().expect("encodes")).expect("is JSON");
@@ -184,7 +182,7 @@ mod determinism {
             default_accounting(spine::DEFAULT_WORK_UNITS),
             Default::default(),
         );
-        let result = spine::run(
+        let mut result = spine::run(
             SourceIdentity::new("agent-ix", "test:determinism"),
             "fixture".to_owned(),
             "program.native",

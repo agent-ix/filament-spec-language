@@ -36,9 +36,11 @@ fn link() -> World {
 }
 
 fn objective_mismatch(world: &World, name: &str, document: &Value) {
-    assert_eq!(
-        check(world, name, document),
-        Err(ProbabilityDocumentError::ObjectiveMismatch),
+    assert!(
+        matches!(
+            check(world, name, document),
+            Err(ProbabilityDocumentError::ObjectiveMismatch)
+        ),
         "{name}"
     );
 }
@@ -317,9 +319,9 @@ fn a_fairness_record_added_to_a_weighted_long_run_document_is_refused() {
         assert_eq!(document["objective"]["fairness"], json!([]));
         let mut changed = document.clone();
         changed["objective"]["fairness"] = json!([record.clone()]);
-        assert_eq!(
+        assert!(matches!(
             check(world, "Weighted", &changed),
             Err(ProbabilityDocumentError::Unsupported)
-        );
+        ));
     }
 }

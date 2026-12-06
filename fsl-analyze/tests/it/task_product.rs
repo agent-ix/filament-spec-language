@@ -647,18 +647,23 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample)
         .expect("the typed task trace independently replays");
+    let settlement = fsl_replay::replay_task_product_counterexample(
+        &subject,
+        &claim,
+        max_clocks,
+        &typed_counterexample,
+    )
+    .expect("the native claim's positive-time miss lasso settles");
+    let fsl_replay::ModelTraceSettlement::Reproduced {
+        value: fsl_replay::ModelTraceValue::Truth(false),
+        trace_position: Some(position),
+    } = settlement
+    else {
+        panic!("the native claim's positive-time miss lasso is refuted");
+    };
     assert_eq!(
-        fsl_replay::replay_task_product_counterexample(
-            &subject,
-            &claim,
-            max_clocks,
-            &typed_counterexample,
-        )
-        .expect("the native claim's positive-time miss lasso settles"),
-        fsl_replay::ModelTraceSettlement::Reproduced {
-            value: fsl_replay::ModelTraceValue::Truth(false),
-            trace_position: Some(u64::try_from(miss).expect("the miss position fits")),
-        }
+        position,
+        u64::try_from(miss).expect("the miss position fits")
     );
 
     // FR-128-AC-11: the task alphabet has no `closure-stutter` step, so the
@@ -681,12 +686,12 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             post_state: closure.prefix[0].post_state.clone(),
             delay: None,
         }];
-        assert_eq!(
-            fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure),
-            Err(fsl_replay::TaskProductTraceReplayRefusal::TraceAlphabet {
-                pointer: format!("{}/transition/type", site.pointer()),
-            })
-        );
+        match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure) {
+            Err(fsl_replay::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
+                assert_eq!(pointer, format!("{}/transition/type", site.pointer()));
+            }
+            other => panic!("the product rejects the typed alphabet at its field: {other:?}"),
+        }
     }
 
     let initial = product
@@ -721,12 +726,12 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    assert_eq!(
-        fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &model_alphabet),
-        Err(fsl_replay::TaskProductTraceReplayRefusal::TraceAlphabet {
-            pointer: "/prefix/0/transition/type".to_owned(),
-        })
-    );
+    match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &model_alphabet) {
+        Err(fsl_replay::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
+            assert_eq!(pointer, "/prefix/0/transition/type");
+        }
+        other => panic!("the product rejects the model alphabet at its field: {other:?}"),
+    }
 }
 
 /// FR-249-AC-11/FR-237: a quiescent product-terminal miss may use one

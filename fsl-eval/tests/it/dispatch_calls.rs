@@ -9,6 +9,10 @@
 //! here from `crate::model::checked_dispatch`) linking a real model family
 //! and evaluating a dispatched call through it.
 
+#[macro_use]
+#[path = "support/cause_assertions.rs"]
+mod cause_assertions;
+
 use std::collections::BTreeMap;
 
 use ix_trace_rs::trace;
@@ -88,7 +92,7 @@ fn assert_state_model_ill_typed(
         panic!("StateModel ownership: {refusal:?}");
     };
     assert_eq!(owner.family(), FamilyKind::StateModel);
-    assert_eq!(owner.cause, CheckCause::IllTyped(expected));
+    assert_cause_eq!(owner.cause, CheckCause::IllTyped(expected));
     let code = owner.catalog_code().expect("StateModel catalog code");
     assert_eq!((code.code(), code.cause()), ("ill_typed", raw));
     assert_eq!(code.prefix(), Some("state-model"));
@@ -405,7 +409,7 @@ fn d07_own_shape_a_dispatch_call_inside_an_ordinary_function_body_is_refused() {
         .expect_err("a dispatch call inside an ordinary function body must be refused");
     let refusal = refusals
         .iter()
-        .find(|refusal| matches!(refusal.cause.as_ref(), CheckCause::StateModel(owner) if owner.cause == CheckCause::IllTyped(IllTypedCause::OperatorIneligible)))
+        .find(|refusal| matches!(refusal.cause.as_ref(), CheckCause::StateModel(owner) if matches!(&owner.cause, CheckCause::IllTyped(IllTypedCause::OperatorIneligible))))
         .unwrap_or_else(|| panic!("expected a StateModel OperatorIneligible refusal, got {refusals:?}"));
     assert_state_model_ill_typed(
         refusal,
@@ -881,8 +885,7 @@ fn synthesized_dispatch_candidate_is_not_callable_by_name() {
     assert!(
         refusals
             .iter()
-            .any(|refusal: &SemanticCheckRefusal| refusal.cause.as_ref()
-                == &CheckCause::MissingName("candidate.body".to_owned())),
+            .any(|refusal: &SemanticCheckRefusal| matches!(refusal.cause.as_ref(), CheckCause::MissingName(name) if name == "candidate.body")),
         "expected a MissingName(\"candidate.body\") refusal, got {refusals:?}"
     );
 }
@@ -1640,7 +1643,7 @@ fn d08_a_cycle_through_a_dispatch_edge_is_refused_definition_cycle() {
             matches!(refusal.cause.as_ref(), CheckCause::DefinitionCycle { .. })
         })
         .unwrap_or_else(|| panic!("expected a DefinitionCycle refusal, got {refusals:?}"));
-    assert_eq!(
+    assert_cause_eq!(
         *refusal.cause,
         CheckCause::DefinitionCycle {
             edges: vec![(
@@ -1793,7 +1796,7 @@ fn d08_bridge_self_recursive_precondition_is_refused_definition_cycle() {
             matches!(refusal.cause.as_ref(), CheckCause::DefinitionCycle { .. })
         })
         .unwrap_or_else(|| panic!("expected a DefinitionCycle refusal, got {refusals:?}"));
-    assert_eq!(
+    assert_cause_eq!(
         *refusal.cause,
         CheckCause::DefinitionCycle {
             edges: vec![(
@@ -1838,7 +1841,7 @@ fn d08_bridge_ancestor_cycle_survives_a_sibling_combinator() {
             matches!(refusal.cause.as_ref(), CheckCause::DefinitionCycle { .. })
         })
         .unwrap_or_else(|| panic!("expected a DefinitionCycle refusal, got {refusals:?}"));
-    assert_eq!(
+    assert_cause_eq!(
         *refusal.cause,
         CheckCause::DefinitionCycle {
             edges: vec![(
@@ -3459,7 +3462,11 @@ fn dispatch_declaration_refusals_are_the_same_under_both_check_modes() {
     };
     let linked = refusals_of(table_out_of_range(), CheckMode::Linked);
     let kernel = refusals_of(table_out_of_range(), CheckMode::Kernel);
-    assert_eq!(linked, kernel, "the table refusal is mode-independent");
+    assert_eq!(linked.len(), kernel.len());
+    for (left, right) in linked.iter().zip(&kernel) {
+        assert_eq!(left.location, right.location);
+        assert_cause_eq!(left.cause.as_ref(), right.cause.as_ref());
+    }
     assert!(
         matches!(
             linked.as_slice(),
@@ -3476,7 +3483,11 @@ fn dispatch_declaration_refusals_are_the_same_under_both_check_modes() {
 
     let linked = refusals_of(function_out_of_range(), CheckMode::Linked);
     let kernel = refusals_of(function_out_of_range(), CheckMode::Kernel);
-    assert_eq!(linked, kernel, "the function refusal is mode-independent");
+    assert_eq!(linked.len(), kernel.len());
+    for (left, right) in linked.iter().zip(&kernel) {
+        assert_eq!(left.location, right.location);
+        assert_cause_eq!(left.cause.as_ref(), right.cause.as_ref());
+    }
     assert!(
         matches!(
             linked.as_slice(),

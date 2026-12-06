@@ -81,6 +81,30 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
 
 type Walk = (Vec<(String, RuntimeValuePath, bool)>, Vec<ChargePoint>);
 
+fn assert_rows_match(
+    actual: &[(String, RuntimeValuePath, bool)],
+    expected: &[(String, RuntimeValuePath, bool)],
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_eq!(actual.len(), expected.len());
+    for (
+        (actual_name, actual_path, actual_holds),
+        (expected_name, expected_path, expected_holds),
+    ) in actual.iter().zip(expected)
+    {
+        assert_eq!(actual_name, expected_name);
+        assert_eq!(actual_holds, expected_holds);
+        assert!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                actual_path,
+                expected_path,
+                owner,
+            )
+            .expect("the original fixture owner funds typed path comparison")
+        );
+    }
+}
+
 /// The no-clause selection of snapshot `s1` and invocation `i1`, admitted
 /// over the checked source's own types.
 fn source_selection(documents: &Documents) -> ValueInvariantObservations {
@@ -133,13 +157,13 @@ fn package_selection(documents: &Documents, bare: &BarePackage<'_>) -> ValueInva
 fn source_walk(
     documents: &Documents,
     mut meter: Meter,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Walk, ValueInvariantEvaluationFailure> {
     let observations = source_selection(documents);
-    let evaluation = documents.package.evaluate_value_invariant_selection(
-        &observations,
-        &mut meter,
-        &mut invariant_output_owner(),
-    )?;
+    let evaluation =
+        documents
+            .package
+            .evaluate_value_invariant_selection(&observations, &mut meter, owner)?;
     Ok((
         rows(&evaluation),
         crate::support::admitted_charge_points(&meter),
@@ -150,6 +174,7 @@ fn package_walk(
     documents: &Documents,
     bare: &BarePackage<'_>,
     mut meter: Meter,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Walk, ValueInvariantEvaluationFailure> {
     let observations = package_selection(documents, bare);
     // The unfunded trait entry refuses; the walk pays the caller's own ledger.
@@ -161,7 +186,7 @@ fn package_walk(
         &mut meter,
         &mut ledger,
         &Cancel::new(),
-        &mut invariant_output_owner(),
+        owner,
     )
     .map_err(|failure| match failure {
         fsl_eval::value::BareValueInvariantFailure::Call(failure) => {
@@ -198,11 +223,14 @@ fn the_package_walk_matches_the_source_walk() {
             plain_order("o2", 2, money_json(3)),
         ],
     );
-    let source = source_walk(&documents, unlimited()).expect("the source walk completes");
+    let mut owner = invariant_output_owner();
+    let source =
+        source_walk(&documents, unlimited(), &mut owner).expect("the source walk completes");
     let package = with_bare(&documents, |bare| {
-        package_walk(&documents, bare, unlimited()).expect("the package walk completes")
+        package_walk(&documents, bare, unlimited(), &mut owner).expect("the package walk completes")
     });
-    assert_eq!(package, source);
+    assert_rows_match(&package.0, &source.0, &mut owner);
+    assert_eq!(package.1, source.1);
     let holds: Vec<bool> = package.0.iter().map(|(_, _, holds)| *holds).collect();
     assert_eq!(holds, [false, true], "{:?}", package.0);
 }
@@ -220,13 +248,15 @@ fn a_denied_charge_stops_the_package_walk_where_it_stops_the_source_walk() {
         ],
     );
     let denied = || denying(ChargePoint::OrderingOperands, 2);
-    let source = source_walk(&documents, denied())
+    let mut owner = invariant_output_owner();
+    let source = source_walk(&documents, denied(), &mut owner)
         .expect("a denied charge ends the source walk as an incomplete outcome");
     let package = with_bare(&documents, |bare| {
-        package_walk(&documents, bare, denied())
+        package_walk(&documents, bare, denied(), &mut owner)
             .expect("a denied charge ends the package walk as an incomplete outcome")
     });
-    assert_eq!(package, source);
+    assert_rows_match(&package.0, &source.0, &mut owner);
+    assert_eq!(package.1, source.1);
     assert_eq!(
         package.0.len(),
         1,
@@ -293,6 +323,7 @@ fn the_table_read_pays_the_callers_ledger_and_honours_cancellation() {
 fn a_complete_empty_table_is_not_an_unavailable_one() {
     let document = package_fixture(|document| set_clauses(document, "Money", Vec::new()));
     let documents = with_snapshot(&document, &[plain_order("o1", 1, money_json(-5))]);
+    let mut owner = invariant_output_owner();
     with_bare(&documents, |bare| {
         let cancel = Cancel::new();
         let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
@@ -300,7 +331,7 @@ fn a_complete_empty_table_is_not_an_unavailable_one() {
             .type_invariants(&mut ledger, &cancel)
             .expect("an emitted empty table is complete");
         assert!(table.is_empty());
-        let (results, _) = package_walk(&documents, bare, unlimited())
+        let (results, _) = package_walk(&documents, bare, unlimited(), &mut owner)
             .expect("a complete empty table walks to no result");
         assert!(results.is_empty(), "{results:?}");
     });
@@ -326,12 +357,13 @@ fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
             plain_order("o2", 2, money_json(3)),
         ],
     );
+    let mut owner = invariant_output_owner();
     let (source, source_points) =
-        source_walk(&documents, unlimited()).expect("the source walk completes");
+        source_walk(&documents, unlimited(), &mut owner).expect("the source walk completes");
     with_bare(&documents, |bare| {
-        let (package, package_points) =
-            package_walk(&documents, bare, unlimited()).expect("the package walk completes");
-        assert_eq!(package, source);
+        let (package, package_points) = package_walk(&documents, bare, unlimited(), &mut owner)
+            .expect("the package walk completes");
+        assert_rows_match(&package, &source, &mut owner);
         assert_eq!(package_points, source_points);
         assert_eq!(
             package

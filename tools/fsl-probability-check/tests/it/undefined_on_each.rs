@@ -76,6 +76,12 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         meter: fsl_replay::AccountingLimits::default().0,
         emit: limits.package.emit(),
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: simulation.meter.work_units,
+            output_bytes: simulation.meter.projection_bytes,
+        },
+    );
     let record = analyze_items(
         &Engines::fsl().expect("the exact engine registers"),
         vec![exact_probabilistic_item(
@@ -91,10 +97,15 @@ fn request(guard: &str, target: &str, name: &str) -> Value {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_owner,
     )
+    .expect("the explicit fixture output owner admits analysis")
     .remove(0);
     let terminal = record.terminal().expect("the on-each claim settles");
-    assert_eq!(terminal.value(), &fsl_replay::TerminalValue::Refuted);
+    assert!(matches!(
+        terminal.value().native_value(),
+        fsl_replay::TerminalValue::Refuted
+    ));
     let expected_counterexample = record
         .probabilistic_counterexample
         .as_ref()

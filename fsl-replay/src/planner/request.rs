@@ -89,11 +89,9 @@ impl PremiseResult {
 
     /// A premise result built in process from FSL's own terminal record: its
     /// certification, `certified` included, is the record's.
+    #[implements("FR-530-AC-12")]
     pub fn from_record(item: PremiseItem, record: TerminalRecord) -> Self {
-        let certification = match record.value() {
-            TerminalValue::Proved { certification, .. } => Some(*certification),
-            _ => None,
-        };
+        let certification = record.value().certification();
         Self {
             item,
             record,
@@ -180,7 +178,7 @@ impl EnvironmentRecord {
 }
 
 /// What fills a slot.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum SlotFill {
     /// Nothing: the slot is unfilled, or settled by the planner.
     Unfilled,
@@ -192,7 +190,7 @@ pub enum SlotFill {
 
 /// One slot of a request, after admission equal to the derived slot of the
 /// same index in role and key.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RequestSlot {
     /// The slot's role.
     pub(crate) role: SlotRole,
@@ -803,7 +801,7 @@ pub(crate) struct FixedPointResult {
 
 /// A request the planner refuses; nothing is settled and no planner result is
 /// written.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum RequestRefusal {
     /// The original operation stopped before another work unit.
     #[error("contextual planner stopped: {0:?}")]
@@ -2693,9 +2691,28 @@ mod original_context_tests {
                 &filament_exact::Cancel::new(),
             )
             .expect_err("unpaid state remains unpaid");
-        assert_eq!(first, second);
+        let (
+            RequestRefusal::Native {
+                denied: first_denied,
+                locus: first_locus,
+                configured_bound: first_bound,
+                attempted_total: first_attempted,
+            },
+            RequestRefusal::Native {
+                denied: second_denied,
+                locus: second_locus,
+                configured_bound: second_bound,
+                attempted_total: second_attempted,
+            },
+        ) = (first, second)
+        else {
+            panic!("repeated unpaid work keeps the same native refusal kind");
+        };
+        assert_eq!(first_denied, second_denied);
+        assert_eq!(first_locus, second_locus);
+        assert_eq!(first_bound, second_bound);
+        assert_eq!(first_attempted, second_attempted);
         assert_eq!(exhausted.consumed(), consumed);
-        assert!(matches!(first, RequestRefusal::Native { .. }));
         let error = declaration
             .clone()
             .bind_original_requests(
@@ -2706,12 +2723,12 @@ mod original_context_tests {
                 &filament_exact::Cancel::new(),
             )
             .expect_err("original identity ceiling");
-        assert_eq!(
+        assert!(matches!(
             error,
             RequestRefusal::IdentityLimit {
                 configured_bound: 1
             }
-        );
+        ));
         let mut paid = ledger();
         declaration
             .clone()

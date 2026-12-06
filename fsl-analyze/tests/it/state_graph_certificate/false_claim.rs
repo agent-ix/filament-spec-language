@@ -25,6 +25,12 @@ use crate::state_graph::{no_samples, run};
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r32_a_rank_certificate_forged_for_a_state_that_cannot_win_is_rejected_rank_broken() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let claims = format!(
         "{}{}",
         crate::state_graph_certificate::GUARDED,
@@ -36,11 +42,14 @@ fn r32_a_rank_certificate_forged_for_a_state_that_cannot_win_is_rejected_rank_br
             game.value(state, "g", "phase") == value
         })
     };
-    let analysed = run(game.request(
-        &["g"],
-        vec![game.item("Guarded"), game.item("CanStillWin")],
-        no_samples(),
-    ));
+    let analysed = run(
+        game.request(
+            &["g"],
+            vec![game.item("Guarded"), game.item("CanStillWin")],
+            no_samples(),
+        ),
+        &mut graph_output_owner,
+    );
     let StateGraphOutcome::Holds { certificate } = &analysed.items[0][0].outcome else {
         panic!(
             "the true neighbour holds: {:?}",
@@ -56,15 +65,16 @@ fn r32_a_rank_certificate_forged_for_a_state_that_cannot_win_is_rejected_rank_br
     let mut ranks = ranks_of(certificate);
     ranks.insert(phase(2), 1);
     let forged = with_ranks(certificate.closure.clone(), &ranks);
-    assert_eq!(
-        check(
+    crate::state_graph::assert_certificate_fields(
+        &(check(
             &game,
             &["g"],
             "CanStillWin",
             false_claim.over.clone(),
             &forged,
-            &ModelCheckLimits::default()
-        ),
-        rejected(CertificateRule::RankBroken, phase(2))
+            &ModelCheckLimits::default(),
+        )),
+        &(rejected(CertificateRule::RankBroken, phase(2))),
+        &mut graph_output_owner,
     );
 }

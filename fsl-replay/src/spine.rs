@@ -43,8 +43,8 @@ use fsl_semantics::check::AssemblyLimits;
 use fsl_semantics::check::{
     AccessClass, AssemblyCause, AssemblyRefusal, CheckCause, ClockSelectionFault, ExtensionCause,
     Obligation, ProbabilisticCause, ProfileRefusal, ProtocolAnchorCause, ProvedInterval,
-    RefinementCause, RowClass, SemanticCheckRefusal, ShadowedDeclaration, SourceObjectFault,
-    TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained,
+    RefinementCause, RetainedCheckRefusal, RowClass, SemanticCheckRefusal, ShadowedDeclaration,
+    SourceObjectFault, TemporalCause, TimeTypeMismatchReason, TimeUnitCause, TopologyRetained,
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -288,22 +288,23 @@ pub use clause::{
     ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState,
     ContradictedDimension, CorrectionRecord, CorrectionRefusal, EvidenceLedgerFile,
     EvidenceLedgerReadError, FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport,
-    FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs, LedgerBinding,
-    LedgerReadError, NativeConstructionFailure, ObservedPosition, OperationName, OverObject,
-    PackageAtomAttributionFailure, PackageAuthentication, PackageBehaviours, PackageSampledRequest,
-    PackageSelectionNotRead, PackageSnapshotRequest, PackageStateClauseRequest,
-    PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage, ProgramBatchCallOutcome,
-    ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal, ProgramBatchSelection,
-    ProgramCompilationRequest, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-    ProgressContradiction, ProgressLedger, ProgressLedgerEntry, ProgressLimitReached,
-    ProgressLowerBoundary, ProgressRefusal, ProgressValue, RenderedClauseAtom, RunBinding,
-    RunRelation, TemporalAuthentication, TemporalIndeterminateReason, TemporalPositionRefusal,
-    TemporalTraceRefusal, TemporalUndefinedCause, TemporalValuation, TemporalVerdict,
-    TemporalWindowRefusal, TimedObservation, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
-    TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
-    ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
-    DEFAULT_MODEL_MAX_CANDIDATES, EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
+    FiniteWindowReportView, FiniteWindowSupport, IdentityEncodingRefusal, LateEntry, LateInputs,
+    LedgerBinding, LedgerReadError, NativeConstructionFailure, ObservedPosition, OperationName,
+    OverObject, PackageAtomAttributionFailure, PackageAuthentication, PackageBehaviours,
+    PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest,
+    PackageStateClauseRequest, PackageTemporalRequest, PackageTraceSubjectRequest, PackagesStage,
+    ProgramBatchCallOutcome, ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal,
+    ProgramBatchSelection, ProgramCompilationRequest, ProgressAssertion, ProgressClosure,
+    ProgressCompleteness, ProgressContradiction, ProgressLedger, ProgressLedgerEntry,
+    ProgressLimitReached, ProgressLowerBoundary, ProgressRefusal, ProgressValue,
+    RenderedClauseAtom, RunBinding, RunRelation, SharedFiniteWindowReport, TemporalAuthentication,
+    TemporalIndeterminateReason, TemporalPositionRefusal, TemporalTraceRefusal,
+    TemporalUndefinedCause, TemporalValuation, TemporalVerdict, TemporalWindowRefusal,
+    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
+    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput, TraceRefusal,
+    TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
+    ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT, DEFAULT_MODEL_MAX_CANDIDATES,
+    EVIDENCE_LEDGER_FORMAT, SAMPLE_AUTHORITY,
 };
 mod refinement;
 pub use refinement::{
@@ -374,6 +375,12 @@ pub(crate) use call::{convert_outcome, kernel_undefined_reason};
 /// stage records one, the region of the unit it concerns.
 #[derive(thiserror::Error)]
 pub enum CompileRefusal {
+    /// The checker source was retained before its reporting transform.
+    #[error("the checker refusal source has already been retained")]
+    CheckerRefusalCustody {
+        /// The unchanged graph retaining the original refusals.
+        graph: Box<fsl_semantics::CheckedGraph>,
+    },
     /// FR-480: unit-list admission refused before the package is assembled.
     #[error("{0}")]
     UnitList(UnitListRefusal),
@@ -501,7 +508,7 @@ pub enum CompileRefusal {
 #[derive(Clone, Debug)]
 pub struct LocatedCheckRefusal {
     /// The checker's refusal.
-    pub refusal: SemanticCheckRefusal,
+    pub refusal: RetainedCheckRefusal,
     /// The refusal's first source region, when it names one.
     pub region: Option<SourceRegion>,
 }
@@ -513,12 +520,15 @@ pub struct CheckRefusals(Vec<LocatedCheckRefusal>);
 
 impl CheckRefusals {
     /// The refusals with their regions, or `None` when there are none.
-    pub fn new(
-        located: impl IntoIterator<Item = (SemanticCheckRefusal, Option<SourceRegion>)>,
+    pub fn new<R: Into<RetainedCheckRefusal>>(
+        located: impl IntoIterator<Item = (R, Option<SourceRegion>)>,
     ) -> Option<Self> {
         let located: Vec<_> = located
             .into_iter()
-            .map(|(refusal, region)| LocatedCheckRefusal { refusal, region })
+            .map(|(refusal, region)| LocatedCheckRefusal {
+                refusal: refusal.into(),
+                region,
+            })
             .collect();
         (!located.is_empty()).then_some(Self(located))
     }
@@ -553,7 +563,7 @@ impl CheckRefusals {
     }
 
     /// Every refusal, in order, without its region.
-    pub fn into_refusals(self) -> Vec<SemanticCheckRefusal> {
+    pub fn into_refusals(self) -> Vec<RetainedCheckRefusal> {
         self.0.into_iter().map(|located| located.refusal).collect()
     }
 }
@@ -578,10 +588,10 @@ fn check_refusals_message(refusals: &CheckRefusals) -> String {
     if refusals.len() > 1 {
         format!(
             "the checker refused the package: {}",
-            check_message(refusals.iter().map(|located| &located.refusal))
+            check_message(refusals.iter().map(|located| located.refusal.as_ref()))
         )
     } else {
-        check_message(refusals.iter().map(|located| &located.refusal))
+        check_message(refusals.iter().map(|located| located.refusal.as_ref()))
     }
 }
 
@@ -700,6 +710,7 @@ impl CompileRefusal {
     #[implements("FR-356-AC-14")]
     pub fn code(&self) -> Code {
         match self.dependency_leaf() {
+            Self::CheckerRefusalCustody { .. } => Code::RuntimeInvariant,
             Self::UnitList(refusal) => refusal.code(),
             Self::Source(diagnostic) => diagnostic.code,
             Self::SourceDiagnostics { diagnostics } => diagnostics
@@ -739,6 +750,7 @@ impl CompileRefusal {
     #[implements("FR-356-AC-14")]
     pub fn cause(&self) -> Option<&'static str> {
         match self.dependency_leaf() {
+            Self::CheckerRefusalCustody { .. } => None,
             Self::UnitList(refusal) => refusal.cause(),
             Self::Source(diagnostic) => Some(diagnostic.cause.as_str()),
             Self::Forms { failure, .. }
@@ -852,6 +864,7 @@ impl CompileRefusal {
     #[implements("FR-356-AC-14")]
     pub fn stage(&self) -> SpineStage {
         match self.dependency_leaf() {
+            Self::CheckerRefusalCustody { .. } => SpineStage::Check,
             Self::UnitList(_) => SpineStage::Intake,
             Self::Source(_) | Self::SourceDiagnostics { .. } => SpineStage::Source,
             Self::Forms { .. } => SpineStage::Forms,
@@ -1031,6 +1044,7 @@ impl CompileRefusal {
     #[implements("FR-356-AC-14")]
     pub fn region(&self) -> Option<&SourceRegion> {
         match self.dependency_leaf() {
+            Self::CheckerRefusalCustody { graph } => graph.unit_refusal_region(),
             Self::UnitList(refusal) => refusal.region(),
             Self::Source(diagnostic) => diagnostic.region.as_ref(),
             Self::SourceDiagnostics { diagnostics } => diagnostics
@@ -3945,40 +3959,39 @@ mod tests {
             (31, StorageUnit::AdditionalElements, "additional-elements"),
         ] {
             let request = StorageRequest::new(amount, unit);
-            for (cause, field, tag) in [
-                (
-                    CheckCause::TypeCheckAllocation(request),
-                    "requested",
-                    "allocation-failed",
-                ),
-                (
-                    CheckCause::TypeCheckCapacity(request),
-                    "upstream",
-                    "reservation-size-overflow",
-                ),
+            for (capacity, field, tag) in [
+                (false, "requested", "allocation-failed"),
+                (true, "upstream", "reservation-size-overflow"),
             ] {
+                let cause = || {
+                    if capacity {
+                        CheckCause::TypeCheckCapacity(request)
+                    } else {
+                        CheckCause::TypeCheckAllocation(request)
+                    }
+                };
                 let span = Span { start: 2, end: 5 };
                 let wrapped = [
-                    cause.clone(),
+                    cause(),
                     CheckCause::StateModel(Edge::new(StateModelRefusal {
-                        cause: cause.clone(),
+                        cause: cause(),
                         absent_dereferenced_model_field: false,
                         receiver: None,
                     })),
                     CheckCause::StateGraph(Edge::new(StateGraphCause::Predicate {
                         role: PredicateRole::Target,
                         span,
-                        cause: Box::new(cause.clone()),
+                        cause: Box::new(cause()),
                     })),
                     CheckCause::Temporal(Edge::new(TemporalCause::TimedPredicate {
                         span,
-                        cause: Box::new(cause.clone()),
+                        cause: Box::new(cause()),
                     })),
                     CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
                         causes: vec![
                             TemporalCause::TimedPredicate {
                                 span,
-                                cause: Box::new(cause.clone()),
+                                cause: Box::new(cause()),
                             },
                             TemporalCause::TimedPredicate {
                                 span,
@@ -3991,13 +4004,13 @@ mod tests {
                     CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::KeyClause {
                         channel: "channel".to_owned(),
                         span,
-                        cause: Box::new(cause.clone()),
+                        cause: Box::new(cause()),
                     })),
                     CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::SlotClause {
                         node: "slot".to_owned(),
                         slot: SlotKind::Condition,
                         span,
-                        cause: Box::new(cause),
+                        cause: Box::new(cause()),
                     })),
                 ];
                 for cause in wrapped {

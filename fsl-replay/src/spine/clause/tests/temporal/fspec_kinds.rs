@@ -232,19 +232,23 @@ fn temporal_rows_restore_verdicts_and_refuse_mismatched_members() {
         verdicts.push(TemporalVerdict::Indeterminate { at: 0, reason });
     }
     for verdict in verdicts {
-        let value = document(&with_disposition(ClauseDisposition::Temporal(
-            verdict.clone(),
-        )));
+        let report = with_disposition(ClauseDisposition::Temporal(verdict));
+        let value = document(&report);
         let NativeRunResult::Clause(record) =
             read_native_run_result(&serde_json::to_vec(&value).expect("JSON"))
                 .expect("the specified row reads")
         else {
             panic!("a clause record");
         };
-        assert_eq!(
-            record.temporal().expect("temporal row").verdict(),
-            Some(verdict)
-        );
+        let decoded = record
+            .temporal()
+            .expect("temporal row")
+            .verdict()
+            .expect("the row restores its verdict");
+        let ClauseDisposition::Temporal(expected) = &report.disposition else {
+            unreachable!()
+        };
+        assert_temporal_metadata(&decoded, expected);
         for (member, wrong, path) in [
             ("category", json!("success"), "disposition.category"),
             ("truth", json!(false), "disposition.truth"),
@@ -456,7 +460,7 @@ fn a_condition_refusal_reads_its_position_and_catalog_outcome() {
         Some(crate::spine::TemporalRecord::ConditionRefused { position: 2 })
     ));
     assert_eq!(record.temporal().expect("row").kind(), "condition-refused");
-    assert_eq!(record.temporal().expect("row").verdict(), None);
+    assert!(record.temporal().expect("row").verdict().is_none());
     assert_eq!(record.code(), Some("invalid_runtime_input"));
     assert_eq!(record.cause(), Some("invalid-value"));
     assert_eq!(

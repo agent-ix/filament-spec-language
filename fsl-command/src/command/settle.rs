@@ -422,18 +422,7 @@ pub(super) fn package_settlement_cause(
 }
 
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
-    match error {
-        AnalyzeDocumentError::ReferenceOutput(error) => {
-            super::analyze::reference_output_cause(error)
-        }
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-        AnalyzeDocumentError::NativeConstruction(outcome) => {
-            super::analyze::native_construction_cause(outcome)
-        }
-        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
-        AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
-        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
-    }
+    super::analyze::analyze_document_cause(error)
 }
 
 /// A program with no complete admitted read-back keeps the checked source

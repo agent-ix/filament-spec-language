@@ -19,14 +19,28 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     let index = RequestIndex::new(7);
     // Explicit supplied main-record input for this storage-owner control. This
     // is not an engine result, an H completion or a reproduced trace claim.
-    let terminal = TerminalRecord::incomplete(
+    let mut terminal = TerminalRecord::incomplete(
         index,
         BackendId::new("en-1"),
         IncompleteCause::CertificateUnchecked,
     );
-    let expected_terminal = terminal.clone();
-    let expected_outcome = OutcomeItem::from_terminal(&terminal);
-    let outcome = expected_outcome.clone();
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: output_limits.accounting.work_units,
+            output_bytes: output_limits.emit.output_bytes,
+        },
+    );
+    let expected_wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_owner)
+        .expect("the declared output owner admits the original wire schema");
+    let outcome = OutcomeItem::from_terminal_using(&mut terminal, &mut output_owner)
+        .expect("prepare the original outcome before diagnostic production");
+    let expected_label = outcome.result();
+    let expected_category = outcome.category();
+    let expected_index = outcome.request_index();
+    let expected_certification = outcome.certification();
+    let expected_clause = outcome.clause().map(str::to_owned);
+    let output_usage = (output_owner.work_units(), output_owner.output_bytes());
     let record = AnalyzeRecord::of(index, Settlement::Terminal(Box::new(terminal)));
     let request = Cancel::new();
     let owner = DiagnosticBudget::new(
@@ -42,10 +56,49 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         },
         &request,
     );
     let cause = owner.retain(1).expect_err("actual retained-byte denial");
+    let BudgetStop::Limit(original_limit) = &cause else {
+        panic!("an actual retained-byte limit");
+    };
+    let limit_fields = (
+        original_limit.setting(),
+        original_limit.kind(),
+        original_limit.configured_bound(),
+        original_limit.actual(),
+    );
+    assert!(original_limit.locus().is_none());
+    let original_usage = owner.usage();
+    let assert_original_stream = |stream: &OriginalStream| {
+        let DiagnosticWarningStream::Incomplete {
+            warnings,
+            cause:
+                DiagnosticEvaluation::Stopped {
+                    cause: DiagnosticStop::Budget(BudgetStop::Limit(limit)),
+                    location: None,
+                    locus: None,
+                },
+            usage,
+        } = stream
+        else {
+            panic!("the same original typed incomplete stream");
+        };
+        assert!(warnings.is_empty());
+        assert_eq!(*usage, original_usage);
+        assert_eq!(
+            (
+                limit.setting(),
+                limit.kind(),
+                limit.configured_bound(),
+                limit.actual()
+            ),
+            limit_fields
+        );
+        assert!(limit.locus().is_none());
+    };
     let original: OriginalStream = DiagnosticWarningStream::Incomplete {
         warnings: Vec::new(),
         cause: DiagnosticEvaluation::Stopped {
@@ -90,17 +143,11 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     let terminal = native
         .terminal_holder()
         .expect("the original terminal holder");
-    assert!(matches!(
-        terminal.load_buffering_diagnostics(),
-        Some(DiagnosticWarningStream::Incomplete {
-            cause: DiagnosticEvaluation::Stopped {
-                cause: DiagnosticStop::Budget(BudgetStop::Limit(_)),
-                location: None,
-                locus: None,
-            },
-            ..
-        })
-    ));
+    assert_original_stream(
+        terminal
+            .load_buffering_diagnostics()
+            .expect("the original inline source"),
+    );
     let mut item = None;
     let record = match native.try_map_terminal(|terminal| {
         let (terminal, moved, previous) =
@@ -112,20 +159,43 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
         Ok(record) => record,
         Err((_, never)) => match never {},
     };
-    assert_eq!(record.terminal_holder(), Some(&expected_terminal));
+    let terminal = record
+        .terminal_holder()
+        .expect("the original native terminal");
+    assert_eq!(terminal.request_index(), index);
+    assert_eq!(terminal.backend(), Some(&BackendId::new("en-1")));
+    assert!(matches!(
+        terminal.value(),
+        TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked)
+    ));
+    assert!(terminal.cross_check().is_none());
+    assert_eq!(terminal.warnings().count(), 0);
+    assert_eq!(terminal.warning_copy_bytes(), 0);
+    assert!(terminal.cross_check_warning().is_none());
+    assert_eq!(terminal.producer(None), Some(&BackendId::new("en-1")));
+    assert!(terminal.load_buffering_diagnostics().is_none());
+    assert!(terminal.verdict_cancellation().is_none());
+    assert!(terminal.replay_result().is_none());
+    assert!(terminal.protocol_analysis_key().is_none());
+    assert!(terminal.protocol_analysis_root().is_none());
+    assert!(terminal.diagnostic().is_none());
+    assert!(terminal.exact_certificate().is_none());
+    assert!(terminal.exact_certificate_document().is_none());
+    assert!(terminal.exact_counterpart_document().is_none());
+    assert!(terminal.disposition_detail().is_none());
+    assert!(!terminal.settled_by_disposition());
+    assert!(terminal.diagnostic_detail().is_none());
+    assert!(terminal.backend_transition().is_none());
+    assert!(terminal.backend_verdict().is_none());
+    assert!(terminal.backend_basis().is_none());
     assert_eq!(record.replayed_steps, None);
     let item = item.expect("the same original outcome now owns the native stop");
     let item = match item.try_map_load_buffering_diagnostics(|native| {
-        assert!(matches!(
-            native,
-            Some(DiagnosticWarningStream::Incomplete {
-                cause: DiagnosticEvaluation::Stopped {
-                    cause: DiagnosticStop::Budget(BudgetStop::Limit(_)),
-                    ..
-                },
-                ..
-            })
-        ));
+        assert_original_stream(
+            native
+                .as_ref()
+                .expect("the same source moved into the outcome"),
+        );
         Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
             None::<fsl_replay::RecordedDiagnosticStream>,
         )
@@ -133,7 +203,23 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
         Ok(item) => item,
         Err((_, never)) => match never {},
     };
-    assert_eq!(item, expected_outcome);
+    assert_eq!(item.result(), expected_label);
+    assert_eq!(item.category(), expected_category);
+    assert_eq!(item.request_index(), expected_index);
+    assert_eq!(item.certification(), expected_certification);
+    assert_eq!(item.clause(), expected_clause.as_deref());
+    assert_eq!(
+        (output_owner.work_units(), output_owner.output_bytes()),
+        output_usage
+    );
+    assert_eq!(owner.usage().retained_bytes, 0);
+    assert_eq!(owner.usage().work_units, 0);
+    // Supplemental DTO schema parity follows the native field/diagnostic
+    // assertions above; it does not stand in for native source equality.
+    assert_eq!(
+        serde_json::to_value(item).expect("the admitted wire schema"),
+        expected_wire
+    );
     assert_eq!(owner.usage().retained_bytes, 0);
     assert_eq!(owner.usage().work_units, 0);
 }

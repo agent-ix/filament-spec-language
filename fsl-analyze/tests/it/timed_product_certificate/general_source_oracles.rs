@@ -869,7 +869,10 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
             .pop()
             .expect("one predicate")
     };
-    assert_eq!(read(&origin).at(origin.clocks()), PredicateReading::True);
+    assert!(matches!(
+        read(&origin).at(origin.clocks()),
+        PredicateReading::True
+    ));
     assert!(timed
         .invariants(origin.discrete())
         .expect("empty collection bounds")
@@ -906,7 +909,10 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
                 ("x".to_owned(), vec![], ratio(n, 1)),
             ]
         );
-        assert_eq!(read(&grown).at(grown.clocks()), PredicateReading::False);
+        assert!(matches!(
+            read(&grown).at(grown.clocks()),
+            PredicateReading::False
+        ));
         assert_eq!(
             timed
                 .invariants(grown.discrete())
@@ -946,10 +952,10 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
             .iter()
             .all(|(step, _)| step.operation().contains("Call/finish\"")));
         let finished = take(&timed, &boundary, "finish");
-        assert_eq!(
+        assert!(matches!(
             read(&finished).at(finished.clocks()),
             PredicateReading::True
-        );
+        ));
         assert_eq!(live_clocks(&timed, &finished), live_clocks(&timed, &origin));
         assert_same_discrete(&system, &finished, &origin);
 
@@ -1014,7 +1020,10 @@ fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operatio
             .expect("one predicate")
     };
     let reading = read(&origin);
-    assert_eq!(reading.at(origin.clocks()), PredicateReading::True);
+    assert!(matches!(
+        reading.at(origin.clocks()),
+        PredicateReading::True
+    ));
     assert_eq!(reading.constant_after(origin.clocks(), None), None);
     let holds = reading
         .holds_after(origin.clocks())
@@ -1031,18 +1040,24 @@ fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operatio
         .expect("qualified idle source"));
     assert_eq!(timed.steps(&enabled).expect("send is enabled").len(), 1);
     let at_two = wait(&timed, &origin, &ratio(2, 1));
-    assert_eq!(read(&at_two).at(at_two.clocks()), PredicateReading::True);
+    assert!(matches!(
+        read(&at_two).at(at_two.clocks()),
+        PredicateReading::True
+    ));
     let at_three = wait(&timed, &origin, &ratio(3, 1));
-    assert_eq!(
+    assert!(matches!(
         read(&at_three).at(at_three.clocks()),
         PredicateReading::False
-    );
+    ));
     assert_eq!(
         read(&at_three).constant_after(at_three.clocks(), None),
         Some(false)
     );
     let sent = take(&timed, &enabled, "send");
-    assert_eq!(read(&sent).at(sent.clocks()), PredicateReading::False);
+    assert!(matches!(
+        read(&sent).at(sent.clocks()),
+        PredicateReading::False
+    ));
     assert_eq!(read(&sent).constant_after(sent.clocks(), None), Some(false));
 }
 
@@ -1540,13 +1555,21 @@ fn general_each_reset_rows_keep_both_original_roots_after_waiting_histories_conv
         original.subject.simulation.meter,
     );
     let engines = Engines::fsl().unwrap();
-    let item = exact_probabilistic_item(RequestIndex::new(0), original);
+    let analysis_request = original;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert_eq!(proved_value(&record), ratio(1, 3));
     let proof = document(&record);
@@ -1674,12 +1697,23 @@ fn general_each_limits_stop_at_the_original_paid_source_prefix_without_numeric_e
             4 => input.limits.max_clocks = 0,
             _ => unreachable!(),
         }
+        let analysis_request = input;
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &engines,
-            vec![exact_probabilistic_item(RequestIndex::new(0), input)],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                analysis_request,
+            )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
         let terminal = record.terminal().unwrap();
         assert!(
@@ -2390,18 +2424,18 @@ fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
             .at(state.clocks())
     };
     let origin = initial(&timed);
-    assert_eq!(read(&origin), PredicateReading::False);
-    assert_eq!(
+    assert!(matches!(read(&origin), PredicateReading::False));
+    assert!(matches!(
         read(&wait(&timed, &origin, &ratio(1, 2))),
         PredicateReading::True
-    );
+    ));
     let mut actual = take(&timed, &wait(&timed, &origin, &ratio(1, 1)), "a");
     for _ in 0..3 {
-        assert_eq!(read(&actual), PredicateReading::False);
-        assert_eq!(
+        assert!(matches!(read(&actual), PredicateReading::False));
+        assert!(matches!(
             read(&wait(&timed, &actual, &ratio(1, 2))),
             PredicateReading::True
-        );
+        ));
         actual = take(&timed, &wait(&timed, &actual, &ratio(1, 1)), "c");
     }
     // The source race cannot wait past `a`'s mandatory proposal at 1 ms, so

@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use filament_exact::{Cancel, CancelCause, LimitKind, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    Action, Draw, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity,
+    Action, Draw, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use ix_trace_rs::implements;
@@ -506,8 +506,47 @@ pub enum RuleStop {
     Cancelled(CancelCause),
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// The original semantic cause retained in its native conjunction table.
+    RetainedFamilyIncomplete(RetainedPlanSemanticIncomplete),
     /// Meter denied bytes while retaining semantic-incomplete projection fields.
     MeterIncomplete(filament_exact::Incomplete),
+}
+
+/// A semantic-incomplete cause retained in the producer's original
+/// conjunction table, including that table's selected entry authority.
+#[derive(Debug)]
+pub struct RetainedPlanSemanticIncomplete {
+    source: SharedClauseOutcome,
+}
+
+impl RetainedPlanSemanticIncomplete {
+    /// Validate the original native variant, returning any other handle unchanged.
+    #[implements("FR-090-AC-27")]
+    pub fn new(source: SharedClauseOutcome) -> Result<Self, SharedClauseOutcome> {
+        if matches!(
+            &*source,
+            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)
+        ) {
+            Ok(Self { source })
+        } else {
+            Err(source)
+        }
+    }
+
+    /// Borrow the validated original semantic cause without projecting it.
+    #[implements("FR-090-AC-27")]
+    pub fn cause(&self) -> &fsl_foundation::semantic_incomplete::SemanticIncomplete {
+        match &*self.source {
+            fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => cause,
+            _ => unreachable!("the retained source variant was validated before construction"),
+        }
+    }
+
+    /// Borrow the original conjunction handle with its owner and selected entry.
+    #[implements("FR-090-AC-27")]
+    pub fn source(&self) -> &SharedClauseOutcome {
+        &self.source
+    }
 }
 
 /// A running exact objective value, including its family's admitted payload.
@@ -923,6 +962,8 @@ pub enum PlanStopCause {
     },
     /// A family-specific semantic result stopped an evaluation.
     FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// The original semantic cause retained in its native conjunction table.
+    RetainedFamilySemanticIncomplete(RetainedPlanSemanticIncomplete),
     /// The evaluation meter denied a funded semantic-incomplete projection.
     MeterIncomplete(filament_exact::Incomplete),
 }
@@ -943,6 +984,15 @@ pub(crate) fn family_incomplete_stop(
     outcome: fsl_eval::simulation::model::ClauseOutcome,
 ) -> Option<PlanStopCause> {
     outcome.into_family_incomplete(PlanStopCause::from_family_incomplete)
+}
+
+/// Retain the producer's original semantic-incomplete outcome unchanged.
+#[implements("FR-090-AC-27")]
+pub(crate) fn retained_family_incomplete_stop(
+    outcome: SharedClauseOutcome,
+) -> Result<PlanStopCause, SharedClauseOutcome> {
+    RetainedPlanSemanticIncomplete::new(outcome)
+        .map(PlanStopCause::RetainedFamilySemanticIncomplete)
 }
 
 /// The search and objective-exclusion counts (FSpec FR-801, FR-802).
@@ -982,7 +1032,7 @@ impl ReportedPlan {
 }
 
 /// One plan search's result (FSpec FR-650 "Result").
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlanResult {
     /// The result kind.
     pub status: PlanStatus,
@@ -1049,6 +1099,9 @@ pub enum PlanSearchError {
     /// The original native clause failed, retaining its request and point.
     #[error("native clause evaluation failed: {0:?}")]
     NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),
+    /// The original native failure retained in its conjunction table.
+    #[error("native clause evaluation failed: {0:?}")]
+    RetainedNativeEvaluation(SharedClauseOutcome),
     /// A family incomplete cause reached wire output before owner funding.
     #[error("semantic incomplete catalog fields have not been projected")]
     IncompleteProjectionPending,
@@ -1196,7 +1249,7 @@ pub(crate) fn admission(
             } => {
                 if system.shares_evaluation_meter() {
                     if let fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) =
-                        evaluation
+                        evaluation.as_ref()
                     {
                         return Err(ExpansionStop {
                             allocation_requested: None,
@@ -1240,6 +1293,7 @@ impl From<RuleStop> for Stop {
 
 /// The `incomplete` cause of a stopped rule evaluation.
 #[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
 pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::NativeConstruction(stop) => {
@@ -1259,6 +1313,9 @@ pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
         RuleStop::FamilyIncomplete(cause) => PlanStopCause::from_family_incomplete(cause),
+        RuleStop::RetainedFamilyIncomplete(source) => {
+            PlanStopCause::RetainedFamilySemanticIncomplete(source)
+        }
         RuleStop::MeterIncomplete(incomplete) => PlanStopCause::MeterIncomplete(incomplete),
     }
 }
@@ -1601,6 +1658,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     #[implements("FR-262-AC-14")]
+    #[implements("FR-090-AC-27")]
     fn expand(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
         if self.rules.probabilistic() {
             return self.expand_probabilistic(parent, next);
@@ -1663,7 +1721,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match outcome {
+                    } => match &*outcome {
                         fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyUndefined(_) => {
                             // A contract with no value is no disabled
@@ -1683,19 +1741,15 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
-                        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => {
+                        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_) => {
                             Err(Stop::Cause(
-                                family_incomplete_stop(
-                                    fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(
-                                        cause,
-                                    ),
-                                )
-                                .expect("family-incomplete outcome maps to a semantic stop"),
+                                retained_family_incomplete_stop(outcome)
+                                    .expect("family-incomplete outcome maps to a semantic stop"),
                             ))
                         }
-                        original @ fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                            ..
-                        } => Err(Stop::Error(PlanSearchError::NativeEvaluation(original))),
+                        fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => Err(
+                            Stop::Error(PlanSearchError::RetainedNativeEvaluation(outcome)),
+                        ),
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::NotBoolean
@@ -1832,6 +1886,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
     }
 
     #[implements("FR-262-AC-14")]
+    #[implements("FR-090-AC-27")]
     fn actions_at(&mut self, state: &ModelSimState) -> Result<Option<Vec<Action>>, Stop> {
         use fsl_eval::simulation::model::{
             ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
@@ -1871,7 +1926,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match outcome {
+                    } => match &*outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                             if self.undefined.is_none() {
                                 self.state_key(state).map(|key| {
@@ -1888,13 +1943,13 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
-                        ClauseOutcome::FamilyIncomplete(cause) => Err(Stop::Cause(
-                            family_incomplete_stop(ClauseOutcome::FamilyIncomplete(cause))
+                        ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
+                            retained_family_incomplete_stop(outcome)
                                 .expect("family-incomplete outcome maps to a semantic stop"),
                         )),
-                        original @ ClauseOutcome::Allocation { .. } => {
-                            Err(Stop::Error(PlanSearchError::NativeEvaluation(original)))
-                        }
+                        ClauseOutcome::Allocation { .. } => Err(Stop::Error(
+                            PlanSearchError::RetainedNativeEvaluation(outcome),
+                        )),
                         ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)
                         | ClauseOutcome::NotBoolean

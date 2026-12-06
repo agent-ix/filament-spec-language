@@ -380,8 +380,11 @@ fn retain_resolution(
                 claims.push(*claim);
                 continue;
             }
-            ResolvedItem::Settled { claim_name, record } => {
-                let written = fsl_replay::OutcomeItem::from_terminal(&record);
+            ResolvedItem::Settled {
+                claim_name,
+                mut record,
+            } => {
+                let written = fsl_replay::OutcomeItem::from_terminal(&mut record);
                 let failed = written.category()
                     == filament_semantic_value::catalog::Category::InternalFailure;
                 (
@@ -395,10 +398,10 @@ fn retain_resolution(
                 json!({"reason":"simulation-is-not-a-verification-item"}),
                 false,
             ),
-            ResolvedItem::Composition(item) => {
+            ResolvedItem::Composition(mut item) => {
                 let written = item
                     .settled
-                    .as_ref()
+                    .as_mut()
                     .map(|record| fsl_replay::OutcomeItem::from_terminal(record));
                 let failed = written.as_ref().is_some_and(|written| {
                     written.category()
@@ -917,12 +920,20 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
         engines
             .with(fsl_analyze::analyze::Engine::model_check().unwrap())
             .unwrap();
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.0.work_units,
+                output_bytes: limits.spine.package.emit().output_bytes,
+            },
+        );
         let records = fsl_analyze::analyze::analyze_items(
             &engines,
             vec![clause.item(fsl_foundation::RequestIndex::new(0))],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_owner,
+        )
+        .expect("the caller-funded model analysis settles");
         let (_, found) = fsl_analyze::analyze::split_records(records, checked.package());
         let wire = found[0]
             .wire

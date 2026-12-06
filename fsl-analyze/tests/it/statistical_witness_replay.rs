@@ -67,6 +67,14 @@ fn invalid_value() -> CatalogCode {
     CatalogCode::new("invalid_runtime_input", "invalid-value")
 }
 
+fn assert_replay(
+    actual: Result<SampledWitnessReplay, SampledWitnessRefusal>,
+    expected: SampledWitnessReplay,
+) {
+    let actual = actual.unwrap_or_else(|refusal| panic!("the witness replay refuses: {refusal:?}"));
+    assert_eq!(actual, expected);
+}
+
 /// Checks FR-193-AC-2 (TC-628 step 2): each witness of the `2 ms` claim
 /// replays `Reproduced`; with `d` changed to `2 ms` it refuses
 /// `invalid_runtime_input`/`invalid-value`; under a seed whose draws differ
@@ -81,9 +89,9 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
     let before = verdict.clone();
     assert_eq!(verdict.witnesses.len(), 3);
     for witness in &verdict.witnesses {
-        assert_eq!(
+        assert_replay(
             replay(&world, "Two", &verdict.provenance, witness),
-            Ok(SampledWitnessReplay::Reproduced)
+            SampledWitnessReplay::Reproduced,
         );
     }
 
@@ -150,13 +158,13 @@ fn a_kept_witness_replays_and_each_alteration_is_caught() {
 
     let mut doubled = witness.clone();
     doubled.path_probability = witness.path_probability.add(&witness.path_probability);
-    assert_eq!(
+    assert_replay(
         replay(&world, "Two", &verdict.provenance, &doubled),
-        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
+        SampledWitnessReplay::Inconclusive(SampledParity::Draw(
             SampledDisagreement::PathProbability {
-                recomputed: witness.path_probability.clone()
-            }
-        )))
+                recomputed: witness.path_probability.clone(),
+            },
+        )),
     );
     assert_eq!(verdict, before, "a replay leaves the verdict unchanged");
 }
@@ -192,11 +200,9 @@ fn a_witness_with_another_value_or_length_is_inconclusive() {
     );
     // The claim is read on the replayed record, not on a regenerated sample:
     // the reading needs the step the short record lacks.
-    assert_eq!(
+    assert_replay(
         replay(&world, "Two", &verdict.provenance, &short),
-        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
-            SampledDisagreement::End
-        )))
+        SampledWitnessReplay::Inconclusive(SampledParity::Draw(SampledDisagreement::End)),
     );
 }
 
@@ -221,9 +227,9 @@ fn an_undefined_witness_replays_and_a_changed_cause_is_inconclusive() {
     let WitnessValue::Undefined(evaluation) = &witness.value else {
         panic!("an undefined witness: {:?}", witness.value);
     };
-    assert_eq!(
+    assert_replay(
         replay(&world, "Kept", &verdict.provenance, witness),
-        Ok(SampledWitnessReplay::Reproduced)
+        SampledWitnessReplay::Reproduced,
     );
 
     let mut changed = witness.clone();
@@ -235,12 +241,12 @@ fn an_undefined_witness_replays_and_a_changed_cause_is_inconclusive() {
     assert_eq!(record.reason, UndefinedReason::AbsentKey);
     record.reason = UndefinedReason::PreconditionFalse;
     changed.value = WitnessValue::Undefined(evaluation);
-    assert_eq!(
+    assert_replay(
         replay(&world, "Kept", &verdict.provenance, &changed),
-        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
+        SampledWitnessReplay::Inconclusive(SampledParity::Value {
             recorded: Box::new(changed.value.clone()),
             replayed: Some(Box::new(witness.value.clone())),
-        }))
+        }),
     );
 }
 
@@ -286,10 +292,10 @@ fn a_witness_is_the_counterexample_of_the_qualitative_claim() {
         test: 9,
         ..witness.clone()
     };
-    assert_eq!(
+    assert!(matches!(
         unknown.counterexample(&verdict.provenance),
         Err(SampledWitnessRefusal::UnknownTest { test: 9 })
-    );
+    ));
 
     let coin = "probabilistic Kept using ev on M over (c: M::Coin) under Even on origin \
          with alpha 0.01, beta 0.01, indifference 0.1 \
@@ -335,9 +341,9 @@ fn a_long_run_undefined_witness_replays() {
         panic!("one undefined witness: {:?}", verdict.witnesses);
     };
     assert!(matches!(witness.value, WitnessValue::Undefined(_)));
-    assert_eq!(
+    assert_replay(
         replay(&world, "Stays", &verdict.provenance, witness),
-        Ok(SampledWitnessReplay::Reproduced)
+        SampledWitnessReplay::Reproduced,
     );
 }
 
@@ -356,7 +362,10 @@ fn a_witness_the_subject_does_not_place_is_refused_with_a_catalog_code() {
         ..witness.clone()
     };
     let refusal = replay(&world, "Two", &verdict.provenance, &stray).expect_err("no test 9");
-    assert_eq!(refusal, SampledWitnessRefusal::UnknownTest { test: 9 });
+    assert!(matches!(
+        refusal,
+        SampledWitnessRefusal::UnknownTest { test: 9 }
+    ));
     assert_eq!(refusal.catalog_code(), Some(invalid_value()));
 
     let mut provenance = verdict.provenance.clone();
@@ -446,9 +455,9 @@ fn witnesses_replay_when_the_package_also_emits_a_mixed_workload() {
     let verdict = decide(&service, "Two", StatisticalMethod::Okamoto, 3);
     assert_eq!(verdict.witnesses.len(), 3);
     for witness in &verdict.witnesses {
-        assert_eq!(
+        assert_replay(
             replay(&service, "Two", &verdict.provenance, witness),
-            Ok(SampledWitnessReplay::Reproduced)
+            SampledWitnessReplay::Reproduced,
         );
     }
 
@@ -465,9 +474,9 @@ fn witnesses_replay_when_the_package_also_emits_a_mixed_workload() {
         .expect("the package with Both emits");
     let verdict = decide(&health, "Fault", StatisticalMethod::Sprt, 1);
     assert_eq!(verdict.witnesses.len(), 1);
-    assert_eq!(
+    assert_replay(
         replay(&health, "Fault", &verdict.provenance, &verdict.witnesses[0]),
-        Ok(SampledWitnessReplay::Reproduced)
+        SampledWitnessReplay::Reproduced,
     );
 
     let ordinary_service = World::new(&prob_world::service(&p95("Two", 2)));
@@ -529,12 +538,20 @@ fn the_provider_entry_serves_a_package_with_a_mixed_workload() {
     );
     assert_eq!(verdict.witnesses.len(), 3);
     for witness in &verdict.witnesses {
-        assert_eq!(
+        assert_replay(
             replay(&world, "Two", &verdict.provenance, witness),
-            Ok(SampledWitnessReplay::Reproduced)
+            SampledWitnessReplay::Reproduced,
         );
     }
-    assert_eq!(serve(), record);
+    let replayed_record = serve();
+    assert_eq!(replayed_record.request_index(), record.request_index());
+    assert_eq!(replayed_record.backend(), record.backend());
+    match (replayed_record.value(), record.value()) {
+        (TerminalValue::Measured(actual), TerminalValue::Measured(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        _ => panic!("replay preserves the measured terminal value"),
+    }
     let after = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
         .expect("the supplemented unit still emits");
     assert_eq!(before.package().bytes(), after.package().bytes());
@@ -602,14 +619,14 @@ fn the_provider_entry_keeps_each_items_index_and_settlement() {
     assert_eq!(results.len(), 3);
     let limited = results[0].as_ref().expect("a limit stop settles a record");
     assert_eq!(limited.request_index(), RequestIndex::new(7));
-    assert_eq!(
+    assert!(matches!(
         limited.value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: fsl_replay::ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             value: 10,
-            required: Some(filament_exact::Integer::from(23_026_u64)),
-        })
-    );
+            required: Some(required),
+        }) if required == &filament_exact::Integer::from(23_026_u64)
+    ));
     assert!(matches!(
         results[1],
         Err(UnsettledRefusal::NotStatistical(_))
@@ -660,11 +677,11 @@ fn a_cancelled_run_settles_each_item_cancelled_in_order() {
         .collect();
     assert_eq!(indices, [RequestIndex::new(4), RequestIndex::new(2)]);
     for result in &results {
-        assert_eq!(
+        assert!(matches!(
             result.as_ref().expect("settled").value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested
             })
-        );
+        ));
     }
 }

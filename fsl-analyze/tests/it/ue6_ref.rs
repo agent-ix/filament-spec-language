@@ -157,8 +157,14 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
     let concrete = world.concrete_request(UNLIMITED);
     let initials = vec![world.abstract_initial()];
     let replays = std::cell::Cell::new(0_u32);
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        },
+    );
     let record = settle_refinement_safety(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
@@ -166,6 +172,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             refinement: RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: initials.clone().into(),
         },
+        &mut output_owner,
         &filament_exact::Cancel::new(),
         |payload| {
             replays.set(replays.get() + 1);
@@ -199,7 +206,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(replays.get(), 1, "the settlement consults the replay once");
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(&record.value, TerminalValue::Refuted));
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
     let kind = record.counterexample.map(|payload| payload.kind);
     assert!(

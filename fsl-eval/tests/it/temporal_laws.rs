@@ -6,12 +6,58 @@
 //! `next` and `weak` written as operators.
 
 use fsl_eval::temporal::{TemporalOutcome, TemporalTrace};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{
     counter, counters, finite, fixture, lasso, outcome, violated, EVENT, INFINITE,
 };
+
+pub(crate) fn assert_temporal_outcome(actual: &TemporalOutcome, expected: &TemporalOutcome) {
+    match (actual, expected) {
+        (TemporalOutcome::Holds, TemporalOutcome::Holds)
+        | (TemporalOutcome::Pending, TemporalOutcome::Pending) => {}
+        (TemporalOutcome::Violated { at: actual }, TemporalOutcome::Violated { at: expected }) => {
+            assert_eq!(actual, expected);
+        }
+        (TemporalOutcome::Undefined(actual), TemporalOutcome::Undefined(expected)) => {
+            assert_eq!(actual, expected);
+        }
+        (
+            TemporalOutcome::InsufficientData(actual),
+            TemporalOutcome::InsufficientData(expected),
+        ) => assert_eq!(actual, expected),
+        (
+            TemporalOutcome::MissingFairnessPremise { constraint: actual },
+            TemporalOutcome::MissingFairnessPremise {
+                constraint: expected,
+            },
+        ) => assert_eq!(actual, expected),
+        (TemporalOutcome::Incomplete(actual), TemporalOutcome::Incomplete(expected)) => {
+            assert_eq!(actual, expected);
+        }
+        (
+            TemporalOutcome::FamilyIncomplete(actual),
+            TemporalOutcome::FamilyIncomplete(expected),
+        ) => {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            });
+            assert!(
+                semantic_incomplete_equal_with_funding(actual, expected, &mut owner)
+                    .expect("finite retained-cause comparison funding")
+            );
+        }
+        (
+            TemporalOutcome::WindowLimitReached(actual),
+            TemporalOutcome::WindowLimitReached(expected),
+        ) => assert_eq!(actual, expected),
+        _ => panic!("temporal outcome variant differs"),
+    }
+}
 
 /// The closed `Counter` trace with `c.level` 1, 1, 1 under event-position
 /// false-extension, `on origin`.
@@ -37,22 +83,22 @@ fn lasso_ones(body: &str) -> TemporalOutcome {
 #[test]
 fn a_closed_past_interval_reads_the_pre_origin_extension() {
     for read in [closed_ones as fn(&str) -> TemporalOutcome, lasso_ones] {
-        assert_eq!(read("once[1,1] holds(c.level = 1)"), violated(0));
-        assert_eq!(
-            read("once[1,1] not holds(c.level = 1)"),
-            TemporalOutcome::Holds
+        assert_temporal_outcome(&read("once[1,1] holds(c.level = 1)"), &violated(0));
+        assert_temporal_outcome(
+            &read("once[1,1] not holds(c.level = 1)"),
+            &TemporalOutcome::Holds,
         );
-        assert_eq!(
-            read("eventually[1,1] historically[0,2] holds(c.level = 1)"),
-            violated(0)
+        assert_temporal_outcome(
+            &read("eventually[1,1] historically[0,2] holds(c.level = 1)"),
+            &violated(0),
         );
-        assert_eq!(
-            read("eventually[1,1] historically[0,2] true"),
-            TemporalOutcome::Holds
+        assert_temporal_outcome(
+            &read("eventually[1,1] historically[0,2] true"),
+            &TemporalOutcome::Holds,
         );
-        assert_eq!(
-            read("true since[1,1] not holds(c.level = 1)"),
-            TemporalOutcome::Holds
+        assert_temporal_outcome(
+            &read("true since[1,1] not holds(c.level = 1)"),
+            &TemporalOutcome::Holds,
         );
     }
 }
@@ -62,13 +108,13 @@ fn a_closed_past_interval_reads_the_pre_origin_extension() {
 #[trace("TC-1544", "FR-327-AC-14", "FSpec-TC-1041", "FSpec-FR-092-AC-9")]
 #[test]
 fn an_unbounded_past_operator_ranges_over_the_positions_that_exist() {
-    assert_eq!(
-        lasso_ones("eventually[1,1] historically holds(c.level = 1)"),
-        TemporalOutcome::Holds
+    assert_temporal_outcome(
+        &lasso_ones("eventually[1,1] historically holds(c.level = 1)"),
+        &TemporalOutcome::Holds,
     );
-    assert_eq!(
-        lasso_ones("eventually[1,1] once[2,*] not holds(c.level = 1)"),
-        violated(0)
+    assert_temporal_outcome(
+        &lasso_ones("eventually[1,1] once[2,*] not holds(c.level = 1)"),
+        &violated(0),
     );
 }
 
@@ -122,26 +168,17 @@ fn the_derived_forms_carry_previous_next_and_weak_until() {
                 counters(&values),
             )
         };
-        assert_eq!(
-            run(&previous),
-            reference(len, |i| at(i) != Some(1) || (i > 0 && at(i - 1) == Some(0))),
-            "{values:?}: previous"
+        assert_temporal_outcome(
+            &run(&previous),
+            &reference(len, |i| at(i) != Some(1) || (i > 0 && at(i - 1) == Some(0))),
         );
-        assert_eq!(
-            run(&next),
-            reference(len, |i| at(i + 1) == Some(1)),
-            "{values:?}: next"
-        );
+        assert_temporal_outcome(&run(&next), &reference(len, |i| at(i + 1) == Some(1)));
         let weak_until = |i: usize| {
             let p = |j: usize| at(j) == Some(0);
             let q = |j: usize| at(j) == Some(2);
             (0..=2).any(|d| q(i + d) && (0..d).all(|e| p(i + e))) || (0..=2).all(|d| p(i + d))
         };
-        assert_eq!(
-            run(&weak),
-            reference(len, weak_until),
-            "{values:?}: weak until"
-        );
+        assert_temporal_outcome(&run(&weak), &reference(len, weak_until));
     }
 }
 

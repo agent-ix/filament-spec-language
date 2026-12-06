@@ -133,7 +133,7 @@ pub(crate) enum TemporalWire {
         code: String,
         cause: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        fields: Option<std::collections::BTreeMap<String, String>>,
+        fields: Option<Value>,
         #[serde(skip_serializing_if = "Option::is_none")]
         occurrence_index: Option<usize>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -295,16 +295,12 @@ pub(crate) fn replay_outcome_wire(
             }
         }
         TemporalOutcome::Incomplete(_) => TemporalWire::Incomplete,
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalWire::FamilyIncomplete {
-            code: cause.code.clone(),
-            cause: cause.cause.clone(),
-            fields: semantic_incomplete_fields(cause, owner.as_deref_mut())?,
-            occurrence_index: cause.occurrence_index,
-            value_path: cause
-                .source_value_path()
-                .map(|path| crate::runtime_value_path_json(path, owner.as_deref_mut()))
-                .transpose()?,
-        },
+        TemporalOutcome::FamilyIncomplete(cause) => {
+            retained_family_wire(cause, owner.as_deref_mut())?
+        }
+        TemporalOutcome::FamilyIncompleteShared(cause) => {
+            retained_family_wire(cause, owner.as_deref_mut())?
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -318,6 +314,33 @@ pub(crate) fn replay_outcome_wire(
     Ok(value)
 }
 
+#[implements("FR-090-AC-27")]
+fn retained_family_wire(
+    cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<TemporalWire, CauseCodecError> {
+    let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
+    for text in [&cause.code, &cause.cause] {
+        owner
+            .admit_work(1)
+            .map_err(CauseCodecError::OutputAdmission)?;
+        owner
+            .admit_output_materialization(text.len())
+            .map_err(CauseCodecError::OutputAdmission)?;
+    }
+    Ok(TemporalWire::FamilyIncomplete {
+        code: cause.code.clone(),
+        cause: cause.cause.clone(),
+        fields: semantic_incomplete_fields(cause, Some(&mut *owner))?,
+        occurrence_index: cause.occurrence_index,
+        value_path: cause
+            .source_value_path()
+            .map(|path| crate::runtime_value_path_json(path, Some(owner)))
+            .transpose()?,
+    })
+}
+
+#[implements("FR-090-AC-27", "FSpec-FR-331-AC-87")]
 fn semantic_incomplete_fields(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
@@ -326,17 +349,13 @@ fn semantic_incomplete_fields(
         Ok(None) => Ok(None),
         Ok(Some(fields)) => {
             let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-            crate::projected_fields_json(fields, owner)
+            crate::projected_fields_json(fields, owner).map(Some)
         }
-        Err(state) => {
+        Err(fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending) => {
             let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
-            crate::incomplete_fields_json(cause, owner).map_err(|error| match error {
-                CauseCodecError::IncompleteProjection(_) => {
-                    CauseCodecError::IncompleteProjection(state)
-                }
-                other => other,
-            })
+            crate::incomplete_fields_json(cause, owner)
         }
+        Err(state) => Err(CauseCodecError::IncompleteProjection(state)),
     }
 }
 
@@ -651,6 +670,19 @@ pub(super) fn item_counterexample(
         } => return Ok(None),
         TemporalVerdict::Undefined { .. } if counterexample.is_none() => return Ok(None),
         TemporalVerdict::Undefined { at, cause } => (*at, Some(undefined_reason(cause))),
+        TemporalVerdict::SharedWindowUndefined(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            if counterexample.is_none() {
+                return Ok(None);
+            }
+            (
+                undefined.at.index(),
+                Some(crate::undefined_reason(&undefined.cause)),
+            )
+        }
         TemporalVerdict::Inactive
         | TemporalVerdict::Holds
         | TemporalVerdict::Pending
@@ -660,6 +692,8 @@ pub(super) fn item_counterexample(
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
         | TemporalVerdict::FamilyIncomplete(_)
+        | TemporalVerdict::SharedFamilyIncomplete(_)
+        | TemporalVerdict::SharedWindowFamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -756,6 +790,34 @@ pub(super) fn verdict_wire(
             },
             None,
         ),
+        TemporalVerdict::SharedFamilyIncomplete(cause) => (
+            retained_family_wire(cause, output_owner.as_deref_mut())?,
+            None,
+        ),
+        TemporalVerdict::SharedWindowFamilyIncomplete(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::FamilyIncomplete(cause) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            (
+                retained_family_wire(cause, output_owner.as_deref_mut())?,
+                None,
+            )
+        }
+        TemporalVerdict::SharedWindowUndefined(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            let reason = crate::undefined_reason(&undefined.cause);
+            (
+                TemporalWire::Undefined {
+                    position: undefined.at.index(),
+                    counterexample: Some(checked(undefined.at.index(), Some(reason))?),
+                },
+                Some(Outcome::undefined(reason)),
+            )
+        }
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
         // row; no limit ran out, so its outcome names none.
         TemporalVerdict::Cancelled(_) => (TemporalWire::Incomplete, None),
@@ -2057,7 +2119,21 @@ pub(super) fn validate_temporal(
             fields: read_fields,
             locus: None,
             location: None,
-        }) if read_code == code && read_cause == cause && read_fields.as_ref() == fields => Ok(()),
+        }) if read_code == code
+            && read_cause == cause
+            && match (read_fields.as_ref(), fields) {
+                (None, None) => true,
+                (Some(Value::Object(read)), Some(expected)) => {
+                    read.len() == expected.len()
+                        && expected.iter().all(|(name, text)| {
+                            read.get(name).and_then(Value::as_str) == Some(text.as_str())
+                        })
+                }
+                _ => false,
+            } =>
+        {
+            Ok(())
+        }
         _ => Err(invalid(
             "disposition.outcome",
             "outcome disagrees with the temporal row",
@@ -2336,12 +2412,9 @@ mod family_incomplete_reader_tests {
             value_path: None,
             source: None,
         };
-        let (wire, outcome) = super::verdict_wire(
-            &crate::spine::TemporalVerdict::FamilyIncomplete(cause.clone()),
-            None,
-            None,
-        )
-        .expect("the temporal writer emits the family-incomplete row");
+        let verdict = crate::spine::TemporalVerdict::FamilyIncomplete(cause);
+        let (wire, outcome) = super::verdict_wire(&verdict, None, None)
+            .expect("the temporal writer emits the family-incomplete row");
         assert!(outcome.is_none(), "family incomplete has no meter outcome");
         let decoded = decode(&serde_json::to_value(wire).expect("serializes the wire row"))
             .expect("the strict temporal reader accepts its family-incomplete writer row");
@@ -2361,10 +2434,10 @@ mod family_incomplete_reader_tests {
         assert!(matches!(
             decoded.verdict(),
             Some(crate::spine::TemporalVerdict::FamilyIncomplete(actual))
-            if actual.code == cause.code
-                    && actual.cause == cause.cause
-                    && actual.fields == cause.fields
-                    && actual.occurrence_index == cause.occurrence_index
+            if actual.code == "unavailable_observation"
+                    && actual.cause == "missing-required-valuation"
+                    && actual.projected_fields().is_ok_and(|fields| fields.is_none())
+                    && actual.occurrence_index == Some(2)
         ));
         let disposition = super::super::wire::Disposition::new(
             crate::ClauseRunStage::Evaluate,
@@ -2378,5 +2451,252 @@ mod family_incomplete_reader_tests {
             false,
         )
         .expect("the native reader validates family incomplete as unavailable");
+    }
+}
+
+#[cfg(test)]
+mod shared_family_projection_tests {
+    use super::*;
+    use filament_semantic_value::catalog::projection::{
+        FieldFormatter, ProjectionFailure, ProjectionUnavailable,
+    };
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
+    use filament_semantic_value::value_path::{
+        ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+    };
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_foundation::semantic_incomplete::{IncompleteFields, IncompleteProjectionState};
+    use ix_trace_rs::trace;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    #[derive(Debug)]
+    struct NativeCause {
+        path: RuntimeValuePath,
+        visits: Arc<AtomicUsize>,
+        capable: bool,
+    }
+    impl IncompleteCoded for NativeCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "unclosed-subtypes")
+        }
+        fn occurrence_index(&self) -> Option<usize> {
+            Some(3)
+        }
+        fn value_path(&self) -> Option<&RuntimeValuePath> {
+            Some(&self.path)
+        }
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            self.visits.fetch_add(1, Ordering::SeqCst);
+            if !self.capable {
+                return Err(ProjectionUnavailable.into());
+            }
+            output.text("type", "Vehicle")?;
+            Ok(Some(()))
+        }
+    }
+    fn source(
+        visits: &Arc<AtomicUsize>,
+        capable: bool,
+    ) -> fsl_foundation::semantic_incomplete::SemanticIncomplete {
+        fsl_eval::semantic_incomplete::snapshot(Box::new(NativeCause {
+            path: RuntimeValuePath {
+                observation: ObservationIdentity {
+                    authority: "test".into(),
+                    identity: "original".into(),
+                },
+                subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    filament_exact::ObjectId::new("vehicle").unwrap(),
+                )),
+                steps: vec![
+                    ValuePathStep::Member("values".into()),
+                    ValuePathStep::MapKey(filament_exact::Value::Integer(
+                        filament_exact::Integer::from(7_i64),
+                    )),
+                ],
+            },
+            visits: Arc::clone(visits),
+            capable,
+        }))
+    }
+    fn owner(work_units: u64) -> OutputAdmission {
+        OutputAdmission::new(OutputAdmissionLimits {
+            work_units,
+            output_bytes: 1_000_000,
+        })
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    fn shared_family_projection_preserves_original_wire_and_owner_denial() {
+        let owned_visits = Arc::new(AtomicUsize::new(0));
+        let mut owned = source(&owned_visits, true);
+        let mut owned_owner = owner(1_000_000);
+        owned
+            .project_fields(&mut |request| owned_owner.admit_value_funding(request))
+            .unwrap();
+        let (owned_wire, _) = verdict_wire(
+            &TemporalVerdict::FamilyIncomplete(owned),
+            None,
+            Some(&mut owned_owner),
+        )
+        .unwrap();
+        let shared_visits = Arc::new(AtomicUsize::new(0));
+        let original = Arc::new(source(&shared_visits, true));
+        let original_pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
+        let original_path = original.source_value_path().unwrap() as *const RuntimeValuePath;
+        let mut shared_owner = owner(1_000_000);
+        let verdict = TemporalVerdict::SharedFamilyIncomplete(Arc::clone(&original));
+        let (shared_wire, outcome) = verdict_wire(&verdict, None, Some(&mut shared_owner)).unwrap();
+        assert!(outcome.is_none());
+        let shared_wire = serde_json::to_value(shared_wire).unwrap();
+        assert_eq!(shared_wire, serde_json::to_value(owned_wire).unwrap());
+        assert_eq!(shared_wire["code"], "incomplete_population");
+        assert_eq!(shared_wire["cause"], "unclosed-subtypes");
+        assert_eq!(shared_wire["fields"]["type"], "Vehicle");
+        assert_eq!(shared_wire["occurrence_index"], 3);
+        assert!(shared_wire["value_path"].is_object());
+        assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        assert_eq!(shared_visits.load(Ordering::SeqCst), 1);
+        assert!(std::ptr::eq(
+            original_pointer,
+            original.source.as_deref().unwrap()
+        ));
+        assert_eq!(
+            original_path,
+            original.source_value_path().unwrap() as *const _
+        );
+        assert_eq!(Arc::strong_count(&original), 2);
+        let mut denied = owner(2);
+        assert!(matches!(
+            retained_family_wire(&original, Some(&mut denied)),
+            Err(CauseCodecError::IncompleteProjectionAdmission(
+                OutputAdmissionFailure::Work {
+                    limit: 2,
+                    consumed: 2,
+                    ..
+                }
+            ))
+        ));
+        assert_eq!(denied.work_units(), 2);
+        assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        let cached_visits = Arc::new(AtomicUsize::new(0));
+        let mut cached = source(&cached_visits, true);
+        cached.fields = IncompleteFields::Unavailable;
+        assert!(matches!(
+            retained_family_wire(&cached, Some(&mut owner(1_000_000))),
+            Err(CauseCodecError::IncompleteProjection(
+                IncompleteProjectionState::Unavailable
+            ))
+        ));
+        assert_eq!(cached_visits.load(Ordering::SeqCst), 0);
+        let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);
+        pending.source = None;
+        assert!(matches!(
+            retained_family_wire(&pending, Some(&mut owner(1_000_000))),
+            Err(CauseCodecError::IncompleteProjection(
+                IncompleteProjectionState::Pending
+            ))
+        ));
+        let unavailable_visits = Arc::new(AtomicUsize::new(0));
+        let unavailable = source(&unavailable_visits, false);
+        assert!(matches!(
+            retained_family_wire(&unavailable, Some(&mut owner(1_000_000))),
+            Err(CauseCodecError::IncompleteProjection(
+                IncompleteProjectionState::Unavailable
+            ))
+        ));
+    }
+
+    #[test]
+    #[trace(
+        "FR-941-AC-8",
+        "FR-090-AC-27",
+        "FSpec-FR-331-AC-87",
+        "FSpec-FR-145-AC-15"
+    )]
+    fn owned_temporal_disposition_moves_the_shared_source_and_preserves_denial() {
+        let owned = source(&Arc::new(AtomicUsize::new(0)), true);
+        let owned = crate::spine::temporal_disposition_json(
+            Ok(TemporalOutcome::FamilyIncomplete(owned)),
+            None,
+            &mut owner(1_000_000),
+        )
+        .expect("the existing owned entry emits the original family row");
+        let visits = Arc::new(AtomicUsize::new(0));
+        let original = Arc::new(source(&visits, true));
+        let pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
+        let actual = crate::spine::temporal_disposition_json(
+            Ok(TemporalOutcome::FamilyIncompleteShared(Arc::clone(
+                &original,
+            ))),
+            None,
+            &mut owner(1_000_000),
+        )
+        .expect("the same owned entry accepts a retained original cause");
+        assert_eq!(actual, owned);
+        assert_eq!(visits.load(Ordering::SeqCst), 1);
+        assert_eq!(Arc::strong_count(&original), 1);
+        assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        assert!(std::ptr::eq(pointer, original.source.as_deref().unwrap()));
+        let replay = replay_outcome_wire(
+            &TemporalOutcome::FamilyIncompleteShared(Arc::clone(&original)),
+            Some(&mut owner(1_000_000)),
+        )
+        .unwrap();
+        assert_eq!(replay, actual["temporal"]);
+        let mut denied = owner(2);
+        assert!(matches!(
+            crate::spine::temporal_disposition_json(
+                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::clone(
+                    &original
+                ))),
+                None,
+                &mut denied,
+            ),
+            Err(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::Work {
+                    limit: 2,
+                    consumed: 2,
+                    ..
+                })
+            ))
+        ));
+        assert_eq!(denied.work_units(), 2);
+        assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        assert_eq!(Arc::strong_count(&original), 1);
+        let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);
+        pending.source = None;
+        assert!(matches!(
+            crate::spine::temporal_disposition_json(
+                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(pending))),
+                None,
+                &mut owner(1_000_000),
+            ),
+            Err(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjection(IncompleteProjectionState::Pending)
+            ))
+        ));
+        let unavailable = source(&Arc::new(AtomicUsize::new(0)), false);
+        assert!(matches!(
+            crate::spine::temporal_disposition_json(
+                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(
+                    unavailable
+                ))),
+                None,
+                &mut owner(1_000_000),
+            ),
+            Err(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
+            ))
+        ));
     }
 }

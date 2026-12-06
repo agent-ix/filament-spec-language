@@ -3,6 +3,10 @@
 //! `totalOrder` and `bitIdentical` calls and the float ordering operators,
 //! evaluated from source through the checked package.
 
+#[macro_use]
+#[path = "support/cause_assertions.rs"]
+mod cause_assertions;
+
 use filament_eval::FamilyOutcome;
 use filament_exact::{
     FloatType, IeeeFlag, IeeeFlags, IeeeValue, IeeeWidth, LimitKind, Meter, OptionValue, Outcome,
@@ -450,7 +454,7 @@ fn malformed_and_mistyped_bit_constructors_refuse_at_the_constructor() {
         let [refusal] = refusals.as_slice() else {
             panic!("one typed refusal for {constructor}: {refusals:?}");
         };
-        assert_eq!(
+        assert_cause_eq!(
             &*refusal.cause,
             &CheckCause::IllTyped(filament_exact::IllTypedCause::TypeMismatch)
         );

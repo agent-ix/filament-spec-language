@@ -14,6 +14,7 @@ fn limits_of(system: &ModelSystem<'_>, limits: &ExactProbLimits) -> ProbabilityD
 fn measure_error(error: MeasureError) -> ProbabilityWitnessError {
     bounded::document_error(ProbabilityDocumentError::from(error))
 }
+#[implements("FR-203-AC-32")]
 fn read(
     system: &ModelSystem<'_>,
     predicates: &[&fsl_semantics::check::CheckedPredicate],
@@ -33,7 +34,7 @@ fn read(
             PredicateReading::True => Ok(true),
             PredicateReading::False => Ok(false),
             PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
-                crate::ExactProbBuildIssue::Predicate(outcome),
+                crate::ExactProbBuildIssue::PredicateShared(outcome),
             ))),
             PredicateReading::Undefined { .. } => Err(ProbabilityWitnessError::Refused),
         })
@@ -758,7 +759,7 @@ pub(super) fn replay_undefined(
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Refused(outcome) => {
                     return Err(ProbabilityWitnessError::Build(Box::new(
-                        crate::ExactProbBuildIssue::Predicate(outcome),
+                        crate::ExactProbBuildIssue::PredicateShared(outcome),
                     )))
                 }
                 PredicateReading::Undefined { cause, .. } => {

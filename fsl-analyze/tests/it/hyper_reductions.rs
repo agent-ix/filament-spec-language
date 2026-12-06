@@ -51,6 +51,13 @@ fn symmetry() -> Reductions {
     class_of(&["v", "w"])
 }
 
+fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 16_777_216,
+    })
+}
+
 /// [`symmetry`] with the state constraint `constraint` also selected.
 fn with_constraint(reductions: Reductions, constraint: &str) -> Reductions {
     Reductions {
@@ -116,7 +123,10 @@ fn a_one_byte_retention_allowance_stops_a_hyper_search_before_its_first_state() 
     else {
         panic!("expected a stop, got {stopped:?}");
     };
-    assert_eq!(*cause, fsl_replay::IncompleteCause::ResourceExhausted);
+    assert!(matches!(
+        cause,
+        fsl_replay::IncompleteCause::ResourceExhausted
+    ));
     assert_eq!(
         *limit,
         Some(fsl_replay::ReachedLimit {
@@ -158,24 +168,27 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
         "{reductions:?}"
     );
     assert!(product_states(&reduced) < product_states(&unreduced));
+    let expected_reductions = reductions.clone();
+    let mut output_owner = fixture_output_admission();
     let settled = fsl_replay::settle_hyper_check(
-        &reduced,
+        reduced,
         &ModelCheckLimits::default(),
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a holding symmetry result replays nothing"),
+        |_, _| panic!("a holding symmetry result replays nothing"),
     )
     .expect("FR-174's key-symmetry row needs no core certificate");
-    assert_eq!(
-        settled.value,
-        fsl_replay::TerminalValue::Proved {
-            basis: fsl_replay::ProofBasis::Reduced {
-                reductions: reductions.clone(),
-            },
-            certification: fsl_replay::Certification::Uncertified,
-        }
-    );
+    let fsl_replay::TerminalValue::Proved {
+        basis: fsl_replay::ProofBasis::Reduced { reductions },
+        certification,
+    } = &settled.value
+    else {
+        panic!("a selected symmetry proof retains its reduced basis")
+    };
+    assert_eq!(reductions, &expected_reductions);
+    assert_eq!(*certification, fsl_replay::Certification::Uncertified);
     assert!(settled.certificates.is_empty());
     assert!(settled.counterexample.is_none());
 
@@ -222,13 +235,15 @@ fn a_state_constraint_reduces_and_holds_reduced() {
         },
         meter: crate::counter::UNLIMITED,
     };
+    let mut output_owner = fixture_output_admission();
     let settled = fsl_replay::settle_hyper_check(
-        &low,
+        low,
         &ModelCheckLimits::default(),
         &[],
         Some(&request),
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a holding constrained result replays nothing"),
+        |_, _| panic!("a holding constrained result replays nothing"),
     )
     .expect("a constraint with no cut has a closed copy-swap certificate");
     assert!(matches!(
@@ -328,18 +343,16 @@ fn a_finite_hp2_selection_executes_and_preserves_refusal_precedence() {
     }
     let mut nonpreserving = with_constraint(symmetry(), "Zero");
     nonpreserving.partial_order = true;
-    assert_eq!(
-        world
-            .run_selecting(nonpreserving)
-            .expect("the preservation row settles"),
+    assert!(matches!(
+        world.run_selecting(nonpreserving).expect("the preservation row settles"),
         HyperOutcome::Reduction {
             cause: HyperReductionCause::NotPreserving {
                 reduction: ReductionKind::PartialOrder,
                 form: HyperForm::Universal,
             },
-            stats: RunStats::default(),
-        }
-    );
+            stats,
+        } if stats == RunStats::default()
+    ));
 }
 
 /// Three keys leave a nontrivial stabiliser after binding the least key.
@@ -382,13 +395,15 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
     };
     assert_eq!(orbit, &["v", "w", "x"]);
     assert_eq!(stabiliser[0].keys, ["w", "x"]);
+    let mut output_owner = fixture_output_admission();
     let settled = fsl_replay::settle_hyper_check(
-        &reduced,
+        reduced,
         &ModelCheckLimits::default(),
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a proof replays no counterexample"),
+        |_, _| panic!("a proof replays no counterexample"),
     )
     .expect("the selected key symmetry keeps its uncertified settlement");
     assert!(matches!(
@@ -429,13 +444,15 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         &reductions[..],
         [AppliedReduction::CopySwap { .. }]
     ));
+    let mut output_owner = fixture_output_admission();
     let settled = fsl_replay::settle_hyper_check(
-        &low,
+        low,
         &ModelCheckLimits::default(),
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a proof replays no counterexample"),
+        |_, _| panic!("a proof replays no counterexample"),
     )
     .expect("finite closure needs no infinite-product certificate");
     assert!(matches!(
@@ -460,13 +477,15 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         stats.product_states > 0,
         "allowed closed tuples are still read"
     );
+    let mut output_owner = fixture_output_admission();
     let settled = fsl_replay::settle_hyper_check(
-        &cut,
+        cut,
         &ModelCheckLimits::default(),
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a boundary replays no counterexample"),
+        |_, _| panic!("a boundary replays no counterexample"),
     )
     .expect("the finite boundary retains the existing V-6 settlement");
     assert!(matches!(
@@ -1350,14 +1369,14 @@ fn a_selected_nonpreserving_reduction_is_refused_before_expansion() {
     let outcome = world
         .run_selecting(selected)
         .expect("the reduction selection parses");
-    assert_eq!(
+    assert!(matches!(
         outcome,
         HyperOutcome::Reduction {
             cause: HyperReductionCause::NotPreserving {
                 reduction: ReductionKind::StateConstraint,
                 form: HyperForm::ForallExistsSafety,
             },
-            stats: RunStats::default(),
-        }
-    );
+            stats,
+        } if stats == RunStats::default()
+    ));
 }

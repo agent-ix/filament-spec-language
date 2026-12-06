@@ -16,8 +16,8 @@ use filament_exact::Meter;
 use fsl_eval::temporal::evidence::SubjectOccurrence;
 use fsl_eval::temporal::evidence::{
     activate, evaluate_temporal_evidence, ActivationInput, ActivationRow, ActivationState,
-    ActivationStop, CaptureFact, CapturedValue, CompletenessRecord, Evicted, EvidenceCounter,
-    EvidenceIncomplete, EvidencePosition, EvidenceRef, EvidenceRequest, EvidenceResult,
+    ActivationStop, CaptureFact, CapturedValue, CompletenessRecord, EvaluatedEvidence, Evicted,
+    EvidenceCounter, EvidenceIncomplete, EvidencePosition, EvidenceRef, EvidenceRequest,
     EvidenceSubject, ExecutionDisposition, ExecutionOrigin, FaultKind, FaultSubject, Indeterminate,
     InstanceState, NonValueKind, ObligationKey, Payload, Receipt, Relation,
     SemanticTriggerIdentity, Settlement, TemporalEvidenceLimits, TriggerDelivery, TriggerEvidence,
@@ -899,8 +899,12 @@ fn a_scope_with_no_instance_reports_one_of_four_dispositions() {
         }
         let result = call(&env, &subject, &asked).expect("a result");
         (
-            result.activation,
-            result.non_value.map(|non_value| non_value.code),
+            result.result().activation,
+            result
+                .result()
+                .non_value
+                .as_ref()
+                .map(|non_value| non_value.code),
         )
     };
     let complete = ProgressCompleteness::Complete { through: 100 };
@@ -947,7 +951,7 @@ pub(crate) fn call(
     env: &Env,
     subject: &EvidenceSubject<'_>,
     request: &EvidenceRequest,
-) -> Result<EvidenceResult, CallFailure> {
+) -> Result<EvaluatedEvidence, CallFailure> {
     let _ = env;
     evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
@@ -955,10 +959,9 @@ pub(crate) fn call(
         request,
         &mut unlimited(),
     )
-    .map(|issued| issued.result().clone())
 }
 
-pub(crate) fn expect_refusal(result: Result<EvidenceResult, CallFailure>, cause: &str) {
+pub(crate) fn expect_refusal(result: Result<EvaluatedEvidence, CallFailure>, cause: &str) {
     match result {
         Err(CallFailure::Admission(failure)) => match *failure {
             CallAdmissionFailure::Refused(record) => {
@@ -970,7 +973,7 @@ pub(crate) fn expect_refusal(result: Result<EvidenceResult, CallFailure>, cause:
             other => panic!("a refusal, not {other:?}"),
         },
         Err(other) => panic!("an admission refusal, not {other:?}"),
-        Ok(result) => panic!("a refusal, not {:?}", result.activation),
+        Ok(result) => panic!("a refusal, not {:?}", result.result().activation),
     }
 }
 
@@ -988,32 +991,32 @@ fn the_activation_states_follow_the_scope_dispositions_and_faults() {
     let positions = at_t0(&[(p, Valuation::True)]);
     let mut closed = request(&env, positions.clone());
     let result = call(&env, &subject, &closed).expect("a result");
-    assert_eq!(result.activation, ActivationState::Inactive);
-    assert_eq!(result.truth, None);
+    assert_eq!(result.result().activation, ActivationState::Inactive);
+    assert_eq!(result.result().truth, None);
     assert_eq!(
-        result.non_value.as_ref().map(|n| n.kind),
+        result.result().non_value.as_ref().map(|n| n.kind),
         Some(NonValueKind::Inactive)
     );
     closed.trigger_scope = ProgressClosure::Open;
     let result = call(&env, &subject, &closed).expect("a result");
-    assert_eq!(result.activation, ActivationState::Unknown);
+    assert_eq!(result.result().activation, ActivationState::Unknown);
     assert_eq!(
-        result.non_value.as_ref().map(|n| n.kind),
+        result.result().non_value.as_ref().map(|n| n.kind),
         Some(NonValueKind::ActivationUnknown)
     );
     let mut active = request(&env, positions.clone());
     active.trigger = Some(id("t1"));
     active.deliveries = vec![delivery("t1", "r1", "p", &["5"])];
     let result = call(&env, &subject, &active).expect("a result");
-    assert_eq!(result.activation, ActivationState::Active);
-    assert_eq!(result.truth, Some(Truth::True));
-    assert_eq!(result.trigger, Some(id("t1")));
+    assert_eq!(result.result().activation, ActivationState::Active);
+    assert_eq!(result.result().truth, Some(Truth::True));
+    assert_eq!(result.result().trigger.as_ref(), Some(&id("t1")));
     let mut missing = active.clone();
     missing.deliveries[0].captures[0] = CaptureFact::Missing;
     let result = call(&env, &subject, &missing).expect("a result");
-    assert_eq!(result.activation, ActivationState::Unavailable);
-    assert_eq!(result.truth, None);
-    let named = result.non_value.expect("a non-value");
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
+    assert_eq!(result.result().truth, None);
+    let named = result.result().non_value.as_ref().expect("a non-value");
     assert_eq!(
         (named.kind, named.dimension.as_deref()),
         (NonValueKind::Missing, Some("amount"))
@@ -1021,9 +1024,15 @@ fn the_activation_states_follow_the_scope_dispositions_and_faults() {
     let mut withdrawn = active.clone();
     withdrawn.anchor = None;
     let result = call(&env, &subject, &withdrawn).expect("a result");
-    assert_eq!(result.activation, ActivationState::Unavailable);
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
     assert_eq!(
-        result.non_value.expect("a non-value").dimension.as_deref(),
+        result
+            .result()
+            .non_value
+            .as_ref()
+            .expect("a non-value")
+            .dimension
+            .as_deref(),
         Some("anchor")
     );
 }
@@ -1036,10 +1045,15 @@ fn an_anchor_naming_no_position_is_unavailable_not_inactive() {
     let mut stray = request(&env, at_t0(&[(p, Valuation::True)]));
     stray.anchor = Some("nowhere".to_owned());
     let result = call(&env, &subject, &stray).expect("a result");
-    assert_eq!(result.activation, ActivationState::Unavailable);
-    assert_eq!(result.truth, None);
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
+    assert_eq!(result.result().truth, None);
     assert_eq!(
-        result.non_value.expect("a non-value").kind,
+        result
+            .result()
+            .non_value
+            .as_ref()
+            .expect("a non-value")
+            .kind,
         NonValueKind::Missing
     );
 }
@@ -1058,12 +1072,13 @@ fn deliveries_resolve_instances_and_a_contradiction_is_refused_uncharged() {
     ];
     let result = call(&env, &subject, &two).expect("a result");
     let identities: Vec<_> = result
+        .result()
         .instances
         .iter()
-        .map(|i| i.identity.clone())
+        .map(|i| &i.identity)
         .collect();
-    assert_eq!(identities, [id("t1"), id("t2")]);
-    assert_eq!(result.instances[0].receipts.len(), 2);
+    assert_eq!(identities, [&id("t1"), &id("t2")]);
+    assert_eq!(result.result().instances[0].receipts.len(), 2);
     let mut clash = two.clone();
     clash.deliveries[2].payload = Payload::new(b"other".as_slice());
     let mut meter = unlimited();
@@ -1073,7 +1088,7 @@ fn deliveries_resolve_instances_and_a_contradiction_is_refused_uncharged() {
         &clash,
         &mut meter,
     )
-    .map(|issued| issued.result().clone());
+    .map(|issued| issued);
     expect_refusal(refused, "delivery-contradiction");
     assert!(meter.admitted_charges().is_empty());
 }
@@ -1097,9 +1112,9 @@ fn the_trigger_must_select_a_resolved_instance() {
     off.deliveries = vec![falsified];
     off.trigger = Some(id("t1"));
     let result = call(&guarded, &gsubject, &off).expect("a result");
-    assert_eq!(result.truth, None);
-    assert_eq!(result.activation, ActivationState::Inactive);
-    assert!(result.instances.is_empty());
+    assert_eq!(result.result().truth, None);
+    assert_eq!(result.result().activation, ActivationState::Inactive);
+    assert!(result.result().instances.is_empty());
 }
 
 #[trace("FR-524-AC-1", "FR-524-AC-2", "TC-1319", "FR-044-AC-1")]
@@ -1122,24 +1137,29 @@ fn an_instance_bound_atom_reads_only_its_own_instance() {
     ];
     asked.trigger = Some(id("t1"));
     let t1 = call(&env, &subject, &asked).expect("a result");
-    assert_eq!(t1.truth, None);
-    match t1.indeterminate.expect("an indeterminate reason") {
+    assert_eq!(t1.result().truth, None);
+    match t1
+        .result()
+        .indeterminate
+        .as_ref()
+        .expect("an indeterminate reason")
+    {
         Indeterminate::MissingValuation {
             atom,
             instance,
             also_held_by,
             ..
         } => {
-            assert_eq!(atom, p);
-            assert_eq!(instance, Some(id("t1")));
-            assert_eq!(also_held_by, [id("t2")]);
+            assert_eq!(*atom, p);
+            assert_eq!(instance.as_ref(), Some(&id("t1")));
+            assert_eq!(also_held_by.as_slice(), &[id("t2")]);
         }
         other => panic!("a missing valuation, not {other:?}"),
     }
     asked.trigger = Some(id("t2"));
     let t2 = call(&env, &subject, &asked).expect("a result");
-    assert_eq!(t2.truth, Some(Truth::True));
-    assert_eq!(t2.settlement, Some(Settlement::ClosedScope));
+    assert_eq!(t2.result().truth, Some(Truth::True));
+    assert_eq!(t2.result().settlement, Some(Settlement::ClosedScope));
 }
 
 #[trace("FR-516-AC-15", "FR-516-AC-16", "TC-1311")]
@@ -1184,7 +1204,7 @@ fn an_each_clause_activates_at_its_anchor_and_an_origin_clause_at_zero() {
     asked.trigger = Some(id("t1"));
     asked.deliveries = vec![delivery("t1", "r", "p", &["5"])];
     let at_zero = call(&env, &subject, &asked).expect("a result");
-    assert_eq!(at_zero.truth, Some(Truth::False));
+    assert_eq!(at_zero.result().truth, Some(Truth::False));
     asked.anchor = Some("obs2".to_owned());
     asked.deliveries[0].anchor = "obs2".to_owned();
     asked.deliveries[0].captures = vec![CaptureFact::Value {
@@ -1192,7 +1212,7 @@ fn an_each_clause_activates_at_its_anchor_and_an_origin_clause_at_zero() {
         value: CapturedValue::new(b"5".as_slice()),
     }];
     let at_two = call(&env, &subject, &asked).expect("a result");
-    assert_eq!(at_two.truth, Some(Truth::True));
+    assert_eq!(at_two.result().truth, Some(Truth::True));
     // `on origin`: position 0 whatever the anchor names.
     let origin_env = self::env("on origin", "eventually[0, 1] holds(p)");
     let op = origin_env.atom("p");
@@ -1209,7 +1229,7 @@ fn an_each_clause_activates_at_its_anchor_and_an_origin_clause_at_zero() {
     origin_request.origins = vec![origin("o1", "a")];
     origin_request.trigger = Some(id("o1"));
     let result = call(&origin_env, &origin_subject, &origin_request).expect("a result");
-    assert_eq!(result.truth, Some(Truth::False));
+    assert_eq!(result.result().truth, Some(Truth::False));
 }
 
 #[trace("FR-516-AC-7", "TC-1311")]
@@ -1221,8 +1241,8 @@ fn each_counter_completes_at_its_usage_and_one_below_is_incomplete() {
     asked.deliveries = vec![delivery("t1", "r", "p", &["5"])];
     asked.trigger = Some(id("t1"));
     let full = call(&env, &subject, &asked).expect("a result");
-    assert_eq!(full.truth, Some(Truth::True));
-    let measured = full.usage;
+    assert_eq!(full.result().truth, Some(Truth::True));
+    let measured = full.result().usage;
     assert!(measured.get(EvidenceCounter::Positions) > 0);
     for counter in EvidenceCounter::ALL {
         let used = measured.get(counter);
@@ -1233,15 +1253,15 @@ fn each_counter_completes_at_its_usage_and_one_below_is_incomplete() {
         at.limits = TemporalEvidenceLimits::default().with_ceiling(counter, used);
         let done = call(&env, &subject, &at).expect("a result");
         assert_eq!(
-            done.truth,
+            done.result().truth,
             Some(Truth::True),
             "{counter:?} at its usage completes"
         );
         let mut below = asked.clone();
         below.limits = TemporalEvidenceLimits::default().with_ceiling(counter, used - 1);
         let stopped = call(&env, &subject, &below).expect("a result");
-        assert_eq!(stopped.truth, None, "{counter:?} one below stops");
-        match stopped.incomplete {
+        assert_eq!(stopped.result().truth, None, "{counter:?} one below stops");
+        match stopped.result().incomplete.as_ref() {
             Some(EvidenceIncomplete::Limit(reached)) => {
                 assert_eq!(reached.counter, counter);
             }
@@ -1258,7 +1278,11 @@ fn a_regressing_watermark_is_refused_and_the_progress_ledger_is_unchanged() {
     let mut asked = request(&env, at_t0(&[(p, Valuation::True)]));
     asked.progress_ledger = Some(fsl_eval::temporal::ProgressLedger::new());
     let first = call(&env, &subject, &asked).expect("a result");
-    let kept = first.progress_ledger.clone().expect("a progress ledger");
+    let kept = first
+        .result()
+        .progress_ledger
+        .as_ref()
+        .expect("a progress ledger");
     asked.progress_ledger = Some(kept.clone());
     asked.decision_progress = Some(50);
     let mut meter = unlimited();
@@ -1268,7 +1292,7 @@ fn a_regressing_watermark_is_refused_and_the_progress_ledger_is_unchanged() {
         &asked,
         &mut meter,
     )
-    .map(|issued| issued.result().clone());
+    .map(|issued| issued);
     expect_refusal(refused, "progress-contradiction");
     assert!(meter.admitted_charges().is_empty());
     let binding = {
@@ -1304,13 +1328,13 @@ fn an_event_position_clause_is_evaluated_through_the_progress_carrier() {
         &at([Valuation::False, Valuation::True, Valuation::False]),
     )
     .expect("a result");
-    assert_eq!(holds.activation, ActivationState::Active);
-    assert_eq!(holds.truth, Some(Truth::True));
+    assert_eq!(holds.result().activation, ActivationState::Active);
+    assert_eq!(holds.result().truth, Some(Truth::True));
     let fails = call(
         &env,
         &subject,
         &at([Valuation::False, Valuation::False, Valuation::False]),
     )
     .expect("a result");
-    assert_eq!(fails.truth, Some(Truth::False));
+    assert_eq!(fails.result().truth, Some(Truth::False));
 }

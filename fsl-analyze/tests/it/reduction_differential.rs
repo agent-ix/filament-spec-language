@@ -20,7 +20,7 @@
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_replay::{
     CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
-    TemporalCounterexample,
+    TemporalCounterexample, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
@@ -214,6 +214,10 @@ const BUMPS: &str = "pre Below using v on M::Counter::bump { self.v < 2 }\n\
 #[trace("FR-160-AC-4", "FR-161-AC-4")]
 #[test]
 fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = crate::reduction::cycle(
         true,
         &[[0, 0, 0]],
@@ -222,7 +226,7 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
             formula: "fair weak M::Counter::bump; always eventually holds(x.v = 2)",
         }],
     );
-    let counterexample = |selection| {
+    let mut counterexample = |selection| {
         let outcome = world
             .run(
                 Some(0),
@@ -235,18 +239,19 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
         let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
             panic!("expected a refutation, got {outcome:?}");
         };
-        let record = world.settle_clause(0, reaches_two(), &outcome);
-        assert_eq!(record.value, fsl_replay::TerminalValue::Refuted);
+        let counterexample = counterexample.as_ref().clone();
+        let record = world.settle_clause(0, reaches_two(), outcome, &mut output_owner);
+        assert!(matches!(
+            record.value.native_value(),
+            TerminalValue::Refuted
+        ));
         assert_eq!(record.label, fsl_replay::ResultLabel::Refuted);
         assert_eq!(
             record.basis,
             fsl_replay::SettlementBasis::DecisiveCounterexample
         );
-        assert_eq!(
-            record.counterexample.as_ref(),
-            Some(counterexample.as_ref())
-        );
-        counterexample.as_ref().clone()
+        assert_eq!(record.counterexample.as_deref(), Some(&counterexample));
+        counterexample
     };
     let plain = counterexample(Reductions::default());
     let reduced = counterexample(Reductions {

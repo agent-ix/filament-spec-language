@@ -22,7 +22,7 @@ mod step_view;
 mod subject;
 
 pub(crate) use finite_replay::{
-    finite_replay_item, ClaimReport, FiniteReplayReport, SuppliedTrace, TraceDefect,
+    finite_replay_item, FiniteReplayReport, SuppliedTrace, TraceDefect,
 };
 pub(crate) use item::settle;
 pub use item::ProtocolAnalysisArtifact;
@@ -40,3 +40,6 @@ pub use step_view::protocol_step_view;
 pub use subject::{
     protocol_subject, protocol_subject_from_input, SubjectBindings, SubjectPackage, SubjectRefusal,
 };
+
+/// Original finite-replay claim data retained when request admission refuses sharing.
+pub use finite_replay::ClaimReport;

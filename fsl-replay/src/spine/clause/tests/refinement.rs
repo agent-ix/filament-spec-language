@@ -405,10 +405,11 @@ fn each_temporal_clause_refusal_has_its_class() {
         ),
     ];
     for (temporal_cause, class, expected) in cases {
-        let classified = classify_refusal(&temporal(temporal_cause.clone()));
-        assert_eq!(classified.class, class, "{temporal_cause:?}");
-        assert_eq!(classified.causes, [expected], "{temporal_cause:?}");
-        assert!(classified.limits().is_empty(), "{temporal_cause:?}");
+        let refusal = temporal(temporal_cause);
+        let classified = classify_refusal(&refusal);
+        assert_eq!(classified.class, class, "{refusal:?}");
+        assert_eq!(classified.causes, [expected], "{refusal:?}");
+        assert!(classified.limits().is_empty(), "{refusal:?}");
     }
 }
 

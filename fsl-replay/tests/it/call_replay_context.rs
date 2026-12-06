@@ -329,7 +329,14 @@ fn member_request(
     for (a, b) in ours.declared_domains.iter().zip(&theirs.declared_domains) {
         assert_eq!(format!("{a:?}"), format!("{b:?}"));
     }
-    assert_eq!(ours.source, theirs.source);
+    let (
+        fsl_replay::ReplaySource::Input(ours_assignments),
+        fsl_replay::ReplaySource::Input(theirs_assignments),
+    ) = (&ours.source, &theirs.source)
+    else {
+        panic!("the replay requests retain their explicit input assignments");
+    };
+    assert_eq!(ours_assignments, theirs_assignments);
     assert_eq!(ours.profile_selections, theirs.profile_selections);
     assert_eq!(ours.state_environment, theirs.state_environment);
     assert_eq!(ours.supplied_limits, theirs.supplied_limits);
@@ -355,7 +362,7 @@ fn member_request(
 
 fn settle(wire: ReplayRequestWire) -> TerminalRecord {
     let replayed = crate::replay_with_model_input(wire, ReplayLimits::default());
-    TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), &replayed)
+    TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed)
 }
 
 /// FR-290-AC-2: a provider counterexample that reproduces the function
@@ -394,7 +401,10 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
             )
             .expect("the function contract has a replay request"),
     );
-    assert_eq!(refuted.value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        refuted.value().native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(refuted.backend(), Some(&plugin()));
 
     let application_run = run(
@@ -455,12 +465,12 @@ fn provider_counterexamples_settle_contract_application_parity_and_refusal() {
     );
     // FR-290-AC-2 requires the `replay_refused` cause; this fixture's
     // particular invalid parameter is reported as `invalid_runtime_input`.
-    assert_eq!(
-        wrong_parameter.value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+    assert!(matches!(
+        wrong_parameter.value().native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
             fsl_foundation::Code::InvalidRuntimeInput
         ))
-    );
+    ));
     assert!(wrong_parameter.replay_result().is_none());
     assert_eq!(wrong_parameter.backend(), Some(&plugin()));
 }
@@ -714,7 +724,10 @@ fn an_index_that_is_no_members_is_not_a_call_item() {
         assert_eq!(diagnostic.code(), "missing_declaration");
         assert_eq!(diagnostic.cause(), Some("missing-name"));
         let record = refusal.record(index, plugin());
-        assert_eq!(record.value(), &TerminalValue::Failed);
+        assert!(matches!(
+            record.value().native_value(),
+            TerminalValue::Failed
+        ));
         assert_eq!(record.backend(), Some(&plugin()));
     }
 }

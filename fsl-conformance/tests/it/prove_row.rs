@@ -4,11 +4,12 @@
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_conformance::{OutcomeKind, Report, Verb};
 use fsl_foundation::RequestIndex;
-use fsl_replay::{OutcomeItem, TerminalValue, UnavailabilityCause};
+use fsl_replay::{ItemLabel, TerminalValue, UnavailabilityCause};
 use ix_trace_rs::trace;
 
 use crate::support::{
-    assert_no_counterexample, assert_one_formula_counterexample, outcome_of, written,
+    assert_no_counterexample, assert_one_formula_counterexample, assert_same_item, outcome_of,
+    output_owner, written,
 };
 
 /// Each applicable cell of `prove` (FSL half) yields one FR-286 item of its
@@ -41,10 +42,10 @@ fn prove_yields_an_item_of_each_reachable_kind() {
         );
     };
     assert_eq!(record.request_index(), RequestIndex::new(0));
-    assert_eq!(
+    assert!(matches!(
         record.value(),
-        &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
-    );
+        TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+    ));
     assert_eq!(
         record.diagnostic(),
         Some(CatalogCode::new(
@@ -61,7 +62,10 @@ fn prove_yields_an_item_of_each_reachable_kind() {
     let Report::Item(item) = unsupported_outcome.report() else {
         panic!("prove returns an item");
     };
-    assert_eq!(item.as_ref(), &OutcomeItem::from_terminal(record));
+    assert_eq!(item.request_index(), record.request_index());
+    assert_eq!(item.category(), record.value().category());
+    assert_eq!(item.result(), ItemLabel::Unsupported);
+    assert_eq!(item.written_result(), Some(ItemLabel::Unsupported));
 
     let unsupported = written(&unsupported_outcome);
     assert_eq!(unsupported_outcome.exit_code(), 21);
@@ -114,12 +118,27 @@ fn prove_yields_an_item_of_each_reachable_kind() {
 #[test]
 fn analyze_and_prove_write_the_same_item() {
     for kind in [OutcomeKind::Success, OutcomeKind::Violation] {
-        let analyzed = written(&outcome_of(Verb::Analyze, kind));
-        let proved = written(&outcome_of(Verb::Prove, kind));
-        assert_eq!(
-            serde_json::to_vec(&analyzed["items"][0]).expect("JSON"),
-            serde_json::to_vec(&proved).expect("JSON"),
-            "{kind:?}"
+        let analyzed = outcome_of(Verb::Analyze, kind);
+        let proved = outcome_of(Verb::Prove, kind);
+        let analyzed_item = match analyzed.report() {
+            Report::Document(document) => document
+                .items()
+                .first()
+                .expect("analyze writes one item"),
+            Report::Item(item) => item.as_ref(),
+        };
+        let proved_item = match proved.report() {
+            Report::Item(item) => item.as_ref(),
+            Report::Document(document) => document
+                .items()
+                .first()
+                .expect("prove writes one item"),
+        };
+        assert_same_item(
+            analyzed_item,
+            proved_item,
+            &mut output_owner(),
+            &format!("{kind:?}"),
         );
     }
 }

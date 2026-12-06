@@ -78,13 +78,13 @@ pub(super) fn zone_clause_item<'a>(
         analysis.invocation.clone(),
     );
     Some(
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             CLAUSE_FAMILY,
             Mode::Bounded,
             en6::BACKEND_ID,
-            move |cancel| {
+            move |cancel, _engine, claim, _diagnostic, output_owner| {
                 run(
                     &Run {
                         index,
@@ -98,7 +98,9 @@ pub(super) fn zone_clause_item<'a>(
                         form: &form,
                         invocation: invocation.as_ref(),
                     },
+                    output_owner,
                     cancel,
+                    claim,
                 )
             },
         )
@@ -123,7 +125,12 @@ struct Run<'r, 'a> {
 
 #[implements("FR-1051-AC-4")]
 #[implements("FR-237-AC-17")]
-fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
+fn run(
+    read: &Run<'_, '_>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &filament_exact::Cancel,
+    claim: Option<&OccurrenceKey>,
+) -> Result<EngineReport, super::AnalyzeRefusal> {
     let Run {
         index,
         package,
@@ -152,18 +159,18 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
     };
     let system = match ModelSystem::new(simulation) {
         Ok(system) => system,
-        Err(failure) => return EngineReport::Refused(admission(&failure)),
+        Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
     };
     let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
     let timed = match TimedSystem::with_max_clocks(&system, model, max_clocks) {
         Ok(timed) => timed,
-        Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+        Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
     };
     let Ok(letters) = system.clause_letters(node) else {
-        return EngineReport::Refused(Refusal::Failed(BROKEN));
+        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
     let Ok(name) = clause_name(node) else {
-        return EngineReport::Refused(Refusal::Failed(BROKEN));
+        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
     let inputs = ReplayInputs {
         cancel,
@@ -188,7 +195,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         &certificate_simulation(input, binding, limits, form),
         Vec::new(),
     ) else {
-        return EngineReport::Refused(Refusal::Failed(BROKEN));
+        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
     let item = TimedItem {
         request: ZoneCheckRequest {
@@ -214,7 +221,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             },
         },
         certificate_limits: certificate_limits(&limits.engines),
-        replay: Box::new(|payload, cancel| {
+        replay: Box::new(|payload, cancel, output_owner| {
             let inputs = ReplayInputs { cancel, ..inputs };
             replay_over(
                 &inputs,
@@ -226,15 +233,11 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,
+                output_owner,
             )
         }),
     };
-    settle_zone_item_with_claim(
-        index,
-        item,
-        cancel,
-        Some(&fsl_replay::node_occurrence(node)),
-    )
+    settle_zone_item_with_claim(index, item, output_owner, cancel, claim)
 }
 
 /// The refusal of a timed subject the request's binding cannot build: an
@@ -423,22 +426,22 @@ pub(super) fn zone_derived_item<'a>(
         (binding.clone(), form.clone(), claim.clone(), input.clone());
     let family = crate::claim_family::claim_family(package, kind, &claim);
     Some(
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             family,
             Mode::Bounded,
             en6::BACKEND_ID,
-            move |cancel| {
+            move |cancel, _engine, request_claim, _diagnostic, output_owner| {
                 let simulation = certificate_simulation(&input, &binding, limits, &form);
                 let system = match ModelSystem::new(simulation) {
                     Ok(system) => system,
-                    Err(failure) => return EngineReport::Refused(admission(&failure)),
+                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
                 let timed = match TimedSystem::with_max_clocks(&system, &model, max_clocks) {
                     Ok(timed) => timed,
-                    Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+                    Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
                 let inputs = ReplayInputs {
                     cancel,
@@ -475,7 +478,7 @@ pub(super) fn zone_derived_item<'a>(
                     &certificate_simulation(&input, &binding, limits, &form),
                     Vec::new(),
                 ) else {
-                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let item = TimedItem {
                     request: ZoneCheckRequest {
@@ -497,7 +500,7 @@ pub(super) fn zone_derived_item<'a>(
                     },
                     certificate_limits: certificate_limits(&limits.engines),
                     replay: joined_replay(
-                        Box::new(|payload, cancel| {
+                        Box::new(|payload, cancel, output_owner| {
                             let inputs = ReplayInputs { cancel, ..inputs };
                             replay_over(
                                 &inputs,
@@ -512,12 +515,13 @@ pub(super) fn zone_derived_item<'a>(
                                     transcript: DEADLOCK_TRANSCRIPT,
                                 },
                                 payload,
+                                output_owner,
                             )
                         }),
                         package.graph().terminal_keys(),
                     ),
                 };
-                settle_zone_item_with_claim(index, item, cancel, Some(&claim))
+                settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)
             },
         )
         .claimed(claimed),

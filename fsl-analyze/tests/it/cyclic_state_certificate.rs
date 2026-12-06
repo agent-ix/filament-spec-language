@@ -34,6 +34,31 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
 }
 
+fn is_incomplete_limit(
+    record: &fsl_analyze::analyze::AnalyzeRecord,
+    limit: ModelCheckLimit,
+    value: u64,
+) -> bool {
+    matches!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: actual_limit,
+            value: actual_value,
+            required: None,
+        })) if *actual_limit == limit && *actual_value == value
+    )
+}
+
+fn assert_cancelled<T: std::fmt::Debug>(
+    result: Result<T, ProbabilityDocumentError>,
+    expected: CancelCause,
+) {
+    let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
+        panic!("expected cancellation {expected:?}, got {result:?}");
+    };
+    assert_eq!(actual, expected);
+}
+
 /// `phase` 0 moves by `a` (and, with `b`, by `b`) to itself, to the two-state
 /// cycle of phases 1 and 3, or to the terminal phase 2.
 pub(crate) fn model(with_b: bool, claims: &str) -> Model {
@@ -78,12 +103,21 @@ fn settle(
 ) -> fsl_analyze::analyze::AnalyzeRecord {
     let mut request = world.request(name, limits);
     adjust(&mut request);
-    analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0)
 }
 
@@ -473,13 +507,8 @@ fn a_violated_quantity_past_the_rational_budget_settles_incomplete() {
     let record = settle(&world, "Likely", ModelCheckLimits::default(), |request| {
         request.limits.max_rational_bits = 1;
     });
-    assert_eq!(
-        record.terminal().unwrap().value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxRationalBits,
-            value: 1,
-            required: None,
-        }),
+    assert!(
+        is_incomplete_limit(&record, ModelCheckLimit::ExactProbMaxRationalBits, 1),
         "{record:#?}"
     );
     assert!(record
@@ -509,31 +538,28 @@ fn a_storage_stop_while_reading_the_cyclic_subject_names_the_storage_budget() {
             request.limits.document.storage_bytes = storage_bytes;
         });
         assert!(record.exact_probabilistic.is_none());
-        record.terminal().unwrap().value().clone()
+        record
     };
-    let stopped = |limit, value| {
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
-        })
-    };
-    let rational = stopped(ModelCheckLimit::ExactProbMaxRationalBits, 1);
+    let rational = (ModelCheckLimit::ExactProbMaxRationalBits, 1);
     let mut request = world.request("Likely", ModelCheckLimits::default());
     let (mut short, mut enough) = (0, request.limits.document.storage_bytes);
-    assert_eq!(settled(enough), rational);
+    let enough_record = settled(enough);
+    assert!(is_incomplete_limit(&enough_record, rational.0, rational.1));
     while enough - short > 1 {
         let middle = short + (enough - short) / 2;
-        if settled(middle) == rational {
+        let middle_record = settled(middle);
+        if is_incomplete_limit(&middle_record, rational.0, rational.1) {
             enough = middle;
         } else {
             short = middle;
         }
     }
-    assert_eq!(
-        settled(short),
-        stopped(ModelCheckLimit::CertificateMaxWorkingBytes, short)
-    );
+    let short_record = settled(short);
+    assert!(is_incomplete_limit(
+        &short_record,
+        ModelCheckLimit::CertificateMaxWorkingBytes,
+        short,
+    ));
 
     request.limits.max_rational_bits = 1;
     request.limits.document.storage_bytes = short;
@@ -576,13 +602,22 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
         request
     };
     let run = |cancel: &Cancel| {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
         let item = exact_probabilistic_item(RequestIndex::new(0), request());
-        analyze_items(
-            &engines,
-            vec![item],
-            cancel,
-            fsl_replay::CertificationPolicy::AdmitAny,
-        )
+        {
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &engines,
+                vec![item],
+                cancel,
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        }
         .remove(0)
     };
     let live = Cancel::new();
@@ -612,11 +647,12 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
         });
         slot.set(cancel.clone()).unwrap();
         let record = run(&cancel);
-        assert_eq!(
-            record.terminal().expect("a terminal record").value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause }),
-            "reading {at} of {last}"
-        );
+        let TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) =
+            record.terminal().expect("a terminal record").value()
+        else {
+            panic!("reading {at} of {last}: {record:#?}");
+        };
+        assert_eq!(*source, cause);
         assert!(record.exact_probabilistic.is_none());
     }
 }
@@ -822,9 +858,9 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert_eq!(
+            assert_cancelled(
                 subject.check_document(claims, &item, &bytes, limits(), &cancel),
-                Err(ProbabilityDocumentError::Cancelled(cause))
+                cause,
             );
             if !with_b {
                 continue;
@@ -849,7 +885,7 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
                     &mut probe,
                 );
                 assert!(probe.has_reached(phase), "{phase:?}");
-                assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
+                assert_cancelled(result, cause);
             }
         }
         let mut small = limits();
@@ -2259,15 +2295,14 @@ fn one_short_of_the_build_and_the_cyclic_check(world: &World, name: &str) -> u64
 }
 
 fn assert_work_units_stop(record: &fsl_analyze::analyze::AnalyzeRecord, work_units: u64) {
-    assert_eq!(
-        record.terminal().expect("a settled claim").value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits
+    assert!(
+        is_incomplete_limit(
+            record,
+            ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
             },
-            value: work_units,
-            required: None,
-        }),
+            work_units,
+        ),
         "{record:#?}"
     );
     assert!(record.exact_probabilistic.is_none());

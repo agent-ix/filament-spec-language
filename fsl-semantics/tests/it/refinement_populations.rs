@@ -118,7 +118,7 @@ fn admission_substitutes_the_universe_size_into_the_recorded_bounds() {
     );
     assert_eq!(admitted.as_ref(), Some(objects.required()));
     let universes = BTreeMap::from([(slots(), 2)]);
-    assert_eq!(refinement.admit_universes(&universes), Ok(()));
+    assert!(matches!(refinement.admit_universes(&universes), Ok(())));
 }
 
 /// FR-139-AC-5 (TC-544 step 5): the `count` row mapped to an abstract field
@@ -138,23 +138,18 @@ fn a_universe_that_overflows_the_used_type_is_refused_at_admission() {
     let [refinement] = graph.refinements() else {
         panic!("one refinement");
     };
-    assert_eq!(
+    assert!(matches!(
         refinement.admit_universes(&BTreeMap::from([(slots(), 2)])),
         Ok(())
-    );
+    ));
     let Err(found) = refinement.admit_universes(&BTreeMap::from([(slots(), 3)])) else {
         panic!("a universe of three slots overflows Int[0, 2]");
     };
     let [refusal] = &found[..] else {
         panic!("one refusal: {found:?}");
     };
-    assert_eq!(
-        &refusal.cause,
-        &RefinementCause::PopulationBound {
-            row: "Q::Queue.used".to_owned(),
-            population: "R::slots".to_owned(),
-            size: 3,
-        }
+    assert!(
+        matches!(&(&refusal.cause), RefinementCause::PopulationBound { row: found_row, population: found_population, size: found_size } if found_row == &("Q::Queue.used".to_owned()) && found_population == &("R::slots".to_owned()) && found_size == &(3))
     );
     assert_eq!(
         (refusal.cause.code(), refusal.cause.cause()),
@@ -433,10 +428,10 @@ fn a_row_bound_depending_on_population_size_checks() {
     };
     assert_eq!(count.value(), &PopulationValue::Count);
     assert_eq!(count.admitted_type(2), Some(interval(0, 2)));
-    assert_eq!(
+    assert!(matches!(
         refinement.admit_universes(&BTreeMap::from([(slots(), 2)])),
         Ok(())
-    );
+    ));
 }
 
 /// FR-145: population sums admit decimal summands and lower to the decimal
@@ -481,9 +476,11 @@ fn a_universe_below_the_used_maximum_is_admitted() {
         panic!("one refinement");
     };
     for size in [0, 1, 2] {
-        assert_eq!(
-            refinement.admit_universes(&BTreeMap::from([(slots(), size)])),
-            Ok(()),
+        assert!(
+            matches!(
+                refinement.admit_universes(&BTreeMap::from([(slots(), size)])),
+                Ok(())
+            ),
             "{size} slots"
         );
     }

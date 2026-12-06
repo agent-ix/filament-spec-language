@@ -17,7 +17,10 @@
 //! FR-314's [`check_smt_proof`] only when the outcome carries a certificate.
 
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::{BackendId, RequestIndex};
+use fsl_foundation::{
+    budget::{OutputAdmission, OutputAdmissionFailure},
+    BackendId, RequestIndex,
+};
 use ix_trace_rs::implements;
 
 use filament_exact::{Cancel, Value, ValueType};
@@ -41,9 +44,9 @@ use crate::model_check::replay::{
 };
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, ProofBasis, SettlementBasis, StaleIdentity, StatedInstanceBound,
-    StatedMemoryBound, TerminalRecord, TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure as OutcomeWeakAccessFailure,
+    MemoryBoundMember, ProofBasis, RecordWarnings, SettlementBasis, SharedCertificateLocus,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
+    TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ProtocolSubject;
@@ -169,7 +172,7 @@ pub struct ModelCheckRecord<
     /// The limit the run reached, when one stopped it.
     pub limit_reached: Option<ReachedLimit>,
     /// The counterexample a `refuted` record carries.
-    pub counterexample: Option<TemporalCounterexample<T>>,
+    pub counterexample: Option<Box<TemporalCounterexample<T>>>,
     /// The strong constraints that would exclude a `refuted` liveness
     /// lasso (FR-133), each a warning diagnostic beside the counterexample.
     /// They are outside it, its replay identity and the obligation
@@ -178,7 +181,7 @@ pub struct ModelCheckRecord<
     /// The warnings EN-1's pre-check raised (FR-226): each beside the
     /// value, outside the counterexample, its replay identity and the
     /// obligation identity, and changing no verdict.
-    pub warnings: Vec<RecordWarning>,
+    pub warnings: RecordWarnings,
     /// The independently owned diagnostic stream, when generated.
     /// Absence establishes neither completion nor route applicability.
     pub load_buffering_diagnostics: Option<D>,
@@ -199,6 +202,233 @@ pub struct ModelCheckRecord<
     /// (FR-282), present exactly on a `proved` record whose certificate a
     /// core checker accepted.
     pub checker: Option<CertificateChecker>,
+}
+
+/// A borrowed view of the original model-check outcome retained by a
+/// [`SettledModelCheck`].
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub enum ModelCheckOutcomeView<'a, T: SubjectTransition = ModelTransition> {
+    /// The original proof certificate and run counts.
+    Holds {
+        /// The certificate checked during settlement.
+        certificate: &'a ProofCertificate,
+        /// The original run counts.
+        stats: &'a RunStats,
+    },
+    /// The original violated witness and run counts.
+    Violated {
+        /// The original counterexample.
+        counterexample: &'a TemporalCounterexample<T>,
+        /// The original run counts.
+        stats: &'a RunStats,
+    },
+}
+
+/// The record and source custody for a retained model-check settlement.
+///
+/// The source stays in one owner: a reproduced counterexample is held by the
+/// record, while a non-reproduced counterexample and a proof certificate stay
+/// in the source slot. [`into_source`](Self::into_source) restores the original
+/// outcome by moving its native fields without cloning or allocating. Outcomes
+/// other than `Holds` and `Violated` do not have a retained source.
+#[cfg(feature = "test-support")]
+#[must_use = "the holder retains the original model-check source"]
+#[derive(Debug)]
+pub struct SettledModelCheck<
+    T: SubjectTransition = ModelTransition,
+    D = crate::RecordedDiagnosticStream,
+> {
+    inner: SettlementProduct<T, D>,
+}
+
+#[cfg(feature = "test-support")]
+impl<T: SubjectTransition, D> SettledModelCheck<T, D> {
+    /// Borrow the settled record.
+    pub fn record(&self) -> &ModelCheckRecord<T, D> {
+        &self.inner.record
+    }
+
+    /// Borrow the complete original source fields from their current owner.
+    pub fn original_view(&self) -> Option<ModelCheckOutcomeView<'_, T>> {
+        match &self.inner.source {
+            RetainedModelCheckSource::Holds { certificate, stats } => {
+                Some(ModelCheckOutcomeView::Holds { certificate, stats })
+            }
+            RetainedModelCheckSource::ViolatedInRecord { stats } => self
+                .inner
+                .record
+                .counterexample
+                .as_deref()
+                .map(|counterexample| ModelCheckOutcomeView::Violated {
+                    counterexample,
+                    stats,
+                }),
+            RetainedModelCheckSource::ViolatedInSource {
+                counterexample,
+                stats,
+            } => Some(ModelCheckOutcomeView::Violated {
+                counterexample,
+                stats,
+            }),
+            RetainedModelCheckSource::Unavailable => None,
+        }
+    }
+
+    /// Consume the holder and restore the original Holds or Violated outcome.
+    pub fn into_source(self) -> Option<ModelCheckOutcome<T>> {
+        let SettlementProduct { mut record, source } = self.inner;
+        match source {
+            RetainedModelCheckSource::Holds { certificate, stats } => {
+                Some(ModelCheckOutcome::Holds { certificate, stats })
+            }
+            RetainedModelCheckSource::ViolatedInRecord { stats } => record
+                .counterexample
+                .take()
+                .map(|counterexample| ModelCheckOutcome::Violated {
+                    counterexample,
+                    stats,
+                }),
+            RetainedModelCheckSource::ViolatedInSource {
+                counterexample,
+                stats,
+            } => Some(ModelCheckOutcome::Violated {
+                counterexample,
+                stats,
+            }),
+            RetainedModelCheckSource::Unavailable => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct SettlementProduct<T: SubjectTransition, D = crate::RecordedDiagnosticStream> {
+    record: ModelCheckRecord<T, D>,
+    source: RetainedModelCheckSource<T>,
+}
+
+#[derive(Debug)]
+enum RetainedModelCheckSource<T: SubjectTransition> {
+    Holds {
+        certificate: ProofCertificate,
+        stats: RunStats,
+    },
+    ViolatedInRecord {
+        stats: RunStats,
+    },
+    ViolatedInSource {
+        counterexample: Box<TemporalCounterexample<T>>,
+        stats: RunStats,
+    },
+    Unavailable,
+}
+
+impl<T: SubjectTransition, D> SettlementProduct<T, D> {
+    fn into_record(self) -> ModelCheckRecord<T, D> {
+        self.record
+    }
+
+    fn clear_counterexample(&mut self) {
+        let source = std::mem::replace(&mut self.source, RetainedModelCheckSource::Unavailable);
+        self.source = match source {
+            RetainedModelCheckSource::ViolatedInRecord { stats } => {
+                self.record.counterexample.take().map_or(
+                    RetainedModelCheckSource::Unavailable,
+                    |counterexample| RetainedModelCheckSource::ViolatedInSource {
+                        counterexample,
+                        stats,
+                    },
+                )
+            }
+            source => {
+                self.record.counterexample = None;
+                source
+            }
+        };
+    }
+}
+
+/// A model-check settlement failure that preserves either the native stop or
+/// the complete certificate rejection when request-owned retention is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum ModelCheckSettlementError {
+    /// Native certificate construction stopped before the terminal record.
+    #[error("native certificate construction stopped: {0:?}")]
+    NativeConstruction(ExpansionStop),
+    /// The original rejection, including its rule and typed locus, could not
+    /// be retained under the request's output owner.
+    #[error("request output admission refused certificate locus retention: {failure:?}")]
+    OutputAdmission {
+        /// The original typed rejection returned with its locus intact.
+        rejection: CertificateRejection,
+        /// The original typed output-admission denial.
+        failure: OutputAdmissionFailure,
+    },
+    /// The original refinement replay result could not be retained under the
+    /// request's output owner.
+    #[error("request output admission refused refinement replay retention: {failure:?}")]
+    ReplayRetention {
+        /// The original replay settlement returned unchanged on denial.
+        original: crate::model_check::refinement_replay::RefinementTraceSettlement,
+        /// The original typed output-admission denial.
+        failure: OutputAdmissionFailure,
+    },
+    /// Replay could not materialize its request-owned output and did not
+    /// produce a terminal result.
+    #[error("replay output materialization failed: {0}")]
+    ReplayMaterialization(ReplayRefusal),
+    /// The shared run-end record could not be retained under the request owner.
+    #[error("request output admission refused run-end retention: {failure:?}")]
+    RunEndAdmission {
+        /// The original typed output-admission denial.
+        failure: OutputAdmissionFailure,
+    },
+}
+
+impl ModelCheckSettlementError {
+    /// Borrow the native replay refusal whose output materialization prevented
+    /// settlement, when one did.
+    pub fn replay_refusal(&self) -> Option<&ReplayRefusal> {
+        match self {
+            Self::ReplayMaterialization(refusal) => Some(refusal),
+            Self::NativeConstruction(_)
+            | Self::OutputAdmission { .. }
+            | Self::ReplayRetention { .. }
+            | Self::RunEndAdmission { .. } => None,
+        }
+    }
+
+    /// Borrow the output-admission failure, when settlement stopped because
+    /// retained output could not be admitted.
+    pub fn admission_failure(&self) -> Option<&OutputAdmissionFailure> {
+        match self {
+            Self::OutputAdmission { failure, .. }
+            | Self::ReplayRetention { failure, .. }
+            | Self::RunEndAdmission { failure } => Some(failure),
+            Self::ReplayMaterialization(refusal) => refusal.output_admission_failure(),
+            Self::NativeConstruction(_) => None,
+        }
+    }
+
+    /// The original host-allocation request, when settlement preserved one.
+    pub fn native_allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::ReplayMaterialization(
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested },
+            ) => Some(*requested),
+            Self::ReplayMaterialization(refusal) => refusal.native_allocation_requested(),
+            Self::OutputAdmission { .. }
+            | Self::ReplayRetention { .. }
+            | Self::RunEndAdmission { .. } => None,
+        }
+    }
+}
+
+impl From<ExpansionStop> for ModelCheckSettlementError {
+    fn from(stop: ExpansionStop) -> Self {
+        Self::NativeConstruction(stop)
+    }
 }
 
 impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
@@ -327,6 +557,25 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
     }
 }
 
+/// A model record could not be split into its terminal and native views.
+#[derive(Debug)]
+pub enum ModelCheckTerminalRetentionError<T: SubjectTransition> {
+    /// The original record's refuted result has no reproduced counterexample.
+    Terminal {
+        /// The unchanged record that failed validation.
+        original: ModelCheckRecord<T>,
+        /// The typed terminal-record refusal.
+        refusal: TerminalRecordRefusal,
+    },
+    /// The request owner refused the value's shared-storage materialization.
+    OutputAdmission {
+        /// The original record restored with its original value.
+        original: ModelCheckRecord<T>,
+        /// The original typed output-admission failure.
+        failure: OutputAdmissionFailure,
+    },
+}
+
 /// A qualified-core certificate checker of an EN-1 proof (FR-282).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CertificateChecker {
@@ -389,6 +638,116 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         terminal
     }
 
+    /// Split the terminal's value from this source record under `output_owner`.
+    /// The terminal receives one admitted value handle; the returned native
+    /// record keeps its metadata and the sibling handle. Its diagnostics name
+    /// the terminal through `diagnostic_link`, while the original diagnostic
+    /// stream moves only to the terminal. Load-buffering warnings share one
+    /// source admitted with the terminal value; other warnings keep their
+    /// existing owned projection.
+    ///
+    /// # Errors
+    /// Returns the original record and typed failure if its refuted value
+    /// lacks reproduced evidence or the request owner refuses shared storage.
+    #[implements("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original model record unchanged on validation or output admission failure"
+    )]
+    pub fn into_terminal_retaining<DLink>(
+        mut self,
+        request_index: RequestIndex,
+        backend: BackendId,
+        output_owner: &mut OutputAdmission,
+        diagnostic_link: impl FnOnce(Option<&crate::RecordedDiagnosticStream>) -> Option<DLink>,
+    ) -> Result<(TerminalRecord, ModelCheckRecord<T, DLink>), ModelCheckTerminalRetentionError<T>>
+    {
+        if matches!(self.value.native_value(), TerminalValue::Refuted)
+            && self.counterexample.is_none()
+        {
+            return Err(ModelCheckTerminalRetentionError::Terminal {
+                original: self,
+                refusal: TerminalRecordRefusal::RefutedWithoutCounterexample,
+            });
+        }
+
+        let (native_warnings, record_value, terminal_value, retained_warnings) =
+            match self.warnings.try_split_with_value(self.value, output_owner) {
+                Ok(parts) => parts,
+                Err((warnings, value, failure)) => {
+                    return Err(ModelCheckTerminalRetentionError::OutputAdmission {
+                        original: Self {
+                            warnings,
+                            value,
+                            ..self
+                        },
+                        failure,
+                    });
+                }
+            };
+        self.warnings = native_warnings;
+        self.value = record_value;
+        let diagnostic_link = diagnostic_link(self.load_buffering_diagnostics.as_ref());
+        let Self {
+            canonical_refusal,
+            value,
+            label,
+            basis,
+            execution,
+            truth,
+            method,
+            depth,
+            limits,
+            limit_reached,
+            counterexample,
+            hints,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            memory_bound,
+            instance_bound,
+            exploration,
+            checker,
+        } = self;
+
+        let terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
+        let mut terminal = match retained_warnings {
+            Some(source) => terminal.with_retained_warnings(source),
+            None => terminal,
+        };
+        if let Some(snapshot) = &verdict_cancellation {
+            terminal = terminal.with_verdict_cancellation(*snapshot);
+        }
+        if let Some(stream) = load_buffering_diagnostics {
+            terminal = terminal.with_load_buffering_diagnostics(stream);
+        }
+
+        Ok((
+            terminal,
+            ModelCheckRecord {
+                canonical_refusal,
+                value,
+                label,
+                basis,
+                execution,
+                truth,
+                method,
+                depth,
+                limits,
+                limit_reached,
+                counterexample,
+                hints,
+                warnings,
+                load_buffering_diagnostics: diagnostic_link,
+                verdict_cancellation,
+                memory_bound,
+                instance_bound,
+                exploration,
+                checker,
+            },
+        ))
+    }
+
     /// This record as the FR-331 terminal record of the item at
     /// `request_index`, produced by `backend` (FR-280, FR-281). Its
     /// counterexample stays on this record: the terminal record carries the
@@ -418,8 +777,9 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             request_index,
             backend,
             value,
-            counterexample.as_ref(),
+            counterexample.as_deref(),
         )?;
+        let terminal = warnings.attach_to_terminal(terminal);
         let terminal = match verdict_cancellation {
             Some(snapshot) => terminal.with_verdict_cancellation(snapshot),
             None => terminal,
@@ -427,18 +787,37 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         if let Some(stream) = load_buffering_diagnostics {
             return Ok(terminal.with_load_buffering_diagnostics(stream));
         }
-        let warnings = warnings
-            .into_iter()
-            .map(|warning| match warning {
-                RecordWarning::LoadBufferingShape { load, store } => {
-                    crate::RecordedWarning::LoadBufferingShape {
-                        load: crate::shared_wire::TransitionIdentity::owned(load),
-                        store: crate::shared_wire::TransitionIdentity::owned(store),
-                    }
-                }
-            })
-            .collect();
-        Ok(terminal.with_warnings(warnings))
+        Ok(terminal)
+    }
+}
+
+impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
+    /// Split this record's terminal value under the request owner and return
+    /// the admitted handle for its terminal row. The native record keeps the
+    /// sibling handle and all of its replay evidence.
+    ///
+    /// # Errors
+    /// Returns the original owner refusal without changing this record.
+    pub fn to_terminal_with_owner(
+        &mut self,
+        request_index: RequestIndex,
+        backend: BackendId,
+        output_owner: &mut OutputAdmission,
+    ) -> Result<TerminalRecord, OutputAdmissionFailure> {
+        let original = std::mem::replace(&mut self.value, TerminalValue::Failed);
+        let (terminal_value, record_value) = match original.try_split_for_retention(output_owner) {
+            Ok(values) => values,
+            Err((value, failure)) => {
+                self.value = value;
+                return Err(failure);
+            }
+        };
+        self.value = record_value;
+        let mut terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
+        if let Some(snapshot) = self.verdict_cancellation {
+            terminal = terminal.with_verdict_cancellation(snapshot);
+        }
+        Ok(terminal)
     }
 }
 
@@ -457,27 +836,80 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
 /// [`replay_model_trace`]: crate::model_check::replay::replay_model_trace
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
-/// a terminal record; a configured limit keeps its existing settlement rule.
+/// Returns the original physical native construction failure or the original
+/// typed locus and output-owner denial before publishing a terminal record; a
+/// configured limit keeps its existing settlement rule.
+#[implements("FR-259-AC-7")]
 pub fn settle_model_check(
-    outcome: &ModelCheckOutcome,
+    outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
     certificate: &CertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<ModelCheckRecord, ExpansionStop> {
-    settle(
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    settle_model_check_product(outcome, limits, certificate, output_owner, cancel, replay)
+        .map_err(|(_, error)| error)
+        .map(SettlementProduct::into_record)
+}
+
+/// Settle a model outcome while retaining its original Holds or Violated
+/// source for inspection and a later settlement.
+///
+/// This uses the same checker and row machine as [`settle_model_check`]. The
+/// holder returns the original proof certificate or witness after the caller
+/// inspects the record. On failure, the error pair contains the untouched
+/// outcome and the original typed settlement error.
+///
+/// # Errors
+///
+/// Returns the original outcome with the typed settlement error when checking,
+/// replay, or request-owned output admission fails.
+#[cfg(feature = "test-support")]
+pub fn settle_model_check_with_source(
+    outcome: ModelCheckOutcome,
+    limits: &ModelCheckLimits,
+    certificate: &CertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<SettledModelCheck, (ModelCheckOutcome, ModelCheckSettlementError)> {
+    settle_model_check_product(outcome, limits, certificate, output_owner, cancel, replay)
+        .map(|inner| SettledModelCheck { inner })
+}
+
+fn settle_model_check_product(
+    outcome: ModelCheckOutcome,
+    limits: &ModelCheckLimits,
+    certificate: &CertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<SettlementProduct<ModelTransition>, (ModelCheckOutcome, ModelCheckSettlementError)> {
+    settle_with_source(
         outcome,
         limits,
-        |proof| match proof {
-            ProofCertificate::Closure(closure) => {
-                Row::of_check(check_closure(certificate, closure, limits, cancel), || {
+        output_owner,
+        |proof, output_owner| match proof {
+            ProofCertificate::Closure(closure) => Row::of_check(
+                check_closure(certificate, closure, limits, cancel),
+                || {
                     Ok(Row::proved(
                         ProofBasis::Exhaustive,
                         SettlementBasis::ClosedScope,
                     ))
-                })
-            }
+                },
+                output_owner,
+            ),
             ProofCertificate::Component(components) => Row::of_check(
                 check_components(certificate, components, limits, cancel),
                 || {
@@ -486,6 +918,7 @@ pub fn settle_model_check(
                         SettlementBasis::ClosedScope,
                     ))
                 },
+                output_owner,
             ),
         },
         replay,
@@ -497,15 +930,18 @@ pub fn settle_model_check(
 /// settles Uncertified without invoking the checker or spending its limits.
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
-/// a terminal record; a configured limit keeps its existing settlement rule.
+/// Returns the original physical native construction failure or the original
+/// typed locus and output-owner denial before publishing a terminal record; a
+/// configured limit keeps its existing settlement rule.
+#[implements("FR-259-AC-7")]
 pub fn settle_smt_proof(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
     limits: &crate::CertificateCheckLimits,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-) -> Result<TerminalValue, fsl_eval::simulation::ExpansionStop> {
-    settle_smt_proof_with_evidence(request, outcome, None, limits, cancel)
+) -> Result<TerminalValue, ModelCheckSettlementError> {
+    settle_smt_proof_with_evidence(request, outcome, None, limits, output_owner, cancel)
         .map(|settlement| settlement.value)
 }
 
@@ -513,7 +949,7 @@ pub fn settle_smt_proof(
 ///
 /// `checker` is present only when FR-314 verified the supplied certificate.
 #[must_use = "the settlement carries the FR-621 checker evidence"]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct SmtProofSettlement {
     /// The FR-331 terminal result.
     value: TerminalValue,
@@ -527,16 +963,35 @@ pub struct SmtProofSettlement {
 }
 
 impl SmtProofSettlement {
+    /// Consume the settlement into its terminal result and retained proof evidence.
+    #[implements("FR-290-AC-16", "FR-290-AC-17")]
+    #[must_use]
+    pub fn into_parts(
+        self,
+    ) -> (
+        TerminalValue,
+        Option<CertificateChecker>,
+        Option<Vec<[u8; 32]>>,
+        Option<crate::CrossCheckRun>,
+    ) {
+        (
+            self.value,
+            self.checker,
+            self.query_digests,
+            self.cross_check,
+        )
+    }
+
     /// The cross-check run CG handed beside the outcome, for FR-290's table.
     #[must_use]
     pub fn cross_check(&self) -> Option<&crate::CrossCheckRun> {
         self.cross_check.as_ref()
     }
 
-    /// The FR-331 terminal result.
+    /// The native FR-331 terminal result, borrowing through any shared storage.
     #[must_use]
     pub fn value(&self) -> &TerminalValue {
-        &self.value
+        self.value.native_value()
     }
 
     /// The qualified-core checker that accepted the certificate, if any.
@@ -571,20 +1026,23 @@ pub fn smt_query_digest(query: &[u8]) -> [u8; 32] {
 /// only when that check accepted the certificate.
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
-/// a terminal record; a configured limit keeps its existing settlement rule.
+/// Returns the original physical native construction failure or the original
+/// typed rejection and output-owner denial before publishing a terminal
+/// record; a configured limit keeps its existing settlement rule.
 #[implements("FR-290-AC-16")]
+#[implements("FR-259-AC-7")]
 pub fn settle_smt_proof_with_evidence(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
     cross_check: Option<crate::CrossCheckRun>,
     limits: &crate::CertificateCheckLimits,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-) -> Result<SmtProofSettlement, fsl_eval::simulation::ExpansionStop> {
+) -> Result<SmtProofSettlement, ModelCheckSettlementError> {
     let basis = outcome.basis.proof_basis();
     if let Err(rejection) = validate_smt_proof_basis(request, &outcome.basis) {
         return Ok(SmtProofSettlement {
-            value: Row::of_smt_check(Err(rejection), basis)?.value,
+            value: Row::of_smt_check(Err(rejection), basis, output_owner)?.value,
             checker: None,
             query_digests: None,
             cross_check,
@@ -614,7 +1072,7 @@ pub fn settle_smt_proof_with_evidence(
         ],
     });
     Ok(SmtProofSettlement {
-        value: Row::of_smt_check(check, basis)?.value,
+        value: Row::of_smt_check(check, basis, output_owner)?.value,
         checker,
         query_digests,
         cross_check,
@@ -627,27 +1085,36 @@ pub fn settle_smt_proof_with_evidence(
 /// one the core checked for the claimed property.
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
-/// a terminal record; a configured limit keeps its existing settlement rule.
+/// Returns the original physical native construction failure or the original
+/// typed rejection and output-owner denial before publishing a terminal
+/// record; a configured limit keeps its existing settlement rule.
+#[implements("FR-259-AC-7")]
 pub fn settle_model_check_over_stutter_closure(
-    outcome: &ModelCheckOutcome,
+    outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
     certificate: &CertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<ModelCheckRecord, ExpansionStop> {
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle(
         outcome,
         limits,
-        |proof| match proof {
-            ProofCertificate::Closure(closure) => {
-                Row::of_check(check_closure(certificate, closure, limits, cancel), || {
+        output_owner,
+        |proof, output_owner| match proof {
+            ProofCertificate::Closure(closure) => Row::of_check(
+                check_closure(certificate, closure, limits, cancel),
+                || {
                     Ok(Row::proved(
                         ProofBasis::Exhaustive,
                         SettlementBasis::ClosedScope,
                     ))
-                })
-            }
+                },
+                output_owner,
+            ),
             ProofCertificate::Component(components) => Row::of_check(
                 check_components_over_stutter_closure(certificate, components, limits, cancel),
                 || {
@@ -656,6 +1123,7 @@ pub fn settle_model_check_over_stutter_closure(
                         SettlementBasis::ClosedScope,
                     ))
                 },
+                output_owner,
             ),
         },
         replay,
@@ -673,21 +1141,75 @@ pub fn settle_model_check_over_stutter_closure(
 /// [`replay_protocol_trace`]: crate::model_check::replay::replay_protocol_trace
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
-/// a terminal record; a configured limit keeps its existing settlement rule.
+/// Returns the original physical native construction failure or the original
+/// typed rejection and output-owner denial before publishing a terminal
+/// record; a configured limit keeps its existing settlement rule.
 #[implements("FR-226-AC-13")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-226-AC-9")]
+#[implements("FR-259-AC-7")]
 pub fn settle_protocol_check(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
-    settle_protocol_check_using(outcome, limits, certificate, cancel, replay, true)
+) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
+    settle_protocol_check_using(
+        outcome,
+        limits,
+        certificate,
+        output_owner,
+        cancel,
+        replay,
+        true,
+    )
+}
+
+/// Settle a protocol outcome while retaining its original Holds or Violated
+/// source for inspection and a later settlement.
+///
+/// This uses the same protocol checks, row mapper, diagnostic policy, output
+/// owner, cancellation token, and replay callback as [`settle_protocol_check`].
+/// On failure, the error pair returns the untouched protocol outcome and the
+/// original typed settlement error.
+///
+/// # Errors
+///
+/// Returns the original protocol outcome with the typed settlement error when
+/// checking, replay, or request-owned output admission fails.
+#[cfg(feature = "test-support")]
+pub fn settle_protocol_check_with_source(
+    outcome: ModelCheckOutcome<ProtocolTransition>,
+    limits: &ModelCheckLimits,
+    certificate: &ProtocolCertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<
+    SettledModelCheck<ProtocolTransition>,
+    (
+        ModelCheckOutcome<ProtocolTransition>,
+        ModelCheckSettlementError,
+    ),
+> {
+    settle_protocol_check_product(
+        outcome,
+        limits,
+        certificate,
+        output_owner,
+        cancel,
+        replay,
+        true,
+    )
+    .map(|inner| SettledModelCheck { inner })
 }
 
 /// Settle the original semantic verdict before the actual native diagnostic
@@ -696,33 +1218,83 @@ pub fn settle_protocol_check(
 /// The caller must run the real producer and retain its Complete/Incomplete
 /// stream; an absent field here is pending production, not completion evidence.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-259-AC-7")]
 pub fn settle_protocol_verdict_before_diagnostics(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
-    settle_protocol_check_using(outcome, limits, certificate, cancel, replay, false)
+) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
+    settle_protocol_check_using(
+        outcome,
+        limits,
+        certificate,
+        output_owner,
+        cancel,
+        replay,
+        false,
+    )
 }
 
 #[implements("FR-226-AC-13")]
 fn settle_protocol_check_using(
-    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    outcome: ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
     certificate: &ProtocolCertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
-) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
-    let mut record = settle(
+) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
+    settle_protocol_check_product(
         outcome,
         limits,
-        |proof| match proof {
+        certificate,
+        output_owner,
+        cancel,
+        replay,
+        legacy_warnings,
+    )
+    .map_err(|(_, error)| error)
+    .map(SettlementProduct::into_record)
+}
+
+fn settle_protocol_check_product(
+    outcome: ModelCheckOutcome<ProtocolTransition>,
+    limits: &ModelCheckLimits,
+    certificate: &ProtocolCertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+    legacy_warnings: bool,
+) -> Result<
+    SettlementProduct<ProtocolTransition>,
+    (
+        ModelCheckOutcome<ProtocolTransition>,
+        ModelCheckSettlementError,
+    ),
+> {
+    let stopped = matches!(
+        &outcome,
+        ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. }
+    );
+    let stats = outcome.stats();
+    let mut product = settle_with_source(
+        outcome,
+        limits,
+        output_owner,
+        |proof, output_owner| match proof {
             ProofCertificate::Closure(closure) => Row::of_check(
                 check_protocol_closure(certificate, closure, limits, cancel),
                 || {
@@ -731,6 +1303,7 @@ fn settle_protocol_check_using(
                         SettlementBasis::ClosedScope,
                     ))
                 },
+                output_owner,
             ),
             ProofCertificate::Component(components) => Row::of_check(
                 check_protocol_components(certificate, components, limits, cancel),
@@ -740,11 +1313,12 @@ fn settle_protocol_check_using(
                         SettlementBasis::ClosedScope,
                     ))
                 },
+                output_owner,
             ),
         },
         replay,
     )?;
-    record.verdict_cancellation =
+    product.record.verdict_cancellation =
         Some(fsl_foundation::budget::VerdictCancellation::capture(cancel));
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
@@ -780,37 +1354,36 @@ fn settle_protocol_check_using(
         match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
             &certificate.subject,
         )) {
-            Ok(warnings) => record.warnings = warnings,
+            Ok(warnings) => product.record.warnings = warnings.into(),
             // FR-220, FR-126: the pre-check stopped on the budget the run's own
             // construction stopped on, before any state was explored. It decided
             // no shared location, so FR-226 has no shape to warn of, and the
             // record is the run's `Stopped`.
-            Err(Some(_)) if matches!(outcome, ModelCheckOutcome::Stopped { .. }) => {}
+            Err(Some(_)) if stopped => {}
             Err(_) => {
                 // The pre-check could not classify a subject the run explored:
                 // an internal fault, so the item fails rather than settle
                 // without the warnings it owes.
                 let failed = Row::failed();
-                record.value = failed.value;
-                record.label = failed.label;
-                record.basis = failed.basis;
-                record.execution = failed.execution;
-                record.truth = failed.truth;
-                record.limit_reached = failed.limit_reached;
-                record.counterexample = None;
-                record.hints = Vec::new();
+                product.clear_counterexample();
+                product.record.value = failed.value;
+                product.record.label = failed.label;
+                product.record.basis = failed.basis;
+                product.record.execution = failed.execution;
+                product.record.truth = failed.truth;
+                product.record.limit_reached = failed.limit_reached;
+                product.record.hints = Vec::new();
             }
         }
     }
-    record.memory_bound = bound.map(|bound| StatedMemoryBound {
+    product.record.memory_bound = bound.map(|bound| StatedMemoryBound {
         bound,
         // Reached whenever a memory-bound step was cut. `max_messages` also
         // records channel cuts separately from RA message cuts.
-        reached: outcome.stats().bound_limited > 0
-            || (bound.member == MemoryBoundMember::MaxMessages
-                && outcome.stats().message_bound_limited > 0)
+        reached: stats.bound_limited > 0
+            || (bound.member == MemoryBoundMember::MaxMessages && stats.message_bound_limited > 0)
             || matches!(
-                record.value,
+                product.record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
             ),
     });
@@ -822,17 +1395,17 @@ fn settle_protocol_check_using(
     let on_each = input
         .protocol_definition(&certificate.subject.protocol)
         .is_some_and(|definition| input.protocol_activates_on_each(&definition));
-    record.instance_bound = on_each.then(|| StatedInstanceBound {
+    product.record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
         },
-        reached: outcome.stats().instance_limited > 0
+        reached: stats.instance_limited > 0
             || matches!(
-                record.value,
+                product.record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
             ),
     });
-    Ok(record)
+    Ok(product)
 }
 
 /// FR-226: EN-1's pre-check warnings for `subject`, one per load-buffering
@@ -921,161 +1494,235 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
 #[implements("FR-159-AC-3", "FR-159-AC-4")]
 #[implements("FR-259-AC-7")]
 #[implements("FSpec-FR-331-AC-81")]
+#[implements("FR-169-AC-8")]
 fn settle<T: SubjectTransition>(
-    outcome: &ModelCheckOutcome<T>,
+    outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
-    check: impl FnOnce(&ProofCertificate) -> Result<Row, ExpansionStop>,
-    replay: impl FnOnce(&TemporalCounterexample<T>) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> Result<ModelCheckRecord<T>, ExpansionStop> {
-    let mut counterexample = None;
+    output_owner: &mut OutputAdmission,
+    check: impl FnOnce(
+        &ProofCertificate,
+        &mut OutputAdmission,
+    ) -> Result<Row, ModelCheckSettlementError>,
+    replay: impl FnOnce(
+        &TemporalCounterexample<T>,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<ModelCheckRecord<T>, ModelCheckSettlementError> {
+    settle_with_source(outcome, limits, output_owner, check, replay)
+        .map_err(|(_, error)| error)
+        .map(SettlementProduct::into_record)
+}
+
+fn settle_with_source<T: SubjectTransition>(
+    outcome: ModelCheckOutcome<T>,
+    limits: &ModelCheckLimits,
+    output_owner: &mut OutputAdmission,
+    check: impl FnOnce(
+        &ProofCertificate,
+        &mut OutputAdmission,
+    ) -> Result<Row, ModelCheckSettlementError>,
+    replay: impl FnOnce(
+        &TemporalCounterexample<T>,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<
+    SettlementProduct<T, crate::RecordedDiagnosticStream>,
+    (ModelCheckOutcome<T>, ModelCheckSettlementError),
+> {
+    let stats = outcome.stats();
+    let has_exploration = !matches!(
+        &outcome,
+        ModelCheckOutcome::Reduction {
+            cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
+            ..
+        }
+    );
+    let outcome = match outcome {
+        ModelCheckOutcome::Stopped { cause, limit, .. } => {
+            return Ok(SettlementProduct {
+                record: stopped_record(
+                    Row::stopped_run(cause, limit),
+                    limits,
+                    has_exploration.then_some(stats),
+                ),
+                source: RetainedModelCheckSource::Unavailable,
+            });
+        }
+        ModelCheckOutcome::StoppedShared { cause, limit, .. } => {
+            return Ok(SettlementProduct {
+                record: stopped_record(
+                    Row::stopped_shared_run(&cause, limit),
+                    limits,
+                    has_exploration.then_some(stats),
+                ),
+                source: RetainedModelCheckSource::Unavailable,
+            });
+        }
+        outcome => outcome,
+    };
+    let mut counterexample_reproduced = false;
     let mut hints = Vec::new();
     let mut depth = None;
-    let row = match outcome {
-        ModelCheckOutcome::Holds { certificate, .. } => check(certificate)?,
-        // ADR-021 RV-1: a reduced proof is its own technique, and a
-        // constraint-only proof explored the subject without a certificate.
-        ModelCheckOutcome::HoldsReduced { reductions, .. } => Row::proof(
-            if reductions.is_empty() {
-                ProofBasis::Exhaustive
-            } else {
-                ProofBasis::Reduced {
-                    reductions: reductions.clone(),
+    let row_result = (|| -> Result<Row, ModelCheckSettlementError> {
+        Ok(match &outcome {
+            ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner)?,
+            // ADR-021 RV-1: a reduced proof is its own technique, and a
+            // constraint-only proof explored the subject without a certificate.
+            ModelCheckOutcome::HoldsReduced { reductions, .. } => Row::proof(
+                if reductions.is_empty() {
+                    ProofBasis::Exhaustive
+                } else {
+                    ProofBasis::Reduced {
+                        reductions: reductions.clone(),
+                    }
+                },
+                Certification::Uncertified,
+                SettlementBasis::ClosedScope,
+            ),
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+                ..
+            } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: *fingerprint_bits,
+                fingerprint_seed: *fingerprint_seed,
+                fingerprint_key_inputs: *fingerprint_key_inputs,
+            }),
+            ModelCheckOutcome::Reduction { cause, .. } => match cause {
+                ReductionCause::Unsupported { reduction } => {
+                    Row::unsupported(UnavailabilityCause::UnsupportedReduction {
+                        reduction: *reduction,
+                    })
+                }
+                ReductionCause::NotPreserving { reduction, form } => {
+                    Row::inconclusive(InconclusiveCause::ReductionNotPreserving {
+                        reduction: *reduction,
+                        form: *form,
+                    })
+                }
+                ReductionCause::SymmetryBroken { population, cause } => {
+                    Row::inconclusive(InconclusiveCause::SymmetryBroken {
+                        population: population.clone(),
+                        cause: cause.clone(),
+                    })
+                }
+                ReductionCause::ConstraintReached { boundary_states } => {
+                    Row::inconclusive(InconclusiveCause::ConstraintReached {
+                        boundary_states: *boundary_states,
+                    })
+                }
+                ReductionCause::Horizon { max_depth } => {
+                    Row::inconclusive(InconclusiveCause::ReductionHorizon {
+                        max_depth: *max_depth,
+                    })
                 }
             },
-            Certification::Uncertified,
-            SettlementBasis::ClosedScope,
-        ),
-        ModelCheckOutcome::FingerprintComplete {
-            fingerprint_bits,
-            fingerprint_seed,
-            fingerprint_key_inputs,
-            ..
-        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
-            fingerprint_bits: *fingerprint_bits,
-            fingerprint_seed: *fingerprint_seed,
-            fingerprint_key_inputs: *fingerprint_key_inputs,
-        }),
-        ModelCheckOutcome::Reduction { cause, .. } => match cause {
-            ReductionCause::Unsupported { reduction } => {
-                Row::unsupported(UnavailabilityCause::UnsupportedReduction {
-                    reduction: *reduction,
-                })
-            }
-            ReductionCause::NotPreserving { reduction, form } => {
-                Row::inconclusive(InconclusiveCause::ReductionNotPreserving {
-                    reduction: *reduction,
-                    form: *form,
-                })
-            }
-            ReductionCause::SymmetryBroken { population, cause } => {
-                Row::inconclusive(InconclusiveCause::SymmetryBroken {
-                    population: population.clone(),
-                    cause: cause.clone(),
-                })
-            }
-            ReductionCause::ConstraintReached { boundary_states } => {
-                Row::inconclusive(InconclusiveCause::ConstraintReached {
-                    boundary_states: *boundary_states,
-                })
-            }
-            ReductionCause::Horizon { max_depth } => {
-                Row::inconclusive(InconclusiveCause::ReductionHorizon {
-                    max_depth: *max_depth,
-                })
-            }
-        },
-        ModelCheckOutcome::Memory { cause, .. } => match cause {
-            // A transition or shape with no canonical text is a broken
-            // invariant: the item fails rather than settle a degraded cause.
-            MemoryCause::WeakAccessShape(shape) => match weak_access_shape(shape) {
-                Some(cause) => Row {
-                    value: TerminalValue::Unsupported(cause),
-                    label: ResultLabel::Unsupported,
-                    basis: SettlementBasis::Unavailable,
-                    execution: Execution::Completed,
-                    truth: Truth::Unavailable,
-                    limit_reached: None,
-                    canonical_refusal: None,
-                },
-                None => Row::failed(),
-            },
-            MemoryCause::BoundReached { bound, states } => {
-                Row::inconclusive(InconclusiveCause::MemoryBoundReached {
-                    bound: *bound,
-                    states: *states,
-                })
-            }
-            MemoryCause::ChannelBoundReached { bound, .. } => {
-                let limit = ModelCheckLimit::ProtocolMaxMessages;
-                Row::incomplete(
-                    IncompleteCause::LimitReached {
-                        limit,
-                        value: bound.value,
-                        required: None,
+            ModelCheckOutcome::Memory { cause, .. } => match cause {
+                // A transition or shape with no canonical text is a broken
+                // invariant: the item fails rather than settle a degraded cause.
+                MemoryCause::WeakAccessShape(shape) => match weak_access_shape(shape) {
+                    Some(cause) => Row {
+                        value: TerminalValue::Unsupported(cause),
+                        label: ResultLabel::Unsupported,
+                        basis: SettlementBasis::Unavailable,
+                        execution: Execution::Completed,
+                        truth: Truth::Unavailable,
+                        limit_reached: None,
+                        canonical_refusal: None,
                     },
-                    Some(ReachedLimit {
-                        limit,
-                        value: bound.value,
-                    }),
-                )
+                    None => Row::failed(),
+                },
+                MemoryCause::BoundReached { bound, states } => {
+                    Row::inconclusive(InconclusiveCause::MemoryBoundReached {
+                        bound: *bound,
+                        states: *states,
+                    })
+                }
+                MemoryCause::ChannelBoundReached { bound, .. } => {
+                    let limit = ModelCheckLimit::ProtocolMaxMessages;
+                    Row::incomplete(
+                        IncompleteCause::LimitReached {
+                            limit,
+                            value: bound.value,
+                            required: None,
+                        },
+                        Some(ReachedLimit {
+                            limit,
+                            value: bound.value,
+                        }),
+                    )
+                }
+            },
+            ModelCheckOutcome::RecoveryView { predicate, .. } => {
+                Row::unsupported(UnavailabilityCause::RecoveryView {
+                    predicate: predicate.clone(),
+                })
             }
-        },
-        ModelCheckOutcome::RecoveryView { predicate, .. } => {
-            Row::unsupported(UnavailabilityCause::RecoveryView {
-                predicate: predicate.clone(),
-            })
-        }
-        ModelCheckOutcome::BoundReached { depth: reached, .. } => {
-            depth = Some(*reached);
-            Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
-        }
-        ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(cause.inconclusive()),
-        ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
-            Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
-        }
-        ModelCheckOutcome::Stopped { cause, limit, .. } => Row::stopped_run(cause.clone(), *limit),
-        ModelCheckOutcome::Violated {
-            counterexample: payload,
-            ..
-        } => match replay(payload) {
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::Reproduced { .. },
-                hints: replayed_hints,
-                ..
-            }) => {
-                hints = replayed_hints;
-                counterexample = Some(payload.as_ref().clone());
-                Row::refuted(SettlementBasis::DecisiveCounterexample)
+            ModelCheckOutcome::BoundReached { depth: reached, .. } => {
+                depth = Some(*reached);
+                Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
             }
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::Inconclusive(cause),
-                ..
-            }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::FamilyIncomplete(cause),
-                ..
-            }) => Row::stopped_run(
-                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
-                None,
-            ),
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::Stopped { reached, .. },
-                ..
-            }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
-            // EN-1 builds only fair lassos (ADR-019 FS-7), so replay's refusal
-            // of one as unfair is a disagreement between the two (SV-4).
-            Err(ReplayRefusal::UnfairLasso { .. }) => {
-                Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+            ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(cause.inconclusive()),
+            ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
+                Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
             }
-            Err(ReplayRefusal::ModelTrace(refusal))
-                if matches!(*refusal, ModelTraceRefusal::UnfairProtocolLasso { .. }) =>
-            {
-                Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+            ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
+                unreachable!("stopped outcomes are moved above")
             }
-            Err(refusal) => Row::refused(&refusal)?,
-        },
+            ModelCheckOutcome::Violated {
+                counterexample: payload,
+                ..
+            } => match replay(payload, output_owner) {
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::Reproduced { .. },
+                    hints: replayed_hints,
+                    ..
+                }) => {
+                    hints = replayed_hints;
+                    counterexample_reproduced = true;
+                    Row::refuted(SettlementBasis::DecisiveCounterexample)
+                }
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::Inconclusive(cause),
+                    ..
+                }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::FamilyIncomplete(cause),
+                    ..
+                }) => Row::stopped_run(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    None,
+                ),
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
+                    ..
+                }) => {
+                    Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
+                }
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::Stopped { reached, .. },
+                    ..
+                }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
+                // EN-1 builds only fair lassos (ADR-019 FS-7), so replay's refusal
+                // of one as unfair is a disagreement between the two (SV-4).
+                Err(ReplayRefusal::UnfairLasso { .. }) => {
+                    Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+                }
+                Err(ReplayRefusal::ModelTrace(refusal))
+                    if matches!(*refusal, ModelTraceRefusal::UnfairProtocolLasso { .. }) =>
+                {
+                    Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+                }
+                Err(refusal) => Row::refused(refusal)?,
+            },
+        })
+    })();
+    let row = match row_result {
+        Ok(row) => row,
+        Err(error) => return Err((outcome, error)),
     };
-    let checker = match (outcome, &row.value) {
+    let checker = match (&outcome, &row.value) {
         (
             ModelCheckOutcome::Holds { certificate, .. },
             TerminalValue::Proved {
@@ -1088,7 +1735,7 @@ fn settle<T: SubjectTransition>(
         },
         _ => None,
     };
-    Ok(ModelCheckRecord {
+    let mut record = ModelCheckRecord {
         canonical_refusal: row.canonical_refusal,
         value: row.value,
         label: row.label,
@@ -1099,22 +1746,65 @@ fn settle<T: SubjectTransition>(
         depth,
         limits: limits.used(),
         limit_reached: row.limit_reached,
-        counterexample,
+        counterexample: None,
         hints,
-        warnings: Vec::new(),
+        warnings: Vec::new().into(),
         load_buffering_diagnostics: None,
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
-        exploration: match outcome {
-            ModelCheckOutcome::Reduction {
-                cause: ReductionCause::NotPreserving { .. } | ReductionCause::Unsupported { .. },
-                ..
-            } => None,
-            _ => Some(outcome.stats()),
-        },
+        exploration: has_exploration.then_some(stats),
         checker,
-    })
+    };
+    let source = match outcome {
+        ModelCheckOutcome::Holds { certificate, stats } => {
+            RetainedModelCheckSource::Holds { certificate, stats }
+        }
+        ModelCheckOutcome::Violated {
+            counterexample,
+            stats,
+        } if counterexample_reproduced => {
+            record.counterexample = Some(counterexample);
+            RetainedModelCheckSource::ViolatedInRecord { stats }
+        }
+        ModelCheckOutcome::Violated {
+            counterexample,
+            stats,
+        } => RetainedModelCheckSource::ViolatedInSource {
+            counterexample,
+            stats,
+        },
+        _ => RetainedModelCheckSource::Unavailable,
+    };
+    Ok(SettlementProduct { record, source })
+}
+
+fn stopped_record<T: SubjectTransition>(
+    row: Row,
+    limits: &ModelCheckLimits,
+    exploration: Option<RunStats>,
+) -> ModelCheckRecord<T> {
+    ModelCheckRecord {
+        canonical_refusal: row.canonical_refusal,
+        value: row.value,
+        label: row.label,
+        basis: row.basis,
+        execution: row.execution,
+        truth: row.truth,
+        method: EXPLICIT_STATE.to_owned(),
+        depth: None,
+        limits: limits.used(),
+        limit_reached: row.limit_reached,
+        counterexample: None,
+        hints: Vec::new(),
+        warnings: Vec::new().into(),
+        load_buffering_diagnostics: None,
+        verdict_cancellation: None,
+        memory_bound: None,
+        instance_bound: None,
+        exploration,
+        checker: None,
+    }
 }
 
 /// One row of an EN-1 settlement map: the terminal value with its label,
@@ -1233,11 +1923,22 @@ impl Row {
 
     /// A refused replay: `ReplayRefused` with its code, or `failed` for a
     /// fault.
-    pub(super) fn refused(refusal: &ReplayRefusal) -> Result<Self, ExpansionStop> {
-        if let Some(requested) = refusal.native_allocation_requested() {
-            return Err(ExpansionStop::allocation(requested));
+    pub(super) fn refused(refusal: ReplayRefusal) -> Result<Self, ModelCheckSettlementError> {
+        if refusal.output_admission_failure().is_some()
+            || matches!(
+                &refusal,
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
+                    | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+            )
+        {
+            return Err(ModelCheckSettlementError::ReplayMaterialization(refusal));
         }
-        Ok(match refusal {
+        if let Some(requested) = refusal.native_allocation_requested() {
+            return Err(ModelCheckSettlementError::NativeConstruction(
+                ExpansionStop::allocation(requested),
+            ));
+        }
+        Ok(match &refusal {
             ReplayRefusal::Fault(_) => Self::failed(),
             refusal => Self::inconclusive(InconclusiveCause::from_replay_refusal(refusal)),
         })
@@ -1257,6 +1958,27 @@ impl Row {
         Self::incomplete(cause, limit)
     }
 
+    /// Forward a retained run-end cause, projecting only an ordinary named
+    /// resource stop into its terminal limit row.
+    #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+    pub(super) fn stopped_shared_run(
+        cause: &std::sync::Arc<IncompleteCause>,
+        limit: Option<ReachedLimit>,
+    ) -> Self {
+        if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
+            return Self::stopped_run(IncompleteCause::ResourceExhausted, limit);
+        }
+        Self {
+            value: TerminalValue::IncompleteShared(std::sync::Arc::clone(cause)),
+            label: ResultLabel::Failed,
+            basis: SettlementBasis::Unavailable,
+            execution: Execution::ResourceIncomplete,
+            truth: Truth::Unavailable,
+            limit_reached: limit,
+            canonical_refusal: None,
+        }
+    }
+
     /// The row of a certificate check: `accepted`'s when the core accepts
     /// the certificate, `CertificateRejected{rule, at}` when it rejects it,
     /// an `Incomplete` row naming the limit when a limit or cancellation
@@ -1267,20 +1989,37 @@ impl Row {
     pub(super) fn of_check(
         check: Result<TemporalCertificateCheck, ClosureRefusal>,
         accepted: impl FnOnce() -> Result<Self, ExpansionStop>,
-    ) -> Result<Self, ExpansionStop> {
+        output_owner: &mut OutputAdmission,
+    ) -> Result<Self, ModelCheckSettlementError> {
         if let Err(ClosureRefusal::Admission(failure)) = &check {
             if let Some(requested) = failure.allocation_requested() {
-                return Err(ExpansionStop::allocation(requested));
+                return Err(ModelCheckSettlementError::NativeConstruction(
+                    ExpansionStop::allocation(requested),
+                ));
             }
         }
         if let Err(ClosureRefusal::NotSimulated(refusal)) = &check {
             if let Some(requested) = refusal.allocation_requested() {
-                return Err(ExpansionStop::allocation(requested));
+                return Err(ModelCheckSettlementError::NativeConstruction(
+                    ExpansionStop::allocation(requested),
+                ));
             }
         }
         Ok(match check {
-            Ok(TemporalCertificateCheck::Accepted) => return accepted(),
-            Ok(TemporalCertificateCheck::Rejected(CertificateRejection { rule, at })) => {
+            Ok(TemporalCertificateCheck::Accepted) => {
+                return accepted().map_err(ModelCheckSettlementError::NativeConstruction)
+            }
+            Ok(TemporalCertificateCheck::Rejected(rejection)) => {
+                let CertificateRejection { rule, at } = rejection;
+                let at = match SharedCertificateLocus::try_new(at, output_owner) {
+                    Ok(at) => at,
+                    Err((at, failure)) => {
+                        return Err(ModelCheckSettlementError::OutputAdmission {
+                            rejection: CertificateRejection { rule, at },
+                            failure,
+                        });
+                    }
+                };
                 Self::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
             }
             Ok(TemporalCertificateCheck::Stopped(cause)) => {
@@ -1296,7 +2035,9 @@ impl Row {
                     | IncompleteCause::RouteUnavailableRegionMdp
                     | IncompleteCause::PrecisionBudget { .. }
                     | IncompleteCause::IdleTailUndecided(_) => None,
-                    IncompleteCause::FamilySemanticIncomplete(_) => None,
+                    IncompleteCause::FamilySemanticIncomplete(_)
+                    | IncompleteCause::SharedFamilySemanticIncomplete(_)
+                    | IncompleteCause::RetainedFamilySemanticIncomplete(_) => None,
                 };
                 Self::incomplete(cause, limit_reached)
             }
@@ -1330,7 +2071,9 @@ impl Row {
                         }),
                     ),
                     fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
-                        return Err(ExpansionStop::allocation(*requested));
+                        return Err(ModelCheckSettlementError::NativeConstruction(
+                            ExpansionStop::allocation(*requested),
+                        ));
                     }
                     fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Self::failed(),
                 };
@@ -1349,9 +2092,12 @@ impl Row {
     pub(super) fn of_smt_check(
         check: Result<SmtProofCheck, CertificateRejection>,
         basis: ProofBasis,
-    ) -> Result<Self, fsl_eval::simulation::ExpansionStop> {
+        output_owner: &mut OutputAdmission,
+    ) -> Result<Self, ModelCheckSettlementError> {
         Ok(match check {
-            Ok(SmtProofCheck::NativeConstruction(stop)) => return Err(stop),
+            Ok(SmtProofCheck::NativeConstruction(stop)) => {
+                return Err(ModelCheckSettlementError::NativeConstruction(stop))
+            }
             Ok(SmtProofCheck::Verified) => Self::proved(basis, SettlementBasis::ClosedScope),
             Ok(SmtProofCheck::Unverifiable { .. } | SmtProofCheck::Unencodable { .. }) => {
                 Self::proof(
@@ -1371,7 +2117,17 @@ impl Row {
                 Self::incomplete(cause, limit)
             }
             Ok(SmtProofCheck::Fault(_)) => Self::failed(),
-            Err(CertificateRejection { rule, at }) => {
+            Err(rejection) => {
+                let CertificateRejection { rule, at } = rejection;
+                let at = match SharedCertificateLocus::try_new(at, output_owner) {
+                    Ok(at) => at,
+                    Err((at, failure)) => {
+                        return Err(ModelCheckSettlementError::OutputAdmission {
+                            rejection: CertificateRejection { rule, at },
+                            failure,
+                        });
+                    }
+                };
                 Self::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
             }
         })
@@ -1439,13 +2195,112 @@ pub fn checked_subject<'a>(
 }
 
 #[cfg(test)]
+fn unlimited_test_output_owner() -> OutputAdmission {
+    OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: u64::MAX,
+        output_bytes: u64::MAX,
+    })
+}
+
+#[cfg(test)]
+mod replay_materialization_settlement_tests {
+    use super::{ModelCheckSettlementError, ReplayRefusal, Row};
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-259-AC-7")]
+    fn replay_materialization_refusals_remain_typed_settlement_errors() {
+        let failure = OutputAdmissionFailure::OutputBytes {
+            limit: 12,
+            consumed: 8,
+            requested: 5,
+        };
+        let Err(ModelCheckSettlementError::ReplayMaterialization(ReplayRefusal::OutputAdmission(
+            actual,
+        ))) = Row::refused(ReplayRefusal::OutputAdmission(failure))
+        else {
+            panic!("output admission must retain the original replay refusal")
+        };
+        assert_eq!(actual, failure);
+
+        assert!(matches!(
+            Row::refused(ReplayRefusal::ReplayMaterializationHostAllocationFailed {
+                requested: 4096,
+            }),
+            Err(ModelCheckSettlementError::ReplayMaterialization(
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 }
+            ))
+        ));
+        assert!(matches!(
+            Row::refused(ReplayRefusal::ReplayMaterializationReservationSizeOverflow),
+            Err(ModelCheckSettlementError::ReplayMaterialization(
+                ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+            ))
+        ));
+    }
+}
+
+#[cfg(test)]
 mod family_incomplete_settlement_tests {
-    use super::{ClosureRefusal, Execution, Row};
+    use super::{
+        ClosureRefusal, Execution, ModelCheckSettlementError, Row, SharedCertificateLocus,
+    };
     use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
+    use crate::CertificateRejection;
     use crate::TemporalCertificateCheck;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
+
+    fn output_owner() -> fsl_foundation::budget::OutputAdmission {
+        fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        )
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FR-259-AC-7")]
+    fn rejected_locus_denial_keeps_rule_locus_and_typed_owner_failure() {
+        use crate::certificate::{CertificateLocus, CertificateRule};
+        use crate::model_check::settle::ModelCheckSettlementError;
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+
+        let locus = "/proof/rejected".to_owned();
+        let original_ptr = locus.as_ptr();
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let result = Row::of_check(
+            Ok(TemporalCertificateCheck::Rejected(CertificateRejection {
+                rule: CertificateRule::ShapeMismatch,
+                at: CertificateLocus::CertificatePointer(locus),
+            })),
+            || panic!("a rejected certificate cannot be accepted"),
+            &mut owner,
+        );
+        let Err(ModelCheckSettlementError::OutputAdmission { rejection, failure }) = result else {
+            panic!("the original output-owner denial must remain typed")
+        };
+        assert_eq!(rejection.rule, CertificateRule::ShapeMismatch);
+        let CertificateLocus::CertificatePointer(locus) = rejection.at else {
+            panic!("the original native locus kind must be retained")
+        };
+        assert_eq!(locus, "/proof/rejected");
+        assert_eq!(locus.as_ptr(), original_ptr);
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: 0,
+                consumed: 0,
+                requested: u64::try_from(SharedCertificateLocus::retained_bytes()).unwrap(),
+            }
+        );
+    }
 
     #[test]
     #[trace("FR-090-AC-27")]
@@ -1458,19 +2313,32 @@ mod family_incomplete_settlement_tests {
             value_path: None,
             source: None,
         };
+        let code_ptr = cause.code.as_ptr();
+        let mut owner = output_owner();
         let row = Row::of_check(
-            Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
+            Ok(TemporalCertificateCheck::FamilyIncomplete(cause)),
             || panic!("an incomplete certificate is not accepted"),
+            &mut owner,
         )
         .expect("a semantic incomplete report needs no native construction");
 
         assert_eq!(row.basis, SettlementBasis::Unavailable);
         assert_eq!(row.limit_reached, None);
+        let TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual)) =
+            &row.value
+        else {
+            panic!("the original semantic incomplete remains the terminal cause");
+        };
+        assert_eq!(actual.code, "unavailable_observation");
+        assert_eq!(actual.code.as_ptr(), code_ptr);
+        assert_eq!(actual.cause, "missing-required-valuation");
         assert!(matches!(
-            row.value,
-            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
-                if actual.as_ref() == &cause
+            &actual.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
         ));
+        assert_eq!(actual.occurrence_index, Some(2));
+        assert!(actual.value_path.is_none());
+        assert!(actual.source.is_none());
     }
     #[trace("FR-259-AC-7", "FR-259-AC-8")]
     #[test]
@@ -1492,10 +2360,14 @@ mod family_incomplete_settlement_tests {
                     KeyRefusal::Canonical(error.clone()),
                 ))),
             ] {
-                let settled =
-                    Row::of_check(Err(refusal), || panic!("a resource stop cannot accept"));
+                let mut owner = output_owner();
+                let settled = Row::of_check(
+                    Err(refusal),
+                    || panic!("a resource stop cannot accept"),
+                    &mut owner,
+                );
                 if let EncodingRefusal::Allocation { requested } = &error {
-                    let Err(stop) = settled else {
+                    let Err(ModelCheckSettlementError::NativeConstruction(stop)) = settled else {
                         panic!("a physical allocator failure publishes no record");
                     };
                     assert_eq!(stop.allocation_requested, Some(*requested));
@@ -1529,12 +2401,15 @@ mod diagnostic_handoff_tests {
             depth: 0,
             stats: RunStats::default(),
         };
+        let mut request_owner = unlimited_test_output_owner();
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
-            |_| panic!("a bound-reached verdict has no certificate to check"),
-            |_| panic!("a bound-reached verdict has no counterexample to replay"),
-        );
+            &mut request_owner,
+            |_, _| panic!("a bound-reached verdict has no certificate to check"),
+            |_, _| panic!("a bound-reached verdict has no counterexample to replay"),
+        )
+        .expect("bound-reached outcome settles");
         let caller = Cancel::new();
         let _counting = caller.count_charges();
         let snapshot = VerdictCancellation::capture(&caller);
@@ -1544,10 +2419,11 @@ mod diagnostic_handoff_tests {
             .expect("canonical native transition");
         let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)
             .expect("canonical native transition");
-        record.warnings.push(RecordWarning::LoadBufferingShape {
+        record.warnings = vec![RecordWarning::LoadBufferingShape {
             load: load.clone(),
             store: store.clone(),
-        });
+        }]
+        .into();
         let pair_bytes = u64::try_from(
             std::mem::size_of::<RecordWarning>() + load.retained_bytes() + store.retained_bytes(),
         )
@@ -1566,6 +2442,7 @@ mod diagnostic_handoff_tests {
                 value_occurrences: 0,
                 work_units: 0,
                 result_units: 0,
+                projection_bytes: 0,
             },
             max_candidates: 0,
         };
@@ -1613,9 +2490,13 @@ mod diagnostic_handoff_tests {
         );
         assert_eq!(
             terminal.warnings().count(),
-            0,
+            1,
             "stream pairs are not duplicated into legacy warnings"
         );
+        assert!(matches!(
+            terminal.warnings().next(),
+            Some(crate::RecordedWarningView::LoadBufferingShape { .. })
+        ));
         let stream = terminal
             .load_buffering_diagnostics()
             .expect("original stream");
@@ -1662,6 +2543,7 @@ mod diagnostic_handoff_tests {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         };
         let grant = DiagnosticGrant {
             retained_bytes: 0,
@@ -1681,12 +2563,15 @@ mod diagnostic_handoff_tests {
             limit: None,
             stats: RunStats::default(),
         };
+        let mut request_owner = unlimited_test_output_owner();
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
-            |_| panic!("cancelled work has no proof"),
-            |_| panic!("cancelled work has no counterexample"),
-        );
+            &mut request_owner,
+            |_, _| panic!("cancelled work has no proof"),
+            |_, _| panic!("cancelled work has no counterexample"),
+        )
+        .expect("cancelled outcome settles");
         record.verdict_cancellation = Some(snapshot);
         let diagnostic_stop = owner
             .retain(1)
@@ -1751,6 +2636,7 @@ mod diagnostic_handoff_tests {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         })
         .with_cancel(caller.clone());
         meter
@@ -1762,12 +2648,15 @@ mod diagnostic_handoff_tests {
             limit: None,
             stats: RunStats::default(),
         };
+        let mut request_owner = unlimited_test_output_owner();
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
-            |_| panic!("cancelled work produced no proof"),
-            |_| panic!("cancelled work produced no counterexample"),
-        );
+            &mut request_owner,
+            |_, _| panic!("cancelled work produced no proof"),
+            |_, _| panic!("cancelled work produced no counterexample"),
+        )
+        .expect("cancelled outcome settles");
         let snapshot = VerdictCancellation::capture(&caller);
         record.verdict_cancellation = Some(snapshot);
         let terminal = record
@@ -1791,6 +2680,264 @@ mod diagnostic_handoff_tests {
             terminal.load_buffering_diagnostics().is_none(),
             "the model-only settlement has no protocol diagnostic producer"
         );
+    }
+}
+
+#[cfg(test)]
+mod shared_stop_outcome_tests {
+    use super::*;
+    use filament_exact::CancelCause;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-126-AC-26", "FR-169-AC-8", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn shared_stop_outcome_updates_stats_and_forwards_original_cause_handle() {
+        let cause = std::sync::Arc::new(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        });
+        let stats = RunStats {
+            product_states: 3,
+            ..RunStats::default()
+        };
+        let outcome = ModelCheckOutcome::<ModelTransition>::StoppedShared {
+            cause: std::sync::Arc::clone(&cause),
+            limit: None,
+            stats: RunStats::default(),
+        }
+        .with_stats(stats);
+        assert_eq!(outcome.stats(), stats);
+
+        let mut request_owner = unlimited_test_output_owner();
+        let record = settle(
+            outcome,
+            &ModelCheckLimits::default(),
+            &mut request_owner,
+            |_, _| panic!("a stopped run has no certificate to check"),
+            |_, _| panic!("a stopped run has no counterexample to replay"),
+        )
+        .expect("sharing an already admitted stop cannot fail settlement");
+        assert_eq!(record.exploration, Some(stats));
+        let TerminalValue::IncompleteShared(retained) = record.value else {
+            panic!("a non-limit shared cause remains shared in the terminal row");
+        };
+        assert!(std::sync::Arc::ptr_eq(&cause, &retained));
+    }
+}
+
+#[cfg(test)]
+mod retained_terminal_tests {
+    use super::*;
+    use crate::ExactRational;
+    use filament_exact::{CancelCause, Integer, Rational};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    fn record_with(value: TerminalValue) -> ModelCheckRecord {
+        let mut request_owner = unlimited_test_output_owner();
+        let mut record = settle(
+            ModelCheckOutcome::<ModelTransition>::BoundReached {
+                depth: 1,
+                stats: RunStats::default(),
+            },
+            &ModelCheckLimits::default(),
+            &mut request_owner,
+            |_, _| panic!("a bound-reached run has no certificate"),
+            |_, _| panic!("a bound-reached run has no counterexample"),
+        )
+        .expect("bound-reached settlement");
+        record.value = value;
+        record
+    }
+
+    fn dynamically_retained_cause() -> IncompleteCause {
+        IncompleteCause::PrecisionBudget {
+            lower: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
+                0_i64,
+            )))),
+            upper: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
+                1_i64,
+            )))),
+        }
+    }
+
+    #[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn model_terminal_retention_splits_value_and_returns_original_on_denial() {
+        let cause = dynamically_retained_cause();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        });
+        let (terminal, native) = record_with(TerminalValue::Incomplete(cause))
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut owner,
+                |_| None::<()>,
+            )
+            .expect("the owner admits one shared source");
+        let crate::TerminalValue::IncompleteShared(terminal_cause) = terminal.storage_value()
+        else {
+            panic!("the terminal keeps its funded shared native cause")
+        };
+        let crate::TerminalValue::IncompleteShared(native_cause) = native.value.native_value()
+        else {
+            panic!("the model view keeps the sibling handle")
+        };
+        assert!(std::sync::Arc::ptr_eq(terminal_cause, native_cause));
+
+        let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let denied_cause = dynamically_retained_cause();
+        let denied_lower = match &denied_cause {
+            IncompleteCause::PrecisionBudget { lower, .. } => lower.as_ref() as *const _,
+            _ => unreachable!("the dynamic retention fixture has a precision source"),
+        };
+        let error = record_with(TerminalValue::Incomplete(denied_cause))
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut denied_owner,
+                |_| None::<()>,
+            )
+            .expect_err("the owner refuses an unfunded source");
+        let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
+            panic!("the owner denial retains the source record")
+        };
+        assert!(matches!(
+            &original.value,
+            TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { .. })
+        ));
+        let TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, .. }) =
+            &original.value
+        else {
+            unreachable!("the denied source remains the original precision cause")
+        };
+        assert!(std::ptr::eq(denied_lower, lower.as_ref()));
+        assert!(matches!(
+            failure,
+            OutputAdmissionFailure::OutputBytes { limit: 0, .. }
+        ));
+        assert_eq!(denied_owner.output_bytes(), 0);
+
+        let mut invalid_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        });
+        let error = record_with(TerminalValue::Refuted)
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut invalid_owner,
+                |_| None::<()>,
+            )
+            .expect_err("a refuted value needs reproduced evidence before splitting");
+        assert!(matches!(
+            error,
+            ModelCheckTerminalRetentionError::Terminal {
+                refusal: TerminalRecordRefusal::RefutedWithoutCounterexample,
+                ..
+            }
+        ));
+        assert_eq!(invalid_owner.output_bytes(), 0);
+    }
+
+    #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn model_terminal_retention_shares_original_warnings_and_restores_them_on_denial() {
+        let limits = filament_canonical::Limits::new(1024);
+        let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
+            .expect("canonical load transition");
+        let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)
+            .expect("canonical store transition");
+        let load_operation = load.operation().as_ptr();
+        let warnings = vec![RecordWarning::LoadBufferingShape { load, store }];
+        let warnings_storage = warnings.as_ptr();
+        let mut record = record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }));
+        record.warnings = warnings.into();
+
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        });
+        let (terminal, native) = record
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut owner,
+                |_| None::<()>,
+            )
+            .expect("the original warning list and value share one admitted source transaction");
+        assert_eq!(native.warnings.as_ptr(), warnings_storage);
+        let [RecordWarning::LoadBufferingShape { load, .. }] = &native.warnings[..] else {
+            panic!("the native record retains its original warning");
+        };
+        assert_eq!(load.operation().as_ptr(), load_operation);
+        assert_eq!(terminal.warnings().count(), 1);
+
+        let mut value_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        });
+        record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }))
+        .into_terminal_retaining(
+            RequestIndex::new(3),
+            BackendId::new("en-1"),
+            &mut value_owner,
+            |_| None::<()>,
+        )
+        .expect("the value-only baseline is admitted");
+        let value_only_bytes = value_owner.output_bytes();
+
+        let limits = filament_canonical::Limits::new(1024);
+        let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
+            .expect("canonical load transition");
+        let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)
+            .expect("canonical store transition");
+        let load_operation = load.operation().as_ptr();
+        let warnings = vec![RecordWarning::LoadBufferingShape { load, store }];
+        let warnings_storage = warnings.as_ptr();
+        let mut record = record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }));
+        record.warnings = warnings.into();
+        let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: value_only_bytes,
+        });
+        let error = record
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut denied_owner,
+                |_| None::<()>,
+            )
+            .expect_err("the same owner must admit the extra warning source too");
+        let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
+            panic!("the denial returns the original full native record");
+        };
+        assert_eq!(denied_owner.output_bytes(), 0);
+        assert!(matches!(
+            failure,
+            OutputAdmissionFailure::OutputBytes { .. }
+        ));
+        assert_eq!(original.warnings.as_ptr(), warnings_storage);
+        let [RecordWarning::LoadBufferingShape { load, .. }] = &original.warnings[..] else {
+            panic!("warning denial keeps the original warning");
+        };
+        assert_eq!(load.operation().as_ptr(), load_operation);
+        assert!(matches!(
+            original.value,
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            })
+        ));
     }
 }
 

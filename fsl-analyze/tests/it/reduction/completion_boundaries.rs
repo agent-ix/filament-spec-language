@@ -39,32 +39,34 @@ fn the_twentieth_stored_state_completes_the_constrained_cube() {
             )
             .expect("the checked constrained subject admits");
         if maximum < 20 {
-            assert_eq!(
-                actual,
-                ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: u64::try_from(maximum).expect("small budget"),
-                    }),
-                    stats: actual.stats(),
-                },
-                "budget={maximum}"
+            assert!(
+                matches!(
+                    &actual,
+                    ModelCheckOutcome::Stopped {
+                        cause: IncompleteCause::ResourceExhausted,
+                        limit: Some(ReachedLimit {
+                            limit: ModelCheckLimit::MaxStates,
+                            value,
+                        }),
+                        ..
+                    } if *value == u64::try_from(maximum).expect("small budget")
+                ),
+                "budget={maximum}: {actual:?}"
             );
             assert_eq!(
                 actual.stats().product_states,
                 u64::try_from(maximum).expect("small budget")
             );
         } else {
-            assert_eq!(
-                actual,
+            assert!(matches!(
+                &actual,
                 ModelCheckOutcome::Reduction {
                     cause: ReductionCause::ConstraintReached {
                         boundary_states: 12
                     },
-                    stats: actual.stats(),
+                    ..
                 }
-            );
+            ));
             assert_eq!(actual.stats().product_states, 20);
             assert_eq!(actual.stats().product_edges, 24);
         }
@@ -99,13 +101,13 @@ fn an_initial_boundary_never_becomes_a_deadlock_or_a_safety_stutter() {
                 },
             )
             .expect("one initial state fits exactly");
-        assert_eq!(
-            actual,
+        assert!(matches!(
+            &actual,
             ModelCheckOutcome::Reduction {
                 cause: ReductionCause::ConstraintReached { boundary_states: 1 },
-                stats: actual.stats(),
+                ..
             }
-        );
+        ));
         assert_eq!(actual.stats().product_states, 1);
         assert_eq!(actual.stats().product_edges, 0);
         assert_eq!(actual.stats().stutter_edges, 0);
@@ -134,13 +136,13 @@ fn a_liveness_initial_boundary_never_gains_a_stutter_lasso() {
             },
         )
         .expect("one initial boundary per binding fits exactly");
-    assert_eq!(
-        actual,
+    assert!(matches!(
+        &actual,
         ModelCheckOutcome::Reduction {
             cause: ReductionCause::ConstraintReached { boundary_states: 1 },
-            stats: actual.stats(),
+            ..
         }
-    );
+    ));
     assert_eq!(actual.stats().product_states, 3);
     assert_eq!(actual.stats().product_edges, 0);
     assert_eq!(actual.stats().stutter_edges, 0);
@@ -164,19 +166,23 @@ fn a_liveness_initial_boundary_never_gains_a_stutter_lasso() {
             },
         )
         .expect("the run stops rather than refuses");
-    assert_eq!(
-        stopped,
+    assert!(matches!(
+        &stopped,
         ModelCheckOutcome::Reduction {
             cause: ReductionCause::ConstraintReached { boundary_states: 1 },
-            stats: stopped.stats(),
+            ..
         }
-    );
+    ));
     assert_eq!(stopped.stats().product_states, 1);
 }
 
 #[trace("FR-158-AC-1", "FR-158-AC-3")]
 #[test]
 fn a_false_initial_letter_refutes_before_the_initial_constraint_cuts() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = constrained_count(&[infinite("always holds(x.v = 1)")]);
     let outcome = run(
         &world,
@@ -190,12 +196,11 @@ fn a_false_initial_letter_refutes_before_the_initial_constraint_cuts() {
     assert_eq!(path(&world, &outcome), [(0, 0, 0)]);
     assert_eq!(outcome.stats().product_states, 1);
     assert_eq!(outcome.stats().product_edges, 0);
-    assert_eq!(
-        world
-            .settle_clause(0, vec![atom(|v| Some(v == 1))], &outcome)
-            .value,
+    let record = world.settle_clause(0, vec![atom(|v| Some(v == 1))], outcome, &mut output_owner);
+    assert!(matches!(
+        record.value.native_value(),
         TerminalValue::Refuted
-    );
+    ));
 }
 
 #[trace("FR-158-AC-2")]
@@ -216,15 +221,15 @@ fn a_liveness_claim_under_a_constraint_settles_constraint_reached_never_holds() 
         .expect("the constrained liveness run admits");
     // The unconstrained run holds (FR-158-AC-2); under `Low` no boundary
     // state is stutter-extended, so no lasso forms and the cut is reported.
-    assert_eq!(
-        actual,
+    assert!(matches!(
+        &actual,
         ModelCheckOutcome::Reduction {
             cause: ReductionCause::ConstraintReached {
                 boundary_states: 12
             },
-            stats: actual.stats(),
+            ..
         }
-    );
+    ));
     assert_eq!(actual.stats().stutter_edges, 0);
 }
 

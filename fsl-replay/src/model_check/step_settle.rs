@@ -9,11 +9,11 @@
 //! `Proved{Inductive{depth: 1}}` with basis `decisive-witness`; a record no
 //! candidate settles is `unsupported` (V-8).
 
-use crate::certificate::{CertificateLocus, CertificateRule};
+use crate::certificate::CertificateRule;
 use crate::model_check::settle::Truth;
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalRecord,
-    TerminalValue, UnavailabilityCause,
+    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use std::sync::Arc;
@@ -35,8 +35,8 @@ pub enum BackendCertificate {
     Rejected {
         /// The check rule that failed.
         rule: CertificateRule,
-        /// Where the rule failed.
-        at: CertificateLocus,
+        /// The original typed locus shared with aggregate rejection output.
+        at: SharedCertificateLocus,
     },
     /// A request-funded cause shared by repeated stopped records.
     StoppedShared(Arc<IncompleteCause>),
@@ -67,6 +67,8 @@ pub enum StepBackendOutcome {
 /// FR-331 records for it.
 #[derive(Debug)]
 pub enum OtherBackendResult {
+    /// A terminal value shared by request-funded source retention.
+    Shared(Arc<TerminalValue>),
     /// `inconclusive`, such as a solver `unknown` (`solver-inconclusive`).
     Inconclusive(InconclusiveCause),
     /// `incomplete`: a timeout, a limit or a cancellation.
@@ -157,6 +159,7 @@ pub fn settle_step_simulation(outcome: StepBackendOutcome) -> StepSimulationSett
                 truth: Truth::Pending,
             },
             OtherBackendResult::Incomplete(cause) => unavailable(TerminalValue::Incomplete(cause)),
+            OtherBackendResult::Shared(value) => unavailable(TerminalValue::Shared(value)),
             OtherBackendResult::IncompleteShared(cause) => {
                 unavailable(TerminalValue::IncompleteShared(cause))
             }
@@ -182,13 +185,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-
-    fn proved(certification: Certification) -> TerminalValue {
-        TerminalValue::Proved {
-            basis: ProofBasis::Inductive { depth: 1 },
-            certification,
-        }
-    }
+    use crate::certificate::CertificateLocus;
 
     /// TC-551 step 4, settlement only: a holding obligation settles
     /// `Proved{Inductive{1}}`, `Certified` only on a verified certificate.
@@ -201,7 +198,13 @@ mod tests {
             (BackendCertificate::Verified, Certification::Certified),
         ] {
             let settled = settle_step_simulation(StepBackendOutcome::Holds { certificate });
-            assert_eq!(settled.value, proved(certification));
+            assert!(matches!(
+                &settled.value,
+                TerminalValue::Proved {
+                    basis: ProofBasis::Inductive { depth: 1 },
+                    certification: actual,
+                } if *actual == certification
+            ));
             assert_eq!(settled.basis, SettlementBasis::DecisiveWitness);
             assert_eq!(settled.truth, Truth::Satisfied);
         }
@@ -214,17 +217,17 @@ mod tests {
     #[test]
     fn a_counterexample_is_inconclusive_and_no_candidate_is_unsupported() {
         let failed = settle_step_simulation(StepBackendOutcome::Counterexample);
-        assert_eq!(
-            failed.value,
+        assert!(matches!(
+            &failed.value,
             TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
-        );
+        ));
         assert_eq!(failed.basis, SettlementBasis::Unsettled);
-        assert_ne!(failed.value, TerminalValue::Refuted);
+        assert!(!matches!(&failed.value, TerminalValue::Refuted));
         let none = settle_step_simulation(StepBackendOutcome::NoCandidate);
-        assert_eq!(
-            none.value,
+        assert!(matches!(
+            &none.value,
             TerminalValue::Unsupported(UnavailabilityCause::BackendAbsent)
-        );
+        ));
         assert_eq!(none.truth, Truth::Unavailable);
     }
 
@@ -233,22 +236,33 @@ mod tests {
     #[trace("TC-551", "FR-146-AC-7")]
     #[test]
     fn a_rejected_certificate_settles_inconclusive_never_proved() {
-        let at = CertificateLocus::Query {
+        let locus = CertificateLocus::Query {
             part: crate::certificate::QueryPart::Step { row: None },
         };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1,
+                output_bytes: u64::try_from(SharedCertificateLocus::retained_bytes())
+                    .expect("the shared locus layout fits the test owner"),
+            },
+        );
+        let at = SharedCertificateLocus::try_new(locus, &mut owner)
+            .expect("the test owner admits the shared locus");
         let settled = settle_step_simulation(StepBackendOutcome::Holds {
             certificate: BackendCertificate::Rejected {
                 rule: CertificateRule::QueryMismatch,
                 at: at.clone(),
             },
         });
-        assert_eq!(
-            settled.value,
-            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                rule: CertificateRule::QueryMismatch,
-                at,
-            })
-        );
+        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+            rule,
+            at: actual,
+        }) = &settled.value
+        else {
+            panic!("a rejected certificate settles inconclusive");
+        };
+        assert_eq!(*rule, CertificateRule::QueryMismatch);
+        assert!(std::ptr::eq(actual.as_locus(), at.as_locus()));
         assert_eq!(settled.basis, SettlementBasis::Unsettled);
         assert_eq!(settled.truth, Truth::Pending);
     }

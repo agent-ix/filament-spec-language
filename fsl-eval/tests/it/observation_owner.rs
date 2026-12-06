@@ -3,6 +3,7 @@
 //! activation and repair authority rules from `filament-observation` and
 //! holds no second implementation of them.
 
+use fsl_eval::temporal::evidence::ActivationState;
 use ix_trace_rs::trace;
 use std::path::{Path, PathBuf};
 
@@ -284,10 +285,11 @@ fn evidence_calls_consume_optional_activation_views_for_scopes_and_instances() {
     delivery.guard = Some(false);
     request.deliveries.push(delivery);
     let inactive = fixture::call(&env, &subject, &request).expect("owner inactive");
+    let inactive = inactive.result();
     assert_eq!(inactive.activation, ActivationState::Inactive);
     assert!(inactive.instances.is_empty());
     assert_eq!(
-        inactive.non_value.expect("inactive detail").kind,
+        inactive.non_value.as_ref().expect("inactive detail").kind,
         NonValueKind::Inactive
     );
     for (closure, evidence, kind) in [
@@ -311,8 +313,12 @@ fn evidence_calls_consume_optional_activation_views_for_scopes_and_instances() {
         unknown.trigger_scope = closure;
         unknown.trigger_evidence = evidence;
         let result = fixture::call(&env, &subject, &unknown).expect("owner unknown");
+        let result = result.result();
         assert_eq!(result.activation, ActivationState::Unknown);
-        assert_eq!(result.non_value.expect("unknown detail").code, kind);
+        assert_eq!(
+            result.non_value.as_ref().expect("unknown detail").code,
+            kind
+        );
     }
     let env = fixture::env(fixture::EACH, fixture::ONE_CAPTURE);
     let atom = env.atom("p");
@@ -329,6 +335,7 @@ fn evidence_calls_consume_optional_activation_views_for_scopes_and_instances() {
     ];
     let result = fixture::call(&env, &subject, &request)
         .expect("two instance-specific activation histories");
+    let result = result.result();
     assert_eq!(result.activation, ActivationState::Active);
     assert_eq!(result.truth, Some(Truth::True));
     assert_eq!(result.instances.len(), 2);
@@ -618,14 +625,18 @@ struct Disagreement {
 
 /// Equal answers pass; any other pair is reported with the case and both
 /// answers, never passed on as either one.
-fn agree(case: &str, evaluator: &str, stated: &str) -> Result<(), Disagreement> {
+fn agree(
+    case: &str,
+    evaluator: (ActivationState, &str),
+    stated: (ActivationState, &str),
+) -> Result<(), Disagreement> {
     if evaluator == stated {
         return Ok(());
     }
     Err(Disagreement {
         case: case.to_owned(),
-        evaluator: evaluator.to_owned(),
-        stated: stated.to_owned(),
+        evaluator: format!("{:?} {}", evaluator.0, evaluator.1),
+        stated: format!("{:?} {}", stated.0, stated.1),
     })
 }
 
@@ -659,10 +670,13 @@ fn the_owner_activation_gives_the_dispositions_fr_524_states() {
             held.state = record;
         }
         let result = fixture::call(&env, &subject, &asked).expect("a result");
-        format!(
-            "{:?} {}",
+        let result = result.result();
+        (
             result.activation,
-            result.non_value.map_or("none", |non_value| non_value.code)
+            result
+                .non_value
+                .as_ref()
+                .map_or("none", |non_value| non_value.code),
         )
     };
     let complete = ProgressCompleteness::Complete { through: 100 };
@@ -670,32 +684,50 @@ fn the_owner_activation_gives_the_dispositions_fr_524_states() {
         (
             "FR-524-AC-27: closed scope, admitted evidence, no instance",
             reported(ProgressClosure::Closed, TriggerEvidence::Admitted, complete),
-            "Inactive no-trigger-admitted",
+            (
+                fsl_eval::temporal::evidence::ActivationState::Inactive,
+                "no-trigger-admitted",
+            ),
         ),
         (
             "FR-524-AC-27: open scope",
             reported(ProgressClosure::Open, TriggerEvidence::Admitted, complete),
-            "Unknown trigger-scope-open",
+            (
+                fsl_eval::temporal::evidence::ActivationState::Unknown,
+                "trigger-scope-open",
+            ),
         ),
         (
             "FR-524-AC-28: missing evidence, closed",
             reported(ProgressClosure::Closed, TriggerEvidence::Missing, complete),
-            "Unknown trigger-evidence-missing",
+            (
+                fsl_eval::temporal::evidence::ActivationState::Unknown,
+                "trigger-evidence-missing",
+            ),
         ),
         (
             "FR-524-AC-28: missing evidence, open",
             reported(ProgressClosure::Open, TriggerEvidence::Missing, complete),
-            "Unknown trigger-evidence-missing",
+            (
+                fsl_eval::temporal::evidence::ActivationState::Unknown,
+                "trigger-evidence-missing",
+            ),
         ),
         (
             "FR-524-AC-28: refused evidence, closed",
             reported(ProgressClosure::Closed, TriggerEvidence::Refused, complete),
-            "Unknown trigger-evidence-refused",
+            (
+                fsl_eval::temporal::evidence::ActivationState::Unknown,
+                "trigger-evidence-refused",
+            ),
         ),
         (
             "FR-524-AC-28: refused evidence, open",
             reported(ProgressClosure::Open, TriggerEvidence::Refused, complete),
-            "Unknown trigger-evidence-refused",
+            (
+                fsl_eval::temporal::evidence::ActivationState::Unknown,
+                "trigger-evidence-refused",
+            ),
         ),
         (
             "FR-524-AC-29: closed scope, incomplete trigger record",
@@ -704,17 +736,24 @@ fn the_owner_activation_gives_the_dispositions_fr_524_states() {
                 TriggerEvidence::Admitted,
                 ProgressCompleteness::Incomplete,
             ),
-            "Unknown trigger-scope-open",
+            (
+                fsl_eval::temporal::evidence::ActivationState::Unknown,
+                "trigger-scope-open",
+            ),
         ),
     ];
     let failures: Vec<_> = cases
         .iter()
-        .filter_map(|(case, evaluator, stated)| agree(case, evaluator, stated).err())
+        .filter_map(|(case, evaluator, stated)| agree(case, *evaluator, *stated).err())
         .collect();
     assert!(failures.is_empty(), "disagreements: {failures:?}");
     // A disagreement is reported naming the case and both answers.
     assert_eq!(
-        agree(cases[0].0, "Unknown trigger-scope-open", cases[0].2),
+        agree(
+            cases[0].0,
+            (ActivationState::Unknown, "trigger-scope-open"),
+            cases[0].2,
+        ),
         Err(Disagreement {
             case: cases[0].0.to_owned(),
             evaluator: "Unknown trigger-scope-open".to_owned(),
@@ -740,7 +779,7 @@ fn a_position_equal_to_a_covered_one_under_a_new_identity_is_an_uncovered_member
     let mut asked = fixture::request(&env, fixture::at_t0(&values));
     asked.progress_ledger = Some(fsl_eval::temporal::ProgressLedger::new());
     let first = fixture::call(&env, &subject, &asked).expect("the first request");
-    asked.progress_ledger = first.progress_ledger.clone();
+    asked.progress_ledger = first.result().progress_ledger.clone();
     let mut twin = fixture::position(0, &values);
     twin.observation = fsl_eval::temporal::evidence::EvidenceRef::named("twin-of-obs0");
     asked.positions.push(twin);

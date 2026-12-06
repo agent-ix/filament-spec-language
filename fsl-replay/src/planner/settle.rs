@@ -11,9 +11,9 @@
 use ix_trace_rs::implements;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use serde_json::{json, Map, Value};
 
@@ -24,10 +24,10 @@ use super::key::{ExtentClass, FairnessKey, KeyWireError};
 use super::request::{
     EnvironmentRecord, PremiseResult, RecordSupplies, SettlementRequest, SlotFill,
 };
-use crate::outcome::{ItemLabel, OutcomeItem};
+use crate::outcome::ItemLabel;
 use crate::proof_result::{
     Certification, CertificationPolicy, IncompleteCause, InconclusiveCause, PremiseOutcome,
-    SettlementBasis, TerminalRecord, TerminalValue, TransferReason, UnavailabilityCause,
+    SettlementBasis, TerminalValue, TransferReason, UnavailabilityCause,
 };
 use filament_exact::NodeKey;
 use fsl_foundation::node_wire::node_key_to_json;
@@ -57,7 +57,7 @@ impl Default for Budget {
 /// Why a settlement could not run. These are caller defects, not requests
 /// the planner refuses: a request from [`super::read_settlement_request`]
 /// against the same declaration never hits [`Self::Mismatch`].
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum SettleRefusal {
     /// The original admitted operation stopped or denied cumulative native work.
     #[error(transparent)]
@@ -122,7 +122,7 @@ impl PlannerValue {
 }
 
 /// A typed cause of a slot outcome or of the item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum PlannerCause {
     /// An `inconclusive` cause, a planner-only one included.
     Inconclusive(InconclusiveCause),
@@ -145,6 +145,13 @@ pub enum PlannerCause {
     WorkLimit {
         /// The budget.
         value: u64,
+    },
+    /// A cause encoded by the canonical terminal-record writer.
+    Wire {
+        /// The FR-331 member name.
+        member: &'static str,
+        /// The serialized cause retained for both slot and item rows.
+        value: Arc<Value>,
     },
 }
 
@@ -204,7 +211,7 @@ pub(super) fn label_str(label: ItemLabel) -> &'static str {
 
 /// One slot's outcome, with the source region of the declaration member that
 /// produced the slot.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct SlotOutcome {
     /// The slot index.
     pub slot: usize,
@@ -219,7 +226,7 @@ pub struct SlotOutcome {
     /// A `bounded` extent's bounds, as written.
     pub bounds: Vec<Value>,
     /// The slot's typed cause, when it has one.
-    pub cause: Option<PlannerCause>,
+    pub cause: Option<Arc<PlannerCause>>,
     /// The declaration member that produced the slot (FSpec FR-322 source
     /// map).
     pub source: Option<SourceRegion>,
@@ -236,7 +243,7 @@ pub enum ConclusionExtent {
 
 /// FSpec FR-488 "Conclusion record": one source-bound record of a `proved`
 /// guarantee.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Conclusion {
     /// The checked package's identity.
     pub package: String,
@@ -259,14 +266,14 @@ pub struct Conclusion {
 }
 
 /// FSpec FR-492 "Planner result".
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlannerResult {
     /// The item's role and node.
     pub item: (ItemRole, NodeKey),
     /// The FR-360 label.
     pub value: PlannerValue,
     /// The item's cause, on every label but `proved`.
-    pub cause: Option<PlannerCause>,
+    pub cause: Option<Arc<PlannerCause>>,
     /// A `proved` item's certification: `trusted` when any deciding premise
     /// is, else `uncertified` when any is, else `certified`.
     pub certification: Option<Certification>,
@@ -291,19 +298,24 @@ pub struct PlannerResult {
 pub(super) fn under_policy(
     policy: CertificationPolicy,
     value: PlannerValue,
-    cause: Option<PlannerCause>,
+    cause: Option<Arc<PlannerCause>>,
     certification: Option<Certification>,
-) -> (PlannerValue, Option<PlannerCause>, Option<Certification>) {
+) -> (
+    PlannerValue,
+    Option<Arc<PlannerCause>>,
+    Option<Certification>,
+) {
     match certification {
         Some(certification) if value == PlannerValue::Proved && policy.withholds(certification) => {
             (
                 PlannerValue::Inconclusive,
-                Some(PlannerCause::Inconclusive(
-                    InconclusiveCause::ProofNotCertified {
+                Some(
+                    PlannerCause::Inconclusive(InconclusiveCause::ProofNotCertified {
                         basis: None,
                         certification,
-                    },
-                )),
+                    })
+                    .into(),
+                ),
                 None,
             )
         }
@@ -404,11 +416,12 @@ pub(crate) fn settle_declared(
         return Ok(PlannerResult {
             item,
             value: PlannerValue::Inconclusive,
-            cause: Some(PlannerCause::Inconclusive(
-                InconclusiveCause::TransferNotPreserving {
+            cause: Some(
+                PlannerCause::Inconclusive(InconclusiveCause::TransferNotPreserving {
                     reason: TransferReason::Fragment { operator },
-                },
-            )),
+                })
+                .into(),
+            ),
             certification: None,
             slots: Vec::new(),
             conclusion: None,
@@ -428,7 +441,7 @@ pub(crate) fn settle_declared(
             return Ok(PlannerResult {
                 item,
                 value: PlannerValue::Incomplete,
-                cause: Some(PlannerCause::WorkLimit { value: max_work }),
+                cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
                 certification: None,
                 slots,
                 conclusion: None,
@@ -464,7 +477,7 @@ pub(crate) fn settle_declared(
 
 /// FSpec FR-492 "Decision order": the first slot, in slot order, whose
 /// outcome is neither `proved` nor `supplied` decides the item.
-pub(super) fn decide(slots: &[SlotOutcome]) -> (PlannerValue, Option<PlannerCause>) {
+pub(super) fn decide(slots: &[SlotOutcome]) -> (PlannerValue, Option<Arc<PlannerCause>>) {
     let deciding = slots.iter().find(|outcome| !outcome.value.settles());
     let Some(outcome) = deciding else {
         return (PlannerValue::Proved, None);
@@ -478,12 +491,13 @@ pub(super) fn decide(slots: &[SlotOutcome]) -> (PlannerValue, Option<PlannerCaus
         }
         other => (
             PlannerValue::Inconclusive,
-            Some(PlannerCause::Inconclusive(
-                InconclusiveCause::PremiseUnproved {
+            Some(
+                PlannerCause::Inconclusive(InconclusiveCause::PremiseUnproved {
                     premise: u64::try_from(outcome.slot).unwrap_or(u64::MAX),
                     result: other.premise_outcome(),
-                },
-            )),
+                })
+                .into(),
+            ),
         ),
     }
 }
@@ -567,13 +581,14 @@ fn slot_outcome(
                 bare(
                     SlotValue::Label(ItemLabel::Inconclusive),
                     None,
-                    Some(PlannerCause::Inconclusive(
-                        InconclusiveCause::TransferNotPreserving {
+                    Some(
+                        PlannerCause::Inconclusive(InconclusiveCause::TransferNotPreserving {
                             reason: TransferReason::Fairness {
                                 constraint: constraint.clone(),
                             },
-                        },
-                    )),
+                        })
+                        .into(),
+                    ),
                 )
             }
         }
@@ -606,15 +621,55 @@ pub(super) fn item_outcome(
     }
     let proved = label == ItemLabel::Proved;
     let cause = match value {
-        TerminalValue::Inconclusive(cause) => Some(PlannerCause::Inconclusive(cause.clone())),
-        TerminalValue::Unsupported(cause) => Some(PlannerCause::Unsupported {
-            cause: cause.clone(),
-            diagnostic: result.diagnostic.clone(),
-        }),
-        TerminalValue::Incomplete(cause) => Some(PlannerCause::Incomplete {
-            cause: cause.clone(),
-            limit: result.limit_reached.clone(),
-        }),
+        TerminalValue::Inconclusive(_) => crate::OutcomeItem::cause_value(&result.record)
+            .map(|value| PlannerCause::Wire {
+                member: "cause",
+                value: Arc::new(value),
+            })
+            .map(Arc::new),
+        TerminalValue::Unsupported(_) => result
+            .diagnostic
+            .as_ref()
+            .map(|diagnostic| PlannerCause::Wire {
+                member: "diagnostic",
+                value: Arc::new(diagnostic.clone()),
+            })
+            .or_else(|| {
+                crate::OutcomeItem::cause_value(&result.record).map(|value| PlannerCause::Wire {
+                    member: "cause",
+                    value: Arc::new(value),
+                })
+            })
+            .map(Arc::new),
+        TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => result
+            .limit_reached
+            .as_ref()
+            .map_or_else(
+                || {
+                    crate::OutcomeItem::cause_value(&result.record).map(|value| {
+                        PlannerCause::Wire {
+                            member: "cause",
+                            value: Arc::new(value),
+                        }
+                    })
+                },
+                |limit| {
+                    let mut cause = json!({
+                        "type": "limit-reached",
+                        "limit": limit.limit,
+                        "value": limit.value,
+                        "setting": limit.setting,
+                    });
+                    if let Some(required) = &limit.required {
+                        cause["required"] = json!(required);
+                    }
+                    Some(PlannerCause::Wire {
+                        member: "cause",
+                        value: Arc::new(cause),
+                    })
+                },
+            )
+            .map(Arc::new),
         _ => None,
     };
     SlotOutcome {
@@ -717,16 +772,6 @@ fn region_value(region: &SourceRegion) -> Value {
     })
 }
 
-/// The wire form of an FR-331 cause the existing outcome writer spells,
-/// `{type, ...}`.
-fn outcome_cause(value: TerminalValue) -> Value {
-    let record = TerminalRecord::from_value(RequestIndex::new(0), value);
-    serde_json::to_value(OutcomeItem::from_terminal(&record))
-        .ok()
-        .and_then(|mut item| item.get_mut("cause").map(Value::take))
-        .unwrap_or(Value::Null)
-}
-
 impl PlannerCause {
     /// The cause as FR-331 spells it, or the diagnostic that stands in place
     /// of an `unsupported` cause: `(member name, value)`.
@@ -735,6 +780,9 @@ impl PlannerCause {
     ///
     /// [`KeyWireError`] when a constraint cannot be written.
     pub fn to_wire(&self) -> Result<(&'static str, Value), KeyWireError> {
+        if let Self::Wire { member, value } = self {
+            return Ok((*member, value.as_ref().clone()));
+        }
         Ok(match self {
             Self::Inconclusive(InconclusiveCause::PremiseUnproved { premise, result }) => (
                 "cause",
@@ -786,21 +834,30 @@ impl PlannerCause {
                 );
                 ("cause", Value::Object(cause))
             }
-            Self::Inconclusive(other) => (
-                "cause",
-                outcome_cause(TerminalValue::Inconclusive(other.clone())),
-            ),
+            Self::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) => {
+                // Keep the retained source as the owner of the canonical
+                // basis; projecting it only borrows the original admitted
+                // proof and does not clone its payload.
+                let mut cause = Map::new();
+                cause.insert("type".to_owned(), json!("proof-not-certified"));
+                cause.insert(
+                    "basis".to_owned(),
+                    serde_json::to_value(proof.basis()).unwrap_or(Value::Null),
+                );
+                cause.insert(
+                    "certification".to_owned(),
+                    serde_json::to_value(proof.certification()).unwrap_or(Value::Null),
+                );
+                ("cause", Value::Object(cause))
+            }
+            Self::Inconclusive(_) => return Err(KeyWireError),
             Self::Unsupported {
                 diagnostic: Some(diagnostic),
                 ..
             } => ("diagnostic", diagnostic.clone()),
             Self::Unsupported {
-                cause,
-                diagnostic: None,
-            } => (
-                "cause",
-                outcome_cause(TerminalValue::Unsupported(cause.clone())),
-            ),
+                diagnostic: None, ..
+            } => return Err(KeyWireError),
             Self::Incomplete {
                 limit: Some(limit), ..
             } => {
@@ -815,10 +872,7 @@ impl PlannerCause {
                 }
                 ("cause", cause)
             }
-            Self::Incomplete { cause, limit: None } => (
-                "cause",
-                outcome_cause(TerminalValue::Incomplete(cause.clone())),
-            ),
+            Self::Incomplete { limit: None, .. } => return Err(KeyWireError),
             Self::WorkLimit { value } => (
                 "cause",
                 json!({
@@ -828,6 +882,7 @@ impl PlannerCause {
                     "setting": "planner.max_work",
                 }),
             ),
+            Self::Wire { .. } => return Err(KeyWireError),
         })
     }
 }

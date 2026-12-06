@@ -64,10 +64,10 @@ fn assert_refused_with(
 ) -> SemanticCheckRefusal {
     let refusals =
         check_in(header, declarations, CheckMode::Linked).expect_err("the unit is refused");
-    let first = refusals.first().expect("a refusal").clone();
-    assert_eq!(first.cause.code(), code, "{declarations}: {refusals:?}");
+    let first = refusals.into_iter().next().expect("a refusal");
+    assert_eq!(first.cause.code(), code, "{declarations}: {first:?}");
     if cause.is_some() {
-        assert_eq!(first.cause.cause(), cause, "{declarations}: {refusals:?}");
+        assert_eq!(first.cause.cause(), cause, "{declarations}: {first:?}");
     }
     first
 }
@@ -129,10 +129,10 @@ fn typed_size_does_not_infer_a_sequence_literal_element_type() {
         Code::IllTyped,
         "ambiguous-literal",
     );
-    assert_eq!(
+    assert!(matches!(
         ambiguous.cause.as_ref(),
-        &CheckCause::IllTyped(filament_exact::IllTypedCause::AmbiguousLiteral)
-    );
+        CheckCause::IllTyped(filament_exact::IllTypedCause::AmbiguousLiteral)
+    ));
     assert!(
         matches!(&ambiguous.location.origin, Origin::Body { function, index: 0, .. } if function == "f"),
         "the refusal belongs to f's body: {:?}",

@@ -48,10 +48,10 @@ use crate::refinement_proofs::{
 fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_extraction() {
     let truth = World::new(&cas_refines_counter());
     with_request(&truth, |request| {
-        assert_eq!(
+        assert!(matches!(
             check(request, &certificate(request, 7)),
             Ok(SmtProofCheck::Verified)
-        );
+        ));
     });
     let false_refinement = mutated(
         &cas_refines_counter(),
@@ -104,38 +104,69 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
             CertificateRule::ProofStepInvalid,
             "{rejection:?}"
         );
-        assert_eq!(rejection.at, at, "{rejection:?}");
+        assert!(
+            matches!(rejection.at, CertificateLocus::ProofStep { part, index: 1 } if part == step_part(commit)),
+            "{rejection:?}"
+        );
 
         let limits = CertificateCheckLimits::default();
+        let output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_048_576,
+            },
+        );
         let checked = certify_step_records(
             &smt_request(request),
             Some(&forged),
             7,
             &limits,
             &Cancel::new(),
+            output_owner,
         )
         .expect("the fixture native construction succeeds");
-        let settled =
-            settle_step_records(&vec![StepRecordVerdict::Holds; 8], &checked, &[], no_replay)
-                .expect("the fixture native construction succeeds");
-        assert_eq!(
-            settled.safety.value,
-            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                rule: CertificateRule::ProofStepInvalid,
-                at,
-            })
+        let settled = settle_step_records(
+            (0..8).map(|_| StepRecordVerdict::Holds).collect(),
+            checked,
+            &[],
+            no_replay,
+        )
+        .expect("the fixture native construction succeeds");
+        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+            rule,
+            at: retained,
+        }) = settled.safety().value.native_value()
+        else {
+            panic!("the forged certificate cannot certify the safety settlement");
+        };
+        assert_eq!(*rule, CertificateRule::ProofStepInvalid);
+        assert!(
+            matches!(retained.as_locus(), CertificateLocus::ProofStep { part, index: 1 } if *part == step_part(commit))
         );
-        let mut honest = vec![StepRecordVerdict::Holds; 8];
+        let CertificateLocus::ProofStep { part, index } = at else {
+            unreachable!()
+        };
+        assert_eq!((part, index), (step_part(commit), 1));
+        let mut honest: Vec<_> = (0..8).map(|_| StepRecordVerdict::Holds).collect();
         honest[usize::try_from(commit).expect("small") + 1] = StepRecordVerdict::Counterexample;
-        let uncertified =
-            certify_step_records(&smt_request(request), None, 7, &limits, &Cancel::new())
-                .expect("the fixture native construction succeeds");
-        let refuted = settle_step_records(&honest, &uncertified, &[], no_replay)
+        let uncertified = certify_step_records(
+            &smt_request(request),
+            None,
+            7,
+            &limits,
+            &Cancel::new(),
+            settled.output_owner,
+        )
+        .expect("the fixture native construction succeeds");
+        let refuted = settle_step_records(honest, uncertified, &[], no_replay)
             .expect("the fixture native construction succeeds");
         assert!(
-            !matches!(refuted.safety.value, TerminalValue::Proved { .. }),
+            !matches!(
+                refuted.safety().value.native_value(),
+                TerminalValue::Proved { .. }
+            ),
             "{:?}",
-            refuted.safety.value
+            refuted.safety().value.native_value()
         );
     });
 }

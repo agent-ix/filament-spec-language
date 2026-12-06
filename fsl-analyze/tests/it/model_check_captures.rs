@@ -520,10 +520,10 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
         panic!("a safety clause holds with a closure: {certificate:?}");
     };
     assert!(!certificate.states.is_empty());
-    assert_eq!(
+    assert!(matches!(
         check(&at_three, certificate),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 
     let at_two = world_from(INFINITE, "on each (q: M::Counter)", formula, 2);
     let TemporalCertificateCheck::Rejected(rejection) = check(&at_two, certificate) else {
@@ -585,13 +585,15 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     };
 
     let reproduced = replay(counterexample.as_ref().clone());
-    assert_eq!(
-        reproduced,
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Undefined(claimed.clone()),
-            trace_position: counterexample.trace_position(),
-        }
-    );
+    let ModelTraceSettlement::Reproduced {
+        value: ModelTraceValue::Undefined(found),
+        trace_position,
+    } = reproduced
+    else {
+        panic!("the same undefined capture must reproduce")
+    };
+    assert_eq!(found, claimed);
+    assert_eq!(trace_position, counterexample.trace_position());
     for edit in [
         (|evaluation: &mut UndefinedEvaluation| evaluation.site.locus = UndefinedLocus::Activation)
             as fn(&mut UndefinedEvaluation),
@@ -694,7 +696,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                 &mut bytes_meter);
             if limits.work_units == UNLIMITED.work_units {
                 if key == "c" {
-                    assert_eq!(source_read, Ok(CaptureReading::Fixed));
+                    assert!(matches!(&source_read, Ok(CaptureReading::Fixed)));
                 } else {
                     assert!(matches!(&source_read, Ok(CaptureReading::Undefined {
                         cause: UndefinedCause::Family(record), ..
@@ -702,7 +704,12 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                         "an admitted universe key with no object is absent-key undefined: {source_read:?}");
                 }
             }
-            assert_eq!(format!("{bytes_read:?}"), format!("{source_read:?}"));
+            match (&bytes_read, &source_read) {
+                (Ok(bytes), Ok(source)) => assert_eq!(bytes, source),
+                (Err(fsl_eval::model_subject::AtomStop::Incomplete(bytes)),
+                 Err(fsl_eval::model_subject::AtomStop::Incomplete(source))) => assert_eq!(bytes, source),
+                _ => panic!("capture reading or metered stop differs: {bytes_read:?}, {source_read:?}"),
+            }
             assert_eq!(bytes_meter.admitted_charges(), source_meter.admitted_charges());
             assert_eq!(filament_exact::LimitKind::ALL.map(|kind| bytes_meter.consumed(kind)),
                 filament_exact::LimitKind::ALL.map(|kind| source_meter.consumed(kind)));
@@ -995,10 +1002,10 @@ fn fr_338_ac_27_model_capture_vectors_are_certified_and_checked() {
         panic!("expected capture certificate: {outcome:?}");
     };
     assert!(!certificate.states.is_empty());
-    assert_eq!(
+    assert!(matches!(
         check_capture_closure(&world, &certificate),
         TemporalCertificateCheck::Accepted
-    );
+    ));
     for state in &certificate.states {
         let key: serde_json::Value =
             serde_json::from_slice(state.automaton_state.as_bytes()).expect("canonical key");
@@ -1058,9 +1065,9 @@ fn fr_338_ac_27_model_capture_vectors_are_certified_and_checked() {
             "edit {edit}"
         );
         let first = forged.states.iter().min().expect("forged states");
-        assert_eq!(
-            rejection.at,
-            fsl_replay::CertificateLocus::ProductState(first.clone()),
+        assert!(
+            matches!(&rejection.at, fsl_replay::CertificateLocus::ProductState(found)
+            if found == first),
             "edit {edit}"
         );
     }

@@ -77,13 +77,13 @@ pub(super) fn hybrid_item<'a>(
     let checked = graph.hybrid_claims().get(position)?;
     let model = graph.hybrid_models().get(checked.model.get())?;
     Some(
-        AnalyzeItem::new_with_engine(
+        AnalyzeItem::new_with_output_admission(
             request_index,
             Capability::TemporalSatisfaction,
             Some(DeclarationFamily::TemporalTrace),
             Mode::Bounded,
             fsl_hybrid_reference::BACKEND,
-            move |cancel, engine| {
+            move |cancel, engine, _claim, _diagnostic, output_admission| {
                 let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
                     request_index,
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -93,25 +93,25 @@ pub(super) fn hybrid_item<'a>(
                     // emit it, no locus can be spelled or read: an FSL fault, not
                     // the provider's.
                     let Some(emitted) = emitted_bytes(package, spelling) else {
-                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
-                        )));
+                        ))));
                     };
                     let Ok(wire) = WireGraph::of_package_bytes(&emitted) else {
-                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
-                        )));
+                        ))));
                     };
                     let answer = if let Some(provider) = engine.hybrid_provider() {
                         // FSpec FR-779: an option value outside its domain
                         // settles before any solver step.
                         if let Err(refusal) = provider.check_options(&form.options) {
-                            return EngineReport::Refused(Refusal::InvalidOptionValue {
+                            return Ok(EngineReport::Refused(Refusal::InvalidOptionValue {
                                 option: refusal.option,
                                 value: refusal.value,
-                            });
+                            }));
                         }
                         let bounds = engine.descriptor().solver_bounds();
                         let budget = form.limits.resolved_budget(
@@ -149,10 +149,10 @@ pub(super) fn hybrid_item<'a>(
                         let Some(dependencies) =
                             super::request::dependency_packages(package, spelling.emit)
                         else {
-                            return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                            return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                                 "runtime_invariant",
                                 "established-invariant-broken",
-                            )));
+                            ))));
                         };
                         let call = super::hybrid_process::ProcessCall {
                             exchange,
@@ -171,12 +171,11 @@ pub(super) fn hybrid_item<'a>(
                         };
                         match super::hybrid_process::answer(&call, cancel) {
                             Ok(answer) => answer,
-                            Err(report) => return report,
+                            Err(report) => return Ok(report),
                         }
                     } else {
-                        return EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
-                            "unsupported_projection",
-                            "tool-unavailable",
+                        return Ok(EngineReport::Refused(Refusal::Unsupported(
+                            CatalogCode::new("unsupported_projection", "tool-unavailable"),
                         )));
                     };
                     let trusted = engine.hybrid_exchange().is_some();
@@ -185,10 +184,10 @@ pub(super) fn hybrid_item<'a>(
                         Err(refusal) => {
                             let mut detail = Map::new();
                             detail.insert("pointer".to_owned(), refusal.pointer.into());
-                            return EngineReport::Refused(Refusal::failed_with_detail(
+                            return Ok(EngineReport::Refused(Refusal::failed_with_detail(
                                 CatalogCode::new("invalid_result", refusal.code.as_str()),
                                 detail,
-                            ));
+                            )));
                         }
                     };
                     let mut meter = HybridReplayMeter::new(work_units);
@@ -198,6 +197,7 @@ pub(super) fn hybrid_item<'a>(
                             checked,
                             certificate.as_ref(),
                             &mut meter,
+                            output_admission,
                         ),
                         HybridVerdict::Refuted(claimed) => {
                             HybridSettlement::from_provider_certified(
@@ -206,17 +206,18 @@ pub(super) fn hybrid_item<'a>(
                                 *claimed,
                                 certificate.as_ref(),
                                 &mut meter,
+                                output_admission,
                             )
                         }
                         HybridVerdict::Unsupported(construct) => {
-                            return unsupported_construct(
+                            return Ok(unsupported_construct(
                                 graph, &wire, position, model, &construct,
-                            );
+                            ));
                         }
                     };
                     match settled {
-                        Ok(settled) => {
-                            let disagreement = match &settled.value {
+                        Ok(mut settled) => {
+                            let disagreement = match settled.value.native_value() {
                                 TerminalValue::Inconclusive(
                                     fsl_replay::InconclusiveCause::ReplayParity(
                                         fsl_replay::DisagreementCause::HybridTrace(found),
@@ -237,22 +238,33 @@ pub(super) fn hybrid_item<'a>(
                                 }
                                 None => Ok(Value::Null),
                             };
-                            EngineReport::Hybrid(Box::new(HybridReport {
+                            let value = if trusted {
+                                match plugin_trust(settled.value) {
+                                    Ok(value) => value,
+                                    Err(original) => {
+                                        settled.value = original;
+                                        return Err(
+                                            super::AnalyzeRefusal::HybridCertificationPhase(
+                                                settled,
+                                            ),
+                                        );
+                                    }
+                                }
+                            } else {
+                                settled.value
+                            };
+                            Ok(EngineReport::Hybrid(Box::new(HybridReport {
                                 disagreement,
-                                value: if trusted {
-                                    plugin_trust(settled.value)
-                                } else {
-                                    settled.value
-                                },
+                                value,
                                 counterexample: settled.counterexample.map(Box::new),
                                 certificate: settled.certificate,
                                 wire,
-                            }))
+                            })))
                         }
-                        Err(refusal) => fault_of(&refusal, work_units),
+                        Err(refusal) => fault_of(refusal, work_units),
                     }
                 })();
-                report.with_accounting(accounting)
+                report.map(|report| report.with_accounting(accounting))
             },
         )
         .hybrid(),
@@ -265,7 +277,10 @@ pub(super) fn hybrid_item<'a>(
 /// call whose function cannot be expanded and an ill-kinded term are checked
 /// package faults, `failed`, `runtime_invariant`/`established-invariant-broken`
 /// naming the invariant. An exhausted `work_units` meter is `incomplete`.
-fn fault_of(refusal: &HybridReplayRefusal, work_units: u64) -> EngineReport {
+fn fault_of(
+    refusal: HybridReplayRefusal,
+    work_units: u64,
+) -> Result<EngineReport, super::AnalyzeRefusal> {
     let invariant = |name: &str, extra: Vec<(&str, Value)>| {
         let mut detail = Map::new();
         detail.insert("invariant".to_owned(), name.into());
@@ -277,7 +292,10 @@ fn fault_of(refusal: &HybridReplayRefusal, work_units: u64) -> EngineReport {
             detail,
         ))
     };
-    match refusal {
+    Ok(match refusal {
+        HybridReplayRefusal::CertificateRetention { rejection, failure } => {
+            return Err(super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure });
+        }
         HybridReplayRefusal::Trace(trace) => {
             let mut detail = Map::new();
             detail.insert("pointer".to_owned(), trace.pointer.to_string().into());
@@ -311,7 +329,7 @@ fn fault_of(refusal: &HybridReplayRefusal, work_units: u64) -> EngineReport {
                 required: None,
             }))
         }
-    }
+    })
 }
 
 /// The record of a provider's `Unsupported` verdict: the FSpec FR-272
@@ -384,8 +402,20 @@ fn emitted_bytes(package: &CheckedPackage, spelling: Spelling<'_>) -> Option<Vec
 /// A process provider's `proved` word without an accepted certificate is
 /// `trusted`, not the first-party `uncertified` (FR-290, FSpec FR-331
 /// "Certification"); a `certified` proof stays so.
-fn plugin_trust(value: TerminalValue) -> TerminalValue {
-    match value {
+#[implements("FR-290-AC-18")]
+fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, TerminalValue> {
+    if matches!(&value, TerminalValue::Shared(_))
+        && matches!(
+            value.native_value(),
+            TerminalValue::Proved {
+                certification: Certification::Uncertified,
+                ..
+            }
+        )
+    {
+        return Err(value);
+    }
+    Ok(match value {
         TerminalValue::Proved {
             basis,
             certification: Certification::Uncertified,
@@ -394,7 +424,7 @@ fn plugin_trust(value: TerminalValue) -> TerminalValue {
             certification: Certification::Trusted,
         },
         other => other,
-    }
+    })
 }
 
 /// The reproduced counterexample in FR-286's spelling. A counterexample whose
@@ -425,11 +455,113 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    #[trace("FR-290-AC-18")]
+    fn plugin_trust_preserves_inline_policy_and_returns_a_premature_shared_proof() {
+        use fsl_replay::{ProofBasis, SolverMethod};
+        let proof = |certification| TerminalValue::Proved {
+            basis: ProofBasis::InductiveSolver {
+                method: SolverMethod::InductiveEnclosure,
+            },
+            certification,
+        };
+        assert!(matches!(
+            plugin_trust(proof(Certification::Uncertified)),
+            Ok(TerminalValue::Proved {
+                certification: Certification::Trusted,
+                basis: ProofBasis::InductiveSolver {
+                    method: SolverMethod::InductiveEnclosure
+                }
+            })
+        ));
+        assert!(matches!(
+            plugin_trust(proof(Certification::Certified)),
+            Ok(TerminalValue::Proved {
+                certification: Certification::Certified,
+                ..
+            })
+        ));
+        assert!(matches!(
+            plugin_trust(TerminalValue::Refuted),
+            Ok(TerminalValue::Refuted)
+        ));
+        let original = std::sync::Arc::new(proof(Certification::Uncertified));
+        let returned = plugin_trust(TerminalValue::Shared(std::sync::Arc::clone(&original)))
+            .expect_err("a proof shared before the owning trust phase retains its exact source");
+        let TerminalValue::Shared(source) = returned else {
+            panic!("the original source is preserved");
+        };
+        assert!(std::sync::Arc::ptr_eq(&source, &original));
+        assert!(matches!(
+            source.native_value(),
+            TerminalValue::Proved {
+                certification: Certification::Uncertified,
+                basis: ProofBasis::InductiveSolver {
+                    method: SolverMethod::InductiveEnclosure
+                }
+            }
+        ));
+    }
+
     fn failed(report: EngineReport) -> (CatalogCode, Map<String, Value>) {
         match report {
             EngineReport::Refused(Refusal::FailedWithDetail(code, detail)) => (code, *detail),
             _ => panic!("expected a failed refusal with detail"),
         }
+    }
+
+    #[trace("FR-750-AC-12", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn output_admission_denial_retains_the_original_hybrid_rejection() {
+        use fsl_foundation::budget::{
+            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
+        };
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 7,
+            output_bytes: 0,
+        });
+        let failure = owner
+            .admit_output_materialization(1)
+            .expect_err("the actual zero output allowance denies one initialized byte");
+        let rejection = fsl_replay::HybridCertificateRejection {
+            rule: fsl_replay::HybridCertificateRule::Coverage,
+            at: "/certificate/steps/3".to_owned(),
+        };
+        let pointer = rejection.at.as_ptr();
+        let refusal = match fault_of(
+            HybridReplayRefusal::CertificateRetention { rejection, failure },
+            123,
+        ) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("output admission cannot become an engine fault or a VM work limit"),
+        };
+        let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
+            &refusal
+        else {
+            panic!(
+                "the original typed certificate retention refusal must reach the request boundary"
+            );
+        };
+        assert_eq!(rejection.rule, fsl_replay::HybridCertificateRule::Coverage);
+        assert_eq!(rejection.at, "/certificate/steps/3");
+        assert_eq!(
+            rejection.at.as_ptr(),
+            pointer,
+            "the original pointer storage moved without copying"
+        );
+        assert!(matches!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: 0,
+                consumed: 0,
+                requested: 1
+            }
+        ));
+        let document = refusal.document();
+        let diagnostic = &document.diagnostics()[0];
+        assert_eq!(diagnostic.code(), "stage_limit_exceeded");
+        assert_eq!(diagnostic.cause(), Some("output-bytes-exceeded"));
+        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
     }
 
     /// FR-750-AC-12 (analyze path): a missing claim model, an unexpandable
@@ -458,25 +590,32 @@ mod tests {
                 "hybrid-term-kind",
             ),
         ] {
-            let (code, detail) = failed(fault_of(&refusal, 10));
-            assert_eq!(code, broken, "{refusal:?}");
-            assert_eq!(detail["invariant"], invariant, "{refusal:?}");
+            let context = format!("{refusal:?}");
+            let (code, detail) = failed(
+                fault_of(refusal, 10).expect("the ordinary refusal keeps its original settlement"),
+            );
+            assert_eq!(code, broken, "{context}");
+            assert_eq!(detail["invariant"], invariant, "{context}");
         }
-        let (code, detail) = failed(fault_of(
-            &HybridReplayRefusal::Trace(TraceRefusal {
-                pointer: "/loop".parse().expect("a pointer"),
-                fault: TraceFault::LoopNotBeforeLast,
-            }),
-            10,
-        ));
+        let (code, detail) = failed(
+            fault_of(
+                HybridReplayRefusal::Trace(TraceRefusal {
+                    pointer: "/loop".parse().expect("a pointer"),
+                    fault: TraceFault::LoopNotBeforeLast,
+                }),
+                10,
+            )
+            .expect("the ordinary refusal keeps its original settlement"),
+        );
         assert_eq!(code, CatalogCode::new("invalid_result", "invalid-value"));
         assert_eq!(detail["pointer"], "/loop");
         let exhausted = fault_of(
-            &HybridReplayRefusal::ResourceExhausted {
+            HybridReplayRefusal::ResourceExhausted {
                 counter: LimitKind::WorkUnits,
             },
             10,
-        );
+        )
+        .expect("the ordinary refusal keeps its original settlement");
         assert!(
             matches!(
                 exhausted,
@@ -490,5 +629,78 @@ mod tests {
             ),
             "work_units is the limit"
         );
+    }
+
+    /// FR-146-AC-8: certificate retention admission keeps the original output limit and counters.
+    #[trace("FR-146-AC-8", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn certificate_retention_refusal_keeps_its_output_admission_diagnostic() {
+        let rejection = fsl_replay::HybridCertificateRejection {
+            rule: fsl_replay::HybridCertificateRule::BoxShape,
+            at: "/certificate/steps/0".to_owned(),
+        };
+        let original_locus = rejection.at.as_ptr();
+        let report = fault_of(
+            HybridReplayRefusal::CertificateRetention {
+                rejection,
+                failure: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                    limit: 50,
+                    consumed: 48,
+                    requested: 8,
+                },
+            },
+            9,
+        );
+        let error = match report {
+            Err(error) => error,
+            Ok(_) => panic!("configured retention denial keeps its original typed source"),
+        };
+        let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
+            &error
+        else {
+            panic!("the original certificate rejection accompanies the actual owner denial");
+        };
+        assert_eq!(rejection.rule, fsl_replay::HybridCertificateRule::BoxShape);
+        assert_eq!(rejection.at, "/certificate/steps/0");
+        assert_eq!(rejection.at.as_ptr(), original_locus);
+        assert!(matches!(
+            failure,
+            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                limit: 50,
+                consumed: 48,
+                requested: 8
+            }
+        ));
+        let original_failure = std::ptr::from_ref(failure);
+        let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
+            .expect("the original refusal document encodes");
+        assert_eq!(document["last_stage"], "S6c");
+        assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
+        assert_eq!(document["diagnostics"][0]["cause"], "output-bytes-exceeded");
+        assert_eq!(
+            document["diagnostics"][0]["details"],
+            serde_json::json!({
+                "limit_kind": "output_bytes",
+                "limit": 50,
+                "consumed": 48,
+            })
+        );
+        let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
+            &error
+        else {
+            panic!("serialization retains the original typed refusal");
+        };
+        assert_eq!(rejection.rule, fsl_replay::HybridCertificateRule::BoxShape);
+        assert_eq!(rejection.at, "/certificate/steps/0");
+        assert_eq!(rejection.at.as_ptr(), original_locus);
+        assert_eq!(std::ptr::from_ref(failure), original_failure);
+        assert!(matches!(
+            failure,
+            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                limit: 50,
+                consumed: 48,
+                requested: 8,
+            }
+        ));
     }
 }

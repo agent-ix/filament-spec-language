@@ -13,6 +13,8 @@ use filament_contract_model::CheckedNodeId;
 use fsl_eval::simulation::model::TerminalClass;
 use fsl_eval::simulation::protocol::{ProtocolState, Sc};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::budget::OutputAdmission;
+use ix_trace_rs::implements;
 
 use super::arena::{finding_value, Arena, ArenaError, FindingValue, Seen};
 use super::{
@@ -92,11 +94,13 @@ type Walked = Result<(ProtocolState<Sc>, Seen), RealizabilityDisagreement>;
 ///
 /// [`ArenaError`] when the arena cannot be read; a disagreement is the
 /// inner `Err`.
+#[implements("FSpec-FR-352-AC-14", "FR-574-AC-8")]
 pub fn replay_realizability_counterexample(
     arena: &Arena<'_, '_>,
     key: &ProtocolAnalysisKey,
     root: &AssessedRoot,
     counterexample: &RealizabilityCounterexample,
+    owner: &mut OutputAdmission,
 ) -> Result<Result<(), RealizabilityDisagreement>, ArenaError> {
     let ProtocolAnalysisKey::Realizability(held) = key else {
         return Ok(Err(RealizabilityDisagreement::KeyMismatch));
@@ -139,7 +143,18 @@ pub fn replay_realizability_counterexample(
     if stated_key != key {
         return Ok(Err(RealizabilityDisagreement::KeyMismatch));
     }
-    if root.record(obligation, position).ok().as_ref() != Some(record) {
+    let Some(expected_record) = root.record(obligation, position).ok() else {
+        return Ok(Err(RealizabilityDisagreement::RecordMismatch));
+    };
+    // The closed protocol wire view owns the identity comparison. Admit its
+    // bounded materialization from the same request owner before cloning the
+    // expected record's spelling into that view.
+    owner.admit_output_materialization(expected_record.measured_bytes())?;
+    let expected_wire = crate::result::ProtocolWitnessWire::of(&expected_record)?;
+    if !expected_wire.equal_record_using(record, owner)? {
+        return Ok(Err(RealizabilityDisagreement::RecordMismatch));
+    }
+    if !crate::execute::separating_records_equal_with_funding(&expected_record, record, owner)? {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     }
     match counterexample {
@@ -161,16 +176,16 @@ pub fn replay_realizability_counterexample(
             if !within(history_a.steps.len()) || !within(history_b.steps.len()) {
                 return Ok(Err(RealizabilityDisagreement::BeyondBounds));
             }
-            let (end_a, seen_a) = match walk(arena, history_a)? {
+            let (end_a, seen_a) = match walk(arena, history_a, owner)? {
                 Ok(end) => end,
                 Err(disagreement) => return Ok(Err(disagreement)),
             };
-            let (end_b, seen_b) = match walk(arena, history_b)? {
+            let (end_b, seen_b) = match walk(arena, history_b, owner)? {
                 Ok(end) => end,
                 Err(disagreement) => return Ok(Err(disagreement)),
             };
-            let moves_a = moves(arena, &end_a, role)?;
-            let moves_b = moves(arena, &end_b, role)?;
+            let moves_a = moves(arena, &end_a, role, owner)?;
+            let moves_b = moves(arena, &end_b, role, owner)?;
             if moves_a.finding || moves_b.finding {
                 return Ok(Err(RealizabilityDisagreement::FindingOnPlay));
             }
@@ -181,7 +196,7 @@ pub fn replay_realizability_counterexample(
             {
                 return Ok(Err(RealizabilityDisagreement::BeyondBounds));
             }
-            if seen_a.observations()[role] != seen_b.observations()[role] {
+            if !seen_a.same_observations(&seen_b, role, owner)? {
                 return Ok(Err(RealizabilityDisagreement::Distinguishable));
             }
             if action_a == action_b {
@@ -210,11 +225,11 @@ pub fn replay_realizability_counterexample(
                 if !within(defeat.play.steps.len()) {
                     return Ok(Err(RealizabilityDisagreement::BeyondBounds));
                 }
-                let (end, _) = match walk(arena, &defeat.play)? {
+                let (end, _) = match walk(arena, &defeat.play, owner)? {
                     Ok(end) => end,
                     Err(disagreement) => return Ok(Err(disagreement)),
                 };
-                if violation(arena, &end)? != Some(obligation) {
+                if violation(arena, &end, owner)? != Some(obligation) {
                     return Ok(Err(RealizabilityDisagreement::NotTheStatedViolation));
                 }
             }
@@ -225,13 +240,17 @@ pub fn replay_realizability_counterexample(
 
 /// The end state of `play`, walked from its initial state through the
 /// successors its steps name, with what the walk showed the roles.
-fn walk(arena: &Arena<'_, '_>, play: &Play) -> Result<Walked, ArenaError> {
+fn walk(
+    arena: &Arena<'_, '_>,
+    play: &Play,
+    owner: &mut OutputAdmission,
+) -> Result<Walked, ArenaError> {
     let states = arena.system.try_initial().map_err(ArenaError::Protocol)?;
     let Some(initial) = states.into_iter().nth(play.initial) else {
         return Ok(Err(RealizabilityDisagreement::StepNotSuccessor { at: 0 }));
     };
-    let seen = arena.bind(&initial, Seen::new(arena.names.roles().len()))?;
-    walk_from(arena, initial, seen, &play.steps)
+    let seen = arena.bind(&initial, Seen::new(arena.names.roles().len()), owner)?;
+    walk_from(arena, initial, seen, &play.steps, owner)
 }
 
 /// The end state of `steps` from `state`, each step the successor at its
@@ -244,6 +263,7 @@ fn walk_from(
     mut state: ProtocolState<Sc>,
     mut seen: Seen,
     steps: &[PlayStep],
+    owner: &mut OutputAdmission,
 ) -> Result<Walked, ArenaError> {
     for (at, step) in steps.iter().enumerate() {
         let (expansion, _) = arena.system.successors_and_terminal(&state)?;
@@ -252,7 +272,7 @@ fn walk_from(
         }
         let mut classified = Vec::with_capacity(expansion.successors.len());
         for (transition, _) in &expansion.successors {
-            classified.push(arena.classify(transition)?);
+            classified.push(arena.classify(transition, owner)?);
         }
         let Some((transition, next)) = expansion.successors.into_iter().nth(step.successor) else {
             return Ok(Err(RealizabilityDisagreement::StepNotSuccessor { at }));
@@ -267,7 +287,8 @@ fn walk_from(
         if taken.is_some() && classified.iter().any(|held| identity(held) != taken) {
             return Ok(Err(RealizabilityDisagreement::Avoidable));
         }
-        seen = arena.bind(&next, seen.extended(classified[step.successor].as_ref()))?;
+        let extended = seen.extended(classified[step.successor].as_ref(), owner)?;
+        seen = arena.bind(&next, extended, owner)?;
         state = next;
     }
     Ok(Ok((state, seen)))
@@ -278,6 +299,7 @@ fn walk_from(
 fn violation<'n>(
     arena: &'n Arena<'_, '_>,
     state: &ProtocolState<Sc>,
+    _owner: &mut OutputAdmission,
 ) -> Result<Option<&'n CheckedNodeId>, ArenaError> {
     let (expansion, terminal) = arena.system.successors_and_terminal(state)?;
     Ok(match finding_value(&expansion.findings) {
@@ -305,6 +327,7 @@ fn moves(
     arena: &Arena<'_, '_>,
     state: &ProtocolState<Sc>,
     role: usize,
+    owner: &mut OutputAdmission,
 ) -> Result<Moves, ArenaError> {
     let (expansion, terminal) = arena.system.successors_and_terminal(state)?;
     let mut enabled = BTreeSet::new();
@@ -316,7 +339,7 @@ fn moves(
     }
     let mut sole = true;
     for (transition, _) in &expansion.successors {
-        match arena.classify(transition)? {
+        match arena.classify(transition, owner)? {
             Some(taken) if taken.role == role => {
                 enabled.insert(taken.action);
             }

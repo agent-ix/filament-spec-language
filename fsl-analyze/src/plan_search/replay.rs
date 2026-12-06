@@ -231,6 +231,12 @@ fn replay_probabilistic<R: PlanRules>(
                 distribution::AdvanceError::NativeEvaluation(original) => {
                     PlanSearchError::NativeEvaluation(original)
                 }
+                distribution::AdvanceError::RetainedNativeEvaluation(original) => {
+                    PlanSearchError::RetainedNativeEvaluation(original)
+                }
+                distribution::AdvanceError::RetainedFamilyIncomplete(source) => {
+                    PlanSearchError::RuleStopped(super::RuleStop::RetainedFamilyIncomplete(source))
+                }
                 distribution::AdvanceError::FamilyIncomplete(cause) => {
                     PlanSearchError::RuleStopped(super::RuleStop::FamilyIncomplete(cause))
                 }
@@ -252,6 +258,12 @@ fn replay_probabilistic<R: PlanRules>(
             distribution::AdvanceError::Expansion(stop) => native_failure(system, stop),
             distribution::AdvanceError::NativeEvaluation(original) => {
                 PlanSearchError::NativeEvaluation(original)
+            }
+            distribution::AdvanceError::RetainedNativeEvaluation(original) => {
+                PlanSearchError::RetainedNativeEvaluation(original)
+            }
+            distribution::AdvanceError::RetainedFamilyIncomplete(source) => {
+                PlanSearchError::RuleStopped(super::RuleStop::RetainedFamilyIncomplete(source))
             }
             distribution::AdvanceError::FamilyIncomplete(cause) => {
                 PlanSearchError::RuleStopped(super::RuleStop::FamilyIncomplete(cause))
@@ -428,6 +440,7 @@ pub fn substitute<R: PlanRules>(
 /// The ordinal is checked against the actual number and order of outcomes,
 /// including the absence rule for a single outcome.
 #[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
 fn selected_outcome(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
@@ -476,7 +489,7 @@ fn selected_outcome(
                 }
             },
             Event::Disabled(_) => Control::Continue,
-            Event::Undetermined { outcome, .. } => match outcome {
+            Event::Undetermined { outcome, .. } => match &*outcome {
                 ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                     Control::Continue
                 }
@@ -487,13 +500,16 @@ fn selected_outcome(
                     }));
                     Control::Stop
                 }
-                original @ ClauseOutcome::Allocation { .. } => {
-                    failure = Some(PlanSearchError::NativeEvaluation(original));
+                ClauseOutcome::Allocation { .. } => {
+                    failure = Some(PlanSearchError::RetainedNativeEvaluation(outcome));
                     Control::Stop
                 }
-                ClauseOutcome::FamilyIncomplete(cause) => {
+                ClauseOutcome::FamilyIncomplete(_) => {
                     failure = Some(PlanSearchError::RuleStopped(
-                        super::RuleStop::FamilyIncomplete(cause),
+                        super::RuleStop::RetainedFamilyIncomplete(
+                            super::RetainedPlanSemanticIncomplete::new(outcome)
+                                .expect("the original event was classified as semantic incomplete"),
+                        ),
                     ));
                     Control::Stop
                 }

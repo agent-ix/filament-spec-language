@@ -122,11 +122,8 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
             path.subject,
             filament_semantic_value::value_path::ValuePathSubject::Object(world.reference("c1"))
         );
-        assert_eq!(
-            path.steps,
-            [filament_semantic_value::value_path::ValuePathStep::Member(
-                "value".to_owned()
-            )]
+        assert!(
+            matches!(path.steps.as_slice(), [filament_semantic_value::value_path::ValuePathStep::Member(name)] if name == "value")
         );
         for result in [terminal, claim, clause.evaluation] {
             let FamilyOutcome::Evaluated(ValueOutcome::Completed(Value::Boolean(actual))) =

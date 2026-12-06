@@ -923,8 +923,10 @@ impl ClockStart<'_, '_, '_> {
                     .timed
                     .claim_readings(state, &[(data, Some(&self.over))])
                     .expect("the data predicate reads");
-                readings.first().map(|reading| reading.at(state.clocks()))
-                    == Some(PredicateReading::True)
+                matches!(
+                    readings.first().map(|reading| reading.at(state.clocks())),
+                    Some(PredicateReading::True)
+                )
             }
         };
         let place = self
@@ -945,7 +947,10 @@ impl ClockStart<'_, '_, '_> {
 
 impl WindowStart for ClockStart<'_, '_, '_> {
     fn starts(&mut self, state: &TimedState) -> bool {
-        self.reading(state).at(state.clocks()) == PredicateReading::True
+        matches!(
+            self.reading(state).at(state.clocks()),
+            PredicateReading::True
+        )
     }
 
     fn can_start_on_idle_tail(&mut self, state: &TimedState) -> bool {

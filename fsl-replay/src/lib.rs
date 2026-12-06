@@ -141,6 +141,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("unsupported_construct", "expression-form"),
     fsl_foundation::diagnostic::CatalogCode::new("unsupported_projection", "not-markov"),
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "input-bytes-exceeded"),
+    fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "output-bytes-exceeded"),
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
 ];
 pub mod planner;
@@ -156,6 +157,11 @@ mod request;
 mod result;
 mod scalar;
 pub mod shared_wire;
+pub use shared_wire::{
+    DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
+    DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
+    RecordedDiagnosticStream,
+};
 pub mod source_inventory;
 pub mod spine;
 mod spine_eval_api;
@@ -249,7 +255,7 @@ pub use certificate::closed_form::outcome::{
     HighModeMiss, JobIterates, MissEvidence, TaskFixpoint,
 };
 pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
-pub use certificate::closed_form::settle::settle;
+pub use certificate::closed_form::settle::{settle, settle_retaining};
 pub use certificate::closed_form::task_set::{
     Arrival, Criticality, ScheduleClaim, ScheduleSubject, SchedulingPolicy, Task, TaskSet,
     TaskSetRefusal, TimeMember, Wcet,
@@ -334,13 +340,14 @@ pub use exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
 pub use execute::{
-    parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
-    replay_value_parity, replay_with_cancel, replay_with_cancel_and_temporal_selections,
-    replay_with_temporal_selections, settle_verified_shadow, value_parity_obligation, BoundEntries,
-    DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
-    IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
-    ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
-    ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
+    output_admission_catalog, parity_obligation, replay, replay_composite_parity, replay_frame,
+    replay_operator_parity, replay_value_parity, replay_with_cancel,
+    replay_with_cancel_and_temporal_selections, replay_with_temporal_selections,
+    settle_verified_shadow, value_parity_obligation, BoundEntries, DependencySelectionsCause,
+    Domain, FrameIdentityMismatch, FrameReplayResult, IdentityEncodeError, LimitAboveReader,
+    MalformedOperationReason, PackageReadRefusal, ParityArgument, ParityBoundRefusal,
+    ParityPreimage, ReplayRefusal, ScalarIdentityMismatch, ValueParityArgument,
+    ValueParityPreimage, ValueParityReport, ValueParityResult,
 };
 #[cfg(feature = "bench-counters")]
 pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
@@ -416,9 +423,9 @@ pub use model_check::hyper_replay::{
     check_match_witness, replay_hyper_trace_tuple, replay_model_relation_tuple, HyperReplayRequest,
 };
 pub use model_check::hyper_settle::{
-    settle_hyper_check, settle_hyper_form, settle_hyper_smt, settle_model_relation_check,
-    settle_package_hyper_check, HyperRecord, HyperSettleRefusal, LimitOrigin, ProductMember,
-    UsedLimit,
+    settle_hyper_check, settle_hyper_check_with_source, settle_hyper_form, settle_hyper_smt,
+    settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal,
+    LimitOrigin, ProductMember, SettledHyperCheck, UsedLimit,
 };
 pub use model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult, SmtMethod};
 pub use model_check::hyper_smt_query::{
@@ -453,7 +460,8 @@ pub use model_check::outcome::{
 pub use model_check::refinement_replay::{
     replay_free_delay_refinement_trace, replay_protocol_assumption_witness,
     replay_refinement_trace, replay_refinement_trace_accounted, replay_timed_refinement_trace,
-    ProtocolAssumptionReplaySettlement, RefinementTraceSettlement,
+    ProtocolAssumptionReplaySettlement, RefinementTraceSettlement, RetainedRefinementReplayParity,
+    RetainedRefinementTraceSettlement,
 };
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
@@ -470,16 +478,22 @@ pub use model_check::replay::{
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
     BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
-    ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceRun, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, ProtocolTraceEnd,
-    ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
+    ModelTraceSubject, ModelTraceValue, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
+    StrongFairnessHint, TimedReplay,
+};
+#[cfg(feature = "test-support")]
+pub use model_check::settle::{
+    settle_model_check_with_source, settle_protocol_check_with_source, ModelCheckOutcomeView,
+    SettledModelCheck,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
     settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
     settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
-    CertificateChecker, Execution, ModelCheckRecord, RecordWarning, ResultLabel,
-    SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
+    CertificateChecker, Execution, ModelCheckRecord, ModelCheckSettlementError,
+    ModelCheckTerminalRetentionError, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
+    EXPLICIT_STATE, K_INDUCTION,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
@@ -499,14 +513,14 @@ pub use model_check::step_settle::{
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
 pub use model_check::subject_identity::SubjectIdentity;
+pub use model_check::trace_engine::{
+    behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
+};
 pub use monitor_plan::{
     canonical_rational, plan_obligations, ActivationToken, AtomId, ClockBindingKey, FormulaToken,
     MonitorAtom, MonitorPlanRefusal, MonitorProgram, MonitorSubject, MonitorTarget, PlanId,
     PlanRootPremises, PremiseDefect, SubformulaId, TickInterval, TimedMonitorPlan,
     TimingObligation, TimingObligationSettings, PLAN_ROOT_BINDINGS,
-};
-pub use model_check::trace_engine::{
-    behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
 };
 
 // FR-492: the refinement simulation query, its request and kind, as
@@ -527,14 +541,13 @@ pub use refinement::{
     ObservationLabel, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
     PairedAssumptionPath, PairedAssumptionStep, PopulationMapping, ProtocolAssumptionFairness,
     ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolCandidate, ProtocolClassKey,
-    ProtocolPathNode,
-    ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep, ProtocolStepView,
-    ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure, RefinementOutcome,
-    RefinementPosition, RefinementRead, RefinementReplayRequest, RefinementSystems,
-    RefinementWitness, RefinementWitnessError, RefinementWorld, RequiredTemporalFairness,
-    SafetyOutcome, SafetyUndecided, StateIndex, StepArgument, StepMapping, StepRejection,
-    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, TerminalSuccessDirection,
-    Undetermined, UnsteppedConstruct,
+    ProtocolPathNode, ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep,
+    ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure,
+    RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
+    StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
+    TerminalSuccessDirection, Undetermined, UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -557,18 +570,19 @@ pub use outcome::{
     graph_undefined_occurrence, hyper_counterexample_wire, omitted_witnesses,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_model_counterexample_wire, read_outcome_diagnostics,
-    read_outcome_document, read_protocol_counterexample, read_task_temporal_counterexample,
-    read_task_temporal_document, read_temporal_counterexample, read_temporal_counterexample_in,
-    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
-    task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
-    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire,
-    temporal_wire_from_initial, test_trace_wire, ClauseRunNotAnItem, ConformanceClosureOutput,
-    ConformanceGlobalOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
-    ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
-    ConformanceReplayOutput, CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel,
-    ModelCounterexampleWire, OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead,
-    OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus,
-    OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
+    read_outcome_document, read_outcome_document_with_diagnostics, read_protocol_counterexample,
+    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
+    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
+    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
+    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
+    ClauseRunNotAnItem, ConformanceClosureOutput, ConformanceGlobalOutput,
+    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformancePrefixOutput,
+    ConformanceProjectionOutput, ConformanceRecordingIdentity, ConformanceReplayOutput,
+    CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel, ModelCounterexampleWire,
+    OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument,
+    OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeReadError,
+    OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
     ProtocolConformanceOutput, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
     ReadCounterexample, ResultLimit, ResultValue, SampledSpelling,
     TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
@@ -654,15 +668,18 @@ pub use proof_result::{
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
-    FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
-    PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
-    ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
-    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
-    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
-    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
-    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
+    Extremum, FslOnlyCause, HyperTerminalRetentionError, IncompleteCause, InconclusiveCause,
+    InstanceBound, MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
+    PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
+    ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
+    RecordedWarning, ReportedInconclusiveCause, RetainedUncertifiedProof, RetainedWarningSource,
+    RecordedWarningView,
+    SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool, SpillStorageFailure, StaleIdentity,
+    StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
+    SymmetryRefusal, TerminalRecord, TerminalRecordParts, TerminalRecordRefusal, TerminalValue,
+    ToolFailure,
+    TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

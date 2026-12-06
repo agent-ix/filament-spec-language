@@ -30,17 +30,26 @@ use crate::graph_world::{game_world, CAN_STILL_WIN};
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r54_a_trap_forged_for_a_true_always_possible_claim_is_not_reproduced() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let claims = format!(
         "{}{}",
         crate::state_graph_certificate::GUARDED,
         CAN_STILL_WIN
     );
     let world = game_world(false, false, &claims);
-    let result = run(world.request(
-        &["g"],
-        vec![world.item("Guarded"), world.item("CanStillWin")],
-        no_samples(),
-    ));
+    let mut result = run(
+        world.request(
+            &["g"],
+            vec![world.item("Guarded"), world.item("CanStillWin")],
+            no_samples(),
+        ),
+        &mut graph_output_owner,
+    );
     assert!(
         matches!(result.items[0][0].outcome, StateGraphOutcome::Holds { .. }),
         "analysis holds the true claim: {:?}",
@@ -65,6 +74,7 @@ fn r54_a_trap_forged_for_a_true_always_possible_claim_is_not_reproduced() {
             },
             &["g"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect("the trap's stem is a real path of the game");
     assert!(

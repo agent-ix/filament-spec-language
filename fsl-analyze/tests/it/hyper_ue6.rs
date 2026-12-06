@@ -76,7 +76,15 @@ fn single_in(
     let run = world
         .run_single(limits, None, &Cancel::new())
         .expect("not refused");
-    let instance = &run.instances[0];
+    let instance = run.instances.into_iter().next().expect("one instance");
+    let outcome = world
+        .run_single(limits, None, &Cancel::new())
+        .expect("same request runs")
+        .instances
+        .into_iter()
+        .next()
+        .expect("one instance")
+        .outcome;
     let subjects = [world.subject()];
     let request = ProductClosureRequest {
         subject: fsl_replay::CheckedProductSubject {
@@ -104,13 +112,16 @@ fn single_in(
             seed: 0,
             state_constraint: false,
         },
+        &mut fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 10_000_000,
+                output_bytes: 16_777_216,
+            },
+        ),
         &Cancel::new(),
     )
     .expect("settled");
-    (
-        instance.outcome.clone(),
-        format!("{:?}", record.record.label),
-    )
+    (outcome, format!("{:?}", record.record.label))
 }
 
 /// The outcome is `Undefined` at `position` along `steps` steps, naming the
@@ -233,16 +244,25 @@ fn hyper(
         },
         meter: UNLIMITED,
     };
-    let record = fsl_replay::settle_hyper_check(
-        &outcome,
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    let settled = fsl_replay::settle_hyper_check_with_source(
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         Some(&certificate),
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| world.replay(counterexample),
+        |counterexample, _owner| world.replay(counterexample),
     )
     .expect("settled");
-    Ok((outcome, format!("{:?}", record.label)))
+    let label = format!("{:?}", settled.record().label);
+    let outcome = settled.into_source().expect("source is retained");
+    Ok((outcome, label))
 }
 
 fn universal(profile: &str, matched: &str, body: &str) -> String {
@@ -503,16 +523,24 @@ fn settled(world: &World) -> (HyperOutcome, String) {
         },
         meter: UNLIMITED,
     };
-    let record = fsl_replay::settle_hyper_check(
-        &outcome,
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    let settled = fsl_replay::settle_hyper_check_with_source(
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         Some(&certificate),
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| world.replay(counterexample),
+        |counterexample, _owner| world.replay(counterexample),
     )
     .expect("settled");
-    let label = format!("{:?}", record.label);
+    let label = format!("{:?}", settled.record().label);
+    let outcome = settled.into_source().expect("source is retained");
     (outcome, label)
 }
 
@@ -702,16 +730,24 @@ fn settled_two(world: &World) -> (HyperOutcome, String) {
     let outcome = world
         .run_selecting(fsl_route::reductions::Reductions::default())
         .expect("not refused");
-    let record = fsl_replay::settle_hyper_check(
-        &outcome,
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    let settled = fsl_replay::settle_hyper_check_with_source(
+        outcome,
         &ModelCheckLimits::default(),
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| world.replay(counterexample),
+        |counterexample, _owner| world.replay(counterexample),
     )
     .expect("settled");
-    let label = format!("{:?}", record.label);
+    let label = format!("{:?}", settled.record().label);
+    let outcome = settled.into_source().expect("source is retained");
     (outcome, label)
 }
 

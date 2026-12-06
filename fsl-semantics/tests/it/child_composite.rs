@@ -83,7 +83,10 @@ fn mismatch() -> CheckCause {
 fn refused_at(declarations: &str, function: &str, path: &[usize]) {
     let refusals = check(declarations).expect_err("the unit does not check");
     assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert_eq!(*refusals[0].cause, mismatch(), "{refusals:?}");
+    assert!(
+        matches!(refusals[0].cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch)),
+        "{refusals:?}"
+    );
     assert!(
         matches!(&refusals[0].location.origin,
             Origin::Body { function: found, .. } if found == function),
@@ -304,11 +307,7 @@ fn equality_over_event_operands_stays_refused() {
     ] {
         let refusals = refused_with_events(declaration);
         assert_eq!(refusals.len(), 1, "{function}: {refusals:?}");
-        assert_eq!(
-            refusals[0].cause,
-            Box::new(CheckCause::IllTyped(IllTypedCause::OperatorIneligible)),
-            "{function}"
-        );
+        assert!(matches!(refusals[0].cause.as_ref(), CheckCause::IllTyped(IllTypedCause::OperatorIneligible)), "{function}");
         assert!(
             matches!(&refusals[0].location.origin,
                 Origin::Body { function: found, .. } if found == function),
@@ -331,8 +330,10 @@ fn a_set_bag_or_ordered_set_of_events_is_operator_ineligible() {
         let refusals = refused_with_events(&declaration);
         assert!(
             !refusals.is_empty()
-                && refusals.iter().all(|refusal| refusal.cause.as_ref()
-                    == &CheckCause::IllTyped(IllTypedCause::OperatorIneligible)),
+                && refusals.iter().all(|refusal| matches!(
+                    refusal.cause.as_ref(),
+                    CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
+                )),
             "{kind}: {refusals:?}"
         );
     }

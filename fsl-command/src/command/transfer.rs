@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use filament_exact::ValueType;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use fsl_analyze::analyze::document::{
-    analyze_document, resolve_items, AnalyzeDocumentError, AnalyzeRun, DocumentSelection,
-    ItemSelection, ResolvedItem, SubjectSelection,
+    analyze_document, resolve_items, AnalyzeRun, DocumentSelection, ItemSelection, ResolvedItem,
+    SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, SourceProvision};
 use fsl_foundation::Code;
@@ -277,7 +277,7 @@ impl Transfer<'_> {
                 let analyzed = self.analyze(
                     package,
                     concrete_binding,
-                    vec![refinement_premise.resolved.clone()],
+                    vec![clone_claim(&refinement_premise.resolved)?],
                     limits,
                 )?;
                 analyze_record(analyzed.first().ok_or(RunCause::AnalyzeFault)?)?
@@ -291,13 +291,14 @@ impl Transfer<'_> {
         let analyzed = if in_process.is_empty() {
             Vec::new()
         } else {
+            let items = in_process
+                .iter()
+                .map(|index| clone_claim(&claim_premises[*index].resolved))
+                .collect::<Result<Vec<_>>>()?;
             self.analyze(
                 package,
                 abstract_binding,
-                in_process
-                    .iter()
-                    .map(|index| claim_premises[*index].resolved.clone())
-                    .collect(),
+                items,
                 limits,
             )?
         };
@@ -758,24 +759,20 @@ impl Transfer<'_> {
             self.settle.negotiate,
             self.settle.cancel,
         )
-        .map_err(|error| match error {
-            AnalyzeDocumentError::ReferenceOutput(error) => {
-                super::analyze::reference_output_cause(error)
-            }
-            AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-            AnalyzeDocumentError::NativeConstruction(outcome) => {
-                super::analyze::native_construction_cause(outcome)
-            }
-            AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
-            AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
-            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
-        })?;
+        .map_err(super::analyze::analyze_document_cause)?;
         analyzed
             .0
             .get("items")
             .and_then(Value::as_array)
             .cloned()
             .ok_or(RunCause::AnalyzeFault)
+    }
+}
+
+fn clone_claim(item: &ResolvedItem) -> Result<ResolvedItem> {
+    match item {
+        ResolvedItem::Claim(claim) => Ok(ResolvedItem::Claim(Box::new((**claim).clone()))),
+        _ => Err(RunCause::AnalyzeFault),
     }
 }
 

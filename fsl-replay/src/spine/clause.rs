@@ -79,12 +79,12 @@ pub use temporal::{
     name_clause_atom, render_clause_atom, run_package_sampled, run_package_sampled_authenticated,
     run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_temporal,
     run_package_temporal_bounded, run_package_valuation, sample_position, AdmittedLate,
-    FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowSupport,
-    LateEntry, LateInputs, OverObject, PackageAtomAttributionFailure, PackageSampledRequest,
-    PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest, ProgressRefusal,
-    RenderedClauseAtom, TemporalAuthentication, TimedObservation, TimestampedCover,
-    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceBinding, TraceInput, DEFAULT_MODEL_MAX_CANDIDATES,
+    FiniteWindowAssessment, FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView,
+    FiniteWindowSupport, LateEntry, LateInputs, OverObject, PackageAtomAttributionFailure,
+    PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest,
+    ProgressRefusal, RenderedClauseAtom, SharedFiniteWindowReport, TemporalAuthentication,
+    TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
+    TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput, DEFAULT_MODEL_MAX_CANDIDATES,
 };
 pub(crate) use temporal::{trace_refusal, verdict};
 pub use trace_refusal::profile_reads;
@@ -1199,7 +1199,7 @@ pub fn temporal_batch_exit_code<'a>(outcomes: impl IntoIterator<Item = &'a Tempo
 /// The settlement of a temporal clause on one trace (FR-327 "Outputs"), as
 /// the spine reports it (FR-100-AC-8: the spine's public surface owns its
 /// types). Positions are zero-based trace indices.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum TemporalVerdict {
     /// A closed, complete trigger scope admitted no activation; no truth.
     Inactive,
@@ -1255,6 +1255,12 @@ pub enum TemporalVerdict {
     Incomplete(filament_exact::Incomplete),
     /// A family semantic-incomplete cause, distinct from meter exhaustion.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// The original semantic cause retained by a carried stream.
+    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The original semantic incomplete cause retained by a carried window.
+    SharedWindowFamilyIncomplete(std::sync::Arc<fsl_eval::temporal::WindowEvaluation>),
+    /// The original undefined cause retained by a carried window.
+    SharedWindowUndefined(std::sync::Arc<fsl_eval::temporal::WindowEvaluation>),
     /// FR-853: the caller cancelled a stepping monitor while the clause was
     /// still open, with the handle's FR-276 cause; no truth value.
     Cancelled(filament_exact::CancelCause),
@@ -1299,7 +1305,9 @@ impl TemporalVerdict {
                 cause: TemporalUndefinedCause::InsufficientData { .. },
                 ..
             } => Category::Undefined,
-            Self::Violated { .. } | Self::Undefined { .. } => Category::Violation,
+            Self::Violated { .. } | Self::Undefined { .. } | Self::SharedWindowUndefined(_) => {
+                Category::Violation
+            }
             Self::Pending | Self::PendingWindow { .. } | Self::PendingNextEvent { .. } => {
                 Category::Pending
             }
@@ -1307,6 +1315,8 @@ impl TemporalVerdict {
             Self::MissingFairnessPremise { .. } => Category::Unsupported,
             Self::Incomplete(_)
             | Self::FamilyIncomplete(_)
+            | Self::SharedFamilyIncomplete(_)
+            | Self::SharedWindowFamilyIncomplete(_)
             | Self::Cancelled(_)
             | Self::ActivationIncomplete { .. }
             | Self::WindowLimitReached { .. }
@@ -1728,7 +1738,7 @@ pub struct ClauseRunReport {
     pub ledger: Option<ProgressLedger>,
     /// FR-330, FR-501 "Result report": the basis, decision support, premises
     /// and result identity of a finite-window run; `None` for every other run.
-    pub finite_window: Option<FiniteWindowReport>,
+    pub finite_window: Option<FiniteWindowReportView>,
     /// FR-330 Outputs: the observed or model counterexample (FSpec FR-364) of a
     /// temporal `violation`, a `Completed(false)` or an `Undefined` that is
     /// a violation, built from what the entry ran; `None` for every other
@@ -1953,7 +1963,7 @@ impl ClauseRunReport {
             )
         );
         let execution = match (&self.finite_window, activation) {
-            (Some(window), _) => Some(match window.premises.assessment {
+            (Some(window), _) => Some(match window.assessment() {
                 FiniteWindowAssessment::Completed => ExecutionAxis::Completed,
                 FiniteWindowAssessment::Failed => ExecutionAxis::Failed,
             }),
@@ -1982,7 +1992,7 @@ impl ClauseRunReport {
             settlement: Some(
                 self.finite_window
                     .as_ref()
-                    .map_or(self.basis, |window| window.basis),
+                    .map_or(self.basis, FiniteWindowReportView::basis),
             ),
         }
     }
@@ -3961,7 +3971,7 @@ pub(crate) fn check_clause_admitted(
                 Err(fault) => ClauseDisposition::EvaluateFault(fault),
                 Ok(witness) => {
                     derived = witness;
-                    match convert_outcome(evaluation.evaluation, graph, run.sources, &mut meter) {
+                    match convert_outcome(evaluation.evaluation, graph, run.sources) {
                         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
                         Err(refusal) => match *refusal {
                             RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
@@ -4257,7 +4267,7 @@ pub(crate) fn check_frame<'a>(
         Ok(FrameEvaluation {
             evaluation,
             witness: None,
-        }) => match convert_outcome(evaluation, graph, run.sources, &mut meter) {
+        }) => match convert_outcome(evaluation, graph, run.sources) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),
             Err(refusal) => match *refusal {
                 RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
@@ -4363,7 +4373,7 @@ fn evaluate_operation_contracts(
                 },
             ));
         }
-        match convert_outcome(evaluation, graph, run.sources, meter) {
+        match convert_outcome(evaluation, graph, run.sources) {
             Ok(CallOutcome::Completed(CallValue::Boolean(true))) => {}
             Ok(outcome) => return Some(ClauseDisposition::Evaluate(outcome)),
             Err(refusal) => {
@@ -4499,7 +4509,7 @@ fn run_canonical_function(
                         .expect("conversion and execution do not unwind"),
                 )
                 .map_err(convert_call_failure)?;
-            convert_outcome(evaluation, run.package.graph(), run.sources, &mut meter)
+            convert_outcome(evaluation, run.package.graph(), run.sources)
         },
     );
     let disposition = match outcome {
@@ -4728,7 +4738,7 @@ fn run_function(
 
     let mut meter = Meter::new(accounting);
     let disposition = match package.call(&selected.name, bound, &environment, &mut meter) {
-        Ok(evaluation) => match convert_outcome(evaluation, package.graph(), sources, &mut meter) {
+        Ok(evaluation) => match convert_outcome(evaluation, package.graph(), sources) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),
             Err(refusal) => match *refusal {
                 RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),

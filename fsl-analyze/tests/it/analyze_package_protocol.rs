@@ -581,7 +581,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
     use fsl_foundation::diagnostic::Code;
     use fsl_replay::{
-        replay_protocol_trace, replay_protocol_trace_from_package, HandoffSupply, ModelCheckItem,
+        replay_protocol_trace_from_package, HandoffSupply, ModelCheckItem,
         ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal, ModelTraceSettlement,
         ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
     };
@@ -5094,12 +5094,18 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                 None,
             )
             .expect("the selected route supplies a checked certificate subject");
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
             let record = fsl_replay::settle_protocol_check(
-                &outcome,
+                outcome,
                 &limits,
                 &certificate,
+                &mut output_admission,
                 &filament_exact::Cancel::new(),
-                |_| panic!("false activation guard has no counterexample to replay"),
+                |_, _| panic!("false activation guard has no counterexample to replay"),
             )
             .expect("the false activation guard settles without a native construction stop");
             assert_eq!(record.label, fsl_replay::ResultLabel::Proved);

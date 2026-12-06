@@ -39,7 +39,7 @@ fn hp2_and_hp3_product_spill_preserves_results() {
     let spilled = hp2
         .run_with_search_options(None, Some(SPILL_CEILING))
         .expect("HP-2 spills its resident stores");
-    assert_eq!(spilled, exact);
+    assert_hyper_outcomes(&spilled, &exact);
 
     let hp3 = World::new(Vault::Secure, false, &STARTS, &opaque(""));
     assert_eq!(hp3.clause.form(), Some(&HyperForm::ForallExistsSafety));
@@ -49,7 +49,7 @@ fn hp2_and_hp3_product_spill_preserves_results() {
     let spilled = hp3
         .run_with_search_options(None, Some(SPILL_CEILING))
         .expect("HP-3 spills its resident stores");
-    assert_eq!(spilled, exact);
+    assert_hyper_outcomes(&spilled, &exact);
 }
 
 /// HP-6's projected product keeps exact and same-seed fingerprint settlements
@@ -66,7 +66,7 @@ fn hp6_projected_product_spill_preserves_exact_and_fingerprint_results() {
         let spilled = hp6
             .run_with_search_options(selected, Some(SPILL_CEILING))
             .expect("HP-6 spills its resident stores");
-        assert_eq!(spilled, exact);
+        assert_hyper_outcomes(&spilled, &exact);
     }
 }
 
@@ -90,7 +90,21 @@ fn hp5_product_closure_spill_preserves_no_witness_result() {
         let spilled = hp5
             .run_single_with_search_options(no_sampling, selected, Some(SPILL_CEILING), None)
             .expect("HP-5 product closure spills its resident stores");
-        assert_eq!(spilled, exact);
+        assert_eq!(spilled.seed, exact.seed);
+        assert_eq!(spilled.phase0_started, exact.phase0_started);
+        assert_eq!(spilled.instances.len(), exact.instances.len());
+        for (actual, expected) in spilled.instances.iter().zip(&exact.instances) {
+            assert_eq!(actual.certificate, expected.certificate);
+            assert_eq!(actual.instance, expected.instance);
+            assert_eq!(actual.sampled, expected.sampled);
+            assert_eq!(actual.walks_stopped, expected.walks_stopped);
+            assert_eq!(actual.stats, expected.stats);
+            match (&actual.outcome, &expected.outcome) {
+                (fsl_replay::ExistentialOutcome::Trapped { stem }, fsl_replay::ExistentialOutcome::Trapped { stem: expected }) => assert_eq!(stem, expected),
+                (fsl_replay::ExistentialOutcome::FingerprintComplete { fingerprint_bits, fingerprint_seed, fingerprint_key_inputs }, fsl_replay::ExistentialOutcome::FingerprintComplete { fingerprint_bits: expected_bits, fingerprint_seed: expected_seed, fingerprint_key_inputs: expected_inputs }) => assert_eq!((fingerprint_bits, fingerprint_seed, fingerprint_key_inputs), (expected_bits, expected_seed, expected_inputs)),
+                (actual, expected) => panic!("spill changed the canonical no-witness outcome: actual={actual:?}, expected={expected:?}"),
+            }
+        }
     }
 }
 
@@ -114,5 +128,70 @@ fn hyper_product_storage_failures_are_typed() {
         };
         assert_eq!(error.store, store);
         assert_eq!(error.operation, operation);
+    }
+}
+
+/// Compare every native field of the decisive and fingerprint results these fixtures produce.
+fn assert_hyper_outcomes(actual: &fsl_replay::HyperOutcome, expected: &fsl_replay::HyperOutcome) {
+    use fsl_replay::HyperOutcome;
+    match (actual, expected) {
+        (
+            HyperOutcome::Holds {
+                certificates,
+                stats,
+            },
+            HyperOutcome::Holds {
+                certificates: expected,
+                stats: expected_stats,
+            },
+        ) => {
+            assert_eq!(certificates, expected);
+            assert_eq!(stats, expected_stats);
+        }
+        (
+            HyperOutcome::Violated {
+                counterexample,
+                stats,
+            },
+            HyperOutcome::Violated {
+                counterexample: expected,
+                stats: expected_stats,
+            },
+        ) => {
+            assert_eq!(counterexample, expected);
+            assert_eq!(stats, expected_stats);
+        }
+        (
+            HyperOutcome::FingerprintComplete {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+                stats,
+            },
+            HyperOutcome::FingerprintComplete {
+                fingerprint_bits: expected_bits,
+                fingerprint_seed: expected_seed,
+                fingerprint_key_inputs: expected_inputs,
+                stats: expected_stats,
+            },
+        ) => {
+            assert_eq!(
+                (
+                    fingerprint_bits,
+                    fingerprint_seed,
+                    fingerprint_key_inputs,
+                    stats
+                ),
+                (
+                    expected_bits,
+                    expected_seed,
+                    expected_inputs,
+                    expected_stats
+                )
+            );
+        }
+        (actual, expected) => panic!(
+            "spill changed the complete native outcome: actual={actual:?}, expected={expected:?}"
+        ),
     }
 }

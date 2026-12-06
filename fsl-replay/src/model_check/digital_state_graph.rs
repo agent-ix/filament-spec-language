@@ -339,7 +339,9 @@ mod tests {
     fn an_undefined_protocol_expression_stops_the_graph_with_the_undefined_guard_limit() {
         let finding = ModelFinding::ProtocolExpressionUndetermined {
             node: "Main/Both".to_owned(),
-            evaluation: ClauseOutcome::FamilyUndefined(UndefinedReason::AbsentKey),
+            evaluation: std::sync::Arc::new(ClauseOutcome::FamilyUndefined(
+                UndefinedReason::AbsentKey,
+            )),
         };
         assert_eq!(
             limit_from_stop(TimedStop::Undefined(Box::new(finding)), 7),

@@ -376,7 +376,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     };
     assert!(!certificates.is_empty());
     for certificate in certificates {
-        assert_eq!(
+        assert!(matches!(
             check_package_hyper_closure(
                 &originals,
                 &certificate,
@@ -385,7 +385,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             )
             .expect("independent certificate check"),
             ProductClosureCheck::Accepted
-        );
+        ));
         let mut tampered = certificate;
         let ProductClosure::Product(states) = &mut tampered.closure else {
             panic!("product closure");

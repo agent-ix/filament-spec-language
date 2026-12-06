@@ -154,11 +154,16 @@ fn tc_1252_a_request_from_the_retained_inputs_replays_and_carries_them() {
         assert_eq!(held.occurrence_key, Some(located.declaration.clone()));
         assert_eq!(held.function, Some(name(&["inc"])));
         assert_eq!(held.package, wire.package);
-        assert_eq!(held.source, wire.source);
+        assert!(
+            matches!((&held.source, &wire.source), (ReplaySource::Input(left), ReplaySource::Input(right)) if left == right)
+        );
         assert_eq!(held.limits, wire.accounting_limits);
         assert_eq!(held.supplied, SuppliedLimits::default());
         assert!(held.generated.same_as(&integer(generated)));
-        assert_eq!(held, &crate::ValueIdentity::sent(&wire, &claim));
+        assert!(super::value_identity_matches(
+            held,
+            &crate::ValueIdentity::sent(&wire, &claim)
+        ));
     }
 }
 
@@ -216,10 +221,10 @@ fn tc_1252_a_wrong_identity_refuses_obligation_before_the_argument_join() {
         };
         assert_eq!(named, &claimed);
         assert_eq!(recomputed, &inc.obligation_identity);
-        assert_eq!(
+        assert!(matches!(
             report.terminal_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
-        );
+        ));
         assert_eq!(report.claim().obligation, claimed);
     }
 }
@@ -303,7 +308,7 @@ fn tc_1252_the_occurrence_key_binds_into_the_claim() {
     let other = replay_generated(moved, integer(4), ReplayLimits::default());
     assert_eq!(one.claim().occurrence_key, Some(base_key));
     assert_eq!(other.claim().occurrence_key, Some(moved_key));
-    assert_ne!(one.claim(), other.claim());
+    assert_ne!(one.claim().occurrence_key, other.claim().occurrence_key);
 }
 
 /// The lock of `call_site`'s package bytes selects no profile for this unit.
@@ -432,10 +437,10 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
     let limit = stop.limit().expect("a limit cause");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 40);
-    assert_eq!(
+    assert!(matches!(
         starved.terminal_value(),
         TerminalValue::Incomplete(crate::IncompleteCause::ResourceExhausted)
-    );
+    ));
     let mut starved_but_b = starved.claim().clone();
     assert_ne!(starved_but_b.supplied, wide.claim().supplied);
     assert_eq!(
@@ -448,11 +453,13 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
     );
     assert_eq!(starved_but_b.supplied.numeric_magnitude_bits(), 40);
     starved_but_b.supplied = wide.claim().supplied;
-    assert_eq!(&starved_but_b, wide.claim(), "the claims differ only in B");
+    assert!(
+        super::value_identity_matches(&starved_but_b, wide.claim()),
+        "the claims differ only in B"
+    );
     let omitted = with("wide", m, None);
-    assert_eq!(
-        omitted.claim(),
-        wide.claim(),
+    assert!(
+        super::value_identity_matches(omitted.claim(), wide.claim()),
         "omitted B is the default 4096"
     );
     let grow = with("grow", m, b(40));
@@ -461,9 +468,9 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
     let a = Some(SuppliedLimits::default().with_admission_work_units(16_777_217));
     let h = Some(SuppliedLimits::default().with_conversion_work_units(16_777_217));
     let (a, h) = (with("wide", m, a), with("wide", m, h));
-    assert_ne!(a.claim(), omitted.claim());
-    assert_ne!(h.claim(), omitted.claim());
-    assert_ne!(a.claim(), h.claim());
+    assert_ne!(a.claim().supplied, omitted.claim().supplied);
+    assert_ne!(h.claim().supplied, omitted.claim().supplied);
+    assert_ne!(a.claim().supplied, h.claim().supplied);
 }
 
 /// Replace the request's one source with bytes no recompile admits, keeping
@@ -524,13 +531,13 @@ fn tc_1252_a_profile_selection_refuses_before_the_recompile() {
         );
         assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
         assert_eq!(refusal.cause(), Some("unknown-member"));
-        assert_eq!(
+        assert!(matches!(
             report.terminal_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                 Code::InvalidRuntimeInput
             ))
-        );
-        assert_eq!(report.claim(), &sent);
+        ));
+        assert!(super::value_identity_matches(report.claim(), &sent));
     }
 
     // Selections outside FR-071's closed set refuse at decode, including a

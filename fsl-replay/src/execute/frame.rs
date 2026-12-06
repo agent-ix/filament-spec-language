@@ -101,7 +101,7 @@ pub enum FrameIdentityMismatch {
 /// (each equal to the recompiled one, or the replay refused), the three
 /// admitted documents, the payload's claimed change and the change the
 /// replay found.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct FrameReplayResult {
     result: ReplayResult,
     source: DefinitionSourceRef,

@@ -1165,15 +1165,11 @@ fn the_key_symmetry_rows_read_the_fairness_granularity_and_the_form() {
          forall trace b of V fair weak each V::Vault::step; \
          match { a.step.op = b.step.op } { always holds(v.l @ a = v.l @ b) }",
     );
-    assert_eq!(
-        each.run_selecting(symmetry()).expect("not refused"),
-        HyperOutcome::Reduction {
-            cause: HyperReductionCause::NotPreserving {
-                reduction: ReductionKind::Symmetry,
-                form: HyperForm::Universal
-            },
-            stats: fsl_replay::RunStats::default()
-        }
+    assert!(
+        matches!(each.run_selecting(symmetry()).expect("not refused"), HyperOutcome::Reduction {
+        cause: HyperReductionCause::NotPreserving { reduction: ReductionKind::Symmetry, form: HyperForm::Universal },
+        stats,
+    } if stats == fsl_replay::RunStats::default())
     );
     let opaque = World::new(
         Vault::Secure,
@@ -1184,14 +1180,11 @@ fn the_key_symmetry_rows_read_the_fairness_granularity_and_the_form() {
          match { a.step.Vault::step.i = b.step.Vault::step.i } \
          { holds(v.h @ a != v.h @ b) and always holds(v.l @ a = v.l @ b) }",
     );
-    assert_eq!(
-        opaque.run_selecting(symmetry()).expect("not refused"),
-        HyperOutcome::Reduction {
-            cause: HyperReductionCause::Unsupported {
-                reduction: ReductionKind::Symmetry
-            },
-            stats: fsl_replay::RunStats::default()
-        }
+    assert!(
+        matches!(opaque.run_selecting(symmetry()).expect("not refused"), HyperOutcome::Reduction {
+        cause: HyperReductionCause::Unsupported { reduction: ReductionKind::Symmetry },
+        stats,
+    } if stats == fsl_replay::RunStats::default())
     );
 }
 
@@ -1212,28 +1205,14 @@ fn a_projected_clause_is_stored_unreduced() {
         panic!("expected the projection to hold, stored whole");
     };
     assert_eq!(stats.product_states, 18);
-    assert_eq!(
-        world
-            .run_selecting(Reductions {
-                partial_order: true,
-                ..Reductions::default()
-            })
-            .expect("not refused"),
-        HyperOutcome::Reduction {
-            cause: HyperReductionCause::NotPreserving {
-                reduction: ReductionKind::PartialOrder,
-                form: HyperForm::ProjectionAligned
-            },
-            stats: fsl_replay::RunStats::default()
-        }
+    assert!(
+        matches!(world.run_selecting(Reductions { partial_order: true, ..Reductions::default() }).expect("not refused"), HyperOutcome::Reduction {
+        cause: HyperReductionCause::NotPreserving { reduction: ReductionKind::PartialOrder, form: HyperForm::ProjectionAligned }, stats,
+    } if stats == fsl_replay::RunStats::default())
     );
-    assert_eq!(
-        world.run_selecting(symmetry()).expect("not refused"),
-        HyperOutcome::Reduction {
-            cause: HyperReductionCause::Unsupported {
-                reduction: ReductionKind::Symmetry
-            },
-            stats: fsl_replay::RunStats::default()
-        }
+    assert!(
+        matches!(world.run_selecting(symmetry()).expect("not refused"), HyperOutcome::Reduction {
+        cause: HyperReductionCause::Unsupported { reduction: ReductionKind::Symmetry }, stats,
+    } if stats == fsl_replay::RunStats::default())
     );
 }

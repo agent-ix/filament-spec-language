@@ -98,7 +98,7 @@ pub struct HiddenSlot {
 }
 
 /// Why a row evaluation gave no value and no refutation (ADR-020 RE-4).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum EvalFailure {
     /// The evaluator refused the row or ran out of meter.
     Evaluation(Box<ClauseOutcome>),
@@ -110,7 +110,7 @@ pub enum EvalFailure {
 }
 
 /// A mapping row that is refused or incomplete (FR-140 `MappingUndetermined`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct MappingUndetermined {
     /// The row the mapping could not evaluate.
     pub row: MappingRowRef,
@@ -121,7 +121,7 @@ pub struct MappingUndetermined {
 }
 
 /// Why `map_state` returned no state (FR-140).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum MappingFailure {
     /// A row evaluated undefined: the refinement is refuted at this state
     /// (ADR-020 RE-5).
@@ -1192,13 +1192,11 @@ mod tests {
         let Some(MappingFailure::Undetermined(found)) = outcomes.first() else {
             panic!("the first undetermined row is reported");
         };
-        assert_eq!(
-            found.cause,
-            EvalFailure::UnmappedType(DeclarationKey {
-                package: "p".to_owned(),
-                node: "first-undetermined".to_owned()
-            })
-        );
+        let EvalFailure::UnmappedType(key) = found.cause else {
+            panic!("the first undetermined row has the missing-type cause");
+        };
+        assert_eq!(key.package, "p");
+        assert_eq!(key.node, "first-undetermined");
     }
 
     /// FR-140-AC-15 (TC-545): population row precedence follows the named

@@ -78,7 +78,13 @@ fn a_reference_to_an_unmapped_type_is_undetermined_at_the_referencing_row() {
     ) else {
         panic!("the mapping is undetermined");
     };
-    assert_eq!(undetermined.cause, EvalFailure::UnmappedType(sub));
+    let EvalFailure::UnmappedType(actual) = &undetermined.cause else {
+        panic!(
+            "the mapping failure names the unmapped type: {:?}",
+            undetermined.cause
+        );
+    };
+    assert_eq!(actual, &sub);
     assert_eq!(
         undetermined.row,
         MappingRowRef::Field {
@@ -454,10 +460,14 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
     let StepVerdict::Undetermined(Undetermined::Mapping(undetermined)) = verdict else {
         panic!("the argument is undetermined: {verdict:?}");
     };
-    assert_eq!(
-        undetermined.cause,
-        EvalFailure::UnmappedType(key(RING, "SubRing"))
-    );
+    let expected_type = key(RING, "SubRing");
+    let EvalFailure::UnmappedType(actual) = &undetermined.cause else {
+        panic!(
+            "the mapping failure names the unmapped type: {:?}",
+            undetermined.cause
+        );
+    };
+    assert_eq!(actual, &expected_type);
     assert_eq!(
         undetermined.row,
         MappingRowRef::Argument {
@@ -536,10 +546,14 @@ fn a_sequence_of_references_maps_element_by_element_in_order() {
     ) else {
         panic!("the unmapped reference is undetermined");
     };
-    assert_eq!(
-        undetermined.cause,
-        EvalFailure::UnmappedType(key(RING, "SubRing"))
-    );
+    let expected_type = key(RING, "SubRing");
+    let EvalFailure::UnmappedType(actual) = &undetermined.cause else {
+        panic!(
+            "the mapping failure names the unmapped type: {:?}",
+            undetermined.cause
+        );
+    };
+    assert_eq!(actual, &expected_type);
     assert_eq!(
         undetermined.row,
         MappingRowRef::Field {
@@ -608,10 +622,14 @@ fn an_undefined_row_outranks_an_unmapped_type_that_sorts_first() {
     ) else {
         panic!("the unmapped type is the failure");
     };
-    assert_eq!(
-        undetermined.cause,
-        EvalFailure::UnmappedType(key(RING, "SubRing"))
-    );
+    let expected_type = key(RING, "SubRing");
+    let EvalFailure::UnmappedType(actual) = &undetermined.cause else {
+        panic!(
+            "the mapping failure names the unmapped type: {:?}",
+            undetermined.cause
+        );
+    };
+    assert_eq!(actual, &expected_type);
     assert_eq!(undetermined.object.expect("an object").key, "a");
 }
 

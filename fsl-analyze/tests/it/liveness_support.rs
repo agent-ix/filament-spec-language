@@ -223,7 +223,7 @@ impl Fixture {
             &Cancel::new(),
         )
         .expect("the request is checked");
-        assert_eq!(checked, TemporalCertificateCheck::Accepted);
+        assert!(matches!(checked, TemporalCertificateCheck::Accepted));
         (certificate, stats)
     }
 
@@ -394,4 +394,32 @@ pub(crate) fn is_three(value: i64) -> Option<bool> {
 
 pub(crate) fn is_zero(value: i64) -> Option<bool> {
     Some(value == 0)
+}
+
+/// Compare the complete budget or cancellation stop asserted by these fixtures.
+pub(crate) fn assert_stop(
+    actual: (
+        fsl_replay::IncompleteCause,
+        Option<fsl_replay::ReachedLimit>,
+    ),
+    expected: (
+        fsl_replay::IncompleteCause,
+        Option<fsl_replay::ReachedLimit>,
+    ),
+) {
+    match (&actual.0, &expected.0) {
+        (
+            fsl_replay::IncompleteCause::ResourceExhausted,
+            fsl_replay::IncompleteCause::ResourceExhausted,
+        ) => {}
+        (
+            fsl_replay::IncompleteCause::Cancelled { source: actual },
+            fsl_replay::IncompleteCause::Cancelled { source: expected },
+        ) => assert_eq!(actual, expected),
+        _ => panic!(
+            "stop differs: actual={:?}, expected={:?}",
+            actual.0, expected.0
+        ),
+    }
+    assert_eq!(actual.1, expected.1);
 }

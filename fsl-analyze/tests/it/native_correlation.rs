@@ -428,7 +428,10 @@ fn weak_correlation_routes<M: fill::Explored + Clone>(
             let (package_expansion, _) = package
                 .successors_bounded(&counterpart.state)
                 .expect("package expansion");
-            assert_eq!(source_expansion.findings, package_expansion.findings);
+            assert!(source
+                .model()
+                .findings_equal(&source_expansion.findings, &package_expansion.findings)
+                .expect("the source request funds full ordered native finding comparison"));
             undefined |= source_expansion.findings.iter().any(|finding| {
                 matches!(
                     finding,

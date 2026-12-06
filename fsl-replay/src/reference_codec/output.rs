@@ -52,7 +52,7 @@ impl ReferenceOutputError {
                         return fsl_package::occurrence_source::UseSourceRefusal::Native(*error)
                             .catalog_code()
                     }
-                    Form::Allocation(_) => (
+                    Form::Allocation(_) | Form::NativeAllocation { .. } => (
                         fsl_foundation::Code::ResourceExhausted,
                         Some("allocation-failed"),
                     ),

@@ -272,7 +272,7 @@ fn the_abstract_initial_states_are_part_of_the_obligation() {
     let abstract_subject = item.abstract_subject().expect("an abstract subject");
     assert_eq!(abstract_subject.initial_states, std::slice::from_ref(&one));
 
-    assert_eq!(settle(&world, &one), TerminalValue::Refuted);
+    assert!(matches!(settle(&world, &one), TerminalValue::Refuted));
 }
 
 /// The safety half of `world`'s refinement against `initial`, which must
@@ -314,8 +314,13 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         limits: ModelCheckLimits::default(),
         retained: None,
     };
+    let analyze_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
     settle_refinement_safety(
-        &outcome.safety,
+        outcome.safety,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
@@ -323,6 +328,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: vec![initial.clone()].into(),
         },
+        &mut output_admission,
         &Cancel::new(),
         |payload| replay_refinement_trace(&replay_request, payload),
     )

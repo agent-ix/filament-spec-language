@@ -116,8 +116,7 @@ fn a_surplus_capture_fact_is_refused_after_the_contradiction_check_and_uncharged
         &env.subject(&[]),
         &through,
         &mut meter,
-    )
-    .map(|issued| issued.result().clone());
+    );
     expect_refusal(refused, "surplus-capture");
     assert!(meter.admitted_charges().is_empty());
     // An origin's surplus fact is refused the same way.
@@ -170,10 +169,10 @@ fn a_guard_fault_is_listed_unavailable_and_a_false_guard_is_not_listed() {
     through.deliveries = vec![unknown, off, healthy];
     through.trigger = Some(id("t3"));
     let result = call(&env, &env.subject(&[]), &through).expect("a result");
-    assert_eq!(result.truth, Some(Truth::True));
-    assert_eq!(result.instances.len(), 2);
+    assert_eq!(result.result().truth, Some(Truth::True));
+    assert_eq!(result.result().instances.len(), 2);
     assert!(matches!(
-        result.instances[0].state,
+        result.result().instances[0].state,
         InstanceState::Unavailable(_)
     ));
 }
@@ -292,7 +291,7 @@ fn one_evicted_visit_is_charged_per_hit() {
         atom: p,
     }];
     let stopped = call(&e, &subject, &hit).expect("a result");
-    assert!(stopped.incomplete.is_some());
+    assert!(stopped.result().incomplete.is_some());
     let miss_request = {
         let mut miss = asked(&e, p);
         miss.evicted = vec![Evicted::Valuation {
@@ -303,7 +302,10 @@ fn one_evicted_visit_is_charged_per_hit() {
         miss
     };
     let missed = call(&e, &subject, &miss_request).expect("a result");
-    assert_eq!(missed.usage.entries(), clean.usage.entries());
+    assert_eq!(
+        missed.result().usage.entries(),
+        clean.result().usage.entries()
+    );
 }
 
 #[trace("FR-524-AC-39", "FR-516-AC-34", "FR-516-AC-35", "TC-1319", "TC-1311")]
@@ -324,10 +326,14 @@ fn execution_is_carried_into_unknown_and_changes_nothing_else() {
         one.trigger_scope = closure;
         one.trigger_evidence = evidence;
         let result = call(&env, &subject, &one).expect("a result");
-        assert_eq!(result.execution, execution);
+        assert_eq!(result.result().execution, execution);
         (
-            result.activation,
-            result.non_value.map(|non_value| non_value.code),
+            result.result().activation,
+            result
+                .result()
+                .non_value
+                .as_ref()
+                .map(|non_value| non_value.code),
         )
     };
     for execution in [
@@ -366,10 +372,13 @@ fn execution_is_carried_into_unknown_and_changes_nothing_else() {
     let completed = call(&env, &subject, &open).expect("a result");
     open.execution = ExecutionDisposition::Failed;
     let failed = call(&env, &subject, &open).expect("a result");
-    assert_eq!(completed.execution, ExecutionDisposition::Completed);
-    assert_eq!(failed.execution, ExecutionDisposition::Failed);
-    assert_eq!(completed.activation, ActivationState::Unknown);
-    assert_eq!(failed.activation, ActivationState::Unknown);
+    assert_eq!(
+        completed.result().execution,
+        ExecutionDisposition::Completed
+    );
+    assert_eq!(failed.result().execution, ExecutionDisposition::Failed);
+    assert_eq!(completed.result().activation, ActivationState::Unknown);
+    assert_eq!(failed.result().activation, ActivationState::Unknown);
     let (mut a, mut b) = (asked(&env, p), asked(&env, p));
     b.execution = ExecutionDisposition::Failed;
     a.execution = ExecutionDisposition::Completed;
@@ -377,7 +386,10 @@ fn execution_is_carried_into_unknown_and_changes_nothing_else() {
         call(&env, &subject, &a).expect("a result"),
         call(&env, &subject, &b).expect("a result"),
     );
-    assert_eq!((ra.activation, ra.truth), (rb.activation, rb.truth));
+    assert_eq!(
+        (ra.result().activation, ra.result().truth),
+        (rb.result().activation, rb.result().truth)
+    );
     // The trigger record decides Inactive or Unknown(open) (AC-35).
     let mut closed = request(
         &env,
@@ -386,7 +398,10 @@ fn execution_is_carried_into_unknown_and_changes_nothing_else() {
             .collect(),
     );
     assert_eq!(
-        call(&env, &subject, &closed).expect("a result").activation,
+        call(&env, &subject, &closed)
+            .expect("a result")
+            .result()
+            .activation,
         ActivationState::Inactive
     );
     closed.completeness = Some(fsl_eval::temporal::evidence::CompletenessRecord {
@@ -395,7 +410,10 @@ fn execution_is_carried_into_unknown_and_changes_nothing_else() {
         facts: Vec::new(),
     });
     assert_eq!(
-        call(&env, &subject, &closed).expect("a result").activation,
+        call(&env, &subject, &closed)
+            .expect("a result")
+            .result()
+            .activation,
         ActivationState::Unknown
     );
 }
@@ -425,9 +443,9 @@ fn trigger_evidence_and_capture_faults_reach_the_call() {
         for closure in [ProgressClosure::Closed, ProgressClosure::Open] {
             one.trigger_scope = closure;
             let result = call(&env, &subject, &one).expect("a result");
-            assert_eq!(result.activation, ActivationState::Unknown);
-            assert_eq!(result.truth, None);
-            let named = result.non_value.expect("a non-value");
+            assert_eq!(result.result().activation, ActivationState::Unknown);
+            assert_eq!(result.result().truth, None);
+            let named = result.result().non_value.as_ref().expect("a non-value");
             assert_eq!(
                 (named.kind, named.code),
                 (NonValueKind::ActivationUnknown, code)
@@ -445,11 +463,11 @@ fn trigger_evidence_and_capture_faults_reach_the_call() {
             }];
         }
         let result = call(&env, &subject, &broken).expect("a result");
-        assert_eq!(result.activation, ActivationState::Unavailable);
-        assert_eq!(result.truth, None);
-        assert_eq!(result.usage.get(EvidenceCounter::Positions), 0);
-        assert_eq!(result.usage.get(EvidenceCounter::Valuations), 0);
-        let named = result.non_value.expect("a non-value");
+        assert_eq!(result.result().activation, ActivationState::Unavailable);
+        assert_eq!(result.result().truth, None);
+        assert_eq!(result.result().usage.get(EvidenceCounter::Positions), 0);
+        assert_eq!(result.result().usage.get(EvidenceCounter::Valuations), 0);
+        let named = result.result().non_value.as_ref().expect("a non-value");
         assert_eq!(
             (named.kind, named.dimension.as_deref()),
             (NonValueKind::Missing, Some("amount"))
@@ -479,13 +497,17 @@ fn every_stop_is_an_ok_incomplete_result_that_returns_the_requests_ledgers() {
     let seeded = call(&env, &subject, &seed).expect("a result");
     let base = {
         let mut next = asked(&env, p);
-        next.ledger = Some(seeded.ledger.clone());
-        next.progress_ledger = seeded.progress_ledger.clone();
+        next.ledger = Some(seeded.result().ledger.clone());
+        next.progress_ledger = seeded.result().progress_ledger.clone();
         next
     };
     let full = call(&env, &subject, &base).expect("a result");
-    assert_eq!(full.truth, Some(Truth::True));
-    assert_ne!(full.ledger, seeded.ledger, "a completed call creates t1");
+    assert_eq!(full.result().truth, Some(Truth::True));
+    assert_ne!(
+        full.result().ledger,
+        seeded.result().ledger,
+        "a completed call creates t1"
+    );
     let limited = |counter: EvidenceCounter, ceiling: u64| {
         let mut one = base.clone();
         one.limits = TemporalEvidenceLimits::default().with_ceiling(counter, ceiling);
@@ -501,16 +523,25 @@ fn every_stop_is_an_ok_incomplete_result_that_returns_the_requests_ledgers() {
     ];
     for (name, stopped) in stops {
         let result = call(&env, &subject, &stopped).expect("an Ok result, never Err");
-        assert_eq!(result.activation, ActivationState::Unavailable, "{name}");
-        assert_eq!(result.truth, None, "{name}");
-        assert_eq!(result.settlement, None, "{name}");
-        match &result.incomplete {
+        assert_eq!(
+            result.result().activation,
+            ActivationState::Unavailable,
+            "{name}"
+        );
+        assert_eq!(result.result().truth, None, "{name}");
+        assert_eq!(result.result().settlement, None, "{name}");
+        match &result.result().incomplete {
             Some(EvidenceIncomplete::Limit(reached)) => assert_eq!(reached.counter.name(), name),
             other => panic!("{name}: a counter stop, not {other:?}"),
         }
-        assert_eq!(result.ledger, seeded.ledger, "{name}: the request's ledger");
         assert_eq!(
-            result.progress_ledger, seeded.progress_ledger,
+            result.result().ledger,
+            seeded.result().ledger,
+            "{name}: the request's ledger"
+        );
+        assert_eq!(
+            result.result().progress_ledger,
+            seeded.result().progress_ledger,
             "{name}: the request's progress ledger"
         );
     }
@@ -525,14 +556,13 @@ fn every_stop_is_an_ok_incomplete_result_that_returns_the_requests_ledgers() {
         &base,
         &mut tight,
     )
-    .map(|issued| issued.result().clone())
     .expect("an Ok result");
     assert!(matches!(
-        result.incomplete,
+        result.result().incomplete.as_ref(),
         Some(EvidenceIncomplete::Meter { .. })
     ));
-    assert_eq!(result.activation, ActivationState::Unavailable);
-    assert_eq!(result.ledger, seeded.ledger);
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
+    assert_eq!(result.result().ledger, seeded.result().ledger);
     // An evicted required valuation.
     let mut evicted = base.clone();
     evicted.evicted = vec![Evicted::Valuation {
@@ -542,39 +572,51 @@ fn every_stop_is_an_ok_incomplete_result_that_returns_the_requests_ledgers() {
     }];
     let result = call(&env, &subject, &evicted).expect("an Ok result");
     assert!(matches!(
-        result.incomplete,
+        result.result().incomplete.as_ref(),
         Some(EvidenceIncomplete::EvictedValuation { .. })
     ));
-    assert_eq!(result.ledger, seeded.ledger);
+    assert_eq!(result.result().ledger, seeded.result().ledger);
     // A tick sum that does not fit names history_span.
     let mut high = base.clone();
     high.positions[0].position = u64::MAX;
     high.positions[1].position = u64::MAX;
     high.positions[2].position = u64::MAX;
     let result = call(&env, &subject, &high).expect("an Ok result");
-    match result.incomplete {
+    match result.result().incomplete.as_ref() {
         Some(EvidenceIncomplete::Limit(reached)) => {
             assert_eq!(reached.counter, EvidenceCounter::HistorySpan);
         }
         other => panic!("a history_span stop, not {other:?}"),
     }
-    assert_eq!(result.activation, ActivationState::Unavailable);
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
     // A withdrawn anchor is Unavailable with a Missing non-value and no
     // `incomplete`.
     let mut withdrawn = base.clone();
     withdrawn.anchor = None;
     let result = call(&env, &subject, &withdrawn).expect("an Ok result");
-    assert_eq!(result.activation, ActivationState::Unavailable);
-    assert!(result.incomplete.is_none());
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
+    assert!(result.result().incomplete.is_none());
     assert_eq!(
-        result.non_value.expect("a non-value").dimension.as_deref(),
+        result
+            .result()
+            .non_value
+            .as_ref()
+            .expect("a non-value")
+            .dimension
+            .as_deref(),
         Some("anchor")
     );
     // The retry under sufficient ceilings equals the call that never stopped.
     let retry = call(&env, &subject, &base).expect("a result");
-    assert_eq!(retry.result_identity, full.result_identity);
-    assert_eq!(retry.ledger, full.ledger);
-    assert_eq!(retry.usage.entries(), full.usage.entries());
+    assert_eq!(
+        retry.result().result_identity,
+        full.result().result_identity
+    );
+    assert_eq!(retry.result().ledger, full.result().ledger);
+    assert_eq!(
+        retry.result().usage.entries(),
+        full.result().usage.entries()
+    );
 }
 
 #[trace("FR-516-AC-26", "TC-1311")]
@@ -594,7 +636,7 @@ fn a_pending_next_event_verdict_and_a_pending_verdict_are_both_pending() {
     asked.decision_closure = Some(ProgressClosure::Open);
     asked.trigger_scope = ProgressClosure::Open;
     let result = call(&event, &event.subject(&[]), &asked).expect("a result");
-    assert_eq!(result.truth, Some(Truth::Pending));
+    assert_eq!(result.result().truth, Some(Truth::Pending));
     // Timestamped, window not yet established: `Pending` with a deadline.
     let stamped = env("on origin", "eventually[0, 5] holds(p)");
     let q = stamped.atom("p");
@@ -609,7 +651,7 @@ fn a_pending_next_event_verdict_and_a_pending_verdict_are_both_pending() {
     });
     early.decision_closure = Some(ProgressClosure::Open);
     let result = call(&stamped, &stamped.subject(&[]), &early).expect("a result");
-    assert_eq!(result.truth, Some(Truth::Pending));
+    assert_eq!(result.result().truth, Some(Truth::Pending));
 }
 
 #[trace(
@@ -647,10 +689,9 @@ fn silent_samples_are_charged_at_the_meter_and_to_neither_steps_nor_positions() 
         &asked,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    assert_eq!(result.truth, Some(Truth::False));
-    let usage = result.usage;
+    assert_eq!(result.result().truth, Some(Truth::False));
+    let usage = result.result().usage;
     // Observed: the origin (1), `eventually` at 0 (1), two position scans (2),
     // two lookups (2). Silent: two scans and two lookups, at the meter only.
     assert_eq!(usage.get(EvidenceCounter::EvaluationSteps), 6);
@@ -690,7 +731,6 @@ fn an_origin_clause_over_three_positions_measures_the_stated_usage() {
         &asked,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
     let expected = [
         (EvidenceCounter::FormulaNodes, 2),
@@ -703,7 +743,7 @@ fn an_origin_clause_over_three_positions_measures_the_stated_usage() {
         (EvidenceCounter::HistorySpan, 5),
     ];
     for (counter, value) in expected {
-        assert_eq!(result.usage.get(counter), value, "{counter:?}");
+        assert_eq!(result.result().usage.get(counter), value, "{counter:?}");
     }
     // FR-501-AC-12's seven charges plus one for the origin resolved.
     assert_eq!(meter.admitted_charges().len(), 8);
@@ -726,7 +766,6 @@ fn a_shared_meter_one_unit_short_stops_the_second_instance_naming_it() {
         &asked,
         &mut probe,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
     let used = probe.admitted_charges().len() as u64;
     let mut shared = Meter::new(ScalarLimits {
@@ -739,11 +778,10 @@ fn a_shared_meter_one_unit_short_stops_the_second_instance_naming_it() {
         &asked,
         &mut shared,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    assert_eq!(one.truth, first.truth);
-    assert_eq!(one.settlement, first.settlement);
-    assert_eq!(one.support.len(), first.support.len());
+    assert_eq!(one.result().truth, first.result().truth);
+    assert_eq!(one.result().settlement, first.result().settlement);
+    assert_eq!(one.result().support.len(), first.result().support.len());
     asked.trigger = Some(id("t2"));
     let two = evaluate_temporal_evidence(
         &crate::temporal_activation::producer(),
@@ -751,10 +789,9 @@ fn a_shared_meter_one_unit_short_stops_the_second_instance_naming_it() {
         &asked,
         &mut shared,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    assert_eq!(two.truth, None);
-    match two.incomplete {
+    assert_eq!(two.result().truth, None);
+    match two.result().incomplete.as_ref() {
         Some(EvidenceIncomplete::Meter { instance, .. }) => {
             assert_eq!(instance.as_deref(), Some(b"t2".as_slice()));
         }
@@ -773,9 +810,11 @@ fn a_shared_meter_one_unit_short_stops_the_second_instance_naming_it() {
         &asked,
         &mut fresh,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    assert_eq!(replay.result_identity, one.result_identity);
+    assert_eq!(
+        replay.result().result_identity,
+        one.result().result_identity
+    );
 }
 
 #[trace("FR-516-AC-14", "NFR-008-AC-2", "TC-1311")]
@@ -793,9 +832,8 @@ fn a_sibling_clause_keeps_its_result_after_a_counter_stop() {
         &stopped,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("an Ok result");
-    assert!(first.incomplete.is_some());
+    assert!(first.result().incomplete.is_some());
     let mut own = request(
         &sibling,
         (0..3)
@@ -810,10 +848,9 @@ fn a_sibling_clause_keeps_its_result_after_a_counter_stop() {
         &own,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    assert_eq!(second.truth, Some(Truth::True));
-    assert!(second.incomplete.is_none());
+    assert_eq!(second.result().truth, Some(Truth::True));
+    assert!(second.result().incomplete.is_none());
 }
 
 #[trace("FR-516-AC-5", "TC-1311")]
@@ -829,25 +866,34 @@ fn each_axis_is_echoed_as_supplied_and_changing_one_changes_only_its_field() {
     axis.surrounding_closure = Some(ProgressClosure::Open);
     axis.trigger_scope = ProgressClosure::Open;
     let changed = call(&env, &subject, &axis).expect("a result");
-    assert_eq!(changed.decision_progress, Some(90));
-    assert_eq!(changed.surrounding_progress, Some(80));
-    assert_eq!(changed.surrounding_closure, Some(ProgressClosure::Open));
-    assert_eq!(changed.trigger_scope, ProgressClosure::Open);
+    assert_eq!(changed.result().decision_progress, Some(90));
+    assert_eq!(changed.result().surrounding_progress, Some(80));
+    assert_eq!(
+        changed.result().surrounding_closure,
+        Some(ProgressClosure::Open)
+    );
+    assert_eq!(changed.result().trigger_scope, ProgressClosure::Open);
     // Only the fields changed: the decision closure, the completeness record
     // and the truth are the reference's.
-    assert_eq!(changed.decision_closure, reference.decision_closure);
     assert_eq!(
-        changed.completeness.as_ref().map(|c| c.state),
-        reference.completeness.as_ref().map(|c| c.state)
+        changed.result().decision_closure,
+        reference.result().decision_closure
     );
-    assert_eq!(changed.truth, reference.truth);
+    assert_eq!(
+        changed.result().completeness.as_ref().map(|c| c.state),
+        reference.result().completeness.as_ref().map(|c| c.state)
+    );
+    assert_eq!(changed.result().truth, reference.result().truth);
     // The decision closure alone changes the settlement, not the echoes.
     let mut closure = base.clone();
     closure.decision_closure = Some(ProgressClosure::Open);
     let open = call(&env, &subject, &closure).expect("a result");
-    assert_eq!(open.decision_progress, reference.decision_progress);
-    assert_eq!(open.decision_closure, Some(ProgressClosure::Open));
-    assert_ne!(open.settlement, reference.settlement);
+    assert_eq!(
+        open.result().decision_progress,
+        reference.result().decision_progress
+    );
+    assert_eq!(open.result().decision_closure, Some(ProgressClosure::Open));
+    assert_ne!(open.result().settlement, reference.result().settlement);
 }
 
 #[trace("FR-516-AC-17", "FR-502-AC-2", "TC-1311")]
@@ -858,7 +904,11 @@ fn a_conflicting_completeness_revision_is_refused_and_the_progress_entry_is_kept
     let mut first = asked(&env, p);
     first.progress_ledger = Some(fsl_eval::temporal::ProgressLedger::new());
     let accepted = call(&env, &subject, &first).expect("a result");
-    let kept = accepted.progress_ledger.clone().expect("a progress ledger");
+    let kept = accepted
+        .result()
+        .progress_ledger
+        .clone()
+        .expect("a progress ledger");
     let binding = {
         let mut b = subject.progress.clone();
         b.occurrence = 0;
@@ -878,8 +928,7 @@ fn a_conflicting_completeness_revision_is_refused_and_the_progress_entry_is_kept
             &subject,
             &retreat,
             &mut meter,
-        )
-        .map(|issued| issued.result().clone()),
+        ),
         "progress-contradiction",
     );
     assert!(meter.admitted_charges().is_empty());
@@ -931,7 +980,10 @@ fn the_request_has_no_supplied_result_member_and_only_the_evaluator_writes_entri
     assert_eq!((empty.instance_count(), empty.result_count()), (0, 0));
     let result = call(&env, &env.subject(&[]), &asked(&env, p)).expect("a result");
     assert_eq!(
-        (result.ledger.instance_count(), result.ledger.result_count()),
+        (
+            result.result().ledger.instance_count(),
+            result.result().ledger.result_count()
+        ),
         (1, 1)
     );
 }
@@ -947,11 +999,17 @@ fn every_evidence_member_changes_the_result_identity() {
         edit(&mut one);
         call(&env, &subject, &one)
             .expect("a result")
+            .result()
             .result_identity
+            .as_bytes()
+            .to_vec()
     };
     let reference = call(&env, &subject, &base)
         .expect("a result")
-        .result_identity;
+        .result()
+        .result_identity
+        .as_bytes()
+        .to_vec();
     let edits: Vec<(&str, RequestEdit)> = vec![
         (
             "identity byte",
@@ -1038,10 +1096,14 @@ fn every_evidence_member_changes_the_result_identity() {
     assert_ne!(
         call(&env, &subject, &two)
             .expect("a result")
-            .result_identity,
+            .result()
+            .result_identity
+            .as_bytes(),
         call(&env, &subject, &swapped)
             .expect("a result")
+            .result()
             .result_identity
+            .as_bytes()
     );
     // Origins.
     let origins = self::env("on origin", "eventually[0, 2] holds(p)");
@@ -1056,7 +1118,10 @@ fn every_evidence_member_changes_the_result_identity() {
     o.trigger = Some(id("o1"));
     let reference = call(&origins, &origins.subject(&[]), &o)
         .expect("a result")
-        .result_identity;
+        .result()
+        .result_identity
+        .as_bytes()
+        .to_vec();
     for edit in 0..2 {
         let mut other = o.clone();
         if edit == 0 {
@@ -1068,7 +1133,9 @@ fn every_evidence_member_changes_the_result_identity() {
         assert_ne!(
             call(&origins, &origins.subject(&[]), &other)
                 .expect("a result")
-                .result_identity,
+                .result()
+                .result_identity
+                .as_bytes(),
             reference
         );
     }
@@ -1123,9 +1190,8 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
         &one,
         &mut unlimited(),
     )
-    .map(|issued| issued.result().clone())
     .expect("ordinal 3");
-    assert_eq!(ok.truth, Some(Truth::True));
+    assert_eq!(ok.result().truth, Some(Truth::True));
     // Position pairing would read the 7-row first and accept this.
     one.binding = binding("us");
     expect_refusal(
@@ -1134,8 +1200,7 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
             &subject,
             &one,
             &mut unlimited(),
-        )
-        .map(|issued| issued.result().clone()),
+        ),
         "binding-mismatch",
     );
     one.occurrence = Some(claim(7));
@@ -1145,7 +1210,6 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
         &one,
         &mut unlimited()
     )
-    .map(|issued| issued.result().clone())
     .is_ok());
     one.binding = binding("ms");
     expect_refusal(
@@ -1154,8 +1218,7 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
             &subject,
             &one,
             &mut unlimited(),
-        )
-        .map(|issued| issued.result().clone()),
+        ),
         "binding-mismatch",
     );
     // The selector is required for twins and must name one.
@@ -1167,8 +1230,7 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
             &subject,
             &one,
             &mut meter,
-        )
-        .map(|issued| issued.result().clone()),
+        ),
         "occurrence-required",
     );
     assert!(meter.admitted_charges().is_empty());
@@ -1180,8 +1242,7 @@ fn twins_pair_their_clock_rows_by_key_and_an_absent_or_unknown_selector_is_refus
             &subject,
             &one,
             &mut meter,
-        )
-        .map(|issued| issued.result().clone()),
+        ),
         "occurrence-unknown",
     );
     assert!(meter.admitted_charges().is_empty());
@@ -1449,8 +1510,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
             &subject,
             &request,
             &mut unlimited(),
-        )
-        .map(|issued| issued.result().clone());
+        );
         assert!(
             admitted.is_ok(),
             "ordinal {ordinal} authenticates {expected}: {admitted:?}"
@@ -1462,8 +1522,7 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
                 &subject,
                 &request,
                 &mut unlimited(),
-            )
-            .map(|issued| issued.result().clone()),
+            ),
             "binding-mismatch",
         );
     }
@@ -1475,7 +1534,7 @@ fn a_lineage_stop_is_an_ok_result_with_the_requests_ledger_and_the_ceiling_compl
     let (env, p) = each();
     let subject = env.subject(&[]);
     let at = |value: Valuation,
-              previous: Option<&fsl_eval::temporal::evidence::EvidenceResult>,
+              previous: Option<&fsl_eval::temporal::evidence::EvaluatedEvidence>,
               ceiling: u64| {
         let mut one = request(
             &env,
@@ -1487,8 +1546,8 @@ fn a_lineage_stop_is_an_ok_result_with_the_requests_ledger_and_the_ceiling_compl
         one.deliveries = vec![delivery("t1", "r", "payload", &["5"])];
         one.trigger = Some(id("t1"));
         if let Some(earlier) = previous {
-            one.relation = Relation::Superseding(earlier.result_identity.clone());
-            one.ledger = Some(earlier.ledger.clone());
+            one.relation = Relation::Superseding(earlier.result().result_identity.clone());
+            one.ledger = Some(earlier.result().ledger.clone());
         }
         one.limits =
             TemporalEvidenceLimits::default().with_ceiling(EvidenceCounter::Lineage, ceiling);
@@ -1500,20 +1559,21 @@ fn a_lineage_stop_is_an_ok_result_with_the_requests_ledger_and_the_ceiling_compl
         Valuation::Missing,
         Valuation::True,
     ];
-    let mut chain: Vec<fsl_eval::temporal::evidence::EvidenceResult> = Vec::new();
+    let mut chain: Vec<fsl_eval::temporal::evidence::EvaluatedEvidence> = Vec::new();
     for (index, value) in values.iter().take(3).enumerate() {
         let next = call(&env, &subject, &at(value.clone(), chain.last(), 3)).expect("a result");
-        assert_eq!(next.lineage, index as u64);
+        assert_eq!(next.result().lineage, index as u64);
         chain.push(next);
     }
-    let request_ledger = chain[2].ledger.clone();
+    let request_ledger = chain[2].result().ledger.clone();
     let stopped =
         call(&env, &subject, &at(values[3].clone(), chain.last(), 2)).expect("an Ok result");
-    assert_eq!(stopped.activation, ActivationState::Unavailable);
-    assert_eq!(stopped.truth, None);
-    assert_eq!(stopped.lineage, 3);
-    assert_eq!(stopped.ledger, request_ledger);
+    assert_eq!(stopped.result().activation, ActivationState::Unavailable);
+    assert_eq!(stopped.result().truth, None);
+    assert_eq!(stopped.result().lineage, 3);
+    assert_eq!(stopped.result().ledger, request_ledger);
     let latest = stopped
+        .result()
         .ledger
         .result(&env.obligation(), Some(&id("t1")))
         .expect("latest");
@@ -1522,17 +1582,18 @@ fn a_lineage_stop_is_an_ok_result_with_the_requests_ledger_and_the_ceiling_compl
         2,
         "no entry was recorded for the stopped call"
     );
-    match stopped.incomplete {
+    match stopped.result().incomplete.as_ref() {
         Some(EvidenceIncomplete::Limit(reached)) => {
             assert_eq!(reached.counter, EvidenceCounter::Lineage);
         }
         other => panic!("a lineage stop, not {other:?}"),
     }
     let done = call(&env, &subject, &at(values[3].clone(), chain.last(), 3)).expect("a result");
-    assert!(done.incomplete.is_none());
-    assert!(done.truth.is_some());
-    assert_eq!(done.lineage, 3);
+    assert!(done.result().incomplete.is_none());
+    assert!(done.result().truth.is_some());
+    assert_eq!(done.result().lineage, 3);
     let entry = done
+        .result()
         .ledger
         .result(&env.obligation(), Some(&id("t1")))
         .expect("recorded");
@@ -1545,20 +1606,23 @@ fn a_withdrawn_completeness_record_or_valuation_is_a_missing_non_value_beside_th
     let (env, p) = each();
     let subject = env.subject(&[]);
     let reference = call(&env, &subject, &asked(&env, p)).expect("a result");
-    assert_eq!(reference.truth, Some(Truth::True));
+    assert_eq!(reference.result().truth, Some(Truth::True));
     let mut no_record = asked(&env, p);
     no_record.completeness = None;
     let result = call(&env, &subject, &no_record).expect("a result");
-    assert_eq!(result.activation, ActivationState::Active);
-    assert_eq!(result.truth, Some(Truth::True));
-    assert_eq!(result.support.len(), reference.support.len());
-    let named = result.non_value.expect("a non-value");
+    assert_eq!(result.result().activation, ActivationState::Active);
+    assert_eq!(result.result().truth, Some(Truth::True));
+    assert_eq!(
+        result.result().support.len(),
+        reference.result().support.len()
+    );
+    let named = result.result().non_value.as_ref().expect("a non-value");
     assert_eq!(
         (named.kind, named.dimension.as_deref()),
         (NonValueKind::Missing, Some("completeness"))
     );
     assert_ne!(
-        result.settlement,
+        result.result().settlement,
         Some(fsl_eval::temporal::evidence::Settlement::ClosedScope)
     );
     // A support fact: the valuation at a position the verdict does not rest
@@ -1571,8 +1635,8 @@ fn a_withdrawn_completeness_record_or_valuation_is_a_missing_non_value_beside_th
     gap.deliveries = vec![delivery("t1", "r", "payload", &["5"])];
     gap.trigger = Some(id("t1"));
     let result = call(&env, &subject, &gap).expect("a result");
-    assert_eq!(result.truth, Some(Truth::True));
-    let named = result.non_value.expect("a non-value");
+    assert_eq!(result.result().truth, Some(Truth::True));
+    let named = result.result().non_value.as_ref().expect("a non-value");
     assert_eq!(named.kind, NonValueKind::Missing);
     assert_eq!(named.dimension, Some(format!("valuation:{p}@1")));
     let _ = (Indeterminate::IncompleteInput, CallFailure::Cancelled);
@@ -1612,18 +1676,30 @@ fn every_opaque_evidence_member_is_echoed_byte_for_byte_and_decides_nothing() {
     }
     let result = call(&env, &subject, &changed).expect("a result");
     assert_eq!(
-        (result.truth, result.settlement, result.activation),
-        (reference.truth, reference.settlement, reference.activation)
+        (
+            result.result().truth,
+            result.result().settlement,
+            result.result().activation
+        ),
+        (
+            reference.result().truth,
+            reference.result().settlement,
+            reference.result().activation
+        )
     );
-    for echoed in std::iter::once(&result.correspondence)
-        .chain(result.support.iter().map(|support| &support.observation))
-    {
+    for echoed in std::iter::once(&result.result().correspondence).chain(
+        result
+            .result()
+            .support
+            .iter()
+            .map(|support| &support.observation),
+    ) {
         assert_eq!(echoed.contract, "contract-x");
         assert_eq!(echoed.schema_digest, vec![1, 2, 3]);
         assert_eq!(echoed.digest, vec![4, 5]);
         assert_eq!(echoed.authority_digest, vec![6]);
     }
-    assert!(!result.support.is_empty());
+    assert!(!result.result().support.is_empty());
 }
 
 #[trace("FR-524-AC-24", "FR-524-AC-25", "TC-1319")]
@@ -1641,7 +1717,7 @@ fn the_evicted_valuation_names_its_instance_and_atom_and_other_records_change_no
     one.deliveries = vec![delivery("t1", "r", "payload", &["5"])];
     one.trigger = Some(id("t1"));
     let clean = call(&env, &subject, &one).expect("a result");
-    assert_eq!(clean.truth, Some(Truth::True));
+    assert_eq!(clean.result().truth, Some(Truth::True));
     // Another atom, another instance, another position: no effect.
     for other in [
         Evicted::Valuation {
@@ -1663,8 +1739,8 @@ fn the_evicted_valuation_names_its_instance_and_atom_and_other_records_change_no
         let mut miss = one.clone();
         miss.evicted = vec![other];
         let result = call(&env, &subject, &miss).expect("a result");
-        assert_eq!(result.truth, Some(Truth::True));
-        assert!(result.incomplete.is_none());
+        assert_eq!(result.result().truth, Some(Truth::True));
+        assert!(result.result().incomplete.is_none());
     }
     let mut hit = one.clone();
     hit.evicted = vec![Evicted::Valuation {
@@ -1673,14 +1749,17 @@ fn the_evicted_valuation_names_its_instance_and_atom_and_other_records_change_no
         atom: p,
     }];
     let result = call(&env, &subject, &hit).expect("a result");
-    assert_eq!(result.truth, None);
-    match result.incomplete {
+    assert_eq!(result.result().truth, None);
+    match result.result().incomplete.as_ref() {
         Some(EvidenceIncomplete::EvictedValuation {
             instance,
             position,
             atom,
         }) => {
-            assert_eq!((instance, position, atom), (Some(id("t1")), 0, p));
+            assert_eq!(
+                (instance.as_ref(), *position, *atom),
+                (Some(&id("t1")), 0, p)
+            );
         }
         other => panic!("the evicted subject, not {other:?}"),
     }
@@ -1735,8 +1814,7 @@ fn a_clause_with_no_tick_reach_is_refused_before_anything_is_charged() {
             &env.subject(&[]),
             &asked,
             &mut meter,
-        )
-        .map(|issued| issued.result().clone()),
+        ),
         "clause-unreadable",
     );
     assert!(meter.admitted_charges().is_empty());
@@ -1770,10 +1848,9 @@ fn the_spec_vector_of_silent_samples_measures_its_exact_usage() {
         &exact_silent_request(&fixed, p),
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    assert_eq!(result.truth, Some(Truth::False));
-    let usage = result.usage;
+    assert_eq!(result.result().truth, Some(Truth::False));
+    let usage = result.result().usage;
     assert_eq!(usage.get(EvidenceCounter::FormulaNodes), 2);
     assert_eq!(usage.get(EvidenceCounter::Positions), 1);
     assert_eq!(usage.get(EvidenceCounter::Valuations), 4);
@@ -1815,9 +1892,9 @@ fn a_closed_scope_separates_an_atom_from_a_constant_in_both_false_extension_prof
             let result = call(&env, &env.subject(&[]), &asked)
                 .unwrap_or_else(|_| panic!("{profile} {body}: a result"));
             let expected = if atom_form { Truth::False } else { Truth::True };
-            assert_eq!(result.truth, Some(expected), "{profile} {body}");
+            assert_eq!(result.result().truth, Some(expected), "{profile} {body}");
             assert_eq!(
-                result.settlement,
+                result.result().settlement,
                 Some(Settlement::ClosedScope),
                 "{profile} {body}: settled by the closed scope"
             );
@@ -1872,15 +1949,15 @@ fn the_declared_population_never_wraps_or_saturates() {
                     let mut asked = exact_silent_request(&env, p);
                     asked.positions[0].valuations.insert(p, Valuation::True);
                     match call(&env, &env.subject(&[]), &asked) {
-                        Ok(result) if result.truth.is_some() => valued += 1,
+                        Ok(result) if result.result().truth.is_some() => valued += 1,
                         Ok(result) => {
                             assert!(
                                 matches!(
-                                    result.incomplete,
+                                    result.result().incomplete,
                                     Some(EvidenceIncomplete::Limit(_))
                                         | Some(EvidenceIncomplete::Meter { .. })
-                                ) || result.non_value.is_some()
-                                    || result.indeterminate.is_some(),
+                                ) || result.result().non_value.is_some()
+                                    || result.result().indeterminate.is_some(),
                                 "{label}: neither a truth nor a typed stop: {result:?}"
                             );
                             stopped += 1;
@@ -1909,10 +1986,10 @@ fn a_support_pair_at_a_silent_sample_names_no_observed_fact_and_is_skipped() {
     let p = fixed.atom("p");
     let asked = exact_silent_request(&fixed, p);
     let result = call(&fixed, &fixed.subject(&[]), &asked).expect("a result, not a fault");
-    assert_eq!(result.truth, Some(Truth::False));
-    assert_eq!(result.support.len(), 1);
-    assert_eq!(result.support[0].observation.identity, "obs0");
-    assert_eq!(result.support[0].atom, p);
+    assert_eq!(result.result().truth, Some(Truth::False));
+    assert_eq!(result.result().support.len(), 1);
+    assert_eq!(result.result().support[0].observation.identity, "obs0");
+    assert_eq!(result.result().support[0].atom, p);
 }
 
 #[trace("FR-516-AC-3", "FR-516-AC-43", "TC-1311")]
@@ -1927,7 +2004,7 @@ fn a_withdrawn_valuation_names_its_atom_and_position_in_one_exact_text() {
     gap.deliveries = vec![delivery("t1", "r", "payload", &["5"])];
     gap.trigger = Some(id("t1"));
     let result = call(&env, &env.subject(&[]), &gap).expect("a result");
-    let named = result.non_value.expect("a non-value");
+    let named = result.result().non_value.as_ref().expect("a non-value");
     assert_eq!(named.code, "fact-withdrawn");
     assert_eq!(named.dimension.as_deref(), Some("valuation:1@1"));
     // The first absent valuation the evaluator read, whether or not the
@@ -1941,7 +2018,13 @@ fn a_withdrawn_valuation_names_its_atom_and_position_in_one_exact_text() {
     later.trigger = Some(id("t1"));
     let result = call(&env, &env.subject(&[]), &later).expect("a result");
     assert_eq!(
-        result.non_value.expect("a non-value").dimension.as_deref(),
+        result
+            .result()
+            .non_value
+            .as_ref()
+            .expect("a non-value")
+            .dimension
+            .as_deref(),
         Some("valuation:1@2")
     );
 }
@@ -1996,24 +2079,25 @@ fn a_refusal_of_the_evaluation_after_charges_is_an_ok_active_refused_result() {
         call(&env, &env.subject(&[]), &asked).expect("an Ok result")
     };
     let result = tied("holds(p) until[0, 5] holds(q)", true, false);
-    assert_eq!(result.activation, ActivationState::Active);
-    assert_eq!(result.truth, None);
-    assert_eq!(result.settlement, None);
-    let named = result.non_value.expect("a non-value");
+    assert_eq!(result.result().activation, ActivationState::Active);
+    assert_eq!(result.result().truth, None);
+    assert_eq!(result.result().settlement, None);
+    let named = result.result().non_value.as_ref().expect("a non-value");
     assert_eq!(named.kind, NonValueKind::Refused);
     assert_eq!(named.code, "temporal-refusal");
     assert_eq!(named.dimension.as_deref(), Some("unordered-tie"));
     assert_eq!(named.detail, [("position".to_owned(), "1".to_owned())]);
     // The same tied pair under `eventually` has no order-sensitive operator.
     assert!(tied("eventually[0, 1] holds(p)", false, false)
+        .result()
         .truth
         .is_some());
     // Distinct order keys of one authority order the pair: a truth.
     let ordered = tied("holds(p) until[0, 5] holds(q)", true, true);
-    assert!(ordered.truth.is_some());
+    assert!(ordered.result().truth.is_some());
     assert!(
-        ordered.non_value.is_none()
-            || ordered.non_value.as_ref().map(|n| n.code) != Some("temporal-refusal")
+        ordered.result().non_value.is_none()
+            || ordered.result().non_value.as_ref().map(|n| n.code) != Some("temporal-refusal")
     );
 }
 
@@ -2035,9 +2119,8 @@ fn the_reach_of_the_clause_bounds_the_silent_samples_that_are_materialized() {
         &silent_request(&fixed, p),
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    let usage = result.usage;
+    let usage = result.result().usage;
     assert_eq!(usage.get(EvidenceCounter::EvaluationSteps), 4);
     assert_eq!(usage.get(EvidenceCounter::Positions), 1);
     assert_eq!(usage.get(EvidenceCounter::Valuations), 2);
@@ -2059,7 +2142,6 @@ fn a_meter_ceiling_of_nine_stops_at_the_tenth_charge_the_observed_lookup() {
         &asked,
         &mut full,
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
     assert_eq!(full.admitted_charges().len(), 13);
     let run = |work_units: u64| {
@@ -2073,13 +2155,12 @@ fn a_meter_ceiling_of_nine_stops_at_the_tenth_charge_the_observed_lookup() {
             &asked,
             &mut meter,
         )
-        .map(|issued| issued.result().clone())
         .expect("an Ok result");
         (result, meter)
     };
     let (nine, nine_meter) = run(9);
     assert!(matches!(
-        nine.incomplete,
+        nine.result().incomplete.as_ref(),
         Some(EvidenceIncomplete::Meter { .. })
     ));
     // The charge log of the stopped call is the successful prefix of the
@@ -2088,19 +2169,19 @@ fn a_meter_ceiling_of_nine_stops_at_the_tenth_charge_the_observed_lookup() {
     // Three materializations, the origin, `eventually` at 0, the scan at the
     // observed position and the scans at the three silent samples are the
     // nine; the tenth is the lookup at the observed position 0.
-    assert_eq!(nine.usage.get(EvidenceCounter::EvaluationSteps), 3);
-    assert_eq!(nine.usage.get(EvidenceCounter::Positions), 1);
-    assert_eq!(nine.usage.get(EvidenceCounter::Valuations), 0);
+    assert_eq!(nine.result().usage.get(EvidenceCounter::EvaluationSteps), 3);
+    assert_eq!(nine.result().usage.get(EvidenceCounter::Positions), 1);
+    assert_eq!(nine.result().usage.get(EvidenceCounter::Valuations), 0);
     let (ten, ten_meter) = run(10);
     assert!(matches!(
-        ten.incomplete,
+        ten.result().incomplete.as_ref(),
         Some(EvidenceIncomplete::Meter { .. })
     ));
     assert_eq!(ten_meter.admitted_charges(), &full.admitted_charges()[..10]);
     // The tenth charge spent `valuations` and `evaluation_steps`: a lookup
     // at an observed position, not at a silent sample.
-    assert_eq!(ten.usage.get(EvidenceCounter::Valuations), 1);
-    assert_eq!(ten.usage.get(EvidenceCounter::EvaluationSteps), 4);
+    assert_eq!(ten.result().usage.get(EvidenceCounter::Valuations), 1);
+    assert_eq!(ten.result().usage.get(EvidenceCounter::EvaluationSteps), 4);
 }
 
 #[trace("FR-516-AC-38", "FR-502-AC-8", "TC-1311", "TC-1296")]
@@ -2119,11 +2200,10 @@ fn the_covered_positions_limit_is_an_ok_incomplete_result_with_the_requests_ledg
         &asked,
         &mut meter,
     )
-    .map(|issued| issued.result().clone())
     .expect("an Ok result");
-    assert_eq!(result.activation, ActivationState::Unavailable);
-    assert_eq!(result.truth, None);
-    match result.incomplete {
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
+    assert_eq!(result.result().truth, None);
+    match result.result().incomplete.as_ref() {
         Some(EvidenceIncomplete::CoveredPositions(limit)) => {
             assert_eq!(limit.limit, "node count");
             assert_eq!(limit.value, 2);
@@ -2131,8 +2211,8 @@ fn the_covered_positions_limit_is_an_ok_incomplete_result_with_the_requests_ledg
         }
         other => panic!("a covered-positions stop, not {other:?}"),
     }
-    assert_eq!(result.progress_ledger, asked.progress_ledger);
-    assert_eq!(result.ledger, EvidenceLedger::new());
+    assert_eq!(result.result().progress_ledger, asked.progress_ledger);
+    assert_eq!(result.result().ledger, EvidenceLedger::new());
     assert!(meter.admitted_charges().is_empty());
     // Exactly at the setting the call completes and retains the positions.
     subject.progress_capacity = 3;
@@ -2142,11 +2222,13 @@ fn the_covered_positions_limit_is_an_ok_incomplete_result_with_the_requests_ledg
         &asked,
         &mut unlimited(),
     )
-    .map(|issued| issued.result().clone())
     .expect("a result");
-    assert_eq!(done.truth, Some(Truth::True));
+    assert_eq!(done.result().truth, Some(Truth::True));
     assert_eq!(
-        done.progress_ledger.as_ref().map(|ledger| ledger.len()),
+        done.result()
+            .progress_ledger
+            .as_ref()
+            .map(|ledger| ledger.len()),
         Some(1)
     );
 }

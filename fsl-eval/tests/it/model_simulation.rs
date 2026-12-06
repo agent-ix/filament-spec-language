@@ -17,8 +17,8 @@ use fsl_eval::simulation::model::{
     UndecidedSuccessor, Unsteppable,
 };
 use fsl_eval::simulation::{
-    replay, sample_probabilistic, Exploration, Limits, NotSimulated, Outcome, ReplayError,
-    SampleStop, StopReason, TransitionSystem,
+    replay_with, sample_probabilistic, Exploration, Limits, NotSimulated, Outcome, ReplayError,
+    ReplayWithError, SampleStop, StopReason, TransitionSystem,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
@@ -46,6 +46,35 @@ mod model_based_run;
 mod reference_literals;
 
 pub(crate) const PACKAGE: &str = "test/counters";
+
+fn assert_model_trace_matches(
+    system: &ModelSystem<'_>,
+    actual: &fsl_eval::simulation::model::ModelTrace,
+    expected: &fsl_eval::simulation::model::ModelTrace,
+) {
+    assert!(system
+        .traces_equal(actual, expected)
+        .expect("the original model request funds trace findings comparison"));
+    assert_eq!(actual.effects, expected.effects);
+    assert_eq!(actual.attempted, expected.attempted);
+    assert_eq!(actual.boundary_partitions, expected.boundary_partitions);
+}
+
+fn assert_exploration_matches(
+    system: &ModelSystem<'_>,
+    actual: &Exploration<ModelFinding>,
+    expected: &Exploration<ModelFinding>,
+) {
+    assert_eq!(actual.outcome, expected.outcome);
+    assert_eq!(actual.findings.len(), expected.findings.len());
+    for (actual, expected) in actual.findings.iter().zip(&expected.findings) {
+        assert_eq!(actual.state, expected.state);
+        assert_eq!(actual.depth, expected.depth);
+        assert!(system
+            .findings_equal(&actual.findings, &expected.findings)
+            .expect("the original model request funds findings comparison"));
+    }
+}
 
 fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
@@ -1199,14 +1228,20 @@ fn an_invariant_violation_is_a_finding_and_exploration_continues() {
     assert_eq!(exploration.findings.len(), 1);
     let entry = &exploration.findings[0];
     assert_eq!(entry.depth, 2);
-    assert_eq!(
-        entry.findings,
-        vec![ModelFinding::InvariantViolated {
-            clause: "Small".to_owned(),
-            self_object: world.reference("c1"),
-            anchor: handler("increment"),
-        }]
-    );
+    let [ModelFinding::InvariantViolated {
+        clause,
+        self_object,
+        anchor,
+    }] = entry.findings.as_slice()
+    else {
+        panic!(
+            "exactly one invariant violation is retained: {:?}",
+            entry.findings
+        );
+    };
+    assert_eq!(clause, "Small");
+    assert_eq!(*self_object, world.reference("c1"));
+    assert_eq!(*anchor, handler("increment"));
 
     let reset = operation("reset", &[], None, frame(&["value"], false, false));
     let reset_post = "post Zero using v on M::Counter::reset { self.value <= 0 }";
@@ -1242,16 +1277,22 @@ fn the_initial_state_is_anchored_to_its_initialization() {
         )
         .expect("expands")
         .findings;
+    let [ModelFinding::InvariantViolated {
+        clause,
+        self_object,
+        anchor,
+    }] = findings.as_slice()
+    else {
+        panic!("exactly one invariant violation is retained: {findings:?}");
+    };
+    assert_eq!(clause, "Zero");
+    assert_eq!(*self_object, world.reference("c1"));
     assert_eq!(
-        findings,
-        vec![ModelFinding::InvariantViolated {
-            clause: "Zero".to_owned(),
-            self_object: world.reference("c1"),
-            anchor: SelectedAnchor {
-                kind: AnchorKind::Initialization,
-                name: "start".to_owned()
-            },
-        }]
+        *anchor,
+        SelectedAnchor {
+            kind: AnchorKind::Initialization,
+            name: "start".to_owned()
+        }
     );
 }
 
@@ -1283,7 +1324,7 @@ fn an_exhausted_budget_is_undetermined_or_stops_the_run() {
         };
         assert_eq!(clause, "Small");
         assert_eq!(self_object, &world.reference("c1"));
-        assert!(matches!(evaluation, ClauseOutcome::Incomplete(_)));
+        assert!(matches!(evaluation.as_ref(), ClauseOutcome::Incomplete(_)));
         assert_eq!(evaluation.incomplete_code(), Some(exhausted()));
     }
 
@@ -1605,27 +1646,31 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
         .changed
         .iter()
         .any(|change| change.field == "mode"));
-    assert!(replay(
+    assert!(replay_with(
         &system,
         &sampled.trace,
-        filament_semantic_value::identity_limits::IdentityLimits::default()
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        |actual, recorded| system.findings_equal(actual, recorded),
     )
     .is_ok());
 
     let mut missing = sampled.trace.clone();
     missing.findings.clear();
     assert!(matches!(
-        fsl_eval::simulation::replay(
+        replay_with(
             &system,
             &missing,
-            filament_semantic_value::identity_limits::IdentityLimits::default()
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            |actual, recorded| system.findings_equal(actual, recorded),
         ),
-        Err(ReplayError::FindingMismatch { step: 2 })
+        Err(ReplayWithError::Replay(ReplayError::FindingMismatch {
+            step: 2
+        }))
     ));
 
     let again = sample_model(&system, 10_000, &sampler, 424_242, 0, 4).expect("samples again");
-    assert_eq!(sampled, again);
-    assert_eq!(explore(&system), explore(&system));
+    assert_model_trace_matches(&system, &sampled, &again);
+    assert_exploration_matches(&system, &explore(&system), &explore(&system));
 
     let mut world = self::world(vec![increment()], CAN_INC);
     let s0 = world.start("s0", &[Obj("c1", 0, 0, None)]);
@@ -1637,18 +1682,19 @@ fn a_sampled_trace_replays_and_two_equal_runs_agree() {
         Some(StopReason::Stopped(exhausted()))
     );
     let funded = self::system(&world, vec![s0], &["c1", "c2"], UNLIMITED);
-    let replayed = fsl_eval::simulation::replay(
+    let replayed = replay_with(
         &funded,
         &stopped.trace,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        |actual, recorded| funded.findings_equal(actual, recorded),
     );
     assert!(matches!(
         replayed,
-        Err(ReplayError::Stopped {
+        Err(ReplayWithError::Replay(ReplayError::Stopped {
             step: 0,
             recorded: Some(_),
             replayed: None
-        })
+        }))
     ));
 }
 
@@ -1797,7 +1843,7 @@ fn expansion_leaves_its_inputs_unchanged() {
     let before = key(&system);
     let first = explore(&system);
     let second = explore(&system);
-    assert_eq!(first, second);
+    assert_exploration_matches(&system, &first, &second);
     assert_eq!(before, key(&system));
     assert_eq!(
         int_field(
@@ -2190,12 +2236,12 @@ fn an_undecided_precondition_is_a_contract_finding() {
     };
     assert_eq!(clause, "Low");
     assert_eq!(*candidate, None);
-    assert_eq!(
-        *evaluation,
+    assert!(matches!(
+        &**evaluation,
         ClauseOutcome::FamilyUndefined(
             filament_semantic_value::catalog::UndefinedReason::PreconditionFalse
         )
-    );
+    ));
 
     let (_, findings, _) = run(
         "pre Low using v on M::A::ready { self.ready() }\npre Aaa using v on M::A::ready { false }",
@@ -2222,12 +2268,12 @@ fn an_undecided_precondition_is_a_contract_finding() {
         };
         assert_eq!(clause, "LowPost");
         assert_eq!(*candidate, Some(key.clone()));
-        assert_eq!(
-            *evaluation,
+        assert!(matches!(
+            &**evaluation,
             ClauseOutcome::FamilyUndefined(
                 filament_semantic_value::catalog::UndefinedReason::PreconditionFalse
             )
-        );
+        ));
     }
 }
 
@@ -3303,8 +3349,8 @@ fn checked_float_field_graph_evaluates_exact_and_rounded_sums() {
         .findings;
     assert!(findings.iter().any(|finding| matches!(
         finding,
-        ModelFinding::InvariantUndetermined { clause, evaluation: ClauseOutcome::KernelRefused(_), .. }
-            if clause == "StrictSum"
+        ModelFinding::InvariantUndetermined { clause, evaluation, .. }
+            if clause == "StrictSum" && matches!(evaluation.as_ref(), ClauseOutcome::KernelRefused(_))
     )), "strict exact addition refuses its inexact result: {findings:?}");
     assert!(
         findings.iter().any(|finding| matches!(
@@ -3768,7 +3814,10 @@ fn a_refused_contract_conjunction_is_not_an_undefined_contract() {
         transition: transition.clone(),
         candidate: candidate.clone(),
         clause: clause.clone(),
-        evaluation: ClauseOutcome::NotBoolean,
+        evaluation: fsl_eval::simulation::model::SharedClauseOutcome::from_shared(
+            clause.clone(),
+            std::sync::Arc::new(ClauseOutcome::NotBoolean),
+        ),
     };
     assert!(refused.undefined_contract().is_none(), "{refused:?}");
     assert!(refused.is_refused_contract(), "{refused:?}");

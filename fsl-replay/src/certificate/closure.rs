@@ -166,7 +166,7 @@ pub struct ClosureCertificate {
 
 /// A certificate rule that failed and where (wire `certificate-rejected{rule,
 /// at}`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct CertificateRejection {
     /// The failed rule.
     pub rule: CertificateRule,

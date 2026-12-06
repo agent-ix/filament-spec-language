@@ -52,11 +52,13 @@ fn remove_valuation(mut request: ClauseRunRequest, position: u64) -> ClauseRunRe
     request
 }
 
-fn window_report(report: &ClauseRunReport) -> &crate::spine::FiniteWindowReport {
-    report
-        .finite_window
-        .as_ref()
-        .expect("a finite-window verdict reports its basis, support and premises")
+fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
+    snapshot_window_report(
+        report
+            .finite_window
+            .as_ref()
+            .expect("a finite-window verdict reports its basis, support and premises"),
+    )
 }
 
 fn support_of_position_two() -> Vec<FiniteWindowSupport> {
@@ -74,9 +76,14 @@ fn support_of_position_two() -> Vec<FiniteWindowSupport> {
 #[test]
 fn the_route_result_is_the_formula_not_the_leaf_valuation() {
     let reaches = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
-    assert_eq!(outcome(&reaches), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&reaches), TemporalVerdict::Holds));
     let never = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 0]));
-    assert_eq!(outcome(&never), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&never) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// Rows 4a and 7: `Window` over A at `W` 5 complete through 5 and a closed
@@ -86,7 +93,7 @@ fn the_route_result_is_the_formula_not_the_leaf_valuation() {
 #[test]
 fn the_finite_window_profile_is_evaluated_with_its_basis_and_support() {
     let closed = report(window_over(&[0, 1, 2], 5, Some(5)));
-    assert_eq!(outcome(&closed), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&closed), TemporalVerdict::Holds));
     assert_eq!(window_report(&closed).basis, SettlementBasis::ClosedScope);
     assert_eq!(window_report(&closed).support, support_of_position_two());
     assert!(!matches!(
@@ -103,7 +110,7 @@ fn an_open_scope_settles_on_a_decisive_witness() {
     let mut request = window_over(&[0, 1, 2], 5, Some(5));
     set_scope(&mut request, crate::spine::ProgressClosure::Open);
     let open = report(request);
-    assert_eq!(outcome(&open), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&open), TemporalVerdict::Holds));
     assert_eq!(window_report(&open).basis, SettlementBasis::DecisiveWitness);
     assert_eq!(window_report(&open).support, support_of_position_two());
 }
@@ -115,22 +122,28 @@ fn an_open_scope_settles_on_a_decisive_witness() {
 #[test]
 fn a_missing_fact_is_a_non_truth_outcome_only_where_it_decides() {
     let outside = report(remove_valuation(window_over(&[0, 1, 2], 5, Some(5)), 1));
-    assert_eq!(outcome(&outside), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&outside), TemporalVerdict::Holds));
     assert_eq!(window_report(&outside).support, support_of_position_two());
 
     let deciding = report(remove_valuation(window_over(&[0, 1, 2], 5, Some(5)), 2));
-    assert_eq!(
-        outcome(&deciding),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: TemporalIndeterminateReason::MissingValuation {
-                position: 2,
-                atom: ATOM.to_owned(),
-                instance: None,
-                also_held_by: Vec::new(),
-            },
+    match outcome(&deciding) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(TemporalIndeterminateReason::MissingValuation {
+                    position: 2,
+                    atom: ATOM.to_owned(),
+                    instance: None,
+                    also_held_by: Vec::new(),
+                })
+            );
         }
-    );
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
     assert_eq!(window_report(&deciding).basis, SettlementBasis::Unavailable);
 }
 
@@ -142,26 +155,43 @@ fn a_missing_fact_is_a_non_truth_outcome_only_where_it_decides() {
 #[test]
 fn incomplete_or_early_evidence_is_never_defaulted_to_a_truth() {
     let complete = report(window_over(&[0, 1, 0], 5, Some(5)));
-    assert_eq!(outcome(&complete), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&complete) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 
     let incomplete = report(window_over(&[0, 1, 0], 5, None));
-    assert_eq!(
-        outcome(&incomplete),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: TemporalIndeterminateReason::IncompleteInput,
+    match outcome(&incomplete) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(TemporalIndeterminateReason::IncompleteInput)
+            );
         }
-    );
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
     assert_eq!(
         window_report(&incomplete).premises.completeness,
         ProgressCompleteness::Incomplete
     );
 
     let early = report(window_over(&[0, 1, 0], 3, Some(3)));
-    assert_eq!(
-        outcome(&early),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 5 }
-    );
+    match outcome(&early) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(5));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
 }
 
 /// Rows 4h and 5: a trace of the wrong shape for the clause's profile is
@@ -248,8 +278,8 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
         5,
         Some(5),
     ));
-    assert_eq!(outcome(&listed), &TemporalVerdict::Holds);
-    assert_eq!(outcome(&listed), outcome(&in_order));
+    assert!(matches!(outcome(&listed), TemporalVerdict::Holds));
+    assert_temporal_metadata(outcome(&listed), outcome(&in_order));
     assert_eq!(window_report(&listed).basis, SettlementBasis::ClosedScope);
     assert_eq!(window_report(&listed).support, support_of_position_two());
     assert_eq!(
@@ -272,7 +302,7 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
         [0, 5, 2]
     );
     let shuffled = report(shuffled);
-    assert_eq!(outcome(&shuffled), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&shuffled), TemporalVerdict::Holds));
     assert_eq!(window_report(&shuffled), window_report(&in_order));
 }
 
@@ -287,7 +317,7 @@ fn an_over_budget_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
     let starved = report(starved);
     let alongside = report(finite(Unit::OwnerReach, "Reach", &[0, 1, 2]));
 
-    assert_eq!(outcome(&alone), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&alone), TemporalVerdict::Holds));
     assert_eq!(format!("{alone:?}"), format!("{alongside:?}"));
     assert!(
         matches!(outcome(&starved), TemporalVerdict::Incomplete(_)),
@@ -352,7 +382,7 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     };
     "Other".clone_into(name);
     let foreign = report(with_ledger(foreign_clause, &retained));
-    assert_eq!(outcome(&foreign), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&foreign), TemporalVerdict::Holds));
     let updated = foreign.ledger.expect("the foreign clause was accepted");
     assert_eq!(updated.bindings().count(), 2);
     assert_eq!(
@@ -371,7 +401,7 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     let ClauseRunSource::Program { identity, .. } = &mut foreign_package.source;
     *identity = fsl_foundation::SourceIdentity::new("agent-ix", "clause-run-foreign-package");
     let foreign = report(with_ledger(foreign_package, &retained));
-    assert_eq!(outcome(&foreign), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&foreign), TemporalVerdict::Holds));
     let updated = foreign.ledger.expect("the foreign package was accepted");
     assert_eq!(updated.bindings().count(), 2);
     assert_eq!(

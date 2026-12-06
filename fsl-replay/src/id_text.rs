@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared structural identity text owner, used by replay codecs.
+pub(crate) mod funded;
+
 pub(crate) use fsl_foundation::identity_text::*;
 
 #[cfg(test)]

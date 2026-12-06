@@ -172,16 +172,22 @@ mod tests {
             (base(true, false, Maximum), Upper, NEITHER),
         ];
         for (base, side, expected) in rows {
-            assert_eq!(members(base, side), Ok(expected));
+            assert_eq!(
+                members(base, side).expect("the declared proof profile is admitted"),
+                expected
+            );
         }
         let timed = Base {
             timed: true,
             ..base(false, false, Minimum)
         };
-        assert_eq!(members(timed, Upper), Ok(RANKING));
         assert_eq!(
+            members(timed, Upper).expect("the declared timed proof profile is admitted"),
+            RANKING
+        );
+        assert!(matches!(
             members(base(true, false, Workload), Lower),
             Err(ProbabilityDocumentError::Unsupported)
-        );
+        ));
     }
 }

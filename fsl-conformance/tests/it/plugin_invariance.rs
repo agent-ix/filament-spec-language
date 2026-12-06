@@ -5,11 +5,12 @@
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_analyze::analyze::{analyze_items, Engine, Engines};
+use fsl_analyze::analyze::{analyze_items, AnalyzeRefusal, Engine, Engines};
 use fsl_analyze::provider::{
     provider_item, ExternalProvider, ProviderAnswer, ProviderRequest, ProviderVerdict,
 };
 use fsl_conformance::{lifecycle_matrix, run_case_with, MatrixCell};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay::value_check::ValueTarget;
@@ -209,6 +210,10 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
         })
         .expect("the division's value-validity requirement");
     let target = ValueTarget::select(&package, "q", &key);
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 4_194_304,
+    });
     let records = analyze_items(
         &engines_with_plugin(),
         vec![provider_item(
@@ -232,16 +237,20 @@ fn configuration_3_runs_an_item_on_the_plugin_provider() {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .unwrap_or_else(|refusal: AnalyzeRefusal| {
+        panic!("plugin analysis was refused: {refusal:?}")
+    });
     let terminal = records[0].terminal().expect("a terminal record");
     assert_eq!(terminal.backend().map(BackendId::as_str), Some(PLUGIN));
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &TerminalValue::Proved {
+        TerminalValue::Proved {
             basis: ProofBasis::Inductive { depth: 0 },
             certification: Certification::Trusted,
         }
-    );
+    ));
 }
 
 fn candidates(registry: &Registry, kind: Capability) -> Vec<String> {

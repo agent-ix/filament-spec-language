@@ -580,7 +580,7 @@ pub use package_admission::{
 };
 #[cfg(feature = "std")]
 pub use source_supply::{SourceSupply, SourceSupplyRefusal};
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(all(feature = "std", any(test, feature = "test-support")))]
 mod package_admission_test_api {
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -655,7 +655,7 @@ mod package_admission_test_api {
         )
     }
 }
-#[cfg(all(feature = "std", feature = "test-support"))]
+#[cfg(all(feature = "std", any(test, feature = "test-support")))]
 pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,
     admit_checked_package_with_dependencies, PackageDocumentSource,

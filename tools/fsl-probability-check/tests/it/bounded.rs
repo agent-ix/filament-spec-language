@@ -400,6 +400,12 @@ fn requests_for(
         claim,
         limits: exact,
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: request.subject.simulation.meter.work_units,
+            output_bytes: request.subject.simulation.meter.projection_bytes,
+        },
+    );
     let counterexample = matches!(offering, Offering::Counterexample(_));
     let item = match offering {
         Offering::Certificates(Some(offered)) => {
@@ -421,12 +427,14 @@ fn requests_for(
         vec![item],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_owner,
+    )
+    .expect("the fixture output owner admits the bounded analysis");
     let record = records.remove(0);
     let Some(terminal) = record.terminal() else {
         return (Vec::new(), record.settlement);
     };
-    if terminal.value() == &fsl_replay::TerminalValue::Refuted {
+    if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted) {
         let token = record
             .probabilistic_counterexample
             .as_ref()
@@ -1601,7 +1609,7 @@ fn bounded_wrong_source_and_precision_budget_rows_never_accept_while_a_decided_i
         "a replayed bounded refutation is not a proof certificate document"
     );
     assert!(
-        matches!(&missed, Settlement::Terminal(terminal) if terminal.value() == &fsl_replay::TerminalValue::Refuted),
+        matches!(&missed, Settlement::Terminal(terminal) if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted)),
         "{missed:?}"
     );
     let mut original = proof(&cyclic_source(2, "0.75"), SNAPSHOT);

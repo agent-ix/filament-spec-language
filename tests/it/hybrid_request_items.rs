@@ -163,19 +163,18 @@ fn a_checked_hybrid_claim_routes_to_the_hybrid_provider_only() {
         .collect();
     // Only the hybrid item is settled; `Reaches` has a candidate, and an
     // unlabelled item with none would still not be a hybrid item.
-    assert_eq!(
-        settled,
-        vec![
-            None,
-            Some(TerminalValue::Unsupported(
-                UnavailabilityCause::HybridProviderAbsent
-            ))
-        ]
-    );
-    assert_eq!(settle_hybrid_candidates(&[], 0), None);
+    assert_eq!(settled.len(), 2);
+    assert!(settled[0].is_none());
+    assert!(matches!(
+        &settled[1],
+        Some(TerminalValue::Unsupported(
+            UnavailabilityCause::HybridProviderAbsent
+        ))
+    ));
+    assert!(settle_hybrid_candidates(&[], 0).is_none());
     assert_eq!(
         UnavailabilityCause::HybridProviderAbsent.as_str(),
         "unsupported-requested-capability"
     );
-    assert_eq!(settle_hybrid_candidates(&["hybrid-dynamics"], 1), None);
+    assert!(settle_hybrid_candidates(&["hybrid-dynamics"], 1).is_none());
 }
