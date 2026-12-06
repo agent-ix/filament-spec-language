@@ -220,6 +220,15 @@ pub enum ModelCheckSettlementError {
         /// The original typed output-admission denial.
         failure: OutputAdmissionFailure,
     },
+    /// The original refinement replay result could not be retained under the
+    /// request's output owner.
+    #[error("request output admission refused refinement replay retention: {failure:?}")]
+    ReplayRetention {
+        /// The original replay settlement returned unchanged on denial.
+        original: crate::model_check::refinement_replay::RefinementTraceSettlement,
+        /// The original typed output-admission denial.
+        failure: OutputAdmissionFailure,
+    },
 }
 
 impl From<ExpansionStop> for ModelCheckSettlementError {
