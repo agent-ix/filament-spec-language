@@ -65,6 +65,16 @@ fn model(op: &str, target: &str) -> Model {
         initial:serde_json::json!({"phase":{"integer":"0"}}),
     }
 }
+
+fn assert_cancelled<T: std::fmt::Debug>(
+    result: Result<T, ProbabilityDocumentError>,
+    expected: CancelCause,
+) {
+    let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
+        panic!("expected cancellation {expected:?}, got {result:?}");
+    };
+    assert_eq!(actual, expected);
+}
 pub(super) fn world(op: &str, target: &str) -> World {
     World::new(&model(op, target))
 }
@@ -128,7 +138,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "{phase:?}");
-            assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
+            assert_cancelled(result, cause);
         }
     }
     for tiny in [0, 1, 128] {
@@ -162,7 +172,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
             &mut probe,
         );
         assert!(probe.has_reached(P::ZeroSupport));
-        assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
+        assert_cancelled(result, cause);
     }
     let result = subject.check_cyclic_mdp_with_identity(
         claims,
