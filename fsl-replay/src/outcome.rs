@@ -7400,7 +7400,26 @@ mod tests {
     }
 
     fn record(index: usize, value: TerminalValue) -> OutcomeItem {
-        OutcomeItem::from_terminal(&TerminalRecord::from_value(RequestIndex::new(index), value))
+        OutcomeItem::from_terminal(&mut TerminalRecord::from_value(
+            RequestIndex::new(index),
+            value,
+        ))
+    }
+
+    /// This fixture funds one retained point; request-owner reuse is exercised
+    /// by shared_certificate_locus_admits_once_and_returns_original_on_denial.
+    fn retained_locus(at: CertificateLocus) -> crate::proof_result::SharedCertificateLocus {
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1,
+                output_bytes: u64::try_from(
+                    crate::proof_result::SharedCertificateLocus::retained_bytes(),
+                )
+                .expect("one retained point fits the fixture budget"),
+            },
+        );
+        crate::proof_result::SharedCertificateLocus::try_new(at, &mut owner)
+            .expect("the fixture funds its original locus")
     }
 
     /// FR-628-AC-4: a claim-level state-graph record preserves its selected
@@ -7972,7 +7991,10 @@ mod tests {
         ] {
             let item = record(
                 0,
-                TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }),
+                TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                    rule,
+                    at: retained_locus(at),
+                }),
             );
             let bytes =
                 OutcomeDocument::settled(Operation::Analyze, Some(OutcomeStage::S6c), vec![item])
@@ -7994,7 +8016,10 @@ mod tests {
     fn rejected(rule: CertificateRule, at: CertificateLocus) -> OutcomeItem {
         record(
             0,
-            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }),
+            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                rule,
+                at: retained_locus(at),
+            }),
         )
     }
 
@@ -8117,7 +8142,7 @@ mod tests {
                     2,
                     TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
                         rule,
-                        at: CertificateLocus::Query { part },
+                        at: retained_locus(CertificateLocus::Query { part }),
                     }),
                 );
                 let document = OutcomeDocument::settled(
@@ -8205,7 +8230,7 @@ mod tests {
                 (9_223_372_036_854_775_808, "9223372036854775808"),
                 (u64::MAX, "18446744073709551615"),
             ] {
-                let at = CertificateLocus::ProofStep { part, index };
+                let at = retained_locus(CertificateLocus::ProofStep { part, index });
                 let item = record(
                     2,
                     TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -8217,7 +8242,10 @@ mod tests {
                 let ItemCauseMember::Present { cause: Some(cause) } = &item.cause else {
                     panic!("certificate rejection carries its cause");
                 };
-                assert_eq!(cause.certificate_at, Some(at.clone()));
+                assert!(std::ptr::eq(
+                    cause.certificate_at.as_ref().unwrap().as_locus(),
+                    at.as_locus(),
+                ));
                 let document = OutcomeDocument::settled(
                     Operation::Analyze,
                     Some(OutcomeStage::S6c),
@@ -8287,7 +8315,10 @@ mod tests {
                 else {
                     panic!("the document retains the certificate rejection cause");
                 };
-                assert_eq!(cause.certificate_at, Some(at));
+                assert!(std::ptr::eq(
+                    cause.certificate_at.as_ref().unwrap().as_locus(),
+                    at.as_locus(),
+                ));
             }
         }
     }

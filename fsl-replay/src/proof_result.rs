@@ -1220,8 +1220,9 @@ impl UnavailabilityCause {
 pub struct SharedCertificateLocus(std::sync::Arc<CertificateLocus>);
 
 impl SharedCertificateLocus {
-    /// The aligned allocation for the shared counters and original locus.
-    pub fn retained_bytes() -> usize {
+    /// Retained-storage charge under the existing shared header/payload policy.
+    /// This accounts for initialized storage, not allocator reservation size.
+    pub(crate) fn retained_bytes() -> usize {
         std::alloc::Layout::new::<(
             std::sync::atomic::AtomicUsize,
             std::sync::atomic::AtomicUsize,
@@ -4522,6 +4523,13 @@ mod tests {
     fn certificate_rejections_keep_every_rule_and_complete_typed_locus() {
         use crate::certificate::QueryPart;
 
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 90,
+                output_bytes: u64::try_from(90 * SharedCertificateLocus::retained_bytes())
+                    .expect("the ninety fixture points fit the budget"),
+            },
+        );
         for rule in [
             CertificateRule::InitialMissing,
             CertificateRule::SuccessorMissing,
@@ -4547,20 +4555,30 @@ mod tests {
                         index: u64::MAX,
                     },
                 ] {
+                    let at = SharedCertificateLocus::try_new(at, &mut owner)
+                        .expect("the same owner funds each fixture point");
+                    let original = at.clone();
                     let cause = InconclusiveCause::CertificateRejected { rule, at };
                     let input = source(vec![TerminalRecord::from_value(
                         RequestIndex::new(4),
-                        TerminalValue::Inconclusive(cause.clone()),
+                        TerminalValue::Inconclusive(cause),
                     )]);
                     let read = read_backend_provider_envelope(&input, ReplayLimits::default())
                         .expect("the complete typed certificate rejection admits");
                     assert_eq!(read.len(), 1);
                     assert_eq!(read[0].category(), Category::Inconclusive);
-                    assert_eq!(read[0].record(), &input.items[0]);
-                    assert_eq!(
-                        read[0].inconclusive_cause(),
-                        Some(&ReportedInconclusiveCause::Cause(cause))
-                    );
+                    assert!(std::ptr::eq(read[0].record(), &input.items[0]));
+                    let Some(ReportedInconclusiveCause::Cause(
+                        InconclusiveCause::CertificateRejected {
+                            rule: actual_rule,
+                            at,
+                        },
+                    )) = read[0].inconclusive_cause()
+                    else {
+                        panic!("the complete rejection remains a typed certificate cause");
+                    };
+                    assert_eq!(*actual_rule, rule);
+                    assert!(std::ptr::eq(at.as_locus(), original.as_locus()));
                     assert_eq!(
                         read[0].inconclusive_cause().unwrap().as_str(),
                         "certificate-rejected"
