@@ -6867,7 +6867,7 @@ mod tests {
     #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-1")]
     #[test]
     fn filament_outcome_execute_completed_round_trips() {
-        let outcome = run_source(FIXTURE, "seven", &Cancel::new());
+        let mut outcome = run_source(FIXTURE, "seven", &Cancel::new());
         let document = OutcomeDocument::from_run(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
@@ -9353,6 +9353,7 @@ mod tests {
         let RunRefusal::Compile(compile) = boxed.as_ref() else {
             panic!("a compile refusal");
         };
+        let compile_message = compile.to_string();
         let document =
             json_of(&OutcomeDocument::from_run(&mut refusal, None).expect("refusal serializes"));
         assert_eq!(document["operation"], "execute");
@@ -9361,7 +9362,7 @@ mod tests {
         assert_eq!(document["artifacts"], json!([]));
         assert_eq!(document["diagnostics"].as_array().map(Vec::len), Some(1));
         assert_eq!(document["diagnostics"][0]["code"], "ill_typed");
-        assert_eq!(document["diagnostics"][0]["message"], compile.to_string());
+        assert_eq!(document["diagnostics"][0]["message"], compile_message);
 
         // A call-stage refusal: S6a, its code.
         let mut missing = run_source(FIXTURE, "nope", &Cancel::new());
