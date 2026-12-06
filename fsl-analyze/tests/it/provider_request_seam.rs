@@ -34,6 +34,11 @@ impl fsl_analyze::provider::ExternalProvider for TemporalRecording {
             .any(|entry| entry.id().as_str() == PROVIDER));
         assert_eq!(request.deadline_ms(), 123_456);
         for (item, target) in request.items().iter().zip(request.targets()) {
+            assert_eq!(
+                target.claim(),
+                item.occurrence(),
+                "the common target projection retains the original occurrence"
+            );
             let fsl_analyze::provider::ProviderTarget::Temporal(target) = target else {
                 panic!("a temporal request retains its actual typed temporal target");
             };

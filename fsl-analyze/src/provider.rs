@@ -584,8 +584,10 @@ impl CompositionTarget {
 
 impl ProviderTarget<'_> {
     /// The exact occurrence named by the paired provider request item.
+    #[implements("FR-968-AC-5")]
     pub fn claim(&self) -> &OccurrenceKey {
         match self {
+            Self::Temporal(target) => &target.item.claim,
             Self::Value(target) => target.claim(),
             Self::Contract(target) => target.claim(),
             Self::Composition(target) => target.claim(),
