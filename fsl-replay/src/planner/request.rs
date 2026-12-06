@@ -2693,9 +2693,28 @@ mod original_context_tests {
                 &filament_exact::Cancel::new(),
             )
             .expect_err("unpaid state remains unpaid");
-        assert_eq!(first, second);
+        let (
+            RequestRefusal::Native {
+                denied: first_denied,
+                locus: first_locus,
+                configured_bound: first_bound,
+                attempted_total: first_attempted,
+            },
+            RequestRefusal::Native {
+                denied: second_denied,
+                locus: second_locus,
+                configured_bound: second_bound,
+                attempted_total: second_attempted,
+            },
+        ) = (first, second)
+        else {
+            panic!("repeated unpaid work keeps the same native refusal kind");
+        };
+        assert_eq!(first_denied, second_denied);
+        assert_eq!(first_locus, second_locus);
+        assert_eq!(first_bound, second_bound);
+        assert_eq!(first_attempted, second_attempted);
         assert_eq!(exhausted.consumed(), consumed);
-        assert!(matches!(first, RequestRefusal::Native { .. }));
         let error = declaration
             .clone()
             .bind_original_requests(
@@ -2706,12 +2725,12 @@ mod original_context_tests {
                 &filament_exact::Cancel::new(),
             )
             .expect_err("original identity ceiling");
-        assert_eq!(
+        assert!(matches!(
             error,
             RequestRefusal::IdentityLimit {
                 configured_bound: 1
             }
-        );
+        ));
         let mut paid = ledger();
         declaration
             .clone()
