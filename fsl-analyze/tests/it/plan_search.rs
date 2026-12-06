@@ -4505,7 +4505,7 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
                     undefined.push((
                         clause.to_owned(),
                         matches!(
-                            &**outcome,
+                            &*outcome,
                             ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_)
                         ),
                     ));
