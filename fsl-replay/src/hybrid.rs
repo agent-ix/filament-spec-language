@@ -24,8 +24,8 @@ use crate::hybrid_replay::{
 };
 use crate::model_check::limits::ModelCheckLimit;
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
-    UnavailabilityCause,
+    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    SharedCertificateLocus, TerminalValue, UnavailabilityCause,
 };
 use crate::result::{DisagreementCause, HybridTraceDisagreement};
 use filament_exact::LimitKind;
@@ -357,9 +357,10 @@ impl SolverResult {
         &self,
         graph: &CheckedGraph,
         claim: &CheckedHybridClaim,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         meter: &mut HybridReplayMeter,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
-        self.settle_certified(graph, claim, None, meter)
+        self.settle_certified(graph, claim, None, output_owner, meter)
     }
 
     /// [`Self::settle`] with the provider's FSpec FR-652 `certificate`
@@ -375,13 +376,21 @@ impl SolverResult {
         graph: &CheckedGraph,
         claim: &CheckedHybridClaim,
         certificate: Option<&HybridCertificate>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         meter: &mut HybridReplayMeter,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
         let value = self.terminal_value(&ClaimHorizon::of(claim));
         let Some(trace) = self.outcome.trace() else {
             let mut settled = HybridSettlement::without_counterexample(value);
             if let Some(certificate) = certificate {
-                self.certify_proof(graph, claim, certificate, &mut settled, meter)?;
+                self.certify_proof(
+                    graph,
+                    claim,
+                    certificate,
+                    &mut settled,
+                    output_owner,
+                    meter,
+                )?;
             }
             return Ok(settled);
         };
@@ -466,6 +475,7 @@ impl SolverResult {
         claim: &CheckedHybridClaim,
         certificate: &HybridCertificate,
         settled: &mut HybridSettlement,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         meter: &mut HybridReplayMeter,
     ) -> Result<(), HybridReplayRefusal> {
         settled.certificate = Some(CertificateRecord::unchecked(certificate));
@@ -490,18 +500,43 @@ impl SolverResult {
                 settled.certificate = Some(CertificateRecord::accepted(certificate));
             }
             CertificateOutcome::Rejected(rejection) => {
-                settled.value = if rejection.rule == HybridCertificateRule::WorkLimit {
-                    work_stop(meter)
+                let rule = rejection.rule;
+                let (value, record_at) = if rule == HybridCertificateRule::WorkLimit {
+                    (work_stop(meter), rejection.at)
                 } else {
-                    TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                        rule: CertificateRule::Hybrid(rejection.rule),
-                        at: CertificateLocus::CertificatePointer(rejection.at.clone()),
-                    })
+                    let locus = CertificateLocus::CertificatePointer(rejection.at);
+                    let at = match SharedCertificateLocus::try_new(locus, output_owner) {
+                        Ok(at) => at,
+                        Err((locus, failure)) => {
+                            let CertificateLocus::CertificatePointer(at) = locus else {
+                                unreachable!("the rejected locus was built as a certificate pointer")
+                            };
+                            return Err(HybridReplayRefusal::CertificateRetention {
+                                rejection: crate::hybrid_replay::Rejection {
+                                    rule,
+                                    at,
+                                },
+                                failure,
+                            });
+                        }
+                    };
+                    let CertificateLocus::CertificatePointer(record_at) = at.as_locus() else {
+                        unreachable!("the shared rejected locus is a certificate pointer")
+                    };
+                    let record_at = record_at.clone();
+                    (
+                        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                            rule: CertificateRule::Hybrid(rule),
+                            at,
+                        }),
+                        record_at,
+                    )
                 };
+                settled.value = value;
                 settled.certificate = Some(CertificateRecord::rejected(
                     certificate,
-                    rejection.rule,
-                    rejection.at,
+                    rule,
+                    record_at,
                 ));
             }
         }
@@ -1899,8 +1934,19 @@ mod tests {
             coverage: SolverCoverage::Inductive,
         };
         let expected = TerminalValue::Inconclusive(InconclusiveCause::NoInitialState);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
         let settlement = fixture
-            .settle(&graph, &claim, &mut HybridReplayMeter::new(u64::MAX))
+            .settle(
+                &graph,
+                &claim,
+                &mut output_owner,
+                &mut HybridReplayMeter::new(u64::MAX),
+            )
             .expect("the no-initial-state result requires no replay");
         assert_eq!(settlement.value, expected);
         assert!(settlement.counterexample.is_none());
