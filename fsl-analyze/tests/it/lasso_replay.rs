@@ -593,7 +593,7 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
 /// FR-127 V-4 for a TP-4 outcome: the lasso EN-1 returns settles `refuted`
 /// only through `replay_model_trace` (ADR-018 SM-7), as it settled `failed`
 /// while a formula counterexample could not be replayed.
-#[trace("TC-523")]
+#[trace("TC-523", "FSpec-FR-331-AC-87")]
 #[test]
 fn a_liveness_violation_settles_refuted_through_replay() {
     let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -603,9 +603,16 @@ fn a_liveness_violation_settles_refuted_through_replay() {
 
     let fixture = counter(document_with_ranged_parameter(), "", FORMULA);
     let outcome = fixture.decide(is_three).expect("checked");
+    let (original_witness, original_stats) = match &outcome {
+        ModelCheckOutcome::Violated {
+            counterexample,
+            stats,
+        } => (std::ptr::from_ref(counterexample.as_ref()), *stats),
+        other => panic!("the worked liveness clause has its real engine counterexample: {other:?}"),
+    };
     let (node, occurrence) = clause_identity(&fixture);
     let letters = Letters { atom: is_three };
-    let record = settle_model_check(
+    let settled = fsl_replay::settle_model_check_with_source(
         outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
@@ -648,17 +655,46 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         },
     )
     .expect("the fixture native construction succeeds");
+    let prefix = (output_owner.work_units(), output_owner.output_bytes());
+    let record = settled.record();
     assert!(matches!(
         (record.value).native_value(),
         TerminalValue::Refuted
     ));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert!(record.counterexample.is_some());
+    assert_eq!(
+        std::ptr::from_ref(
+            record
+                .counterexample
+                .as_deref()
+                .expect("the record owns the reproduced witness")
+        ),
+        original_witness,
+    );
+    assert!(settled.original_view().is_some());
+    let outcome = settled
+        .into_source()
+        .expect("the original violated source is restored by move");
+    let ModelCheckOutcome::Violated {
+        counterexample,
+        stats,
+    } = &outcome
+    else {
+        panic!("source restoration must preserve the original violated outcome");
+    };
+    assert_eq!(
+        std::ptr::from_ref(counterexample.as_ref()),
+        original_witness
+    );
+    assert_eq!(*stats, original_stats);
+    assert_eq!(
+        (output_owner.work_units(), output_owner.output_bytes()),
+        prefix
+    );
 
     let stale = settle_model_check(
-        fixture
-            .decide(is_three)
-            .expect("the same item is checked for the tampered replay"),
+        outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             &subject(
