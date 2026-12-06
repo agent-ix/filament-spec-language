@@ -4,7 +4,7 @@
 use super::*;
 use crate::proof_result::{AppliedReduction, IncompleteCause, InconclusiveCause};
 use crate::{BackendId, RequestIndex};
-use fsl_foundation::budget::OutputAdmissionLimits;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use ix_trace_rs::trace;
 
 fn owner(bytes: u64) -> OutputAdmission {
@@ -90,13 +90,13 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     let _ = allocation_counter::measure(|| {});
     let mut capped = None;
     let measured = allocation_counter::measure(|| {
-        capped = Some(record.try_cap_certification_from_bytes(&mut output));
+        capped = Some(record.cap_certification_from_bytes());
     });
     assert_eq!(
         measured.count_total, 0,
         "existing custody needs no allocation"
     );
-    let capped = capped.unwrap().unwrap();
+    let capped = capped.unwrap();
     assert!(std::ptr::eq(
         capped.load_buffering_diagnostics().unwrap().native(),
         stream
@@ -125,9 +125,7 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
         view.original_value().certification(),
         Some(Certification::Certified)
     );
-    let capped = capped
-        .try_cap_certification_from_bytes(&mut output)
-        .unwrap();
+    let capped = capped.cap_certification_from_bytes();
     assert_eq!(
         (output.work_units(), output.output_bytes()),
         before,
@@ -168,7 +166,7 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
 
 #[test]
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FR-226-AC-13")]
-fn read_proof_cap_denial_returns_original_record_and_metadata() {
+fn read_proof_cap_owned_zero_grant_moves_basis_and_preserves_record_metadata() {
     use crate::proof_result::warning_retention::TerminalWarnings;
     let original = with_stream(
         TerminalRecord::with_backend(
@@ -186,30 +184,33 @@ fn read_proof_cap_denial_returns_original_record_and_metadata() {
         panic!("original owned warning vector");
     };
     let warning_buffer = warnings.as_ptr();
-    let mut output = owner(0);
+    let output = owner(0);
+    let before = (output.work_units(), output.output_bytes());
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let measured = allocation_counter::measure(|| {
-        result = Some(original.try_cap_certification_from_bytes(&mut output));
+        result = Some(original.cap_certification_from_bytes());
     });
-    assert_eq!(measured.count_total, 0, "denial precedes source allocation");
-    let (returned, failure) = result.unwrap().unwrap_err();
+    assert_eq!(measured.count_total, 0, "owned cap moves the basis inline");
+    let returned = result.unwrap();
     assert!(std::ptr::eq(
         returned.load_buffering_diagnostics().unwrap().native(),
         stream
     ));
-    assert!(
-        matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
-    );
+    assert_eq!((output.work_units(), output.output_bytes()), before);
+    assert!(matches!(
+        returned.storage_value(),
+        TerminalValue::Proved { .. }
+    ));
     assert_eq!(returned.request_index(), RequestIndex::new(11));
     assert_eq!(returned.backend().unwrap().as_str(), "cap-fixture");
     assert_eq!(
         returned.value().certification(),
-        Some(Certification::Certified)
+        Some(Certification::Uncertified)
     );
     assert_eq!(basis_buffer(returned.value()), original_basis);
     let TerminalWarnings::Owned(warnings) = &returned.warnings else {
-        panic!("same owned warnings on denial");
+        panic!("same owned warnings after the cap");
     };
     assert_eq!(warnings.as_ptr(), warning_buffer);
     assert!(
@@ -219,13 +220,12 @@ fn read_proof_cap_denial_returns_original_record_and_metadata() {
 
 #[test]
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FR-1052-AC-1")]
-fn read_proof_cap_owned_retention_and_withholding_reuse_one_original_source() {
+fn read_proof_cap_retention_and_withholding_reuse_one_original_source() {
     let native = proof(Certification::Certified);
     let original_basis = basis_buffer(&native);
     let mut output = owner(200_000);
-    let capped = native
-        .try_cap_certification_from_bytes(&mut output)
-        .unwrap();
+    let (native, certified_sibling) = native.try_split_for_retention(&mut output).unwrap();
+    let capped = native.cap_certification_from_bytes();
     assert!(output.output_bytes() > 0);
     let before = (output.work_units(), output.output_bytes());
     let (left, right) = capped.try_split_for_retention(&mut output).unwrap();
@@ -255,6 +255,10 @@ fn read_proof_cap_owned_retention_and_withholding_reuse_one_original_source() {
     assert!(Arc::ptr_eq(proof.source(), &original));
     assert_eq!(basis_buffer(&right), original_basis);
     assert_eq!(original.certification(), Some(Certification::Certified));
+    assert_eq!(
+        certified_sibling.certification(),
+        Some(Certification::Certified)
+    );
 }
 
 #[test]
@@ -265,9 +269,7 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
         let native = proof(certification);
         let original_basis = basis_buffer(&native);
         let before = (output.work_units(), output.output_bytes());
-        let unchanged = native
-            .try_cap_certification_from_bytes(&mut output)
-            .unwrap();
+        let unchanged = native.cap_certification_from_bytes();
         assert_eq!(unchanged.certification(), Some(certification));
         assert_eq!(basis_buffer(&unchanged), original_basis);
         assert_eq!((output.work_units(), output.output_bytes()), before);
@@ -280,9 +282,7 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
         let category = native.category();
         let label = crate::ItemLabel::of(&native);
         let before = (output.work_units(), output.output_bytes());
-        let unchanged = native
-            .try_cap_certification_from_bytes(&mut output)
-            .unwrap();
+        let unchanged = native.cap_certification_from_bytes();
         assert_eq!(unchanged.category(), category);
         assert_eq!(crate::ItemLabel::of(&unchanged), label);
         assert_eq!((output.work_units(), output.output_bytes()), before);
@@ -291,9 +291,7 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
         basis: ProofBasis::Checks { success_checks: 0 },
         certification: Certification::Certified,
     };
-    let capped = native
-        .try_cap_certification_from_bytes(&mut output)
-        .unwrap();
+    let capped = native.cap_certification_from_bytes();
     assert_eq!(
         capped.category(),
         filament_semantic_value::catalog::Category::Inconclusive
