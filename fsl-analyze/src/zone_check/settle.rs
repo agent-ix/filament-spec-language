@@ -177,7 +177,10 @@ pub fn settle_zone_check<S>(
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let outcome = match item {
         ZoneItem::Unsupported(disposed) => {
@@ -241,7 +244,7 @@ pub fn settle_zone_check<S>(
             counterexample,
             non_zeno,
             ..
-        } => match replay(counterexample) {
+        } => match replay(counterexample, output_owner) {
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Reproduced { .. },
                 ..
@@ -285,7 +288,7 @@ pub fn settle_zone_check<S>(
                 cause,
             ))),
             Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::SharedFamilyIncomplete(cause),
+                settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
                 ..
             }) => {
                 ZoneCheckRecord::incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
@@ -453,7 +456,10 @@ pub fn settle_timed_refinement<S>(
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
@@ -478,7 +484,7 @@ pub fn settle_timed_refinement<S>(
             Truth::Satisfied,
         ),
         TimedLivenessHalf::Checked(TimedLivenessOutcome::Violated { counterexample, .. }) => {
-            violated(counterexample, replay)?
+            violated(counterexample, replay, output_owner)?
         }
         TimedLivenessHalf::Checked(TimedLivenessOutcome::Undecided { cause, .. }) => {
             undecided(cause)
@@ -504,14 +510,17 @@ fn timed_safety<S>(
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     Ok(match outcome {
         TimedSafetyOutcome::Holds { certificate, .. } => {
             return certified(check(certificate), None, output_owner)
         }
         TimedSafetyOutcome::Violated { counterexample, .. } => {
-            return violated(counterexample, replay)
+            return violated(counterexample, replay, output_owner)
         }
         TimedSafetyOutcome::Undecided { cause, .. } => undecided(cause),
         TimedSafetyOutcome::Stopped { cause, .. } => timed_stopped(*cause, cancel),
@@ -523,9 +532,13 @@ fn timed_safety<S>(
 /// `replay` (FR-145 over FR-241's delays) reproduces it.
 fn violated(
     counterexample: &TemporalCounterexample,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    output_owner: &mut OutputAdmission,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
-    Ok(match replay(counterexample) {
+    Ok(match replay(counterexample, output_owner) {
         Ok(RefinementTraceSettlement::Reproduced { .. }) => ZoneCheckRecord {
             counterexample: Some(counterexample.clone()),
             ..ZoneCheckRecord::row(

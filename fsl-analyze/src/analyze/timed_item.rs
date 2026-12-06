@@ -221,7 +221,7 @@ fn run(
             },
         },
         certificate_limits: certificate_limits(&limits.engines),
-        replay: Box::new(|payload, cancel| {
+        replay: Box::new(|payload, cancel, output_owner| {
             let inputs = ReplayInputs { cancel, ..inputs };
             replay_over(
                 &inputs,
@@ -233,6 +233,7 @@ fn run(
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,
+                output_owner,
             )
         }),
     };
@@ -499,7 +500,7 @@ pub(super) fn zone_derived_item<'a>(
                     },
                     certificate_limits: certificate_limits(&limits.engines),
                     replay: joined_replay(
-                        Box::new(|payload, cancel| {
+                        Box::new(|payload, cancel, output_owner| {
                             let inputs = ReplayInputs { cancel, ..inputs };
                             replay_over(
                                 &inputs,
@@ -514,6 +515,7 @@ pub(super) fn zone_derived_item<'a>(
                                     transcript: DEADLOCK_TRANSCRIPT,
                                 },
                                 payload,
+                                output_owner,
                             )
                         }),
                         package.graph().terminal_keys(),

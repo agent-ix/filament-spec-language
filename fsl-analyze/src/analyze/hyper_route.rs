@@ -234,7 +234,7 @@ pub(super) fn hyper_item<'a>(
                         Some(&certificate),
                         output_admission,
                         cancel,
-                        |payload, _output_owner| {
+                        |payload, _output_loan| {
                             replay_hyper_trace_tuple(
                                 &HyperReplayRequest {
                                     subject: fsl_replay::CheckedProductSubject {
@@ -471,8 +471,13 @@ fn single(
                     clause,
                     document,
                 };
-                match replay.run(accounting) {
+                match replay.run(accounting, output_owner) {
                     Ok(true) => {}
+                    Err(original)
+                        if super::is_replay_materialization_failure(original.as_ref()) =>
+                    {
+                        return Err(super::AnalyzeRefusal::ReplayMaterialization(*original))
+                    }
                     Ok(false) | Err(_) => {
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
                     }
@@ -825,7 +830,7 @@ fn run_relation(
             &certificate,
             output_admission,
             cancel,
-            |payload, _output_owner| {
+            |payload, _output_loan| {
                 fsl_replay::replay_model_relation_tuple(
                     &HyperReplayRequest {
                         subject: fsl_replay::CheckedProductSubject {
@@ -985,6 +990,7 @@ impl ReplayEnvelope<'_, '_> {
     fn run(
         &self,
         accounting: &mut AccountingCapture,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<bool, Box<fsl_replay::ReplayRefusal>> {
         use fsl_replay::{
             GraphEvidenceEnvelope, GraphReplaySettlement, ModelTraceSubject, ProfileSelection,
@@ -1054,7 +1060,7 @@ impl ReplayEnvelope<'_, '_> {
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: self.provision.wire_entries(),
-            documents: super::replay_documents(self.binding)?,
+            documents: super::replay_documents(self.binding, output_owner)?,
         };
         let subject = ModelTraceSubject {
             timed: None,

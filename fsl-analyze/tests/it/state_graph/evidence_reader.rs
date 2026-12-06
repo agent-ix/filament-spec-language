@@ -27,13 +27,18 @@ fn canonical(value: &Value) -> Vec<u8> {
     filament_canonical::to_vec(value, filament_canonical::Limits::new(u64::MAX)).expect("canonical")
 }
 
-fn read(world: &World, document: Vec<u8>) -> Result<GraphReplaySettlement, ReplayRefusal> {
+fn read(
+    world: &World,
+    document: Vec<u8>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<GraphReplaySettlement, ReplayRefusal> {
     world
         .replay_document(
             world.claim("ReachesTwo"),
             document,
             &["a"],
             ReplayLimits::default(),
+            output_owner,
         )
         .map(|replayed| replayed.settlement)
 }
@@ -43,11 +48,18 @@ fn read(world: &World, document: Vec<u8>) -> Result<GraphReplaySettlement, Repla
 #[trace("FSpec-FR-393-AC-1", "FR-170-AC-1")]
 #[test]
 fn the_written_witness_document_reads_back_and_replays() {
-    let (world, document) = written();
-    assert_eq!(
-        read(&world, canonical(&document)).expect("the written document reads"),
-        GraphReplaySettlement::Reproduced
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
+    let (world, document) = written();
+    assert!(matches!(
+        &(read(&world, canonical(&document), &mut graph_output_owner)
+            .expect("the written document reads")),
+        GraphReplaySettlement::Reproduced
+    ));
 }
 
 /// FSpec FR-393 "Validation" (AC-3, AC-5, AC-6, AC-8): each rule a document
@@ -56,6 +68,12 @@ fn the_written_witness_document_reads_back_and_replays() {
 #[trace("FSpec-FR-393-AC-3", "FSpec-FR-393-AC-6", "FSpec-FR-393-AC-8")]
 #[test]
 fn a_document_that_breaks_a_validation_rule_is_refused_before_replay() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let (world, document) = written();
     type Edit = fn(&mut Value);
     let cases: [(&str, Edit, &str); 9] = [
@@ -110,7 +128,7 @@ fn a_document_that_breaks_a_validation_rule_is_refused_before_replay() {
     for (name, edit, pointer) in cases {
         let mut broken = document.clone();
         edit(&mut broken);
-        match read(&world, canonical(&broken)) {
+        match read(&world, canonical(&broken), &mut graph_output_owner) {
             Err(ReplayRefusal::ModelGraphEvidence { pointer: found }) => {
                 assert!(found.starts_with(pointer), "{name}: {found}");
             }
@@ -124,10 +142,16 @@ fn a_document_that_breaks_a_validation_rule_is_refused_before_replay() {
 #[trace("FSpec-FR-393-AC-1")]
 #[test]
 fn a_document_that_is_not_canonical_is_refused() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let (world, document) = written();
     let spaced = serde_json::to_vec_pretty(&document).expect("pretty");
     assert!(matches!(
-        read(&world, spaced),
+        read(&world, spaced, &mut graph_output_owner),
         Err(ReplayRefusal::ModelGraphEvidence { .. })
     ));
 }
@@ -138,6 +162,12 @@ fn a_document_that_is_not_canonical_is_refused() {
 #[trace("FR-170-AC-11", "FSpec-FR-393-AC-4")]
 #[test]
 fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     use fsl_route::deadlock::ObligationKind;
     let world = crate::graph_world::temporal_config_world();
     let occurrence = world
@@ -157,6 +187,7 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
             b"{}".to_vec(),
             &["a"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
     };
     let member = |result: Result<_, ReplayRefusal>| match result {
@@ -192,6 +223,12 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
 #[trace("FSpec-FR-393-AC-3", "FSpec-FR-393-AC-6", "FSpec-FR-393-AC-8")]
 #[test]
 fn the_remaining_validation_rules_refuse_before_replay() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let (world, document) = written();
     type Edit = fn(&mut Value);
     let cases: [(&str, Edit, &str); 7] = [
@@ -237,7 +274,7 @@ fn the_remaining_validation_rules_refuse_before_replay() {
     for (name, edit, pointer) in cases {
         let mut broken = document.clone();
         edit(&mut broken);
-        match read(&world, canonical(&broken)) {
+        match read(&world, canonical(&broken), &mut graph_output_owner) {
             Err(ReplayRefusal::ModelGraphEvidence { pointer: found }) => {
                 assert!(found.contains(pointer), "{name}: {found}");
             }
@@ -291,9 +328,13 @@ fn a_written_path_pair_reads_back_and_replays() {
             },
             &["j"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect("the written path pair is read");
-    assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
+    assert!(matches!(
+        &(replayed.settlement),
+        GraphReplaySettlement::Reproduced
+    ));
 }
 
 /// FR-170-AC-11, FSpec FR-393-AC-4: a state-graph envelope that names a
@@ -302,6 +343,12 @@ fn a_written_path_pair_reads_back_and_replays() {
 #[trace("FR-170-AC-11", "FSpec-FR-393-AC-4")]
 #[test]
 fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     use fsl_route::deadlock::ObligationKind;
     let world = crate::graph_world::temporal_config_world();
     let occurrence = world
@@ -331,6 +378,7 @@ fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
             b"{}".to_vec(),
             &["a"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )),
         "obligation_identity"
     );
@@ -343,6 +391,7 @@ fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
             b"{}".to_vec(),
             &["a"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )),
         "obligation_identity"
     );

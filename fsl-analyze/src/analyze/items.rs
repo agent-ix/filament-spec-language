@@ -125,7 +125,11 @@ pub struct ModelItem<'a> {
 }
 
 /// The replay of an EN-1 counterexample (FR-128).
-pub type CounterexampleReplayFn<'a> = dyn FnOnce(&TemporalCounterexample, &Cancel) -> Result<ModelTraceReplayResult, ReplayRefusal>
+pub type CounterexampleReplayFn<'a> = dyn FnOnce(
+        &TemporalCounterexample,
+        &Cancel,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>
     + 'a;
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 and settles it
@@ -277,8 +281,10 @@ fn settle_model_item_inner(
         Ok(match checked {
             Ok((outcome, system)) => {
                 let allocation = super::document::effect_decision::ReplayAllocation::default();
-                let replay =
-                    |payload: &TemporalCounterexample| allocation.capture(replay(payload, cancel));
+                let replay = |payload: &TemporalCounterexample,
+                              output_owner: &mut OutputAdmission| {
+                    allocation.capture(replay(payload, cancel, output_owner))
+                };
                 let record = if stutter_closure {
                     fsl_replay::settle_model_check_over_stutter_closure(
                         outcome,
@@ -382,6 +388,7 @@ pub struct ProtocolItem<'a> {
 /// The replay of an EN-1 counterexample over a protocol subject (FR-217).
 pub type ProtocolReplayFn<'a> = dyn FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>
     + 'a;
 
@@ -563,7 +570,7 @@ where
                         &certificate,
                         owner,
                         cancel,
-                        |payload| allocation.capture(replay(payload)),
+                        |payload, output_owner| allocation.capture(replay(payload, output_owner)),
                     )
                 } else {
                     fsl_replay::settle_protocol_verdict_before_diagnostics(
@@ -572,7 +579,7 @@ where
                         &certificate,
                         owner,
                         cancel,
-                        |payload| allocation.capture(replay(payload)),
+                        |payload, output_owner| allocation.capture(replay(payload, output_owner)),
                     )
                 };
                 if let Some(report) = allocation.report() {
@@ -1067,7 +1074,9 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                             cancel,
                         )
                     },
-                    |payload| allocation.capture(replay(payload, cancel)),
+                    |payload, output_owner| {
+                        allocation.capture(replay(payload, cancel, output_owner))
+                    },
                 ) {
                     Ok(record) => record,
                     Err(refusal) => return Ok(EngineReport::Refused(zone_refusal(refusal)?)),
@@ -1313,8 +1322,8 @@ pub(super) fn joined_replay<'a>(
     replay: Box<CounterexampleReplayFn<'a>>,
     expected: TerminalKeys,
 ) -> Box<CounterexampleReplayFn<'a>> {
-    Box::new(move |payload, cancel| {
-        let replayed = replay(payload, cancel)?;
+    Box::new(move |payload, cancel, output_owner| {
+        let replayed = replay(payload, cancel, output_owner)?;
         match expected.mismatch(&replayed.terminals) {
             None => Ok(replayed),
             Some(mismatch) => Err(ReplayRefusal::ModelTrace(Box::new(

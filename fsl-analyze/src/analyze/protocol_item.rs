@@ -346,8 +346,8 @@ pub(super) fn protocol_clause_item<'a>(
                     stutter_closure: false,
                     invocation: invocation.as_ref(),
                 };
-                let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
-                    replay_protocol(&inputs, &trace, node, &claim, payload)
+                let replay = |payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+                    replay_protocol(&inputs, &trace, node, &claim, payload, output_owner)
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(
                     certificate_subject,
@@ -411,6 +411,7 @@ fn replay_protocol(
     node: Option<&TemporalClauseNode>,
     claim: &OccurrenceKey,
     payload: &TemporalCounterexample<ProtocolTransition>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let shape = match node {
@@ -439,7 +440,7 @@ fn replay_protocol(
             }
         }
     };
-    let (wire, envelope) = replay_wire(inputs, shape, payload)?;
+    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
     replay_protocol_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,
