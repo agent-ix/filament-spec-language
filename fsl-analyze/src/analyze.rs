@@ -818,6 +818,30 @@ fn append_replay_document(
     Ok(())
 }
 
+#[derive(Default)]
+struct JsonByteCounter(usize);
+
+impl std::io::Write for JsonByteCounter {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(buffer.len())
+            .ok_or_else(|| std::io::Error::other("serialized JSON length overflowed usize"))?;
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn serialized_json_len(value: &serde_json::Value) -> usize {
+    let mut counter = JsonByteCounter::default();
+    serde_json::to_writer(&mut counter, value)
+        .expect("a JSON value serializes into a counting writer");
+    counter.0
+}
+
 fn replay_documents(
     binding: &SubjectBinding<'_>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -827,10 +851,25 @@ fn replay_documents(
         owner
             .admit_work(1)
             .map_err(fsl_replay::ReplayRefusal::OutputAdmission)?;
-        reserve_replay_slot(&mut output, std::mem::size_of::<Vec<u8>>(), owner)?;
-        // Existing producer serialization remains outside this copy admission;
-        // its returned buffer moves into the admitted slot without another copy.
-        output.push(document.to_json_bytes());
+        let byte_len = serialized_json_len(document.tree());
+        let work = u64::try_from(byte_len)
+            .map_err(|_| fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+        owner
+            .admit_work(work)
+            .map_err(fsl_replay::ReplayRefusal::OutputAdmission)?;
+        let initialized = std::mem::size_of::<Vec<u8>>()
+            .checked_add(byte_len)
+            .ok_or(fsl_replay::ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+        reserve_replay_slot(&mut output, initialized, owner)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(byte_len).map_err(|_| {
+            fsl_replay::ReplayRefusal::ReplayMaterializationHostAllocationFailed {
+                requested: byte_len,
+            }
+        })?;
+        serde_json::to_writer(&mut bytes, document.tree())
+            .expect("a JSON value serializes into its admitted byte buffer");
+        output.push(bytes);
     }
     for bytes in binding.snapshots.values() {
         if !document::effect_decision::is_receipt(bytes)
@@ -2420,11 +2459,6 @@ impl AnalyzeRefusal {
                                 None,
                                 self.to_string(),
                             )])
-                    }
-                    fsl_replay::ModelCheckSettlementError::ReplayMaterialization(refusal) => {
-                        let native = OutcomeDocument::from_replay_refusal(refusal);
-                        OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
-                            .with_diagnostics(native.diagnostics().to_vec())
                     }
                 }
             }
@@ -5269,7 +5303,7 @@ fn settle_finished_report(
                 cancelled.accounting = Ok(owner);
             }
         }
-        accounting::finish(&mut cancelled, engine);
+        accounting::finish(&mut cancelled, engine, output_admission);
         return Ok(cancelled);
     }
     let mut record = AnalyzeRecord {
@@ -5277,7 +5311,7 @@ fn settle_finished_report(
         diagnostic_route,
         ..settle(index, kind, engine, report, output_admission)?
     };
-    accounting::finish(&mut record, engine);
+    accounting::finish(&mut record, engine, output_admission);
     Ok(record)
 }
 

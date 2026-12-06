@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Capture native item accounting from original reports before output projection.
 
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{
     AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting,
 };
@@ -22,9 +23,13 @@ pub(crate) fn update(
 
 /// Complete accounting after the real route has settled, using its retained owners.
 #[implements("FR-621-AC-37")]
-pub(super) fn finish(record: &mut AnalyzeRecord, engine: &Engine) {
+pub(super) fn finish(
+    record: &mut AnalyzeRecord,
+    engine: &Engine,
+    output_owner: &mut OutputAdmission,
+) {
     let previous = std::mem::replace(&mut record.accounting, Err(AccountingError::Identity));
-    record.accounting = capture(record, engine, previous);
+    record.accounting = capture(record, engine, previous, output_owner);
 }
 
 #[implements("FR-621-AC-37")]
@@ -32,6 +37,7 @@ fn capture(
     record: &AnalyzeRecord,
     engine: &Engine,
     previous: Result<ItemAccounting, AccountingError>,
+    output_owner: &mut OutputAdmission,
 ) -> Result<ItemAccounting, AccountingError> {
     let terminal = match &record.settlement {
         Settlement::Disposed(_) => None,
@@ -43,10 +49,10 @@ fn capture(
     let mut accounting = previous?;
     accounting.validate_identity(record.request_index, AccountingSettlement::Result)?;
     if let Some(model) = record.model_check.as_deref() {
-        model_parameters(&mut accounting, model)?;
+        model_parameters(&mut accounting, model, output_owner)?;
     }
     if let Some(protocol) = record.protocol_check.as_deref() {
-        model_parameters(&mut accounting, protocol)?;
+        model_parameters(&mut accounting, protocol, output_owner)?;
     }
     if let Some(zone) = record.zone_check.as_deref() {
         reached(&mut accounting, zone.limit_reached)?;
@@ -69,7 +75,7 @@ fn capture(
             }
         }
         for warning in terminal.warnings() {
-            accounting.push_warning_once(warning)?;
+            accounting.push_warning_once(warning.clone(), output_owner)?;
         }
     }
     if engine.provider.is_none() && accounting.tool().is_none() {
@@ -136,17 +142,19 @@ pub(crate) fn graph_parameters(
 pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T, D>,
+    output_owner: &mut OutputAdmission,
 ) -> Result<(), AccountingError> {
     for (limit, value) in &model.limits {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    model_metadata(accounting, model)
+    model_metadata(accounting, model, output_owner)
 }
 
 #[implements("FR-621-AC-37")]
 pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T, D>,
+    output_owner: &mut OutputAdmission,
 ) -> Result<(), AccountingError> {
     let method = if model.method == fsl_replay::K_INDUCTION {
         AccountingMethod::Induction
@@ -175,9 +183,10 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
         }
     }
     for hint in &model.hints {
-        accounting.push_warning_once(fsl_replay::RecordedWarning::StrongFairnessWouldExclude(
-            hint.clone(),
-        ))?;
+        accounting.push_warning_once(
+            fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone()),
+            output_owner,
+        )?;
     }
     Ok(())
 }
