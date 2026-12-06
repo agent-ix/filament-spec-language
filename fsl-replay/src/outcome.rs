@@ -2223,6 +2223,16 @@ impl OutcomeItem {
         record: &TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, crate::CauseCodecError> {
+        let retained_warnings = record.retained_warning_count();
+        if retained_warnings != 0 {
+            let bytes = retained_warnings.checked_mul(std::mem::size_of::<crate::RecordedWarning>())
+                .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+            owner.admit_work(u64::try_from(retained_warnings)
+                .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?)
+                .map_err(crate::CauseCodecError::OutputAdmission)?;
+            owner.admit_output_materialization(bytes)
+                .map_err(crate::CauseCodecError::OutputAdmission)?;
+        }
         let incomplete_cause = record.value().incomplete_cause();
         let family_cause = incomplete_cause.and_then(IncompleteCause::semantic_cause);
         if let Some(cause) = incomplete_cause {
@@ -3900,7 +3910,7 @@ pub struct OutcomeDocument {
 /// A complete, schema-validated `filament-outcome/1` document read from wire.
 /// Variable payloads retain their JSON values because their shapes are defined
 /// by the published outcome schema and their owning format readers.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutcomeDocumentRead {
     format: String,

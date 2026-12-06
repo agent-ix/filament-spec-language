@@ -3610,6 +3610,12 @@ impl TerminalRecord {
         self
     }
 
+    /// Number of new borrowed warning views the outcome projection materializes.
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub(crate) fn retained_warning_count(&self) -> usize {
+        self.warnings.retained_len()
+    }
+
     /// Move the admitted stream into this native settlement without cloning pairs.
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
     pub(crate) fn with_load_buffering_diagnostics(

@@ -160,6 +160,13 @@ impl From<Vec<RecordedWarning>> for TerminalWarnings {
 }
 
 impl TerminalWarnings {
+    pub(super) fn retained_len(&self) -> usize {
+        match self {
+            Self::Owned(_) => 0,
+            Self::Retained(source) => source.0.len(),
+        }
+    }
+
     pub(super) fn iter(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         let (owned, retained) = match self {
             Self::Owned(warnings) => (warnings.as_slice(), None),
