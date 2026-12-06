@@ -811,7 +811,7 @@ fn a_clean_fingerprinted_hp5_no_witness_run_is_inconclusive() {
     assert_eq!(settled.record.label, ResultLabel::Inconclusive);
     assert_eq!(settled.record.basis, SettlementBasis::Unsettled);
     assert!(
-        matches!(settled.record.value, TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound { fingerprint_bits: 64, fingerprint_seed: [0x22; 32], fingerprint_key_inputs }) if fingerprint_key_inputs == expected_key_inputs)
+        matches!(&settled.record.value, TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound { fingerprint_bits: 64, fingerprint_seed, fingerprint_key_inputs }) if *fingerprint_seed == [0x22; 32] && *fingerprint_key_inputs == expected_key_inputs)
     );
     assert!(settled.evidence.is_none());
 }
@@ -1199,11 +1199,11 @@ fn instances_share_the_runs_limits() {
         ]
     );
     assert!(matches!(
-        run.instances[0].outcome,
+        &run.instances[0].outcome,
         ExistentialOutcome::Witnessed { .. }
     ));
     assert!(
-        matches!(run.instances[1].outcome, ExistentialOutcome::Trapped { stem: ModelPath { initial: 0, steps } } if steps.is_empty())
+        matches!(&run.instances[1].outcome, ExistentialOutcome::Trapped { stem: ModelPath { initial: 0, steps } } if steps.is_empty())
     );
     // The budget the first instance's product spends is not the second's.
     let used = run.instances[0].stats.product_states;
@@ -1384,7 +1384,7 @@ fn the_limits_and_cancellation_stop_the_run() {
         .run_single(unsampled(), None, &cancel)
         .expect("not refused");
     assert!(
-        matches!(run.instances[0].outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::Cancelled { source: CancelCause::Requested }, limit: None }, open } if open.is_empty())
+        matches!(&run.instances[0].outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::Cancelled { source: CancelCause::Requested }, limit: None }, open } if open.is_empty())
     );
 }
 
@@ -2041,7 +2041,7 @@ fn settlement_ac_1_witnessed_settles_proved_decisive_witness() {
     assert_eq!(settled.record.label, ResultLabel::Proved);
     assert_eq!(settled.record.basis, SettlementBasis::DecisiveWitness);
     assert!(
-        matches!(settled.record.value, TerminalValue::Proved { basis: ProofBasis::Witness { sources }, certification: Certification::Certified } if sources == [WitnessSource::Explored, WitnessSource::Explored])
+        matches!(&settled.record.value, TerminalValue::Proved { basis: ProofBasis::Witness { sources }, certification: Certification::Certified } if sources == &[WitnessSource::Explored, WitnessSource::Explored])
     );
     assert_eq!(lasso_evidence_len(&settled), 2);
 
@@ -2057,7 +2057,7 @@ fn settlement_ac_1_witnessed_settles_proved_decisive_witness() {
     let settled = settle_instance(&world, run, limits);
     assert_eq!(settled.record.label, ResultLabel::Proved);
     assert!(
-        matches!(settled.record.value, TerminalValue::Proved { basis: ProofBasis::Witness { sources: actual }, certification: Certification::Certified } if actual == sources)
+        matches!(&settled.record.value, TerminalValue::Proved { basis: ProofBasis::Witness { sources: actual }, certification: Certification::Certified } if actual == &sources)
     );
     assert_eq!(lasso_evidence_len(&settled), 2);
 }
