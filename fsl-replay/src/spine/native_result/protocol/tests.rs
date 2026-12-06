@@ -463,9 +463,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
             output_bytes: 0,
         });
         for sharing in 0..3 {
-            let capped = TerminalValue::Shared(Arc::clone(&source))
-                .try_cap_certification_from_bytes(&mut owner)
-                .expect("capping an existing source handle requires no new allocation");
+            let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
             let capped = match sharing {
                 0 => capped,
                 1 => TerminalValue::Shared(Arc::new(capped)),
@@ -509,9 +507,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
         work_units: 0,
         output_bytes: 0,
     });
-    let capped = TerminalValue::Shared(unsupported_basis)
-        .try_cap_certification_from_bytes(&mut owner)
-        .unwrap();
+    let capped = TerminalValue::Shared(unsupported_basis).cap_certification_from_bytes();
     assert!(matches!(
         ProtocolSettlementEntry::of(&capped, 8),
         Err(ProtocolRecordError::NotProtocolSettlement)
