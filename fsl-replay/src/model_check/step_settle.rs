@@ -9,7 +9,7 @@
 //! `Proved{Inductive{depth: 1}}` with basis `decisive-witness`; a record no
 //! candidate settles is `unsupported` (V-8).
 
-use crate::certificate::{CertificateLocus, CertificateRule};
+use crate::certificate::CertificateRule;
 use crate::model_check::settle::Truth;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,

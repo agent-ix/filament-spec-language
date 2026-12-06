@@ -22,7 +22,7 @@ use crate::certificate::smt::{
     check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
 };
 use crate::certificate::zone_certificate::CertificateCheckLimits;
-use crate::certificate::{CertificateLocus, QueryPart};
+use crate::certificate::{CertificateLocus, CertificateRule, QueryPart};
 use crate::execute::ReplayRefusal;
 use crate::model_check::refinement_replay::RefinementTraceSettlement;
 use crate::model_check::settle::Row;
@@ -32,7 +32,8 @@ use crate::model_check::step_settle::{
 };
 use crate::outcome::ItemLabel;
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    SharedCertificateLocus, TerminalValue,
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use std::sync::Arc;
@@ -90,7 +91,7 @@ pub struct StepCertification {
     standing: BackendCertificate,
     /// The rejection, and the index of the record of its part (0 the
     /// `Initial` record, `r + 1` row `r`'s) when it has one.
-    rejected: Option<(CertificateRejection, Option<usize>)>,
+    rejected: Option<(CertificateRule, SharedCertificateLocus, Option<usize>)>,
     /// The one owner retained through terminal projection of every row.
     output_owner: OutputAdmission,
 }
@@ -138,7 +139,10 @@ impl StepCertification {
                     }
                     _ => None,
                 };
-                Some((rejection, record))
+                let CertificateRejection { rule, at } = rejection;
+                let at = SharedCertificateLocus::try_new(at, &mut output_owner)
+                    .map_err(|(_, failure)| StepCertificationError::OutputAdmission(failure))?;
+                Some((rule, at, record))
             }
             None => None,
         };
@@ -153,9 +157,9 @@ impl StepCertification {
     /// `r + 1` row `r`'s).
     pub fn certificate(&self, index: usize) -> BackendCertificate {
         match &self.rejected {
-            Some((rejection, Some(record))) if *record == index => BackendCertificate::Rejected {
-                rule: rejection.rule,
-                at: rejection.at.clone(),
+            Some((rule, at, Some(record))) if *record == index => BackendCertificate::Rejected {
+                rule: *rule,
+                at: at.clone(),
             },
             _ => match &self.standing {
                 BackendCertificate::StoppedShared(cause) => {
@@ -378,11 +382,11 @@ fn decisive_row(
             },
         )));
     }
-    if let Some((rejection, _)) = &certification.rejected {
+    if let Some((rule, at, _)) = &certification.rejected {
         return Ok(Some(Row::inconclusive(
             InconclusiveCause::CertificateRejected {
-                rule: rejection.rule,
-                at: rejection.at.clone(),
+                rule: *rule,
+                at: at.clone(),
             },
         )));
     }
