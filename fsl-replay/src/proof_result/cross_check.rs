@@ -670,8 +670,7 @@ mod proof_view_tests {
                 basis: ProofBasis::BoundedComplete { depth: 5 },
                 certification: Certification::Certified,
             }
-            .try_cap_certification_from_bytes(&mut owner)
-            .unwrap();
+            .cap_certification_from_bytes();
             assert_eq!(value.certification(), Some(Certification::Uncertified));
             let original_basis = std::ptr::from_ref(value.proof_basis().unwrap());
             let prefix = (owner.work_units(), owner.output_bytes());
