@@ -502,9 +502,24 @@ impl SolverResult {
             CertificateOutcome::Rejected(rejection) => {
                 let rule = rejection.rule;
                 let (value, record_at) = if rule == HybridCertificateRule::WorkLimit {
-                    (work_stop(meter), rejection.at)
+                    let at = rejection.at;
+                    if let Err(failure) = output_owner.admit_output_materialization(at.len()) {
+                        return Err(HybridReplayRefusal::CertificateRetention {
+                            rejection: crate::hybrid_replay::Rejection { rule, at },
+                            failure,
+                        });
+                    }
+                    (work_stop(meter), at)
                 } else {
-                    let locus = CertificateLocus::CertificatePointer(rejection.at);
+                    let at = rejection.at;
+                    if let Err(failure) = output_owner.admit_output_materialization(at.len()) {
+                        return Err(HybridReplayRefusal::CertificateRetention {
+                            rejection: crate::hybrid_replay::Rejection { rule, at },
+                            failure,
+                        });
+                    }
+                    let record_at = at.clone();
+                    let locus = CertificateLocus::CertificatePointer(at);
                     let at = match SharedCertificateLocus::try_new(locus, output_owner) {
                         Ok(at) => at,
                         Err((locus, failure)) => {
@@ -520,10 +535,6 @@ impl SolverResult {
                             });
                         }
                     };
-                    let CertificateLocus::CertificatePointer(record_at) = at.as_locus() else {
-                        unreachable!("the shared rejected locus is a certificate pointer")
-                    };
-                    let record_at = record_at.clone();
                     (
                         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
                             rule: CertificateRule::Hybrid(rule),
@@ -856,23 +867,13 @@ fn rejected_certificate_record(
     at: String,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<CertificateRecord, HybridReplayRefusal> {
-    let locus = CertificateLocus::CertificatePointer(at);
-    let shared = match SharedCertificateLocus::try_new(locus, output_owner) {
-        Ok(shared) => shared,
-        Err((locus, failure)) => {
-            let CertificateLocus::CertificatePointer(at) = locus else {
-                unreachable!("the rejected locus was built as a certificate pointer")
-            };
-            return Err(HybridReplayRefusal::CertificateRetention {
-                rejection: crate::hybrid_replay::Rejection { rule, at },
-                failure,
-            });
-        }
-    };
-    let CertificateLocus::CertificatePointer(at) = shared.as_locus() else {
-        unreachable!("the shared rejected locus is a certificate pointer")
-    };
-    Ok(CertificateRecord::rejected(certificate, rule, at.clone()))
+    if let Err(failure) = output_owner.admit_output_materialization(at.len()) {
+        return Err(HybridReplayRefusal::CertificateRetention {
+            rejection: crate::hybrid_replay::Rejection { rule, at },
+            failure,
+        });
+    }
+    Ok(CertificateRecord::rejected(certificate, rule, at))
 }
 
 /// FSpec FR-652 "Settlement": a provider's claimed kind agrees with the kind
