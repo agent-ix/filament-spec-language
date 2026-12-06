@@ -204,14 +204,9 @@ fn assert_long_run_dense_limit(name: &str) {
     let terminal = records[0]
         .terminal()
         .unwrap_or_else(|| panic!("{name} must settle incomplete: {:?}", records[0].settlement));
-    assert_eq!(
-        terminal.value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: bound,
-            required: None,
-        }),
-        "{name}",
+    assert!(
+        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached { limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, required: None }) if *value == bound),
+        "{name}"
     );
 }
 pub(super) fn availability() -> World {
@@ -522,9 +517,8 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        assert_eq!(
-            check(&world, "Lower", &bytes, &cancel, limits()),
-            Err(ProbabilityDocumentError::Cancelled(cause))
+        assert!(
+            matches!(check(&world, "Lower", &bytes, &cancel, limits()), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
         );
     }
     let mut capped = limits();
@@ -592,7 +586,9 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
-            assert_eq!(stopped, Err(ProbabilityDocumentError::Cancelled(cause)));
+            assert!(
+                matches!(stopped, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
+            );
         }
     }
 }
@@ -673,9 +669,8 @@ fn an_event_position_workload_claim_settles_as_its_infinite_trace_twin_does() {
         let terminal = records[0]
             .terminal()
             .unwrap_or_else(|| panic!("{profile} settles: {:?}", records[0].settlement));
-        assert_eq!(
-            terminal.value(),
-            &fsl_replay::TerminalValue::Refuted,
+        assert!(
+            matches!(terminal.value(), fsl_replay::TerminalValue::Refuted),
             "{profile}"
         );
         assert!(terminal.exact_certificate_document().is_none(), "{profile}");
@@ -735,7 +730,10 @@ fn every_scheduler_long_run_claims_settle_instead_of_unsupported() {
     let terminal = records[0]
         .terminal()
         .unwrap_or_else(|| panic!("expected a settlement: {:?}", records[0].settlement));
-    assert_eq!(terminal.value(), &fsl_replay::TerminalValue::Refuted);
+    assert!(matches!(
+        terminal.value(),
+        fsl_replay::TerminalValue::Refuted
+    ));
     assert!(terminal.exact_certificate_document().is_none());
     assert!(records[0].probabilistic_counterexample.is_some());
 }
@@ -764,13 +762,13 @@ fn no_bound_instance_produces_no_document_or_fabricated_probability() {
         )
         .expect("the declared analysis output allowance admits this request")
     };
-    assert_eq!(
+    assert!(matches!(
         records[0]
             .terminal()
             .expect("no instance is a terminal record")
             .value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
-    );
+        fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    ));
     assert!(records[0].exact_probabilistic.is_none());
     assert!(records[0].counterexample().is_none());
 }
@@ -783,10 +781,10 @@ fn changed_optimization_refuses_the_checked_objective() {
     let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     document["objective"]["optimization"] = serde_json::json!("minimum");
     let bytes = serde_json::to_vec(&document).unwrap();
-    assert_eq!(
+    assert!(matches!(
         check(&world, "Lower", &bytes, &Cancel::new(), limits()),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
-    );
+    ));
 }
 
 #[trace("TC-1401", "FR-201-AC-29")]
@@ -811,14 +809,8 @@ fn missing_long_run_evidence_members_reject_at_their_public_member_locus() {
             "components"
         };
         let bytes = serde_json::to_vec(&document).unwrap();
-        assert_eq!(
-            check(&world, "Lower", &bytes, &Cancel::new(), limits()),
-            Ok(ExactProbabilityCertificateCheck::Rejected(
-                ProbabilityCertificateRejection {
-                    rule: ProbabilityCertificateRule::Malformed,
-                    at: ProbabilityCertificateLocus::Member(locus)
-                }
-            )),
+        assert!(
+            matches!(check(&world, "Lower", &bytes, &Cancel::new(), limits()), Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection { rule: ProbabilityCertificateRule::Malformed, at: ProbabilityCertificateLocus::Member(at) })) if at == locus),
             "missing {member}"
         );
     }
@@ -842,7 +834,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
     let subject = world.checker();
     let item = claim_identity(world.claim("Lower")).unwrap();
     let mut probe = PhaseProbe::watching();
-    assert_eq!(
+    assert!(matches!(
         subject.check_long_run_observing(
             world.package.graph().probabilistic_model().claims(),
             &item,
@@ -852,7 +844,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
             &mut probe
         ),
         Err(ProbabilityDocumentError::IdentityMismatch)
-    );
+    ));
     assert!(
         !probe.has_reached(Phase::Key),
         "foreign identity must stop before the first key is enumerated"
@@ -1297,7 +1289,10 @@ fn refuted_by_analysis(world: &World, name: &str) -> bool {
         )
         .expect("the declared analysis output allowance admits this request")
     };
-    records[0].terminal().map(|t| t.value()) == Some(&fsl_replay::TerminalValue::Refuted)
+    matches!(
+        records[0].terminal().map(|t| t.value()),
+        Some(fsl_replay::TerminalValue::Refuted)
+    )
 }
 
 /// A component state may leave for a better component: phase 0 loops on
