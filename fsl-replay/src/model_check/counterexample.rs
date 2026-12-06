@@ -722,7 +722,8 @@ mod tests {
     /// tag.
     #[test]
     fn undefined_finding_is_unchanged_over_guard_stop() {
-        use fsl_eval::simulation::model::ClauseOutcome;
+        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
+        use std::sync::Arc;
         let transition = ModelTransition::new(
             "\"inc\"".to_owned(),
             None,
@@ -730,25 +731,28 @@ mod tests {
             filament_canonical::Limits::new(1 << 16),
         )
         .expect("canonical identity");
-        let division = ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero);
+        let division = || ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero);
         let contract = |clause: &str, evaluation: ClauseOutcome, post: bool| {
             ModelFinding::ContractUndetermined {
                 transition: transition.clone(),
                 candidate: post.then(|| StateKey::from_canonical_bytes(b"{}".to_vec())),
                 clause: clause.to_owned(),
-                evaluation,
+                evaluation: SharedClauseOutcome::from_shared(
+                    clause.to_owned(),
+                    Arc::new(evaluation),
+                ),
             }
         };
         let protocol =
             |node: &str, evaluation: ClauseOutcome| ModelFinding::ProtocolExpressionUndetermined {
                 node: node.to_owned(),
-                evaluation,
+                evaluation: Arc::new(evaluation),
             };
         let pool = [
-            contract("UG", division.clone(), false),
-            contract("UP", division.clone(), true),
+            contract("UG", division(), false),
+            contract("UP", division(), true),
             contract("R", ClauseOutcome::NotBoolean, false),
-            protocol("pu", division),
+            protocol("pu", division()),
             protocol("pr", ClauseOutcome::NotBoolean),
         ];
         let mut compared = 0;
