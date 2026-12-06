@@ -176,10 +176,11 @@ fn assert_mid_operation_cancellation(
             }
         });
         slot.set(cancel.clone()).unwrap();
-        assert_eq!(
-            run(&cancel),
-            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-        );
+        let result = run(&cancel);
+        let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
+            panic!("the callback preserves deadline cancellation: {result:?}");
+        };
+        assert_eq!(actual, CancelCause::Deadline);
         assert!(
             seen.load(Ordering::Relaxed) >= at,
             "the owner may poll again while unwinding its typed stop"
