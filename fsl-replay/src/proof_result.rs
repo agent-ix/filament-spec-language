@@ -1209,6 +1209,7 @@ impl UnavailabilityCause {
 
     /// The cause an evaluator outcome settles with, for the outcome that
     /// is a missing premise (FR-132); `None` for every other outcome.
+    #[implements("FR-132-AC-1")]
     pub fn from_temporal_outcome(outcome: &TemporalOutcome) -> Option<Self> {
         match outcome {
             TemporalOutcome::MissingFairnessPremise { constraint } => {
