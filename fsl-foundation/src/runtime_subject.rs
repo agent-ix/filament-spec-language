@@ -10,7 +10,7 @@
 use alloc::{format, string::String, vec::Vec};
 use core::fmt;
 
-use filament_canonical::{AuthorityIdentity, ObjectIdentity};
+use filament_canonical::{AuthorityIdentity, FixedShape, ObjectIdentity};
 use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
@@ -39,6 +39,13 @@ impl Serialize for WorkflowInstanceKey {
     }
 }
 
+impl FixedShape for WorkflowInstanceKey {
+    // The custom serializer emits authority() as text and identity() as bytes,
+    // rather than serializing the foreign identity wrappers themselves.
+    const DEPTH: usize =
+        filament_canonical::nest(&[<&str>::DEPTH, WorkflowInstanceKind::DEPTH, <&[u8]>::DEPTH]);
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct WorkflowInstanceKind;
 
@@ -60,6 +67,10 @@ impl Serialize for WorkflowInstanceKind {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(Self::NAME)
     }
+}
+
+impl FixedShape for WorkflowInstanceKind {
+    const DEPTH: usize = <&str>::DEPTH;
 }
 
 /// A stable shape failure for a workflow-instance key.

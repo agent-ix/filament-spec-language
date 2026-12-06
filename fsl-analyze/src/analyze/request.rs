@@ -147,6 +147,11 @@ pub struct ItemOptions {
     pub traces: Option<fsl_semantics::model::observation::DocumentRef>,
     /// The provisioned FR-737 execution assessed by `global-conformance`.
     pub recording: Option<fsl_semantics::model::observation::DocumentRef>,
+    /// The explicitly selected origin workflow key (FSpec FR-520-AC-22).
+    pub execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    /// The unadmitted on-each workflow selection (FSpec FR-520-AC-23).
+    pub workflow_bindings:
+        Option<crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings>,
     /// The caller's activated role population for a recording assessment.
     pub population: Option<serde_json::Value>,
     /// How the recording is assessed, when the item names a mode.
