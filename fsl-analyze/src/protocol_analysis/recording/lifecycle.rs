@@ -1880,19 +1880,30 @@ fn inspect_origin<'p, M: MemoryModel>(
                 | StepKind::Spawn
                 | StepKind::Retire
                 | StepKind::Lose
-                | StepKind::Timeout
         ) {
             return Ok(incomplete());
         }
-        let covered_copy = if transition.kind() == StepKind::Duplicate {
-            duplicate_covered(prefix, document, original_indices, prepared, step)?
-        } else {
-            false
+        let covered_internal = match transition.kind() {
+            StepKind::Duplicate => {
+                duplicate_covered(prefix, document, original_indices, prepared, step)?
+            }
+            StepKind::Timeout => timeout_covered(
+                system,
+                prefix,
+                protocol,
+                instance,
+                document,
+                original_indices,
+                prepared,
+                step,
+            )?,
+            _ => false,
         };
-        if transition.kind() == StepKind::Duplicate && !covered_copy {
+        if matches!(transition.kind(), StepKind::Duplicate | StepKind::Timeout) && !covered_internal
+        {
             return Ok(incomplete());
         }
-        if !covered_copy
+        if !covered_internal
             && by_step[step]
                 .iter()
                 .all(|position| document.observations[*position].kind == ObservationKind::Activate)
@@ -3844,6 +3855,152 @@ fn duplicate_covered<M: MemoryModel>(
             && same_message(prefix, copy.message(), send_message)?
         {
             return Ok(true);
+        }
+    }
+    Ok(false)
+}
+/// An original await's structural timeout is covered by a later actually bound
+/// forward action of that same native thread. This initial form has no retained
+/// registration or queue state whose independent changes could go unobserved.
+fn timeout_covered<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    protocol: &super::CheckedProtocol<'_>,
+    instance: u64,
+    document: &AdmittedRecording,
+    indices: &[usize],
+    prepared: &PreparedLifecycle,
+    step: usize,
+) -> Result<bool, NativeProtocolPrefixRefusal> {
+    prefix.admit_work(1)?;
+    let transition = prefix
+        .transition(step)
+        .ok_or(NativeProtocolPrefixRefusal::Fault(
+            "original await timeout transition",
+        ))?;
+    if transition.kind() != StepKind::Timeout {
+        return Ok(false);
+    }
+    let Some(thread) = transition
+        .thread()
+        .filter(|thread| thread.instance == instance)
+    else {
+        return Ok(false);
+    };
+    let Some(text) = transition.node() else {
+        return Ok(false);
+    };
+    // recording_control_node borrows the original program's node-text table.
+    // Each comparison reads at most the offered text's length; the facade map
+    // has one entry for every original reachable control on either route.
+    prefix.admit_work(2)?;
+    let controls = protocol
+        .package_control_nodes
+        .as_ref()
+        .map_or(protocol.controls.controls.len(), BTreeMap::len);
+    let lookup = (controls as u128 + 1)
+        .checked_mul(text.len() as u128 + 1)
+        .ok_or(NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+        ))?;
+    prefix.admit_work(lookup)?;
+    let Some(node) = native_control_node(system, prefix, protocol, step)? else {
+        return Ok(false);
+    };
+    let mut declared = false;
+    let mut awaits = protocol.awaits.iter();
+    loop {
+        prefix.admit_work(1)?;
+        let Some(awaited) = awaits.next() else {
+            break;
+        };
+        if awaited.node() == node {
+            declared = true;
+            break;
+        }
+    }
+    if !declared {
+        return Ok(false);
+    }
+    let mut queue_count = None;
+    for checkpoint in [step, step + 1] {
+        prefix.admit_work(1)?;
+        let state = prefix
+            .checkpoint(checkpoint)
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
+                "original timeout checkpoint",
+            ))?;
+        prefix.admit_work(1)?;
+        let Some(count) = system.recording_queue_count(state, instance) else {
+            return Ok(false);
+        };
+        if queue_count.is_some_and(|before| before != count) {
+            return Ok(false);
+        }
+        queue_count = Some(count);
+        let Some(mut queues) = system.recording_queued_entries(state, instance) else {
+            return Ok(false);
+        };
+        loop {
+            prefix.admit_work(1)?;
+            let Some(mut entries) = queues.next() else {
+                break;
+            };
+            prefix.admit_work(1)?;
+            if entries.next().is_some() {
+                return Ok(false);
+            }
+        }
+        let registrations = snapshots(system, prefix, checkpoint, instance)?;
+        prefix.admit_work(1)?;
+        if !registrations.is_empty() {
+            return Ok(false);
+        }
+    }
+    // The caller has already matched each offered forward class's record,
+    // node, instance and exact original transition. This scan adds no causal
+    // edge to the recording and supplies no time/clock observation.
+    let mut observations = document.observations.iter().enumerate();
+    loop {
+        prefix.admit_work(1)?;
+        let Some((position, observation)) = observations.next() else {
+            break;
+        };
+        if !matches!(
+            observation.kind,
+            ObservationKind::Attempt
+                | ObservationKind::Event
+                | ObservationKind::Effect
+                | ObservationKind::Commit
+                | ObservationKind::Send
+                | ObservationKind::Receive
+                | ObservationKind::Finish
+        ) {
+            continue;
+        }
+        let original = *indices
+            .get(position)
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
+                "original timeout observation index",
+            ))?;
+        let Some(later) = prepared.by_observation.get(original).copied().flatten() else {
+            continue;
+        };
+        if later <= step {
+            continue;
+        }
+        let action = prefix
+            .transition(later)
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
+                "bound timeout continuation",
+            ))?;
+        if !physical_kind(observation.kind, action.kind()) {
+            continue;
+        }
+        if let Some(path) = action.thread() {
+            if same_path(prefix, thread, path)? {
+                return Ok(true);
+            }
         }
     }
     Ok(false)

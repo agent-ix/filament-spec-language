@@ -1442,6 +1442,7 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
         execution,
         bindings,
         deciding,
+        cancel,
     )?;
     if replayed.global.label != "refuted"
         || replayed.trace_position != position
@@ -3439,6 +3440,7 @@ fn replay_counterexample_in(
                     selected_execution_instance,
                     selected_workflow_bindings,
                     deciding_node,
+                    cancel,
                 )
                 .map_err(ConformanceReplayRefusal::recording)?;
             let eligible_absence = assessment.absence_is_eligible();

@@ -287,6 +287,7 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                     Some(&execution),
                     None,
                     &finish,
+                    cancel,
                 )
                 .unwrap_or_else(|error| panic!("{route}/{name}: original raw admission: {error}"));
                 assert_eq!(

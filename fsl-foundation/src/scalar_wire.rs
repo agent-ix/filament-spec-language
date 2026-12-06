@@ -4,10 +4,58 @@
 use alloc::string::{String, ToString};
 use filament_canonical::{Error, Sink, Writer};
 use filament_exact::{
-    Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError, UnitId,
+    Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError,
+    IntegerParseError, IntegerReserveError, Rational, RationalReserveError, Reservation, UnitId,
 };
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// Read the existing exact `numerator[/denominator]` scalar spelling.
+/// This preserves the legacy unmetered scalar owner policy.
+pub fn rational(text: &str) -> Option<Rational> {
+    let (numerator, denominator) = rational_parts(text);
+    Rational::new(
+        numerator.parse::<Integer>().ok()?,
+        denominator.parse::<Integer>().ok()?,
+    )
+    .ok()
+}
+
+/// Read the same spelling through the caller's original numeric reservation.
+///
+/// # Errors
+/// Returns the actual reservation or allocator refusal; malformed scalar
+/// spellings and zero denominators return `Ok(None)` without a value.
+pub fn rational_reserved(
+    text: &str,
+    reservation: &mut (impl Reservation + ?Sized),
+) -> Result<Option<Rational>, IntegerReserveError> {
+    let scan = u64::try_from(text.len()).map_err(|_| IntegerReserveError::Allocation {
+        requested: usize::MAX,
+    })?;
+    reservation.mechanical_work(scan)?;
+    let (numerator, denominator) = rational_parts(text);
+    let mut integer = |text| match Integer::parse_reserved(text, reservation) {
+        Ok(value) => Ok(Some(value)),
+        Err(IntegerParseError::NonCanonical(_)) => Ok(None),
+        Err(IntegerParseError::Reserve(error)) => Err(error),
+    };
+    let Some(numerator) = integer(numerator)? else {
+        return Ok(None);
+    };
+    let Some(denominator) = integer(denominator)? else {
+        return Ok(None);
+    };
+    match Rational::new_reserved(&numerator, &denominator, reservation) {
+        Ok(value) => Ok(Some(value)),
+        Err(RationalReserveError::ZeroDenominator(_)) => Ok(None),
+        Err(RationalReserveError::Reserve(error)) => Err(error),
+    }
+}
+
+fn rational_parts(text: &str) -> (&str, &str) {
+    text.split_once('/').unwrap_or((text, "1"))
+}
 
 /// A canonical unsigned 64-bit decimal string, including zero and `u64::MAX`.
 ///
@@ -201,5 +249,93 @@ pub mod runtime_usize_list {
     /// Read only the canonical index spelling.
     pub fn deserialize<'de, D: Deserializer<'de>>(decoder: D) -> Result<Vec<usize>, D::Error> {
         Vec::<Index>::deserialize(decoder).map(|values| values.into_iter().map(|v| v.0).collect())
+    }
+}
+
+#[cfg(test)]
+mod rational_spelling_tests {
+    use super::{rational, rational_reserved};
+    use filament_exact::{Integer, IntegerReserveError, Rational, Reservation, ReservationDenied};
+    use ix_trace_rs::trace;
+
+    #[derive(Default)]
+    struct OriginalReservation {
+        work: u64,
+        reserves: usize,
+        deny_work: bool,
+        deny_storage: bool,
+    }
+    impl Reservation for OriginalReservation {
+        fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
+            self.reserves += 1;
+            if self.deny_storage {
+                Err(ReservationDenied)
+            } else {
+                Ok(())
+            }
+        }
+        fn mechanical_work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            self.work += units;
+            if self.deny_work {
+                Err(ReservationDenied)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-895-AC-52", "FSpec-FR-322-AC-265")]
+    fn reserved_rational_retains_original_scalar_spelling_and_exact_signed_fraction() {
+        for (text, numerator, denominator) in [
+            ("0", 0_i64, 1_i64),
+            ("1", 1, 1),
+            ("-3/2", -3, 2),
+            ("6/4", 3, 2),
+            ("3/-2", -3, 2),
+        ] {
+            let expected =
+                Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap();
+            let mut original = OriginalReservation::default();
+            assert_eq!(rational(text), Some(expected.clone()));
+            assert_eq!(
+                rational_reserved(text, &mut original).unwrap(),
+                Some(expected)
+            );
+            assert!(original.work > 0);
+        }
+        for text in ["", "01", "-0", "1//2", "1/0", "1.5", "+1"] {
+            assert!(rational(text).is_none(), "{text}");
+            assert!(
+                rational_reserved(text, &mut OriginalReservation::default())
+                    .unwrap()
+                    .is_none(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-895-AC-58")]
+    fn reserved_rational_stops_on_original_work_or_storage_before_numeric_allocation() {
+        let mut work = OriginalReservation {
+            deny_work: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            rational_reserved("1/2", &mut work),
+            Err(IntegerReserveError::Denied)
+        );
+        assert_eq!(work.reserves, 0);
+        let mut storage = OriginalReservation {
+            deny_storage: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            rational_reserved("340282366920938463463374607431768211456/3", &mut storage),
+            Err(IntegerReserveError::Denied)
+        );
+        assert_eq!(storage.reserves, 1);
+        assert!(storage.work > 0);
     }
 }

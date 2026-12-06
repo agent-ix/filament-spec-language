@@ -1017,7 +1017,7 @@ finish Done as (d: Boolean) { d };
         "Count",
         FixtureModel::Fill,
         None,
-        |route, _, _, _, _, _, subject, original| {
+        |route, _, _, _, cancel, _, subject, original| {
             let protocol = original
                 .graph()
                 .protocol("Count")
@@ -1051,6 +1051,7 @@ finish Done as (d: Boolean) { d };
                     Some(&execution),
                     None,
                     finish,
+                    cancel,
                 )
                 .unwrap_or_else(|error| panic!("{route}, count={count}: {error}"));
                 assert!(

@@ -5501,8 +5501,13 @@ fn settle_finished_report(
     // diagnostic phase. Later diagnostic work cannot acquire authority over
     // that settled verdict (FR-226). Other engines keep FR-276's request-trip
     // rule; a genuine verdict-phase cancellation remains authoritative.
-    let verdict_cancel =
-        verdict_cancellation(&report).map_or_else(|| cancel.tripped(), |settled| settled.cause());
+    let verdict_cancel = match &report {
+        // The native recording owner already settled its original cancellation,
+        // resource stop or result. Preserve that terminal and its admitted rows;
+        // later cancellation belongs to contextual result acquisition.
+        EngineReport::GlobalConformance(report) if report.recording_owner.is_some() => None,
+        _ => verdict_cancellation(&report).map_or_else(|| cancel.tripped(), |settled| settled.cause()),
+    };
     if let Some(source) = verdict_cancel {
         // The engine ran: keep its accounting owner so the incomplete item
         // still reports its limits, warnings and tool (FR-621-AC-37).
@@ -7186,6 +7191,7 @@ mod tests {
             &engine,
             EngineReport::GlobalConformance(Box::new(
                 crate::protocol_analysis::conformance::ConformanceReport {
+                    recording_owner: None,
                     terminal,
                     output: None,
                     shared_recording_output: Some(shared),
