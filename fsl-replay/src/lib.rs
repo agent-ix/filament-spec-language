@@ -669,6 +669,7 @@ pub use proof_result::{
     PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
     ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
     RecordedWarning, ReportedInconclusiveCause, RetainedUncertifiedProof, RetainedWarningSource,
+    RecordedWarningView,
     SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool, SpillStorageFailure, StaleIdentity,
     StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
     SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure,
