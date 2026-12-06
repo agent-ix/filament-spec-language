@@ -150,16 +150,13 @@ impl ResultEntry {
     pub fn read_from_bytes(mut self) -> Self {
         if self.certification == Some(Certification::Certified) {
             self.certification = Some(Certification::Uncertified);
-            if let TerminalValue::Proved { basis, .. } = self.record.value().clone() {
-                self.record = TerminalRecord::with_backend(
-                    self.record.request_index(),
-                    self.backend.clone(),
-                    TerminalValue::Proved {
-                        basis,
-                        certification: Certification::Uncertified,
-                    },
-                );
-            }
+            self.record = self.record.map_value(|value| match value {
+                TerminalValue::Proved { basis, .. } => TerminalValue::Proved {
+                    basis,
+                    certification: Certification::Uncertified,
+                },
+                other => other,
+            });
         }
         self
     }
