@@ -112,11 +112,13 @@ pub struct SettledHyperCheck {
 
 impl SettledHyperCheck {
     /// Borrow the settled record without releasing its evidence.
+    #[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     pub fn record(&self) -> &HyperRecord {
         &self.record
     }
 
     /// Commit to the ordinary record, releasing any uncommitted source.
+    #[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     pub fn into_record(self) -> HyperRecord {
         self.record
     }
@@ -126,6 +128,7 @@ impl SettledHyperCheck {
     /// Returns `Some` for the original `Holds` or `HoldsReduced`, including
     /// accepted, rejected and stopped checks. Other original variants return
     /// `None`; a closed-tuple proof cannot become a product holding proof.
+    #[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     pub fn into_source(self) -> Option<HyperOutcome> {
         let mut source = self.holding_source?;
         let certified = is_certified_proof(&self.record.value);
