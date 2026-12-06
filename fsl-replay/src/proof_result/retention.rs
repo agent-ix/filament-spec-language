@@ -22,9 +22,11 @@ impl RetainedUncertifiedProof {
     /// Validate an already shared proof without admission or allocation.
     #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     pub(crate) fn new(original: Arc<TerminalValue>) -> Result<Self, Arc<TerminalValue>> {
-        if original.certification().is_some_and(|certification| {
-            CertificationPolicy::RequireCertified.withholds(certification)
-        }) {
+        if original.category() == filament_semantic_value::catalog::Category::Success
+            && original.certification().is_some_and(|certification| {
+                CertificationPolicy::RequireCertified.withholds(certification)
+            })
+        {
             Ok(Self { original })
         } else {
             Err(original)
@@ -879,6 +881,69 @@ mod tests {
             assert_eq!(returned.value().certification(), certification);
         }
         assert_eq!(empty.output_bytes(), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-8")]
+    fn certification_policy_preserves_zero_success_vacuity_inline_and_shared() {
+        use crate::proof_result::ReportedInconclusiveCause;
+        use crate::{BackendId, RequestIndex, TerminalRecord};
+        for certification in [Certification::Uncertified, Certification::Trusted] {
+            let value = || TerminalValue::Proved {
+                basis: ProofBasis::Checks { success_checks: 0 },
+                certification,
+            };
+            let mut inline_owner = owner(0);
+            let inline = Box::new(TerminalRecord::with_backend(
+                RequestIndex::new(0),
+                BackendId::new("kani"),
+                value(),
+            ));
+            let inline_address = inline.as_ref() as *const TerminalRecord;
+            let inline = inline
+                .require_certified(&mut inline_owner)
+                .expect("a vacuous result is not a withheld proof");
+            assert!(std::ptr::eq(inline.as_ref(), inline_address));
+            assert_eq!(
+                inline.value().category(),
+                filament_semantic_value::catalog::Category::Inconclusive
+            );
+            assert!(matches!(
+                inline.value().inconclusive_cause(),
+                Some(ReportedInconclusiveCause::KaniVacuousProof)
+            ));
+            assert_eq!(inline_owner.output_bytes(), 0);
+
+            let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
+            let mut shared_owner = owner(charge);
+            shared_owner
+                .admit_output_materialization(TerminalValue::retention_bytes())
+                .unwrap();
+            let source = Arc::new(value());
+            let rejected = RetainedUncertifiedProof::new(Arc::clone(&source))
+                .expect_err("a canonically inconclusive source cannot become a retained proof");
+            assert!(Arc::ptr_eq(&source, &rejected));
+            let shared = Box::new(TerminalRecord::with_backend(
+                RequestIndex::new(1),
+                BackendId::new("kani"),
+                TerminalValue::Shared(Arc::clone(&source)),
+            ));
+            let shared_address = shared.as_ref() as *const TerminalRecord;
+            let shared = shared
+                .require_certified(&mut shared_owner)
+                .expect("reuse the original vacuous source");
+            assert!(std::ptr::eq(shared.as_ref(), shared_address));
+            assert!(std::ptr::eq(shared.value(), source.native_value()));
+            assert_eq!(
+                shared.value().category(),
+                filament_semantic_value::catalog::Category::Inconclusive
+            );
+            assert!(matches!(
+                shared.value().inconclusive_cause(),
+                Some(ReportedInconclusiveCause::KaniVacuousProof)
+            ));
+            assert_eq!(shared_owner.output_bytes(), charge);
+        }
     }
 
     #[test]
