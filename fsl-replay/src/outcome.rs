@@ -270,6 +270,9 @@ pub enum ClauseRunNotAnItem {
 /// Why an `analyze` or `prove` record is not an outcome item (FR-286).
 #[derive(Debug, thiserror::Error)]
 pub enum OutcomeItemError {
+    /// The actual request refused comparison of typed counterexample roots.
+    #[error("counterexample root comparison stopped: {0:?}")]
+    PathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
     /// A `refuted` record arrived without its one `ItemCounterexample`.
     #[error("a refuted record needs its one counterexample")]
     MissingCounterexample,

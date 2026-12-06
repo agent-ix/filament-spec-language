@@ -2411,7 +2411,7 @@ impl TerminalRecord {
         }
         // A cross-check the table refuses yields no record: the caller faults
         // rather than settling a proof whose cross-check was lost.
-        let (value, cross_check) = settlement.into_parts();
+        let (value, _, _, cross_check) = settlement.into_parts();
         Self::with_backend(request_index, backend, value)
             .settled_beside_handed_cross_check(cross_check)
             .ok()
