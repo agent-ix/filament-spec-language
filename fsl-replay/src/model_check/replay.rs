@@ -2697,6 +2697,7 @@ impl ProtocolReplay<'_> {
         "FR-227-AC-6",
         "FR-227-AC-7"
     )]
+    #[implements("FSpec-FR-331-AC-87")]
     fn settle<M: MemoryModel>(
         &self,
         system: &ProtocolSystem<'_, M>,
@@ -3497,6 +3498,7 @@ fn send_records_in_place(
 }
 
 /// Re-execute the payload's prefix and check what it claims.
+#[implements("FSpec-FR-331-AC-87")]
 fn settle(
     system: &ModelSystem<'_>,
     payload: &TemporalCounterexample,
@@ -3822,6 +3824,7 @@ pub(super) fn close_loop<S: SubjectSystem>(
     clippy::type_complexity,
     reason = "the loop's states, its stop, or a refusal"
 )]
+#[implements("FSpec-FR-331-AC-87")]
 fn check_formula<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
@@ -4052,6 +4055,7 @@ pub(crate) fn claim_instances_for_replay(
 /// reading with the expression it names: the guarded activation's `when`
 /// condition, a capture's initializer, or an atom. The evaluator reports
 /// the position and cause; the letters record the locus.
+#[implements("FSpec-FR-331-AC-87")]
 fn undefined_letter<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,

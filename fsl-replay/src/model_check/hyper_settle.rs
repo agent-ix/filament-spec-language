@@ -596,6 +596,7 @@ fn is_certified_proof(value: &TerminalValue) -> bool {
 }
 
 /// Move an already retained semantic source directly into its terminal row.
+#[implements("FSpec-FR-331-AC-87")]
 fn shared_family_row(
     cause: std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
 ) -> Row {
@@ -645,6 +646,7 @@ fn used(limits: &ModelCheckLimits, requested: &[ModelCheckLimit]) -> [UsedLimit;
 /// product, or carries no identity. An internal fault in computing the
 /// item's identity settles `failed`.
 #[implements("FR-182-AC-11", "FR-182-AC-12")]
+#[implements("FSpec-FR-331-AC-87")]
 pub fn settle_hyper_smt(
     item: &HyperQueryRequest<'_>,
     outcome: &HyperSmtOutcome,
