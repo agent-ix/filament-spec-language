@@ -1923,7 +1923,8 @@ mod index_tests {
     use ix_trace_rs::trace;
 
     fn mask() -> Arc<ReferenceOriginWrites> {
-        Arc::new(std::collections::BTreeSet::from([(
+        let mut writes = ReferenceOriginWrites::new();
+        writes.insert((
             DeclarationKey {
                 package: "actual/source/model".into(),
                 node: "Cells".into(),
@@ -1933,7 +1934,8 @@ mod index_tests {
                 package: "actual/source/model".into(),
                 node: "target".into(),
             },
-        )]))
+        ));
+        Arc::new(writes)
     }
 
     // This creates actual native owner storage, not an authenticated initial
