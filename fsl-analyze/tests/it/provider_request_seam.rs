@@ -150,7 +150,10 @@ fn temporal_provider_host_stop_preserves_the_original_subject_and_limits() {
         item["record"]["cause"],
         json!({"kind":"tool-failure","defect":"nonzero-exit"})
     );
-    assert_eq!(item["accounting"]["request_index"], 1);
+    assert_eq!(
+        item["accounting"],
+        json!({"request_index":1,"settled_by":"result"})
+    );
     assert_eq!(run.exit, 30);
     let sent_item = &sent[0]["items"][0];
     crate::provider_schema_support::assert_valid(
