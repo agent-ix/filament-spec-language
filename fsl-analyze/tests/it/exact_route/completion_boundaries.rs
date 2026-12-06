@@ -38,9 +38,8 @@ fn thresholds_one_decimal_unit_around_the_exact_probability_remain_distinct() {
             assert_eq!(value.value(), &expected);
             assert_eq!(*certification, Certification::Certified);
         } else {
-            assert_eq!(
-                records[0].value(),
-                &TerminalValue::Refuted,
+            assert!(
+                matches!(records[0].value(), TerminalValue::Refuted),
                 "threshold {threshold}"
             );
         }
