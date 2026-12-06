@@ -21,6 +21,7 @@ pub struct RetainedUncertifiedProof {
 impl RetainedUncertifiedProof {
     /// Validate an already shared proof without admission or allocation.
     #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
+    #[implements("FSpec-FR-331-AC-8")]
     pub(crate) fn new(original: Arc<TerminalValue>) -> Result<Self, Arc<TerminalValue>> {
         if original.category() == filament_semantic_value::catalog::Category::Success
             && original.certification().is_some_and(|certification| {
