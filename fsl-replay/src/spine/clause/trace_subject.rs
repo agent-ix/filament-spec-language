@@ -1008,6 +1008,7 @@ fn refuse(cause: &'static str, fields: BTreeMap<&'static str, String>) -> Clause
     )
 }
 
+#[implements("FR-330-AC-17", "FSpec-FR-331-AC-87")]
 fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super::TemporalVerdict {
     use super::TemporalVerdict;
     match outcome {
@@ -1041,6 +1042,9 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
         TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
+        TemporalOutcome::FamilyIncompleteShared(cause) => {
+            TemporalVerdict::SharedFamilyIncomplete(cause)
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
@@ -2001,5 +2005,37 @@ mod deep_formula_tests {
             .expect("the thread starts")
             .join()
             .expect("the walk does not overflow the stack");
+    }
+}
+
+#[cfg(test)]
+mod shared_outcome_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FR-330-AC-17", "FSpec-FR-331-AC-87")]
+    fn trace_subject_moves_the_original_shared_incomplete_cause() {
+        let original = Arc::new(fsl_eval::semantic_incomplete::snapshot(Box::new(
+            filament_semantic_value::incomplete::UnavailableObservation::new(3),
+        )));
+        let verdict = map_outcome(
+            TemporalOutcome::FamilyIncompleteShared(Arc::clone(&original)),
+            None,
+        );
+        assert_eq!(
+            verdict.category(),
+            filament_semantic_value::catalog::Category::Incomplete
+        );
+        let super::super::TemporalVerdict::SharedFamilyIncomplete(actual) = verdict else {
+            panic!("the shared cause must remain a semantic incomplete stop");
+        };
+        assert!(Arc::ptr_eq(&actual, &original));
+        assert_eq!(actual.occurrence_index, Some(3));
+        assert!(matches!(
+            actual.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+        ));
     }
 }
