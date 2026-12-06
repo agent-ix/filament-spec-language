@@ -597,6 +597,36 @@ impl Case {
         )
     }
 
+    /// Settle a deadlock-freedom outcome and retain its original proof source
+    /// for the same closure to be checked again under a different bound.
+    pub(crate) fn settle_holding_source(
+        &self,
+        selection: &[MemorySelection],
+        outcome: ModelCheckOutcome<ProtocolTransition>,
+        max_store_buffer: Option<u64>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        cancel: &Cancel,
+    ) -> fsl_replay::model_check::settle::SettledModelCheck<ProtocolTransition> {
+        fsl_replay::model_check::settle::settle_protocol_check_with_source(
+            outcome,
+            &ModelCheckLimits::default(),
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(selection),
+                &self.temporal_clock_selections,
+                ModelCheckItem::DeadlockFreedom,
+                max_store_buffer,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
+            output_owner,
+            cancel,
+            |payload, _owner| self.replay(selection, payload.clone()),
+        )
+        .expect("the fixture native construction succeeds")
+    }
+
     /// [`Self::settle`] over a subject whose protocol name is `protocol`.
     pub(crate) fn settle_naming(
         &self,
