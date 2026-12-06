@@ -517,13 +517,13 @@ mod tests {
                 RequestIndex::new(0),
                 TerminalValue::Unsupported(unsupported),
             );
-            for record in [settled, direct, planner] {
+            for mut record in [settled, direct, planner] {
                 assert!(
                     matches!(record.value(), TerminalValue::Failed),
                     "count {count}"
                 );
                 assert_eq!(record.diagnostic(), Some(BROKEN));
-                let wire = serde_json::to_value(OutcomeItem::from_terminal(&record)).unwrap();
+                let wire = serde_json::to_value(OutcomeItem::from_terminal(&mut record)).unwrap();
                 assert_eq!(wire["result"], "failed");
                 assert_eq!(wire["cause"]["kind"], "established-invariant-broken");
                 assert!(wire["cause"].get("post_state_count").is_none(), "{wire}");
