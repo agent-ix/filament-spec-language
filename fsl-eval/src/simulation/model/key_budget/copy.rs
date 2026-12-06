@@ -112,6 +112,7 @@ pub(in crate::simulation::model) fn admit_reference_clone(
     admit_reference_components_clone(reference_effective(value), reference_text(value), policy)
 }
 
+#[implements("FR-204-AC-45", "FR-895-AC-57")]
 pub(in crate::simulation::model) fn admit_reference_components_clone(
     effective: &filament_exact::EffectiveId,
     object: &str,
