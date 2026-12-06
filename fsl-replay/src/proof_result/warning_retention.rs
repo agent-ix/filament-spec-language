@@ -175,6 +175,20 @@ impl TerminalWarnings {
     }
 
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub(super) fn copy_bytes(&self) -> u128 {
+        match self {
+            Self::Owned(warnings) => warnings.iter().fold(0_u128, |bytes, warning| {
+                bytes.saturating_add(warning.measured_bytes())
+            }),
+            Self::Retained(source) => u128::try_from(source.0.len())
+                .unwrap_or(u128::MAX)
+                .saturating_mul(
+                    u128::try_from(std::mem::size_of::<RecordedWarning>()).unwrap_or(u128::MAX),
+                ),
+        }
+    }
+
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub(super) fn iter(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         let (owned, retained) = match self {
             Self::Owned(warnings) => (warnings.as_slice(), None),

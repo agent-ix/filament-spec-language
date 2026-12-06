@@ -41,11 +41,11 @@ use serde::{Serialize, Serializer};
 use std::collections::BTreeSet;
 
 mod cross_check;
+#[cfg(test)]
+mod hyper_retention_tests;
 mod plugin;
 mod plugin_read;
 mod plugin_replay;
-#[cfg(test)]
-mod hyper_retention_tests;
 #[cfg(test)]
 mod refusal_value_tests;
 mod retention;
@@ -3591,9 +3591,20 @@ impl TerminalRecord {
     /// The non-semantic FR-331 warnings, including an absent cross-check.
     #[implements("FR-226-AC-6")]
     pub fn warnings(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
-        self.warnings
-            .iter()
-            .chain(self.cross_check_warning())
+        self.warnings.iter().chain(self.cross_check_warning())
+    }
+
+    /// The output bytes needed to materialize warnings for a second owner.
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub fn warning_copy_bytes(&self) -> u128 {
+        let cross_check_bytes = match &self.cross_check {
+            Some(CrossCheckRun::Absent { tool }) => {
+                u128::try_from(std::mem::size_of::<RecordedWarning>().saturating_add(tool.len()))
+                    .unwrap_or(u128::MAX)
+            }
+            Some(CrossCheckRun::Ran(_)) | None => 0,
+        };
+        self.warnings.copy_bytes().saturating_add(cross_check_bytes)
     }
 
     /// Retain the warnings established by the model-check settlement.
@@ -3987,9 +3998,10 @@ fn read_backend_provider_envelope_in_context<'a>(
                     .map(|record| {
                         (
                             record.load_buffering_diagnostics(),
-                            record.warnings.iter().any(|warning| {
-                                warning.is_load_buffering()
-                            }),
+                            record
+                                .warnings
+                                .iter()
+                                .any(|warning| warning.is_load_buffering()),
                         )
                     })
             })?;

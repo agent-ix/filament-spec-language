@@ -74,8 +74,21 @@ fn capture(
                 )?;
             }
         }
+        let warning_bytes = terminal.warning_copy_bytes();
+        if warning_bytes != 0 {
+            let work = u64::try_from(warning_bytes)
+                .map_err(|_| AccountingError::WarningStorageOverflow)?;
+            let bytes = usize::try_from(warning_bytes)
+                .map_err(|_| AccountingError::WarningStorageOverflow)?;
+            output_owner
+                .admit_work(work)
+                .map_err(AccountingError::OutputAdmission)?;
+            output_owner
+                .admit_output_materialization(bytes)
+                .map_err(AccountingError::OutputAdmission)?;
+        }
         for warning in terminal.warnings() {
-            accounting.push_warning_once(warning.clone(), output_owner)?;
+            accounting.push_warning_once(warning, output_owner)?;
         }
     }
     if engine.provider.is_none() && accounting.tool().is_none() {
