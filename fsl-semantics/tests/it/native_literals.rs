@@ -244,11 +244,8 @@ fn a_non_canonical_uuid_literal_refuses_with_its_argument() {
         let refusal = refused(&format!(
             "function f using v(): UUID pure {{ UUID(\"{text}\") }}"
         ));
-        assert_eq!(
-            *refusal.cause,
-            CheckCause::MalformedUuidLiteral {
-                argument: text.to_owned()
-            },
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::MalformedUuidLiteral { argument: found_argument } if found_argument == &(text.to_owned())),
             "{text:?}"
         );
         assert_eq!(
@@ -272,26 +269,24 @@ fn a_timestamp_outside_i128_refuses_as_the_integer_literal() {
     let refusal = refused(&format!(
         "function f using v(): Timestamp pure {{ Timestamp({too_high}) }}"
     ));
-    assert_eq!(
-        *refusal.cause,
-        CheckCause::IntegerOutsideI128(IntegerOutsideI128 {
+    assert!(
+        matches!(refusal.cause.as_ref(), CheckCause::IntegerOutsideI128(found) if found == &(IntegerOutsideI128 {
             site: IntegerSite::Literal,
             value: too_high.to_owned(),
             limit: I128Limit::Max,
-        })
+        }))
     );
     assert_eq!(refusal.location.path(), [0]);
     let too_low = "170141183460469231731687303715884105729";
     let refusal = refused(&format!(
         "function f using v(): Timestamp pure {{ Timestamp(-{too_low}) }}"
     ));
-    assert_eq!(
-        *refusal.cause,
-        CheckCause::IntegerOutsideI128(IntegerOutsideI128 {
+    assert!(
+        matches!(refusal.cause.as_ref(), CheckCause::IntegerOutsideI128(found) if found == &(IntegerOutsideI128 {
             site: IntegerSite::Literal,
             value: too_low.to_owned(),
             limit: I128Limit::Max,
-        })
+        }))
     );
     assert_eq!(refusal.location.path(), [0, 0]);
     check(&format!(
@@ -319,7 +314,10 @@ fn a_call_that_is_not_the_literal_form_refuses_type_mismatch() {
         let refusal = refused(&format!(
             "function f using v({parameters}): {result} pure {{ {body} }}"
         ));
-        assert_eq!(*refusal.cause, mismatch(), "{body}");
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch)),
+            "{body}"
+        );
         assert_eq!(refusal.location.path(), path, "{body}");
     }
 }
@@ -370,7 +368,10 @@ fn a_literal_never_adapts_to_a_slot_of_another_type() {
         let refusal = refused(&format!(
             "function f using v({parameters}): {result} pure {{ {body} }}"
         ));
-        assert_eq!(*refusal.cause, mismatch(), "{body}");
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch)),
+            "{body}"
+        );
     }
     for body in [
         "\"abc\" < \"abd\"".to_owned(),
@@ -378,9 +379,8 @@ fn a_literal_never_adapts_to_a_slot_of_another_type() {
         "Timestamp(1) > Timestamp(2)".to_owned(),
     ] {
         let refusal = refused(&format!("function f using v(): Boolean pure {{ {body} }}"));
-        assert_eq!(
-            *refusal.cause,
-            CheckCause::IllTyped(IllTypedCause::OperatorIneligible),
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::OperatorIneligible)),
             "{body}"
         );
     }
@@ -401,9 +401,8 @@ fn native_scalars_reject_ordering() {
                 _ => unreachable!(),
             };
             let refusal = refused(&format!("function f using v(): Boolean pure {{ {body} }}"));
-            assert_eq!(
-                *refusal.cause,
-                CheckCause::IllTyped(IllTypedCause::OperatorIneligible),
+            assert!(
+                matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::OperatorIneligible)),
                 "{ty} rejects {operator}"
             );
         }
@@ -694,17 +693,10 @@ fn a_text_literal_outside_its_retained_bounds_refuses_at_the_call() {
         let refusal = refused(&format!(
             "function f using v(): {result} pure {{ Text(\"{literal}\") }}"
         ));
-        assert_eq!(
-            *refusal.cause,
-            CheckCause::TextLiteralOutsideBounds {
-                argument: literal
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::TextLiteralOutsideBounds { argument: found_argument, min: found_min, max: found_max, profile: found_profile, retained_length: found_retained_length } if found_argument == &(literal
                     .replace("\\u0301", "\u{301}")
-                    .replace("\\u00e9", "\u{e9}"),
-                min,
-                max,
-                profile,
-                retained_length,
-            }
+                    .replace("\\u00e9", "\u{e9}")) && found_min == &(min) && found_max == &(max) && found_profile == &(profile) && found_retained_length == &(retained_length))
         );
         assert!(refusal.location.path().is_empty());
         assert!(matches!(
@@ -733,7 +725,10 @@ fn text_literals_require_a_text_position_and_one_quoted_argument() {
         let refusal = refused(&format!(
             "function f using v({parameters}): {result} pure {{ {body} }}"
         ));
-        assert_eq!(*refusal.cause, mismatch(), "{body}");
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch)),
+            "{body}"
+        );
         assert_eq!(refusal.location.path(), path, "{body}");
         assert!(matches!(
             refusal.location.origin,
@@ -753,7 +748,9 @@ fn decimal_arithmetic_rejects_mixed_types_unless_an_operand_is_converted() {
          type R = Decimal[0, 1000; 1, 1; exact];\n\
          function mixed using v(p: P, r: R): P pure { p + r }",
     );
-    assert_eq!(*refusal.cause, mismatch());
+    assert!(
+        matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch))
+    );
     assert_eq!(
         (refusal.cause.code().as_str(), refusal.cause.cause()),
         ("ill_typed", Some("type-mismatch"))
@@ -764,7 +761,9 @@ fn decimal_arithmetic_rejects_mixed_types_unless_an_operand_is_converted() {
          type R = Decimal[0, 1000; 1, 1; exact];\n\
          function wrongResult using v(p: P, q: P): R pure { p + q }",
     );
-    assert_eq!(*refusal.cause, mismatch());
+    assert!(
+        matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch))
+    );
 
     check(
         "type P = Decimal[0, 10000; 2, 2; exact];\n\
@@ -885,11 +884,8 @@ fn a_noncanonical_bytes_literal_refuses_with_its_decoded_text_at_the_call() {
         let refusal = refused(&format!(
             "function f using v(): Bytes pure {{ Bytes(\"{text}\") }}"
         ));
-        assert_eq!(
-            *refusal.cause,
-            CheckCause::MalformedBytesLiteral {
-                argument: text.to_owned()
-            },
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::MalformedBytesLiteral { argument: found_argument } if found_argument == &(text.to_owned())),
             "{text:?}"
         );
         assert_eq!(
@@ -922,11 +918,8 @@ fn a_noncanonical_json_object_literal_refuses_with_its_decoded_text_at_the_call(
         let refusal = refused(&format!(
             "function f using v(): JsonObject pure {{ JsonObject(\"{spelled}\") }}"
         ));
-        assert_eq!(
-            *refusal.cause,
-            CheckCause::MalformedJsonObjectLiteral {
-                argument: decoded.to_owned()
-            },
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::MalformedJsonObjectLiteral { argument: found_argument } if found_argument == &(decoded.to_owned())),
             "{decoded:?}"
         );
         assert_eq!(
