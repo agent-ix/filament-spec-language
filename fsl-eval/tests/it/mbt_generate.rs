@@ -30,7 +30,7 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler, 42, 0, 5)
                 .expect("the same request produces a trace");
 
-        assert_eq!(generated, repeated, "seeded output must be deterministic");
+        assert_model_trace_matches(&system, &generated, &repeated);
         generated_partitions = generated.boundary_partitions.clone();
         assert_eq!(generated.trace.steps.len(), 5);
         assert_eq!(generated.effects.len(), 5);
@@ -79,10 +79,11 @@ fn seeded_model_traces_emit_replayable_boundary_partitions_deterministically() {
             Some(r#"{"type":"integer","value":"5"}"#),
             "the generated trace reaches the upper endpoint",
         );
-        assert!(fsl_eval::simulation::replay(
+        assert!(fsl_eval::simulation::replay_with(
             &system,
             &generated.trace,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            |actual, recorded| system.findings_equal(actual, recorded),
         )
         .is_ok());
     }
