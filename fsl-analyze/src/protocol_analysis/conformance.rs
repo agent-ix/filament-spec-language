@@ -109,6 +109,17 @@ mod recording_payload_tests {
 /// or an evaluator fault (`runtime_invariant`), never a defect of the
 /// recording. `detail` names the join.
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
+    if refusal.is_unavailable() {
+        return crate::analyze::Refusal::unsupported_with_detail(
+            refusal.code(),
+            [("detail".to_owned(), serde_json::json!(refusal.to_string()))]
+                .into_iter()
+                .collect(),
+        );
+    }
+    if refusal.native_join().is_some() {
+        return crate::analyze::Refusal::Recording(Box::new(refusal.clone()));
+    }
     if let Some((limit, value)) = refusal.reached_limit() {
         return crate::analyze::Refusal::Incomplete(fsl_replay::IncompleteCause::LimitReached {
             limit,
@@ -140,11 +151,106 @@ fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyz
     )
 }
 
+#[cfg(test)]
+mod native_refusal_tests {
+    use super::*;
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use ix_trace_rs::trace;
+    use std::error::Error;
+
+    fn original_denial(kind: NativeJoinChargeKind) {
+        let mut budget = NativeJoinBudget::new(3, 7);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(9),
+            form: "original-recording-consumer",
+        };
+        let amount = match kind {
+            NativeJoinChargeKind::Work => 4,
+            NativeJoinChargeKind::Storage => 8,
+        };
+        let denied = budget.accounted_charge(kind, amount, locus).unwrap_err();
+        budget
+            .accounted_charge(
+                kind,
+                20,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(10),
+                    form: "later-denial",
+                },
+            )
+            .unwrap_err();
+        let row = fsl_package::NativeRowError::from_budget(&budget).unwrap();
+        let native = fsl_package::NativeJoinFailure::Rows(row).with_budget(&budget);
+        let limit = native.limit().unwrap().clone();
+        let original = super::super::recording::RecordingRefusal::native_denial(native);
+        let crate::analyze::Refusal::Recording(retained) = engine_refusal(&original) else {
+            panic!("the engine must retain its actual typed source");
+        };
+        let fsl_package::NativeJoinFailure::Rows(retained_row) =
+            retained.native_join().unwrap().native()
+        else {
+            panic!("original native row");
+        };
+        assert_eq!(retained_row.denied(), Some(denied));
+        assert_eq!(retained_row.locus(), Some(locus));
+        let replay = ConformanceReplayRefusal::recording(*retained);
+        assert_eq!(replay.code(), limit.catalog_code());
+        assert_eq!(replay.catalog_fields(), limit.catalog_fields());
+        assert_eq!(replay.native_join().unwrap().limit(), Some(&limit));
+        let source = replay
+            .source()
+            .unwrap()
+            .downcast_ref::<super::super::recording::RecordingRefusal>()
+            .unwrap();
+        assert_eq!(source.native_join(), original.native_join());
+        assert!(source
+            .source()
+            .unwrap()
+            .downcast_ref::<fsl_package::NativeJoinFailure>()
+            .is_some());
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn recording_consumer_preserves_original_work_denial_source() {
+        original_denial(NativeJoinChargeKind::Work);
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn recording_consumer_preserves_original_storage_denial_source() {
+        original_denial(NativeJoinChargeKind::Storage);
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn unavailable_recording_context_is_unsupported_before_generic_limit_mapping() {
+        let original = super::super::recording::RecordingRefusal::unavailable(
+            "original package authority absent",
+        );
+        let crate::analyze::Refusal::UnsupportedWithDetail(code, _) = engine_refusal(&original)
+        else {
+            panic!("unavailable context must remain unsupported");
+        };
+        assert_eq!(
+            code,
+            CatalogCode::new("unsupported_construct", "not-yet-implemented")
+        );
+        assert_eq!(ConformanceReplayRefusal::recording(original).code(), code);
+    }
+}
+
 /// The refusal of a whole incremental item when one of its prefixes is
 /// refused (FR-895 "Incremental assessment"): `invalid_runtime_input`, the
 /// recording refusal's own cause, and its detail and `prefix` index.
 fn prefix_refusal(refused: super::recording::PrefixRefusal) -> crate::analyze::Refusal {
-    if refused.refusal.is_limit() || refused.refusal.is_fault() {
+    if refused.refusal.is_unavailable()
+        || refused.refusal.native_join().is_some()
+        || refused.refusal.is_limit()
+        || refused.refusal.is_fault()
+    {
         return engine_refusal(&refused.refusal);
     }
     crate::analyze::Refusal::declined_with_detail(
@@ -285,7 +391,11 @@ fn recording_result(
                         },
                     ));
                 }
-                if refusal.is_limit() || refusal.is_fault() {
+                if refusal.is_unavailable()
+                    || refusal.native_join().is_some()
+                    || refusal.is_limit()
+                    || refusal.is_fault()
+                {
                     return crate::analyze::EngineReport::Refused(engine_refusal(&refusal))
                         .with_recording_identity(
                             recording_identity.filter(|_| refusal.header_admitted()),
@@ -1723,6 +1833,8 @@ pub struct ConformanceReplayRefusal {
     position: Option<usize>,
     detail: String,
     bound: Option<Box<fsl_replay::BoundExceeded>>,
+    #[source]
+    recording: Option<super::recording::RecordingRefusal>,
 }
 
 impl ConformanceReplayRefusal {
@@ -1733,6 +1845,7 @@ impl ConformanceReplayRefusal {
             position,
             detail: detail.into(),
             bound: None,
+            recording: None,
         }
     }
 
@@ -1745,6 +1858,7 @@ impl ConformanceReplayRefusal {
             position: None,
             detail: "the recording assessment reads source checked forms".to_owned(),
             bound: None,
+            recording: None,
         }
     }
 
@@ -1757,17 +1871,36 @@ impl ConformanceReplayRefusal {
             position: None,
             detail: bound.to_string(),
             bound: Some(Box::new(bound)),
+            recording: None,
         }
     }
 
     fn recording(refusal: super::recording::RecordingRefusal) -> Self {
+        let native = refusal.native_join();
+        let code = native
+            .and_then(|failure| failure.limit())
+            .map_or_else(|| refusal.code(), CatalogCoded::catalog_code);
+        let cause = if native.is_some() || refusal.is_unavailable() {
+            code.cause().to_owned()
+        } else {
+            refusal.cause().to_owned()
+        };
+        let detail = native.map_or_else(|| refusal.to_string(), ToString::to_string);
         Self {
-            code: refusal.code(),
-            cause: refusal.cause().to_owned(),
+            code,
+            cause,
             position: refusal.position(),
-            detail: refusal.to_string(),
+            detail,
             bound: None,
+            recording: Some(refusal),
         }
+    }
+
+    /// The unchanged native denial, including its first unpaid charge and locus.
+    pub fn native_join(&self) -> Option<&fsl_package::NativeJoinFailure> {
+        self.recording
+            .as_ref()
+            .and_then(super::recording::RecordingRefusal::native_join)
     }
 
     /// The FSpec catalog code for the refusal.
@@ -1783,6 +1916,18 @@ impl ConformanceReplayRefusal {
     /// The transition or observation index named by the refusal, if any.
     pub fn position(&self) -> Option<usize> {
         self.position
+    }
+}
+
+impl CatalogCoded for ConformanceReplayRefusal {
+    fn catalog_code(&self) -> CatalogCode {
+        self.code
+    }
+
+    fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
+        self.native_join()
+            .and_then(|failure| failure.limit())
+            .and_then(CatalogCoded::catalog_fields)
     }
 }
 
@@ -1810,6 +1955,17 @@ pub fn replay_counterexample(
         &super::recording_workflow_bindings::RecordingWorkflowBindings,
     >,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
+    let input = &subject.model.simulation.input;
+    if matches!(counterexample, ConformanceCounterexample::Recording { .. })
+        && input.source_package().is_none()
+        && input.reference_budget().is_none()
+    {
+        return Err(ConformanceReplayRefusal::recording(
+            super::recording::RecordingRefusal::unavailable(
+                "the original package invocation has no native accounting authority",
+            ),
+        ));
+    }
     replay_counterexample_in(
         subject,
         counterexample,

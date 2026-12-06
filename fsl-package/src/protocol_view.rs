@@ -1279,11 +1279,11 @@ pub fn within(node: &CheckedSemanticNodeV2) -> Result<(u64, u64), ViewRefusal> {
     Ok((lower, upper))
 }
 
-/// The authored clock name carried by an admitted await control.
+/// The authored clock name carried by an admitted await or compensation.
 ///
 /// # Errors
 /// Refuses an absent or nontext clock member; no clock is inferred.
-pub fn await_clock(node: &CheckedSemanticNodeV2) -> Result<&str, ViewRefusal> {
+pub fn clock_name(node: &CheckedSemanticNodeV2) -> Result<&str, ViewRefusal> {
     text(required(node, "clock")?).ok_or_else(|| malformed(&node.node_id, "clock"))
 }
 

@@ -305,6 +305,8 @@ pub struct RecordingRefusal {
     header_admitted: bool,
     limit: Option<(fsl_replay::ModelCheckLimit, u64)>,
     pointer: Option<String>,
+    #[source]
+    native_join: Option<fsl_package::NativeJoinFailure>,
 }
 
 /// Who a [`RecordingRefusal`] blames.
@@ -314,6 +316,8 @@ enum RefusalKind {
     Recording,
     /// The separately selected invocation: `invalid-request` disposition.
     Selection,
+    /// Original invocation authority is unavailable to a direct caller.
+    Unavailable,
     /// A bound of the assessment: `stage_limit_exceeded`.
     Limit,
     /// The evaluator, which broke an invariant: `runtime_invariant`.
@@ -334,6 +338,7 @@ impl RecordingRefusal {
             header_admitted: false,
             limit: None,
             pointer: None,
+            native_join: None,
         }
     }
 
@@ -348,6 +353,7 @@ impl RecordingRefusal {
             header_admitted: false,
             limit: None,
             pointer: None,
+            native_join: None,
         }
     }
 
@@ -363,6 +369,7 @@ impl RecordingRefusal {
             header_admitted: true,
             limit: Some((limit, value)),
             pointer: None,
+            native_join: None,
         }
     }
 
@@ -377,6 +384,7 @@ impl RecordingRefusal {
             header_admitted: false,
             limit: None,
             pointer: None,
+            native_join: None,
         }
     }
 
@@ -393,6 +401,28 @@ impl RecordingRefusal {
     /// Whether a separately selected invocation member caused the refusal.
     pub fn is_selection(&self) -> bool {
         self.kind == RefusalKind::Selection
+    }
+
+    /// Whether a direct caller lacks the original authority required here.
+    pub fn is_unavailable(&self) -> bool {
+        self.kind == RefusalKind::Unavailable
+    }
+
+    pub(super) fn unavailable(detail: &'static str) -> Self {
+        let mut refusal = Self::new("not-yet-implemented", detail, None);
+        refusal.kind = RefusalKind::Unavailable;
+        refusal
+    }
+
+    /// The original native owner refusal, including denied charge and locus.
+    pub fn native_join(&self) -> Option<&fsl_package::NativeJoinFailure> {
+        self.native_join.as_ref()
+    }
+
+    pub(super) fn native_denial(failure: fsl_package::NativeJoinFailure) -> Self {
+        let mut refusal = Self::limit("native-join-budget", String::new());
+        refusal.native_join = Some(failure);
+        refusal
     }
 
     /// The RFC6901 member pointer relative to the recording or selected item.
@@ -424,6 +454,9 @@ impl RecordingRefusal {
         match self.kind {
             RefusalKind::Recording | RefusalKind::Selection => {
                 CatalogCode::new("invalid_runtime_input", self.cause)
+            }
+            RefusalKind::Unavailable => {
+                CatalogCode::new("unsupported_construct", "not-yet-implemented")
             }
             RefusalKind::Limit => CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
             RefusalKind::Fault => {
@@ -3703,11 +3736,12 @@ fn channel_premise_obligations(
             }
         }
         if violated.is_none() {
-            if let Ordering::Fifo { binder, key } = &channel.ordering {
+            if !matches!(channel.ordering, Ordering::Unordered) {
                 let mut keyed_pairs = BTreeMap::<String, Vec<(usize, usize)>>::new();
                 for (send, delivered_receives) in &delivered {
-                    let value = evaluate_fifo_channel_key(package, document, key, binder, *send)
-                        .map(|value| format!("key:{value:?}"));
+                    let value =
+                        evaluate_fifo_channel_key(package, document, &channel.ordering, *send)
+                            .map(|value| format!("key:{value:?}"));
                     let Some(value) = value else {
                         undecided = true;
                         continue;
@@ -4376,27 +4410,67 @@ fn evaluate_body_value<'a>(
 fn evaluate_fifo_channel_key(
     package: &CheckedPackage<'_>,
     document: &RecordingDocument,
-    key: &Body<'_>,
-    binder: &fsl_semantics::check::CheckedBinder,
+    ordering: &Ordering<'_>,
     send: usize,
 ) -> Option<Value> {
-    let CheckedPackage::Source(package) = package else {
-        return None;
-    };
-    let Body::Source(key) = key else {
-        return None;
-    };
     let record = document.observations.get(send)?.record.as_ref()?;
-    let payload = recording_value(record, &binder.value_type, package.graph().scope().types())?;
     let mut meter = recording_meter();
-    let evaluation = fsl_eval::value::evaluate_protocol_slot(
-        package,
-        key,
-        vec![Some(payload)],
-        &ObjectEnvironment::default(),
-        &mut meter,
-    )
-    .ok()?;
+    let evaluation = match (package, ordering) {
+        (
+            CheckedPackage::Source(package),
+            Ordering::Fifo {
+                binder,
+                key: Body::Source(key),
+            },
+        ) => {
+            let payload =
+                recording_value(record, &binder.value_type, package.graph().scope().types())?;
+            fsl_eval::value::evaluate_protocol_slot(
+                package,
+                key,
+                vec![Some(payload)],
+                &ObjectEnvironment::default(),
+                &mut meter,
+            )
+            .ok()?
+        }
+        (CheckedPackage::Package(input), Ordering::PackageFifo { binder, key }) => {
+            use fsl_eval::value::{
+                ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
+            };
+            let value_type = input
+                .evaluator
+                .package_protocol_parameter_type(binder)
+                .ok()?;
+            let payload = recording_value(record, &value_type, input.types)?;
+            let binder = input.evaluator.package_node_key(binder)?;
+            let required = input.evaluator.package_protocol_slot_binders(key)?;
+            if required.iter().any(|key| key != &binder) {
+                return None;
+            }
+            let supply = ProtocolSupply {
+                binders: required
+                    .into_iter()
+                    .map(|key| {
+                        (
+                            key,
+                            ProtocolSuppliedValue::from(SuppliedValue::Value(payload.clone())),
+                        )
+                    })
+                    .collect(),
+                observation: None,
+            };
+            match input
+                .evaluator
+                .evaluate_package_protocol_slot(key, &supply, &mut meter)
+                .ok()?
+            {
+                ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
+                ProtocolSlotEvaluation::Unavailable { .. } => return None,
+            }
+        }
+        _ => return None,
+    };
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => Some(value),
         _ => None,
@@ -4529,6 +4603,36 @@ fn evaluate_body_value_with_meter<'a>(
     }
 }
 
+/// Assess original admitted package slots through the recording domain owner.
+///
+/// # Errors
+/// Preserves the selected assessor's typed admission and resource refusals.
+#[cfg(feature = "test-support")]
+pub fn recording_assessment_package(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    selected_protocol: &str,
+    bytes: &[u8],
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+) -> Result<RecordingAssessment, RecordingRefusal> {
+    if input.reference_budget().is_none() {
+        return Err(RecordingRefusal::unavailable(
+            "package recording requires original invocation authority",
+        ));
+    }
+    assess_selected_recording(
+        &CheckedPackage::Package(Box::new(input.clone())),
+        selected_protocol,
+        bytes,
+        None,
+        &[],
+        compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+    )
+}
+
 /// Read one recording predicate through the source assessment's real frame
 /// construction and evaluator, exposing its caller-owned meter for parity tests.
 #[cfg(feature = "test-support")]
@@ -4557,6 +4661,11 @@ pub fn recording_predicate_package(
     position: usize,
     meter: &mut Meter,
 ) -> Result<Option<Value>, RecordingRefusal> {
+    if input.reference_budget().is_none() {
+        return Err(RecordingRefusal::unavailable(
+            "package recording requires original invocation authority",
+        ));
+    }
     recording_predicate(
         &CheckedPackage::Package(Box::new(input.clone())),
         bytes,
@@ -6064,6 +6173,77 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    fn original_native_denial(kind: filament_contract_model::NativeJoinChargeKind) {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use filament_semantic_value::catalog::CatalogCoded;
+        use std::error::Error;
+        let mut original = NativeJoinBudget::new(3, 7);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(7),
+            form: "recording-package-metadata",
+        };
+        let (paid, attempt, bound, actual, setting) = match kind {
+            NativeJoinChargeKind::Work => (2, 2, 3, 4, "i2.work_units"),
+            NativeJoinChargeKind::Storage => (5, 3, 7, 8, "i2.native_join_storage"),
+        };
+        original.accounted_charge(kind, paid, locus).unwrap();
+        let denied = original.accounted_charge(kind, attempt, locus).unwrap_err();
+        let later = original
+            .accounted_charge(
+                NativeJoinChargeKind::Work,
+                999,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(99),
+                    form: "later-refused-copy",
+                },
+            )
+            .unwrap_err();
+        assert_eq!(denied, later);
+        let row = fsl_package::NativeRowError::from_budget(&original).unwrap();
+        let refusal = RecordingRefusal::native_denial(
+            fsl_package::NativeJoinFailure::Rows(row).with_budget(&original),
+        );
+        assert!(refusal.is_limit());
+        assert!(!refusal.is_fault());
+        assert_eq!(
+            refusal.code(),
+            CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
+        );
+        let failure = refusal.native_join().unwrap();
+        let fsl_package::NativeJoinFailure::Rows(row) = failure.native() else {
+            panic!("original row refusal must survive");
+        };
+        assert_eq!(row.denied(), Some(denied));
+        assert_eq!(row.locus(), Some(locus));
+        assert_eq!(row.configured_bound(), Some(bound));
+        let fields = failure.limit().unwrap().catalog_fields().unwrap();
+        assert_eq!(fields["setting"], setting);
+        assert_eq!(fields["bound"], bound.to_string());
+        assert_eq!(fields["actual"], actual.to_string());
+        let source = refusal.source().expect("existing typed owner source");
+        assert!(source
+            .downcast_ref::<fsl_package::NativeJoinFailure>()
+            .is_some());
+        assert!(
+            source.source().is_some(),
+            "native limit must retain the original owner in its source chain"
+        );
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn recording_native_work_denial_keeps_original_first_charge_and_locus() {
+        original_native_denial(filament_contract_model::NativeJoinChargeKind::Work);
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30")]
+    fn recording_native_storage_denial_keeps_original_first_charge_and_locus() {
+        original_native_denial(filament_contract_model::NativeJoinChargeKind::Storage);
+    }
 
     #[test]
     #[trace("FSpec-FR-520-AC-22", "FSpec-FR-287-AC-1", "FSpec-FR-287-AC-6")]

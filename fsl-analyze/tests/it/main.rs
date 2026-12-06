@@ -82,6 +82,7 @@ mod protocol_counted_support;
 mod protocol_item_bounds;
 mod protocol_por;
 mod protocol_read_back;
+mod protocol_recording_fixture_handoffs;
 mod protocol_reduction_precheck;
 mod provider_external_contract;
 mod provider_schema_support;
