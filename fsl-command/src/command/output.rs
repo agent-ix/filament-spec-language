@@ -1951,16 +1951,43 @@ mod tests {
     #[test]
     #[trace("FR-090-AC-27")]
     fn family_incomplete_source_call_renders_owned_snapshot() {
-        let result = render(CallOutcome::FamilyIncomplete(
+        let observation_limits = fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 256,
+            output_bytes: 4096,
+        };
+        let owner = fsl_foundation::budget::OutputAdmission::new(observation_limits);
+        #[derive(Debug)]
+        struct DynamicFields;
+
+        impl filament_semantic_value::incomplete::IncompleteCoded for DynamicFields {
+            fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "unavailable_observation",
+                    "missing-required-valuation",
+                )
+            }
+
+            fn project_incomplete_fields(
+                &self,
+                output: &mut filament_semantic_value::catalog::projection::FieldFormatter<'_>,
+            ) -> Result<Option<()>, filament_semantic_value::catalog::projection::ProjectionFailure>
+            {
+                output.text("dynamic-key", "field-value")?;
+                Ok(Some(()))
+            }
+        }
+        let outcome = CallOutcome::FamilyIncomplete(
             fsl_foundation::semantic_incomplete::SemanticIncomplete {
                 code: "unavailable_observation".to_owned(),
                 cause: "missing-required-valuation".to_owned(),
-                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected,
                 occurrence_index: Some(2),
                 value_path: None,
-                source: None,
+                source: Some(Box::new(DynamicFields)),
             },
-        ));
+        );
+        let result = spine_run_result(&formal_source(), "seven", outcome, None, Some(owner))
+            .expect("the declared observation owner admits the original source projection");
         assert_eq!(
             result.value.as_value()["outcome"],
             serde_json::json!({
