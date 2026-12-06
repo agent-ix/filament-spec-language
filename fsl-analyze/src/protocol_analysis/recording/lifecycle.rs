@@ -443,6 +443,7 @@ pub(super) fn first_difference(left: &Observation, right: &Observation) -> Optio
 }
 
 /// Borrow the exact first different member; equality never formats a diagnostic.
+#[implements("FSpec-FR-737-AC-14")]
 fn binding_difference<'a>(
     left: &'a Observation,
     right: &'a Observation,
@@ -3265,6 +3266,7 @@ pub(super) fn deciding_key<'a>(
 
 /// The allocation-free borrowed lookup used by legacy raw source evaluation.
 /// This does not claim native funding or native recording authority.
+#[implements("FR-991-AC-4")]
 pub(super) fn deciding_key_legacy<'a>(
     assessment: &'a super::RecordingAssessment,
     protocol: &'a super::CheckedProtocol<'_>,

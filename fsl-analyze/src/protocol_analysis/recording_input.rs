@@ -70,6 +70,7 @@ pub(super) enum Repeat<'a> {
 }
 
 impl Repeat<'_> {
+    #[implements("FR-895-AC-1", "FR-990-AC-12")]
     pub fn node(&self) -> ProtocolNodeId {
         match self {
             Self::Source(repeat) => repeat.node,
@@ -77,6 +78,7 @@ impl Repeat<'_> {
         }
     }
 
+    #[implements("FR-895-AC-1", "FR-990-AC-12")]
     pub fn maximum(&self) -> Option<u64> {
         match self {
             Self::Source(repeat) => repeat.max,
@@ -1071,6 +1073,7 @@ impl<'a> Protocol<'a> {
 }
 
 /// Prepay the recording facade's owned rows and text on the original invocation.
+#[implements("FR-990-AC-12")]
 fn admit_package_metadata(
     input: &ModelCheckInput<'_>,
     form: &protocol_view::ProtocolExecutionView<'_>,
@@ -1135,6 +1138,7 @@ fn admit_package_metadata(
 }
 
 /// Charge the same original raw facade allowance and preserve its first denial.
+#[implements("FR-991-AC-4")]
 pub(super) fn raw_budget_charge(
     budget: &mut fsl_package::NativeJoinBudget,
     kind: filament_contract_model::NativeJoinChargeKind,

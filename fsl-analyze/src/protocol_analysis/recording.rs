@@ -249,6 +249,7 @@ impl RecordingAssessment {
     }
 
     /// Original raw-rule eligibility, retained before publication or wire output.
+    #[implements("FR-991-AC-4")]
     pub(super) fn absence_is_eligible(&self) -> bool {
         self.trace_position.is_none()
             && self.closure.state == "closed"
@@ -970,6 +971,7 @@ struct EffectOccurrenceDocument {
 }
 
 impl Observation {
+    #[implements("FR-895-AC-42", "FSpec-FR-737-AC-14")]
     fn is_forward(&self) -> bool {
         self.kind.protocol_node_kind().is_some() && self.replay_of.is_none()
     }
@@ -2129,6 +2131,7 @@ fn assess_with_input_retained_by<'a>(
 #[implements("FR-990-AC-12")]
 #[implements("FR-895-AC-58")]
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
+#[implements("FR-991-AC-4")]
 fn assess_admitted_input<'tables>(
     package: &CheckedPackage<'_, '_>,
     protocol: &CheckedProtocol<'_>,
@@ -2755,6 +2758,7 @@ fn has_fanout_scope(protocol: &CheckedProtocol) -> bool {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-6")]
 fn validate_closure_premises(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -2934,6 +2938,7 @@ fn validate_closure_premises(
 
 /// Count actual admitted workflow subjects, rather than equal replay rows.
 /// Contradictory complete-key facts have already refused in identity admission.
+#[implements("FSpec-FR-737-AC-14", "FR-895-AC-62", "FR-991-AC-4")]
 fn workflow_closure_scope_complete(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument<'_>,
@@ -3006,6 +3011,7 @@ fn workflow_closure_scope_complete(
 
 /// Classify equal admitted actions in role order, not observation-array order.
 /// The representative precedes every alias in the original causal relation.
+#[implements("FR-895-AC-42", "FSpec-FR-737-AC-14", "FR-895-AC-62")]
 fn classify_forward_replays(
     document: &mut RecordingDocument<'_>,
     input_bytes: usize,
@@ -3638,6 +3644,7 @@ pub(super) fn edge_publication_key(
 #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 #[implements("FR-895-AC-47", "FR-895-AC-48", "FR-895-AC-49", "FR-895-AC-50")]
 #[implements("FR-990-AC-15")]
+#[implements("FR-991-AC-4")]
 fn assess_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -5124,6 +5131,7 @@ fn channel_premise_obligations(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-13")]
+#[implements("FR-991-AC-4")]
 fn constraint_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -6890,6 +6898,7 @@ impl Fold for IterationCount<'_, '_, '_> {
     type Out = usize;
     type Err = core::convert::Infallible;
 
+    #[implements("FR-895-AC-42", "FSpec-FR-737-AC-14")]
     #[ix_trace_rs::string_edge]
     fn enter(
         &mut self,
@@ -7055,6 +7064,7 @@ impl<'r> Predecessors<'r, '_, '_, '_> {
     }
 
     /// How many observations of the step `name` the instance holds.
+    #[implements("FR-895-AC-42", "FSpec-FR-737-AC-14")]
     fn count(&self, name: &str) -> usize {
         let instance = &self.document.observations[self.position].instance;
         self.document
@@ -7066,6 +7076,7 @@ impl<'r> Predecessors<'r, '_, '_, '_> {
 
     /// Whether every step a `parallel` branch supplies was observed causally
     /// before the step.
+    #[implements("FR-895-AC-42", "FSpec-FR-737-AC-14")]
     fn done(&self, steps: &[Predecessor]) -> bool {
         let (protocol, document, position) = (self.protocol, self.document, self.position);
         let instance = &document.observations[position].instance;
@@ -7476,6 +7487,7 @@ fn repeat_control_verdict(
 /// when any of them was not observed at or before the observation, or when
 /// they disagree.
 #[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-45", "FSpec-FR-737-AC-14")]
 fn repeat_iteration(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -7698,6 +7710,7 @@ fn predicate_join_tables(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-1", "FR-990-AC-12")]
 fn control_repeat_limit(
     protocol: &CheckedProtocol,
     target: &fsl_semantics::check::CheckedControl,
@@ -9009,6 +9022,7 @@ mod walk_tests {
 }
 /// Assess once and compare the original decisive key before its facade drops.
 /// Legacy source comparison preserves its existing non-native raw semantics.
+#[implements("FR-991-AC-4")]
 pub(super) fn assess_selected_recording_against_decision(
     original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     selected_protocol: &str,
@@ -9077,6 +9091,7 @@ pub(super) fn assess_selected_recording_against_decision(
 /// # Errors
 /// Preserves the production assessor's ordinary admission and resource refusals.
 #[cfg(feature = "test-support")]
+#[implements("FR-991-AC-4", "FSpec-FR-737-AC-14")]
 pub fn recording_assessment_decision(
     original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     selected_protocol: &str,

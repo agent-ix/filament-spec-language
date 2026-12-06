@@ -1985,6 +1985,7 @@ pub fn replay_counterexample(
 }
 
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FR-991-AC-4")]
 fn replay_counterexample_in(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,

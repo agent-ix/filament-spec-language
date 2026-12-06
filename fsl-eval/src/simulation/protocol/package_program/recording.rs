@@ -10,6 +10,7 @@ use ix_trace_rs::implements;
 
 impl PackageProtocolProgram<'_> {
     /// The original admitted repeat maximum; unbounded and absent are distinct.
+    #[implements("FR-895-AC-1", "FR-990-AC-12")]
     pub fn recording_repeat_maximum(&self, node: ProtocolNodeId) -> Option<Option<u64>> {
         self.loops.get(&node).map(|repeat| repeat.max)
     }
