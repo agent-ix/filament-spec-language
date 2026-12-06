@@ -21,6 +21,7 @@ pub(in crate::qualification) enum Adapter {
     Lineage,
     View,
     ProtocolAnalysis,
+    RecordingAnalysis,
     ParseCst,
     LinkedProtocol,
     LinkedAssembly,
@@ -52,6 +53,11 @@ pub(in crate::qualification) const SUBJECTS: &[(ConsumerType, &str, Adapter)] = 
         ConsumerType::Tool,
         "protocol-analysis",
         Adapter::ProtocolAnalysis,
+    ),
+    (
+        ConsumerType::Tool,
+        "recording-analysis",
+        Adapter::RecordingAnalysis,
     ),
     (ConsumerType::Tool, "parse-cst", Adapter::ParseCst),
     (
@@ -131,6 +137,7 @@ pub(super) fn execute(
         Adapter::LinkedAssembly => {
             super::linked_protocol::execute_linked_assembly(inputs, overrides, limits)
         }
+        Adapter::RecordingAnalysis => super::recording_analysis::execute(inputs, overrides, analysis),
         Adapter::ProtocolRefinement => {
             super::protocol_refinement::execute(inputs, overrides, analysis)
         }
