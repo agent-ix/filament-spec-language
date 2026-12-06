@@ -252,7 +252,10 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
     let fsl_analyze::analyze::Settlement::Terminal(terminal) = &settlement else {
         panic!("cyclic threshold miss settles: {settlement:?}");
     };
-    assert_eq!(terminal.value(), &fsl_replay::TerminalValue::Refuted);
+    assert!(matches!(
+        terminal.value(),
+        fsl_replay::TerminalValue::Refuted
+    ));
 }
 
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-25", "FR-282-AC-19")]
@@ -475,14 +478,14 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
     );
     let mut exact = ExactProbLimits::default();
     exact.document.bytes = 0;
-    assert_eq!(probe(&source, exact, &Cancel::new()), Ok(false));
+    assert!(matches!(probe(&source, exact, &Cancel::new()), Ok(false)));
     let terminal = source
         .replace("self.attempts = 2 and not self.delivered", "true")
         .replace(
             "pre A using v on M::Msg::send_a { self.attempts < 2 or self.delivered }",
             "pre A using v on M::Msg::send_a { false }",
         );
-    assert_eq!(probe(&terminal, exact, &Cancel::new()), Ok(true));
+    assert!(matches!(probe(&terminal, exact, &Cancel::new()), Ok(true)));
     exact.model.limits.max_states = 0;
     assert!(matches!(
         probe(&source, exact, &Cancel::new()),
