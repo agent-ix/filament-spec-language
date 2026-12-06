@@ -386,6 +386,8 @@ fn package_state_graph_value(
         input.input().model_selections[0].identity,
         input.input().model_selections[1].identity
     );
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let package_run = check_state_graph(
         StateGraphRequest {
             fingerprint: None,
@@ -407,6 +409,7 @@ fn package_state_graph_value(
             seed: None,
             retained: None,
         },
+        &mut output_owner,
         &Cancel::new(),
     )
     .unwrap_or_else(|error| panic!("direct package state-graph check failed: {error:?}"));
@@ -429,7 +432,9 @@ fn package_state_graph_value(
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_owner,
     )
+    .expect("the package analysis completes")
     .into_iter()
     .next()
     .expect("one package-route record");
@@ -495,7 +500,10 @@ fn source_state_graph_run(
         seed: None,
         retained: None,
     };
-    check_state_graph(request, &Cancel::new()).expect("the source state graph runs")
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    check_state_graph(request, &mut output_owner, &Cancel::new())
+        .expect("the source state graph runs")
 }
 
 /// The one unknown terminal is discovered by the fixture's one transition;
@@ -1569,6 +1577,8 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
         )
         .model_item(),
     ];
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     items.map(|item| {
         let identity = fsl_replay::SubjectIdentity::of(&item.request.subject);
         let derived = crate::derived_request_support::derived_items(
@@ -1590,7 +1600,9 @@ fn settled_records(world: &Two) -> [fsl_analyze::analyze::AnalyzeRecord; 2] {
             vec![run],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_owner,
         )
+        .expect("the derived request completes")
         .remove(0)
     })
 }
