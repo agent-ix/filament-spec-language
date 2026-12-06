@@ -436,3 +436,84 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
         }
     }
 }
+
+/// A byte-read proof cap keeps its original source while the protocol row
+/// spells the effective uncertified certification through its existing codec.
+#[test]
+#[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-352-AC-14")]
+fn capped_protocol_settlement_preserves_effective_certification_and_source() {
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use std::sync::Arc;
+
+    for key in [projection(), realizability()] {
+        let expected = ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
+            key: key.clone(),
+            outcome: AnalysisOutcome::<(), ()>::Proved(()),
+        });
+        let expected_bytes = ProtocolAnalysisRecord::new(key.clone(), &expected, None)
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let source = Arc::new(TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Certified,
+        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        for sharing in 0..3 {
+            let capped = TerminalValue::Shared(Arc::clone(&source))
+                .try_cap_certification_from_bytes(&mut owner)
+                .expect("capping an existing source handle requires no new allocation");
+            let capped = match sharing {
+                0 => capped,
+                1 => TerminalValue::Shared(Arc::new(capped)),
+                2 => TerminalValue::Shared(Arc::new(TerminalValue::Shared(Arc::new(capped)))),
+                _ => unreachable!(),
+            };
+            assert!(matches!(capped.native_value(), TerminalValue::ProofView(_)));
+            let (basis, certification) = capped.proof_view().unwrap();
+            assert!(std::ptr::eq(basis, source.proof_view().unwrap().0));
+            assert_eq!(certification, Certification::Uncertified);
+            let held_sources = Arc::strong_count(&source);
+            let settlement = ProtocolAnalysisSettlement {
+                value: capped,
+                ..ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
+                    key: key.clone(),
+                    outcome: AnalysisOutcome::<(), ()>::Proved(()),
+                })
+            };
+            let actual = ProtocolAnalysisRecord::new(key.clone(), &settlement, None)
+                .expect("the existing protocol codec accepts an effective proof view")
+                .to_bytes()
+                .unwrap();
+            assert_eq!(actual, expected_bytes, "sharing form {sharing}");
+            assert_eq!(read(&actual).unwrap().to_bytes().unwrap(), expected_bytes);
+            assert_eq!(source.proof_view().unwrap().1, Certification::Certified);
+            assert_eq!(Arc::strong_count(&source), held_sources);
+            assert!(std::ptr::eq(
+                settlement.value.proof_view().unwrap().0,
+                source.proof_view().unwrap().0
+            ));
+        }
+        assert_eq!(owner.work_units(), 0);
+        assert_eq!(owner.output_bytes(), 0);
+    }
+
+    let unsupported_basis = Arc::new(TerminalValue::Proved {
+        basis: ProofBasis::Checks { success_checks: 1 },
+        certification: Certification::Certified,
+    });
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
+    let capped = TerminalValue::Shared(unsupported_basis)
+        .try_cap_certification_from_bytes(&mut owner)
+        .unwrap();
+    assert!(matches!(
+        ProtocolSettlementEntry::of(&capped, 8),
+        Err(ProtocolRecordError::NotProtocolSettlement)
+    ));
+}
