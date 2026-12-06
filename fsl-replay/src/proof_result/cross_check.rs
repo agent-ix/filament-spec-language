@@ -126,6 +126,7 @@ impl RecordedWarning {
         )
     }
 
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     fn load_pair(
         &self,
     ) -> Option<(

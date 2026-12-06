@@ -9,6 +9,9 @@ use ix_trace_rs::implements;
 
 use super::{RecordedWarning, TerminalRecord, TerminalValue};
 
+#[cfg(test)]
+mod tests;
+
 /// Native warnings before retention, or the same immutable admitted source.
 #[derive(Debug)]
 pub struct RecordWarnings(Storage);
@@ -31,6 +34,7 @@ pub struct RetainedLoadBufferingWarning {
 }
 
 impl From<Vec<crate::RecordWarning>> for RecordWarnings {
+    #[implements("FR-226-AC-6")]
     fn from(warnings: Vec<crate::RecordWarning>) -> Self {
         Self(Storage::Owned(warnings))
     }
@@ -45,6 +49,7 @@ impl Default for RecordWarnings {
 impl std::ops::Deref for RecordWarnings {
     type Target = [crate::RecordWarning];
 
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     fn deref(&self) -> &Self::Target {
         match &self.0 {
             Storage::Owned(warnings) => warnings,
@@ -123,6 +128,7 @@ impl RecordWarnings {
 }
 
 impl RetainedWarningSource {
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub(super) fn iter(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         (0..self.0.len()).map(|index| {
             RecordedWarning::RetainedLoadBuffering(RetainedLoadBufferingWarning {
@@ -160,6 +166,7 @@ impl From<Vec<RecordedWarning>> for TerminalWarnings {
 }
 
 impl TerminalWarnings {
+    #[implements("FSpec-FR-331-AC-87")]
     pub(super) fn retained_len(&self) -> usize {
         match self {
             Self::Owned(_) => 0,
@@ -167,6 +174,7 @@ impl TerminalWarnings {
         }
     }
 
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub(super) fn iter(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         let (owned, retained) = match self {
             Self::Owned(warnings) => (warnings.as_slice(), None),
@@ -187,6 +195,7 @@ pub(super) fn transitions_equal(
     right: &ModelTransition,
     owner: &mut OutputAdmission,
 ) -> Result<bool, OutputAdmissionFailure> {
+    #[implements("FSpec-FR-331-AC-87")]
     fn text(
         left: &str,
         right: &str,

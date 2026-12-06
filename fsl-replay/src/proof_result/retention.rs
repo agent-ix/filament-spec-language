@@ -109,6 +109,7 @@ impl TerminalValue {
     /// Admit the fixed warning-source layout together with the value, before
     /// either source moves or allocates. Only the sibling warning transaction
     /// supplies this checked, fixed type layout.
+    #[implements("FSpec-FR-331-AC-87")]
     pub(super) fn split_with_fixed_storage(
         self,
         additional: usize,
