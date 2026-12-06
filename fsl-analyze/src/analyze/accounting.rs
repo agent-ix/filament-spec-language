@@ -253,6 +253,7 @@ pub(crate) fn value_stop(
     Ok(())
 }
 
+#[implements("FR-621-AC-37")]
 pub(crate) fn incomplete_stop(
     accounting: &mut ItemAccounting,
     cause: &fsl_replay::IncompleteCause,

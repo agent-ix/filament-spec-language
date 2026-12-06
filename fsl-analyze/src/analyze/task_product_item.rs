@@ -85,6 +85,7 @@ impl TaskProof {
     ///
     /// # Errors
     /// Returns this complete original proof when its request owner refuses storage.
+    #[implements("FR-235-AC-1", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
     pub(super) fn into_settlement(
         self,
         outcome: &crate::zone_check::TaskProductSearchOutcome,
