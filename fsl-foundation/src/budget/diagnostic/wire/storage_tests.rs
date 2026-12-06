@@ -24,6 +24,7 @@ fn grant() -> DiagnosticGrant {
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         },
         max_candidates: 0,
     }
