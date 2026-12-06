@@ -45,6 +45,8 @@ mod plugin;
 mod plugin_read;
 mod plugin_replay;
 #[cfg(test)]
+mod hyper_retention_tests;
+#[cfg(test)]
 mod refusal_value_tests;
 mod retention;
 pub use retention::RetainedUncertifiedProof;
@@ -3693,7 +3695,7 @@ impl TerminalRecord {
     }
 }
 
-/// Why a public terminal-record construction was refused.
+/// Validation or retention denial that preserves the original hyper report.
 #[derive(Debug, thiserror::Error)]
 pub enum HyperTerminalRetentionError {
     /// The original report fails a terminal-record evidence invariant.
