@@ -591,7 +591,7 @@ fn an_undefined_atom_refutes_only_where_time_diverges() {
 
     match claim(&ticker(true), ZoneCheckLimits::default(), &Cancel::new()) {
         ZoneCheckOutcome::Undecided { cause, .. } => {
-            assert_eq!(cause, ZoneUndecided::NoAdmittedBehaviour);
+            assert!(matches!(cause, ZoneUndecided::NoAdmittedBehaviour));
         }
         other => panic!("expected no admitted behaviour, got {other:?}"),
     }
@@ -738,7 +738,7 @@ fn a_quiescent_terminal_state_is_a_deadlock_over_time() {
     ));
     match delayed {
         ZoneCheckOutcome::Undecided { cause, .. } => {
-            assert_eq!(cause, ZoneUndecided::DeadlockAfterDelay);
+            assert!(matches!(cause, ZoneUndecided::DeadlockAfterDelay));
         }
         other => panic!("expected a deadlock after a delay, got {other:?}"),
     }
@@ -783,7 +783,7 @@ fn a_covered_successor_hides_no_deadlock() {
     };
     match entered("<= 1 ms") {
         ZoneCheckOutcome::Undecided { cause, .. } => {
-            assert_eq!(cause, ZoneUndecided::DeadlockAfterDelay);
+            assert!(matches!(cause, ZoneUndecided::DeadlockAfterDelay));
         }
         other => panic!("expected the item not proved, got {other:?}"),
     }
@@ -1041,10 +1041,10 @@ pub(crate) fn check_over(
 /// FR-244 "Reachability part", checked by the core (FR-245): every edge's
 /// successor is covered by its target, and the certificate is accepted.
 pub(crate) fn assert_edges_cover(world: &World, certificate: &Certificate) {
-    assert_eq!(
+    assert!(matches!(
         check(world, certificate, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Accepted)
-    );
+    ));
 }
 
 /// Part of FR-244-AC-1 (TC-699): `NoLateReply` over `Rpc` with `T = 4 ms`
@@ -1352,7 +1352,7 @@ fn a_request_obligation_must_be_its_items() {
         },
         &Cancel::new(),
     );
-    assert_eq!(refused.unwrap_err(), ZoneCheckRefusal::ObligationMismatch);
+    assert!(matches!(refused, Err(ZoneCheckRefusal::ObligationMismatch)));
     let refused = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1367,7 +1367,7 @@ fn a_request_obligation_must_be_its_items() {
         },
         &Cancel::new(),
     );
-    assert_eq!(refused.unwrap_err(), ZoneCheckRefusal::ObligationMismatch);
+    assert!(matches!(refused, Err(ZoneCheckRefusal::ObligationMismatch)));
 }
 
 /// `body` as the clause `W` under the timed profile, read over model time
@@ -1697,10 +1697,7 @@ fn a_nested_window_is_read_by_the_timed_claim_automaton() {
         "{settlement:?}"
     );
     let punctual = going_late(2, "eventually[0 ms, 3 ms] always[1 ms, 1 ms] holds(c.late)");
-    assert_eq!(
-        request(&punctual).unwrap_err(),
-        ZoneCheckRefusal::UnsupportedForm
-    );
+    assert!(matches!(request(&punctual), Err(ZoneCheckRefusal::UnsupportedForm)));
 }
 
 /// FR-242: a claim needing more automaton clocks than the construction
@@ -1711,10 +1708,7 @@ fn a_nested_window_is_read_by_the_timed_claim_automaton() {
 #[test]
 fn a_claim_past_the_clock_limit_is_refused_alike() {
     let wide = going_late(2, "eventually always[32 ms, 33 ms] holds(c.late)");
-    assert_eq!(
-        request(&wide).unwrap_err(),
-        ZoneCheckRefusal::UnsupportedForm
-    );
+    assert!(matches!(request(&wide), Err(ZoneCheckRefusal::UnsupportedForm)));
     // A certificate of another claim, renamed to the wide claim's
     // obligation so that the checker rebuilds its automaton.
     let mut certificate = proved(claim(
@@ -1761,10 +1755,10 @@ fn a_repeated_interval_is_read_by_bounded_copies() {
     let body = "eventually[0 ms, 1 ms] always[1 ms, 2 ms] holds(c.late)";
     let early = going_late(2, body);
     let certificate = proved(claim(&early, ZoneCheckLimits::default(), &Cancel::new()));
-    assert_eq!(
+    assert!(matches!(
         check(&early, &certificate, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Accepted)
-    );
+    ));
     let pinged = going_late_with_pings(4, body);
     let counterexample = violated(claim(&pinged, ZoneCheckLimits::default(), &Cancel::new()));
     let settlement = crate::zone_replay::replay(&pinged, &counterexample).expect("replays");
@@ -1960,11 +1954,17 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
                 &mut meter,
             )
             .expect("the evaluator reads the lasso");
-            assert_eq!(
-                verdict, reference,
-                "{formula} on {:?}, p {:?}, q {:?}, odd {:?}",
-                unrolled.stamps, unrolled.p, unrolled.q, unrolled.odd
-            );
+            match (&verdict, &reference) {
+                (TemporalOutcome::Holds, TemporalOutcome::Holds) => {}
+                (
+                    TemporalOutcome::Violated { at: actual },
+                    TemporalOutcome::Violated { at: expected },
+                ) => assert_eq!(actual, expected),
+                (actual, expected) => panic!(
+                    "{formula} on {:?}, p {:?}, q {:?}, odd {:?}: {actual:?} != {expected:?}",
+                    unrolled.stamps, unrolled.p, unrolled.q, unrolled.odd
+                ),
+            }
             match reference {
                 TemporalOutcome::Holds => held += 1,
                 TemporalOutcome::Violated { .. } => failed += 1,
