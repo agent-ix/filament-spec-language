@@ -254,9 +254,9 @@ choice of insertion or deletion strategy. The projection SHALL contain no consta
 member and SHALL neither apply the edits nor admit a semantic package.
 
 The `tool/linked-assembly` subject SHALL admit exactly one listed
-`native-compile/1` request whose source array names at least two distinct model
-package identities and whose source, library and model references all resolve
-to files listed in the vector. It SHALL run source admission, cross-unit model
+`native-compile/1` request whose `request.models` references resolve to at
+least two distinct model package identities and whose source, library and model
+references all resolve to files listed in the vector. It SHALL run source admission, cross-unit model
 assembly and checked-package admission through the public compiler and
 model-intake APIs. Its value projection SHALL retain each protocol and role's
 selected model package and original member identity in protocol/role order.
@@ -745,7 +745,7 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-70 | A tool/planner-settlement vector admits its full FR-492 request through the original admitted analyze operation and selected effective composition, retaining the bound declaration, effective profile policy, original cumulative native ledger and complete original request references/settings. Its semantic projection retains all slot outcomes and discharge sources. Wrong source-authorized assumptions and mismatching embedded full request/result pairs retain their distinct typed refusal pointers. | Test |
 | FR-350-AC-71 | A tool/composition-analysis vector compares the actual public native cycle disposition, ordered cycle members and absent backend/basis, alongside its independent Local result. Changing the expected cycle cause or a discharge pool index fails comparison. No supplied premise authorizes another declaration or operation. | Test |
 | FR-350-AC-72 | A tool/protocol-refinement vector reaches actual native admission, checking and replay and compares label, proof basis, certification, settlement basis, typed failure and actual typed replay status/cause/limit. Source and genuinely admitted-package routes agree for the independently authored CAS and lost-update cases; a changed expected failure position fails comparison. No Boolean or result label supplies replay authority. | Test |
-| FR-350-AC-73 | A tool/linked-assembly vector assembles at least two distinct model package identities named by the native-compile request through public model intake, compiles and reads the checked package, and compares each selected role member's original package and node identity. Equal local port names across packages remain distinct; an unresolved port retains its typed source-owned refusal. Reordering independent listed units preserves each binding; substituting the expected package/member makes comparison fail. | Test |
+| FR-350-AC-73 | A tool/linked-assembly vector's `request.models` references resolve to at least two distinct model package identities through public model intake; it compiles and reads the checked package, and compares each selected role member's original package and node identity. Equal local port names across packages remain distinct; an unresolved port retains its typed source-owned refusal. Reordering independent listed units preserves each binding; substituting the expected package/member makes comparison fail. | Test |
 
 ## Dependencies
 
