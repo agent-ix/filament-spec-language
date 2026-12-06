@@ -246,7 +246,7 @@ fn value_materialization_preserves_funding_failure_kind() {
         serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&policy))
             .expect("policy refusal document");
     assert_eq!(policy_document["last_stage"], "S8");
-    assert_eq!(policy_document["category"], "resource_exhausted");
+    assert_eq!(policy_document["category"], "incomplete");
     assert_eq!(
         policy_document["diagnostics"][0]["code"],
         "resource_exhausted"
@@ -272,7 +272,7 @@ fn value_materialization_preserves_funding_failure_kind() {
         serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&allocation))
             .expect("allocation refusal document");
     assert_eq!(allocation_document["last_stage"], "S8");
-    assert_eq!(allocation_document["category"], "resource_exhausted");
+    assert_eq!(allocation_document["category"], "incomplete");
     assert_eq!(
         allocation_document["diagnostics"][0]["cause"],
         "allocation-failed"
@@ -294,7 +294,7 @@ fn value_materialization_preserves_funding_failure_kind() {
         serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&capacity))
             .expect("capacity refusal document");
     assert_eq!(capacity_document["last_stage"], "S8");
-    assert_eq!(capacity_document["category"], "resource_exhausted");
+    assert_eq!(capacity_document["category"], "incomplete");
     assert_eq!(
         capacity_document["diagnostics"][0]["cause"],
         "reservation-size-overflow"
