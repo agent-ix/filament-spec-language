@@ -2286,14 +2286,16 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
                 records[0].settlement
             )
         });
-        assert_eq!(
-            terminal.value(),
-            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: 1,
-                required: None,
-            }),
-            "{claim}",
+        assert!(
+            matches!(
+                terminal.value(),
+                TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                    value: 1,
+                    required: None,
+                })
+            ),
+            "{claim}"
         );
     }
 }
@@ -2830,13 +2832,15 @@ fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
          { expected elapsed until holds(c.late) >= 2 ms }\n",
     );
     let record = settle_limited(&world, "MeanHigh", |limits| limits.max_iterations = 10_000);
-    assert_eq!(
-        record.terminal().expect("a terminal record").value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxIterations,
-            value: 10_000,
-            required: None,
-        }),
+    assert!(
+        matches!(
+            record.terminal().expect("a terminal record").value(),
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxIterations,
+                value: 10_000,
+                required: None,
+            })
+        ),
         "{record:#?}"
     );
 }
@@ -3022,13 +3026,15 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
 fn a_timed_deadline_past_the_rational_budget_settles_incomplete_naming_the_limit() {
     let world = retx(GUARD, true, "", &every_deadlines());
     let record = settle_with_rational_bits(&world, "Strict", 4);
-    assert_eq!(
-        record.terminal().expect("a terminal record").value(),
-        &TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits,
-            value: 4,
-            required: None,
-        }),
+    assert!(
+        matches!(
+            record.terminal().expect("a terminal record").value(),
+            TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits,
+                value: 4,
+                required: None,
+            })
+        ),
         "{record:#?}"
     );
 }
@@ -3466,13 +3472,15 @@ fn a_region_subject_over_a_region_limit_settles_limit_reached_naming_the_setting
         );
         if admitted > 0 {
             let refused = settle_limited(&world, "Deadline", |limits| set(limits, admitted - 1));
-            assert_eq!(
-                refused.terminal().expect("a terminal record").value(),
-                &TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                    limit,
-                    value: admitted - 1,
-                    required: None,
-                }),
+            assert!(
+                matches!(
+                    refused.terminal().expect("a terminal record").value(),
+                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                        limit: actual_limit,
+                        value: actual_value,
+                        required: None,
+                    }) if *actual_limit == limit && *actual_value == admitted - 1
+                ),
                 "{limit:?} one below {admitted}: {refused:#?}"
             );
         }
@@ -4371,14 +4379,14 @@ fn limits_and_cancellation_keep_their_own_cause() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("terminal").value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::CertificateMaxWorkingBytes,
             value: 1,
             required: None,
         })
-    );
+    ));
     assert_eq!(record.region_cause, None);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
