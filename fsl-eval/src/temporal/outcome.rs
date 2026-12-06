@@ -2,11 +2,14 @@
 //! What the temporal evaluator returns: an outcome that settles the clause
 //! on the trace, and the typed refusals of a trace it cannot read.
 
+use std::sync::Arc;
+
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_exact::Incomplete;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::FairnessConstraint;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
 use super::letters::UndefinedCause;
@@ -64,6 +67,9 @@ pub enum TemporalOutcome {
     Incomplete(Incomplete),
     /// A semantic family result was incomplete independently of the kernel meter.
     FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    /// The same original family cause retained under the request's output owner.
+    /// This storage form has the native meaning of [`Self::FamilyIncomplete`].
+    FamilyIncompleteShared(Arc<crate::semantic_incomplete::SemanticIncomplete>),
     /// A window aggregate outgrew `max_window_values` (FR-194; ADR-018
     /// V-7); no truth value.
     WindowLimitReached(WindowLimitReached),
@@ -90,6 +96,42 @@ impl TemporalOutcomeView {
 }
 
 impl TemporalOutcome {
+    /// Retain an original family cause for repeated views under this request's owner.
+    /// Ordinary outcomes and already retained causes move unchanged without admission.
+    ///
+    /// # Errors
+    /// Returns the original owned outcome and exact admission refusal before allocation.
+    #[allow(
+        clippy::result_large_err,
+        reason = "Admission denial returns the original native outcome without allocation"
+    )]
+    pub fn try_share_family(
+        self,
+        owner: &mut OutputAdmission,
+    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
+        let Self::FamilyIncomplete(cause) = self else {
+            return Ok(self);
+        };
+        if let Err(failure) = owner.admit_output_materialization(Self::shared_family_bytes()) {
+            return Err((Self::FamilyIncomplete(cause), failure));
+        }
+        Ok(Self::FamilyIncompleteShared(Arc::new(cause)))
+    }
+
+    fn shared_family_bytes() -> usize {
+        std::alloc::Layout::new::<(
+            std::sync::atomic::AtomicUsize,
+            std::sync::atomic::AtomicUsize,
+        )>()
+        .extend(std::alloc::Layout::new::<
+            crate::semantic_incomplete::SemanticIncomplete,
+        >())
+        .expect("Arc header and original semantic incomplete storage fit address space")
+        .0
+        .pad_to_align()
+        .size()
+    }
+
     /// The ADR-013 O-16 category of this outcome (FR-327 "Results").
     pub fn category(&self) -> Category {
         match self {
@@ -98,9 +140,10 @@ impl TemporalOutcome {
             Self::InsufficientData(_) => Category::Undefined,
             Self::Pending => Category::Inconclusive,
             Self::MissingFairnessPremise { .. } => Category::Unsupported,
-            Self::Incomplete(_) | Self::FamilyIncomplete(_) | Self::WindowLimitReached(_) => {
-                Category::Incomplete
-            }
+            Self::Incomplete(_)
+            | Self::FamilyIncomplete(_)
+            | Self::FamilyIncompleteShared(_)
+            | Self::WindowLimitReached(_) => Category::Incomplete,
         }
     }
 }
@@ -293,5 +336,134 @@ impl TemporalRefusal {
             },
             Self::Fault(fault) => fault.catalog_code(),
         }
+    }
+}
+
+#[cfg(test)]
+mod retained_family_tests {
+    use super::*;
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use fsl_foundation::semantic_incomplete::IncompleteFields;
+    use ix_trace_rs::trace;
+
+    #[derive(Debug)]
+    struct OriginalCause(u8);
+
+    impl IncompleteCoded for OriginalCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "unclosed-subtypes")
+        }
+
+        fn occurrence_index(&self) -> Option<usize> {
+            Some(usize::from(self.0))
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn shared_family_retains_the_original_source_and_admits_once() {
+        let original: Box<dyn IncompleteCoded> = Box::new(OriginalCause(7));
+        let original_pointer = std::ptr::from_ref(original.as_ref());
+        let cause = crate::semantic_incomplete::snapshot(original);
+        let code_pointer = cause.code.as_ptr();
+        let bytes = TemporalOutcome::shared_family_bytes();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::try_from(bytes).expect("the fixed initialized allocation fits u64"),
+        });
+        let outcome = TemporalOutcome::FamilyIncomplete(cause)
+            .try_share_family(&mut owner)
+            .expect("the actual initialized allocation is funded");
+        assert_eq!(outcome.category(), Category::Incomplete);
+        let TemporalOutcome::FamilyIncompleteShared(cause) = &outcome else {
+            panic!("the admitted original cause is retained");
+        };
+        assert_eq!(cause.code.as_ptr(), code_pointer);
+        assert_eq!(cause.code, "incomplete_population");
+        assert_eq!(cause.cause, "unclosed-subtypes");
+        assert_eq!(cause.occurrence_index, Some(7));
+        assert!(matches!(cause.fields, IncompleteFields::Unprojected));
+        assert!(cause.value_path.is_none());
+        assert!(std::ptr::eq(
+            cause
+                .source
+                .as_deref()
+                .expect("the original typed cause remains"),
+            original_pointer,
+        ));
+        let held = Arc::clone(cause);
+        let outcome = outcome
+            .try_share_family(&mut owner)
+            .expect("an existing handle needs no further admission");
+        let TemporalOutcome::FamilyIncompleteShared(cause) = outcome else {
+            panic!("the existing shared representation is preserved");
+        };
+        assert!(Arc::ptr_eq(&held, &cause));
+        assert_eq!(
+            owner.output_bytes(),
+            u64::try_from(bytes).expect("small fixed allocation")
+        );
+        assert_eq!(owner.work_units(), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn family_retention_denial_returns_the_original_owned_outcome() {
+        let original: Box<dyn IncompleteCoded> = Box::new(OriginalCause(7));
+        let original_pointer = std::ptr::from_ref(original.as_ref());
+        let cause = crate::semantic_incomplete::snapshot(original);
+        let code_pointer = cause.code.as_ptr();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let (outcome, failure) = TemporalOutcome::FamilyIncomplete(cause)
+            .try_share_family(&mut owner)
+            .expect_err("no initialized allocation is admitted");
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: 0,
+                consumed: 0,
+                requested: u64::try_from(TemporalOutcome::shared_family_bytes())
+                    .expect("small fixed allocation"),
+            }
+        );
+        let TemporalOutcome::FamilyIncomplete(cause) = outcome else {
+            panic!("denial returns the original owned representation");
+        };
+        assert_eq!(cause.code.as_ptr(), code_pointer);
+        assert_eq!(cause.code, "incomplete_population");
+        assert_eq!(cause.cause, "unclosed-subtypes");
+        assert_eq!(cause.occurrence_index, Some(7));
+        assert!(matches!(cause.fields, IncompleteFields::Unprojected));
+        assert!(cause.value_path.is_none());
+        assert!(std::ptr::eq(
+            cause.source.as_deref().expect("original source"),
+            original_pointer
+        ));
+        assert_eq!(owner.work_units(), 0);
+        assert_eq!(owner.output_bytes(), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn ordinary_outcomes_move_without_retention_admission() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let holds = TemporalOutcome::Holds
+            .try_share_family(&mut owner)
+            .expect("an ordinary value needs no shared source");
+        assert!(matches!(holds, TemporalOutcome::Holds));
+        let pending = TemporalOutcome::Pending
+            .try_share_family(&mut owner)
+            .expect("the same empty owner still admits an ordinary move");
+        assert!(matches!(pending, TemporalOutcome::Pending));
+        assert_eq!(owner.work_units(), 0);
+        assert_eq!(owner.output_bytes(), 0);
     }
 }
