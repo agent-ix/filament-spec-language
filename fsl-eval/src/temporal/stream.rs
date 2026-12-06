@@ -310,7 +310,7 @@ pub enum StreamStop {
 }
 
 /// The outcome a read that stopped fixes for every longer prefix.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 enum Ended {
     FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
     WindowLimit(WindowLimitReached),

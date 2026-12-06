@@ -110,7 +110,7 @@ fn native_text_retention_preserves_original_denial_and_input() {
             let (result, actual) = retained_bytes(&original, expected - 1);
             assert!(matches!(result,
                 Err(ProjectionStop::Owned(BudgetStop::Limit(stop)))
-                if stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, expected - 1, u128::from(expected))));
+                if stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, expected - 1, expected)));
             assert!(actual < expected);
             let Value::Text(text) = &original else {
                 panic!("original native Text")

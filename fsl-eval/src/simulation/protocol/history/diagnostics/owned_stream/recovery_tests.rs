@@ -274,17 +274,8 @@ fn actual_early_source_constructor_without_execution_is_incomplete_before_any_ou
             // Genuine supplied subject error, resolved against the SAME checked
             // graph. This is not a fabricated diagnostic cause or a subject
             // reconstructed from a returned ProtocolSystem/certificate.
-            let unknown = crate::model_subject::ProtocolSubject {
-                model: crate::model_subject::ModelSubject {
-                    simulation: source_subject.model.simulation.clone(),
-                    proof_bounds: source_subject.model.proof_bounds.clone(),
-                },
-                protocol: "Undeclared".to_owned(),
-                over: source_subject.over.clone(),
-                roles: source_subject.roles.clone(),
-                capacities: source_subject.capacities.clone(),
-                memory: source_subject.memory.clone(),
-            };
+            let mut unknown = source_subject.clone();
+            unknown.protocol = "Undeclared".to_owned();
             let max_live_instances = source.max_live_instances;
             let session = source.model.native_protocol_session_policy();
             let request = Cancel::new();

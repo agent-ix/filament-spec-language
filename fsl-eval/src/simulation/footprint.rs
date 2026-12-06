@@ -402,8 +402,8 @@ pub fn independent(t: &Footprint, u: &Footprint) -> bool {
 mod funded_location_tests {
     use super::*;
     use filament_exact::{
-        Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, ObjectId, Reservation,
-        ReservationDenied, ScalarLimits, UniverseId,
+        Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, ObjectId, ReservationDenied,
+        ScalarLimits, UniverseId,
     };
     use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
     use fsl_foundation::diagnostic::DiagnosticFrameError;
@@ -443,8 +443,6 @@ mod funded_location_tests {
                     .map_err(DiagnosticFrameError::Budget),
             )
         }
-    }
-    impl Reservation for Admission<'_> {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
             if self.first.is_some() {
                 return Err(ReservationDenied);

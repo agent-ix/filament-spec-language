@@ -493,7 +493,36 @@ fn native_frame_raw_stops_retain_actual_cause_point_session_and_charges() {
             assert!(matches!(adapted, DiagnosticEvaluation::Stopped {
                 cause: fsl_foundation::budget::DiagnosticStop::KernelAccounting { record, .. }, ..
             } if record == records[1]));
-            let source_adapted = super::diagnostic::evaluation(Ok(source_raw), &source_meter);
+            let source_owner = fsl_foundation::budget::DiagnosticBudget::new(
+                0,
+                limits,
+                &filament_exact::Cancel::new(),
+            );
+            let body = &source
+                .graph()
+                .protocol("Frames")
+                .expect("Frames")
+                .obligations
+                .captures[0]
+                .initializer;
+            let source_adapted = super::evaluate_protocol_slot_diagnostic(
+                source,
+                body,
+                source_frame(
+                    source,
+                    Some(Value::Reference(owner.clone())),
+                    ReferenceOrigins::default(),
+                    None,
+                ),
+                observation
+                    .authority()
+                    .expect("current authority")
+                    .environment(),
+                session,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &source_owner,
+            )
+            .expect("the source diagnostic wrapper delegates");
             assert!(matches!(source_adapted, DiagnosticEvaluation::Stopped {
                 cause: fsl_foundation::budget::DiagnosticStop::KernelAccounting { record, .. }, ..
             } if record == records[0]));

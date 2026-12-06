@@ -447,7 +447,7 @@ fn copied_text_denial_precedes_clone_and_keeps_original_owner_cause() {
                 ));
             });
             assert!(matches!(budget.stopped, Some(BudgetStop::Limit(stop))
-                if stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, expected - 1, u128::from(expected))));
+                if stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, expected - 1, expected)));
             assert_eq!(text.payload().as_str(), "e\u{301}");
             assert_eq!(
                 text.retained(),

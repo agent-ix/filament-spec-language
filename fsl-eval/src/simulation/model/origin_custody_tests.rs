@@ -284,8 +284,7 @@ fn source_and_strict_bare_initial_reader_origins_survive_the_same_observer() {
             let generated = system
                 .generated_initial()
                 .next()
-                .expect("actual initial generator")
-                .expect("fixture native state generation succeeds");
+                .expect("actual initial generator");
             assert!(
                 parent_has_population(system, &generated, &observe(system, &generated)),
                 "unchanged original choice keeps custody"

@@ -32,7 +32,7 @@ pub(super) fn with_native_text_routes(use_value: impl FnMut(&str, Value)) {
 fn with_named_native_routes(names: &[&str], mut use_value: impl FnMut(&str, Value)) {
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
-function wide using v(): Integer pure { 18446744073709551616 * 18446744073709551616 }
+function wide using v(): Integer pure { 340282366920938463463374607431768211456 }
 function small using v(): Integer pure { 7 }
 function zero using v(): Integer pure { 0 }
 function ratio using v(): Rational[0, 20; 1, 10] pure { rational(7, 3) }
@@ -69,7 +69,7 @@ function spelling using v(): Text[0, 8; unicode-scalars] pure { Text("\u0061") }
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("domain-copy-work").expect("native library"),
-        &fsl_semantics::model::intake::PackageInput::default(),
+        &[],
         V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
     )

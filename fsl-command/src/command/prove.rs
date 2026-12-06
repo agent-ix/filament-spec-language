@@ -166,6 +166,7 @@ pub fn prove_with_providers_and_limits_and_certification(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay::outcome::accounting::AccountingSettlement;
     use fsl_replay::read_outcome_document;
     use ix_trace_rs::trace;
 

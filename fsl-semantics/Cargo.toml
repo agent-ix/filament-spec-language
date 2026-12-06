@@ -26,8 +26,8 @@ allocation-counter-tests = ["dep:allocation-counter"]
 # dependency that does.
 test-support = ["fsl-forms/test-support"]
 
-# ADR-011 §6.1 layer 3 depends on "2, F, SV, K" only; FCD crates belong to the
-# outer `fsl-model-intake` adapter. The root crate's `tests/it/family_outcome_layering.rs`
+# ADR-011 §6.1 layer 3 depends on "2, F, SV, K" only; the FCD crates are named by
+# `model::intake` alone. The root crate's `tests/it/family_outcome_layering.rs`
 # (TC-390) asserts that this table names no other workspace crate.
 [dependencies]
 allocation-counter = { version = "0.8.1", optional = true }
@@ -44,7 +44,7 @@ filament-semantic-value = { workspace = true }
 filament-contract-model = { workspace = true }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1).
 filament-walk = { workspace = true }
-serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", "arbitrary_precision"] }
+serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value"] }
 serde_path_to_error = "0.1.20"
 # ADR-013 §2 (ADR-013:113): the one RFC 8785 implementation. Every FSL
 # normalized identity encodes through it.
@@ -55,6 +55,8 @@ thiserror = "2.0.20"
 # FSpec FR-450 "Rust spellings": the identifier syntax of a `guarantee` declaration's Rust strings.
 unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
+agent-ix-extraction-frontend = { workspace = true }
+agent-ix-semantic-ir = { workspace = true }
 
 [dev-dependencies]
 # Tests run S1 directly (FR-091-AC-20). Shipped code reaches S1 only through
@@ -64,7 +66,7 @@ fsl-cst = { path = "../fsl-cst" }
 # normalization takes per declaration (FR-083).
 filament-specification = { workspace = true }
 # The owner's audited allocator fixture isolates denial to the current test thread.
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "4cd56e1cca7f5ecdf72bbb17e48737b458c3313f" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
 # `tests/it/{ieee_profiles,quantities}.rs` build expected big-integer values.
 num-bigint = "0.4.8"
 num-traits = "0.2.19"

@@ -3,7 +3,7 @@
 //! independent. Checked fixture preparation is outside this component budget.
 
 use super::*;
-use crate::simulation::test_world::{Model, World as Fixture};
+use crate::simulation::sampled::world::{Model, World as Fixture};
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop};
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
@@ -233,7 +233,7 @@ fn private_diagnostic_decimal_keeps_native_value_and_ordinary_loss_log() {
     )
     .run_protocol_frame_diagnostic(
         body.root().evaluator_node(),
-        vec![None; body.frame_slots(1)],
+        vec![None],
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::new(),
     )

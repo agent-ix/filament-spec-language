@@ -106,11 +106,9 @@ fn measured(model: ModelSystem<'_>, retained: u64, work: u64, cancelled: bool) -
             if first.borrow().is_none() {
                 *first.borrow_mut() = Some(original);
             }
-            Err(crate::simulation::ExpansionStop {
-                cause: crate::simulation::model::EXHAUSTED,
-                limit: None,
-                allocation_requested: None,
-            })
+            Err(crate::simulation::model::walk::stop(
+                crate::simulation::model::EXHAUSTED,
+            ))
         }
     };
     #[cfg(feature = "test-support")]
@@ -204,14 +202,8 @@ fn source_and_strict_bare_first_state_uses_original_native_order_and_custody() {
     for input in [Input::Snapshot, Input::Product] {
         with_models(input, |route, model| {
             let mut original = model.generated_initial();
-            let expected = original
-                .next()
-                .expect("ordinary native first member")
-                .expect("native first state generation succeeds");
-            let second = original
-                .next()
-                .transpose()
-                .expect("native second state generation succeeds");
+            let expected = original.next().expect("ordinary native first member");
+            let second = original.next();
             drop(original);
             if matches!(input, Input::Product) {
                 assert!(
@@ -355,11 +347,9 @@ fn original_first_state_cache_reuses_success_and_genuine_exhaustion_without_rege
                     if first.borrow().is_none() {
                         *first.borrow_mut() = Some(original);
                     }
-                    Err(crate::simulation::ExpansionStop {
-                        cause: crate::simulation::model::EXHAUSTED,
-                        limit: None,
-                        allocation_requested: None,
-                    })
+                    Err(crate::simulation::model::walk::stop(
+                        crate::simulation::model::EXHAUSTED,
+                    ))
                 }
             };
             #[cfg(feature = "test-support")]
@@ -427,11 +417,9 @@ fn original_first_state_cache_never_publishes_preparation_denial_as_exhaustion()
                 if first.borrow().is_none() {
                     *first.borrow_mut() = Some(original);
                 }
-                Err(crate::simulation::ExpansionStop {
-                    cause: crate::simulation::model::EXHAUSTED,
-                    limit: None,
-                    allocation_requested: None,
-                })
+                Err(crate::simulation::model::walk::stop(
+                    crate::simulation::model::EXHAUSTED,
+                ))
             }
         };
         assert!(

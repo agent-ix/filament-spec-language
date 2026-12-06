@@ -25,11 +25,7 @@ struct Attempt {
     usage: DiagnosticUsage,
 }
 fn unwind() -> ExpansionStop {
-    crate::simulation::ExpansionStop {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-    }
+    crate::simulation::model::walk::stop(crate::simulation::model::EXHAUSTED)
 }
 fn attempt(
     system: ProtocolSystem<'_, Sc>,

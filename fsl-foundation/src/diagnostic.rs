@@ -8,16 +8,24 @@ use alloc::{
     vec::Vec,
 };
 
+mod admission_path;
 mod budget;
+#[cfg(target_has_atomic = "64")]
+mod evaluation;
 mod fault;
 mod locus;
 mod stage;
+mod warning;
+pub use admission_path::AdmissionPath;
 pub use budget::{BudgetDenial, BudgetOwner, DeniedCharge};
+#[cfg(target_has_atomic = "64")]
+pub use evaluation::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
 pub use fault::FaultEnvelope;
 pub use locus::{InvalidJsonPointer, JsonPointer, Locus, UnresolvedLocus};
 pub use stage::{
     LimitExceeded, LimitKind, RenderedLimit, RequestKind, StageFailure, StageWork, Staged, Stopped,
 };
+pub use warning::LoadBufferingWarning;
 
 pub use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{CatalogCoded, Category};
@@ -135,6 +143,9 @@ pub enum Code {
     InvalidModelBinding,
     /// Native runtime artifact structure or selected runtime data is invalid.
     InvalidRuntimeInput,
+    /// A native caller supplied noncanonical transition text, a null receiver,
+    /// or a transition identity without canonical bytes.
+    InvalidModelTransition,
     /// An invocation result or value is unavailable in the requested access form.
     WrongSnapshot,
     /// Native types, nominal identities or operator constraints disagree.
@@ -228,6 +239,7 @@ impl Code {
             Self::ConflictingDeclaration => "conflicting_declaration",
             Self::InvalidModelBinding => "invalid_model_binding",
             Self::InvalidRuntimeInput => "invalid_runtime_input",
+            Self::InvalidModelTransition => "invalid_model_transition",
             Self::WrongSnapshot => "wrong_snapshot",
             Self::IllTyped => "ill_typed",
             Self::UndefinedExpression => "undefined_expression",
@@ -286,6 +298,7 @@ impl Code {
             Self::ConflictingDeclaration,
             Self::InvalidModelBinding,
             Self::InvalidRuntimeInput,
+            Self::InvalidModelTransition,
             Self::WrongSnapshot,
             Self::IllTyped,
             Self::UndefinedExpression,
@@ -748,6 +761,7 @@ const CATALOG_CATEGORIES: [(&str, Category); 53] = [
     ("ieee_rational_out_of_domain", Category::Refusal),
     ("wrong_snapshot", Category::Refusal),
     ("invalid_runtime_input", Category::Refusal),
+    ("invalid_model_transition", Category::Refusal),
     ("unavailable_observation", Category::Incomplete),
     ("incomplete_population", Category::Incomplete),
     ("foreign_reference", Category::Refusal),

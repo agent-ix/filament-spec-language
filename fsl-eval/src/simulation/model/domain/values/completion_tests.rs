@@ -43,12 +43,7 @@ impl Operation {
             Self::Compare => Native::Order(value.cmp(three)),
             Self::Render => Native::Text(value.to_string()),
             Self::Count => Native::Count(value.to_string().parse().unwrap_or(u128::MAX)),
-            Self::Parse(index) => Native::One(
-                index
-                    .to_string()
-                    .parse::<Integer>()
-                    .expect("a u128 decimal is an exact integer"),
-            ),
+            Self::Parse(index) => Native::One(Integer::from(index)),
         }
     }
     fn run(self, value: &Integer, three: &Integer, values: &mut Values<'_>) -> Option<Native> {
@@ -143,7 +138,7 @@ fn source_and_bare_remaining_integer_kernels_keep_original_data_and_native_event
             return;
         };
         routes += 1;
-        let three = Integer::from(3_i64);
+        let three = Integer::from(3);
         let index = input.to_string().parse().unwrap_or(u128::MAX); // Fixture setup only.
         for operation in [
             Operation::Pow,
@@ -240,7 +235,7 @@ fn actual_remaining_integer_buffers_keep_native_allocation_before_late_cancel() 
             return;
         }
         routes += 1;
-        let three = Integer::from(3_i64);
+        let three = Integer::from(3);
         for operation in [
             Operation::Pow,
             Operation::Abs,

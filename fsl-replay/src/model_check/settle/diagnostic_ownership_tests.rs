@@ -75,7 +75,7 @@ fn assert_original_denial(stream: &OriginalStream) {
 fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_denial() {
     let expected_model = settled();
     let expected_terminal = expected_model
-        .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
+        .to_terminal(RequestIndex::new(0), BackendId::new("en-1"))
         .expect("ordinary bound settlement");
     let expected_item = crate::OutcomeItem::from_terminal(&expected_terminal);
 
@@ -141,7 +141,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     assert_eq!(model, expected_model);
 
     let terminal = model
-        .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
+        .to_terminal(RequestIndex::new(0), BackendId::new("en-1"))
         .expect("same main verdict conversion")
         .try_map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());
@@ -209,6 +209,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
 fn projected_record_capabilities_and_absence_are_preserved() {
     fn equality_and_clone<T: Clone + Eq>() {}
     fn serializable<T: serde::Serialize>() {}
+    equality_and_clone::<crate::ModelCheckRecord>();
     equality_and_clone::<crate::RecordedDiagnosticStream>();
     equality_and_clone::<crate::TerminalRecord>();
     equality_and_clone::<crate::OutcomeItem>();
@@ -245,7 +246,7 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
     // native denial. The transfer below only moves existing fields.
     let model = settled();
     let terminal = model
-        .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
+        .to_terminal(RequestIndex::new(0), BackendId::new("en-1"))
         .expect("original terminal prepared before diagnostics");
     let item = crate::OutcomeItem::from_terminal(&terminal);
     let expected_model = model.clone();
