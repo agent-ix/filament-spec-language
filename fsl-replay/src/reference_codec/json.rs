@@ -132,6 +132,182 @@ enum NumberPolicy {
     TrustedWrittenInteger,
 }
 
+/// A number has no owned original token at its actual structural position.
+/// No numeric value or external authority is inferred from this pointer.
+#[derive(Debug)]
+pub(crate) enum RecordingJsonBuildError {
+    Key(ModelKeyError),
+    NumberHintMismatch { pointer: String },
+}
+impl From<ModelKeyError> for RecordingJsonBuildError {
+    fn from(value: ModelKeyError) -> Self {
+        Self::Key(value)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum HintPath<'d> {
+    Name(&'d str),
+    Index(usize),
+}
+struct NumberHints<'d> {
+    current: Option<&'d Value>,
+    parents: Vec<Option<&'d Value>>,
+    path: Vec<HintPath<'d>>,
+}
+impl<'d> NumberHints<'d> {
+    fn new(original: &'d Value) -> Self {
+        Self {
+            current: Some(original),
+            parents: Vec::new(),
+            path: Vec::new(),
+        }
+    }
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
+    fn enter(&mut self, admission: &Admission<'_>) -> Result<(), ModelKeyError> {
+        admission.push(&mut self.parents, self.current)
+    }
+    fn finish(&mut self, admission: &Admission<'_>) -> Result<(), ModelKeyError> {
+        admission.work(1)?;
+        self.parents.pop();
+        Ok(())
+    }
+    fn leave_child(&mut self, admission: &Admission<'_>) -> Result<(), ModelKeyError> {
+        admission.work(1)?;
+        self.path.pop();
+        Ok(())
+    }
+    fn array_child(
+        &mut self,
+        admission: &Admission<'_>,
+        index: usize,
+    ) -> Result<(), ModelKeyError> {
+        admission.work(1)?;
+        self.current = self
+            .parents
+            .last()
+            .copied()
+            .flatten()
+            .and_then(Value::as_array)
+            .and_then(|items| items.get(index));
+        admission.push(&mut self.path, HintPath::Index(index))
+    }
+    fn object_child(
+        &mut self,
+        admission: &Admission<'_>,
+        name: &'d str,
+    ) -> Result<(), ModelKeyError> {
+        admission.work(1)?;
+        let original = self
+            .parents
+            .last()
+            .copied()
+            .flatten()
+            .and_then(Value::as_object);
+        self.current = None;
+        if let Some(original) = original {
+            let mut members = original.iter();
+            loop {
+                admission.work(1)?;
+                let Some((candidate, value)) = members.next() else {
+                    break;
+                };
+                admission.work(
+                    candidate
+                        .len()
+                        .min(name.len())
+                        .checked_add(1)
+                        .ok_or(ModelKeyError::SizeOverflow)?,
+                )?;
+                if candidate == name {
+                    self.current = Some(value);
+                    break;
+                }
+            }
+        }
+        admission.push(&mut self.path, HintPath::Name(name))
+    }
+    fn pointer(&self, admission: &Admission<'_>) -> Result<String, ModelKeyError> {
+        use std::fmt::Write;
+        let mut pointer = String::new();
+        let mut path = self.path.iter();
+        loop {
+            admission.work(1)?;
+            let Some(token) = path.next() else { break };
+            let index_text;
+            let text = match token {
+                HintPath::Name(text) => *text,
+                HintPath::Index(index) => {
+                    admission.work(1)?;
+                    let digits = if *index == 0 {
+                        1
+                    } else {
+                        index.ilog10() as usize + 1
+                    };
+                    admission.work(digits)?;
+                    admission.reserve(digits)?;
+                    let mut text = String::new();
+                    text.try_reserve_exact(digits).map_err(|_| {
+                        ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                            requested: digits,
+                        })
+                    })?;
+                    write!(&mut text, "{index}").expect("admitted String formatting succeeds");
+                    index_text = text;
+                    &index_text
+                }
+            };
+            pointer = crate::shared_wire::join_pointer_with(
+                &[&pointer, "/"],
+                Some(text),
+                &mut |units| admission.work(units),
+                &mut |bytes| {
+                    admission.reserve(bytes)?;
+                    let mut text = String::new();
+                    text.try_reserve_exact(bytes).map_err(|_| {
+                        ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                            requested: bytes,
+                        })
+                    })?;
+                    Ok(text)
+                },
+                &mut || ModelKeyError::SizeOverflow,
+            )?;
+        }
+        Ok(pointer)
+    }
+    fn number(
+        &self,
+        admission: &Admission<'_>,
+        number: filament_canonical::Number<'_>,
+    ) -> Result<serde_json::Number, RecordingJsonBuildError> {
+        admission.work(1)?;
+        if let Some(Value::Number(original)) = self.current {
+            let owned = original.as_str();
+            let raw = number.text();
+            admission.work(
+                owned
+                    .len()
+                    .min(raw.len())
+                    .checked_add(1)
+                    .ok_or(ModelKeyError::SizeOverflow)?,
+            )?;
+            if owned == raw {
+                return admission.json_number_clone(original).map_err(Into::into);
+            }
+        }
+        match admission.json_written_integer(number) {
+            Ok(value) => Ok(value),
+            Err(ModelKeyError::Unsupported(_)) => {
+                Err(RecordingJsonBuildError::NumberHintMismatch {
+                    pointer: self.pointer(admission)?,
+                })
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
 enum Task<'d> {
     Read(Input<'d>, usize),
     Array(Array<'d>, DeepJson, usize),
@@ -170,7 +346,6 @@ impl Admission<'_> {
     /// Materialize only exact integral values from the original canonical writer.
     /// Its integer owner admits magnitudes through 2^53 inclusive; tagged semantic
     /// numeric values remain strings. This never parses arbitrary numeric text.
-    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     pub(super) fn json_written_integer(
         &self,
         number: filament_canonical::Number<'_>,
@@ -265,7 +440,13 @@ impl Admission<'_> {
                     | ReadError::DuplicateName { .. } => ModelKeyError::Unsupported(MALFORMED),
                     _ => ModelKeyError::Unsupported(MALFORMED),
                 })?;
-        self.build_json(Input::Parsed(document.root()), usize::MAX, policy)
+        self.build_json(Input::Parsed(document.root()), usize::MAX, policy, None)
+            .map_err(|error| match error {
+                RecordingJsonBuildError::Key(error) => error,
+                RecordingJsonBuildError::NumberHintMismatch { .. } => {
+                    ModelKeyError::Unsupported(MALFORMED)
+                }
+            })
     }
 
     pub(super) fn borrowed_json(
@@ -273,15 +454,40 @@ impl Admission<'_> {
         value: &Value,
         max_depth: usize,
     ) -> Result<Value, ModelKeyError> {
-        self.build_json(Input::Borrowed(value), max_depth, NumberPolicy::LegacyText)
+        self.build_json(
+            Input::Borrowed(value),
+            max_depth,
+            NumberPolicy::LegacyText,
+            None,
+        )
+        .map_err(|error| match error {
+            RecordingJsonBuildError::Key(error) => error,
+            RecordingJsonBuildError::NumberHintMismatch { .. } => {
+                ModelKeyError::Unsupported(MALFORMED)
+            }
+        })
     }
 
-    fn build_json(
+    pub(super) fn recording_json_document<'d>(
         &self,
-        input: Input<'_>,
+        document: &'d filament_canonical::Document,
+        original: &'d Value,
+    ) -> Result<Value, RecordingJsonBuildError> {
+        self.build_json(
+            Input::Parsed(document.root()),
+            usize::MAX,
+            NumberPolicy::TrustedWrittenInteger,
+            Some(NumberHints::new(original)),
+        )
+    }
+
+    fn build_json<'d>(
+        &self,
+        input: Input<'d>,
         max_depth: usize,
         policy: NumberPolicy,
-    ) -> Result<Value, ModelKeyError> {
+        mut hints: Option<NumberHints<'d>>,
+    ) -> Result<Value, RecordingJsonBuildError> {
         let mut tasks = Vec::new();
         self.push(&mut tasks, Task::Read(input, 0))?;
         let mut result = DeepJson(None);
@@ -290,7 +496,7 @@ impl Admission<'_> {
             match task {
                 Task::Read(node, depth) => {
                     if depth > max_depth {
-                        return Err(ModelKeyError::Unsupported(DEPTH));
+                        return Err(ModelKeyError::Unsupported(DEPTH).into());
                     }
                     match node.kind() {
                         Kind::Null => result.0 = Some(Value::Null),
@@ -299,19 +505,26 @@ impl Admission<'_> {
                             result.0 = Some(Value::Number(self.json_number_clone(number)?))
                         }
                         Kind::Number(number) => {
-                            let number = match policy {
-                                NumberPolicy::LegacyText => number
-                                    .text()
-                                    .parse()
-                                    .map_err(|_| ModelKeyError::Unsupported(MALFORMED))?,
-                                NumberPolicy::TrustedWrittenInteger => {
-                                    self.json_written_integer(number)?
+                            let number = if let Some(hints) = &hints {
+                                hints.number(self, number)?
+                            } else {
+                                match policy {
+                                    NumberPolicy::LegacyText => number
+                                        .text()
+                                        .parse()
+                                        .map_err(|_| ModelKeyError::Unsupported(MALFORMED))?,
+                                    NumberPolicy::TrustedWrittenInteger => {
+                                        self.json_written_integer(number)?
+                                    }
                                 }
                             };
                             result.0 = Some(Value::Number(number));
                         }
                         Kind::Text(text) => result.0 = Some(Value::String(self.json_text(text)?)),
                         Kind::Array(items) => {
+                            if let Some(hints) = &mut hints {
+                                hints.enter(self)?;
+                            }
                             let bytes = items
                                 .len()
                                 .checked_mul(std::mem::size_of::<Value>())
@@ -330,19 +543,27 @@ impl Admission<'_> {
                                 Task::Array(items, DeepJson(Some(Value::Array(values))), depth),
                             )?;
                         }
-                        Kind::Object(members) => self.push(
-                            &mut tasks,
-                            Task::Object(
-                                members,
-                                DeepJson(Some(Value::Object(Map::new()))),
-                                None,
-                                depth,
-                            ),
-                        )?,
+                        Kind::Object(members) => {
+                            if let Some(hints) = &mut hints {
+                                hints.enter(self)?;
+                            }
+                            self.push(
+                                &mut tasks,
+                                Task::Object(
+                                    members,
+                                    DeepJson(Some(Value::Object(Map::new()))),
+                                    None,
+                                    depth,
+                                ),
+                            )?;
+                        }
                     }
                 }
                 Task::Array(mut items, mut out, depth) => {
                     if let Some(value) = result.0.take() {
+                        if let Some(hints) = &mut hints {
+                            hints.leave_child(self)?;
+                        }
                         out.0
                             .as_mut()
                             .and_then(Value::as_array_mut)
@@ -351,14 +572,32 @@ impl Admission<'_> {
                     }
                     match items.next() {
                         Some(child) => {
+                            if let Some(hints) = &mut hints {
+                                hints.array_child(
+                                    self,
+                                    out.0
+                                        .as_ref()
+                                        .and_then(Value::as_array)
+                                        .expect("array frame")
+                                        .len(),
+                                )?;
+                            }
                             self.push(&mut tasks, Task::Array(items, out, depth))?;
                             self.push(&mut tasks, Task::Read(child, depth.saturating_add(1)))?;
                         }
-                        None => result.0 = out.0.take(),
+                        None => {
+                            if let Some(hints) = &mut hints {
+                                hints.finish(self)?;
+                            }
+                            result.0 = out.0.take();
+                        }
                     }
                 }
                 Task::Object(mut members, mut out, name, depth) => {
                     if let Some(name) = name {
+                        if let Some(hints) = &mut hints {
+                            hints.leave_child(self)?;
+                        }
                         self.reserve(
                             std::mem::size_of::<(String, Value)>()
                                 .checked_mul(4)
@@ -374,14 +613,25 @@ impl Admission<'_> {
                     }
                     match members.next() {
                         Some((name, child)) => {
+                            if let Some(hints) = &mut hints {
+                                hints.object_child(self, name)?;
+                            }
                             self.push(&mut tasks, Task::Object(members, out, Some(name), depth))?;
                             self.push(&mut tasks, Task::Read(child, depth.saturating_add(1)))?;
                         }
-                        None => result.0 = out.0.take(),
+                        None => {
+                            if let Some(hints) = &mut hints {
+                                hints.finish(self)?;
+                            }
+                            result.0 = out.0.take();
+                        }
                     }
                 }
             }
         }
-        result.0.take().ok_or(ModelKeyError::Unsupported(MALFORMED))
+        result
+            .0
+            .take()
+            .ok_or_else(|| ModelKeyError::Unsupported(MALFORMED).into())
     }
 }

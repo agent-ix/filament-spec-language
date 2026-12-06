@@ -1661,3 +1661,146 @@ fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() 
         }
     }
 }
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
+fn native_prefix_recording_number_hints_keep_canonical_causes_and_original_controls() {
+    let text = br#"{"rows":[{"value":9007199254740993},{"value":1.50}]}"#;
+    let original: Json = serde_json::from_slice(text).unwrap();
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(3),
+        form: "recording-read-materialize",
+    };
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let actual = fsl_replay::materialize_recording_read_json(
+        &allowance, &cancel, text, 8_000_000, &original, locus,
+    )
+    .expect("one funded canonical read and original number clones");
+    assert_eq!(
+        actual["rows"][0]["value"].as_number().unwrap().as_str(),
+        "9007199254740993"
+    );
+    assert_eq!(
+        actual["rows"][1]["value"].as_number().unwrap().as_str(),
+        "1.50"
+    );
+    let duplicate = fsl_replay::materialize_recording_read_json(
+        &allowance,
+        &cancel,
+        br#"{"x":1,"x":2}"#,
+        8_000_000,
+        &original,
+        locus,
+    );
+    assert!(
+        matches!(duplicate,Err(NativeProtocolPrefixRefusal::JsonRead(filament_canonical::ReadError::DuplicateName { pointer, .. })) if pointer == "/x")
+    );
+    let nonfinite = fsl_replay::materialize_recording_read_json(
+        &allowance,
+        &cancel,
+        br#"{"x":1e400}"#,
+        8_000_000,
+        &original,
+        locus,
+    );
+    assert!(
+        matches!(nonfinite,Err(NativeProtocolPrefixRefusal::JsonRead(filament_canonical::ReadError::NumberOutOfRange { pointer, lexeme, .. })) if pointer == "/x" && lexeme == "1e400")
+    );
+    let capped = fsl_replay::materialize_recording_read_json(
+        &allowance,
+        &cancel,
+        text,
+        (text.len() - 1) as u64,
+        &original,
+        locus,
+    );
+    assert!(matches!(
+        capped,
+        Err(NativeProtocolPrefixRefusal::JsonRead(
+            filament_canonical::ReadError::Limit(_)
+        ))
+    ));
+    let changed = br#"{"rows":[{"value":9007199254740993},{"value":1.5}]}"#;
+    assert!(
+        matches!(fsl_replay::materialize_recording_read_json(&allowance,&cancel,changed,8_000_000,&original,locus),Err(NativeProtocolPrefixRefusal::NumberHintMismatch { pointer }) if pointer == "/rows/1/value")
+    );
+    for (work, storage, kind) in [
+        (0, STORAGE, NativeJoinChargeKind::Work),
+        (WORK, 0, NativeJoinChargeKind::Storage),
+    ] {
+        let short = budget(work, storage);
+        let token = Cancel::new();
+        let error = fsl_replay::materialize_recording_read_json(
+            &short, &token, text, 8_000_000, &original, locus,
+        )
+        .expect_err("actual original first denial");
+        assert!(
+            matches!(&error,NativeProtocolPrefixRefusal::Budget { denied,.. } if denied.kind == kind)
+        );
+        token.cancel(CancelCause::Requested);
+        assert_eq!(
+            fsl_replay::materialize_recording_read_json(
+                &short, &token, text, 8_000_000, &original, locus
+            ),
+            Err(error),
+            "original first unpaid precedes later cancellation"
+        );
+    }
+    let read_limited = budget(WORK, STORAGE);
+    {
+        let mut ledger = read_limited.0.lock().expect("original IR reader ledger");
+        let _ = filament_contract_model::CheckedPackageV2::read_with_budget(
+            b"{}",
+            filament_contract_model::CheckedPackageReadLimits::bounded(),
+            &filament_contract_model::CheckedPackageEvidence::new(),
+            &mut ledger,
+        );
+        assert!(
+            ledger.first_unpaid_read_storage().is_some(),
+            "original strict V2 owner latched its own read-storage refusal"
+        );
+    }
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Requested);
+    assert!(
+        matches!(
+            fsl_replay::materialize_recording_read_json(
+                &read_limited,
+                &cancelled,
+                b"malformed",
+                8_000_000,
+                &original,
+                locus
+            ),
+            Err(NativeProtocolPrefixRefusal::ReadStorage { .. })
+        ),
+        "preexisting IR read-storage failure precedes cancel and malformed JSON"
+    );
+    let poisoned = budget(WORK, STORAGE);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = poisoned.0.lock().unwrap();
+        panic!("actual original ledger poison");
+    }));
+    assert_eq!(
+        fsl_replay::materialize_recording_read_json(
+            &poisoned,
+            &cancelled,
+            b"malformed",
+            8_000_000,
+            &original,
+            locus
+        ),
+        Err(NativeProtocolPrefixRefusal::Poisoned)
+    );
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let fresh = budget(WORK, STORAGE);
+        let token = Cancel::new();
+        token.cancel(cause);
+        assert!(
+            matches!(fsl_replay::materialize_recording_read_json(&fresh,&token,text,8_000_000,&original,locus),Err(NativeProtocolPrefixRefusal::Cancelled(actual)) if actual==cause)
+        );
+        assert_eq!(fresh.0.lock().unwrap().consumed().work, 0);
+        assert_eq!(fresh.0.lock().unwrap().consumed().storage, 0);
+    }
+}

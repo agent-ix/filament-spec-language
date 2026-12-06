@@ -805,6 +805,15 @@ pub enum NativeProtocolPrefixRefusal {
     /// The original structural node codec's exact malformed/allocation cause.
     #[error(transparent)]
     NodeWire(fsl_foundation::node_wire::NodeWireError),
+    /// The original canonical candidate-byte reader's exact cause and location.
+    #[error(transparent)]
+    JsonRead(filament_canonical::ReadError),
+    /// An arbitrary numeric lexeme has no original owned token at this position.
+    #[error("recording numeric token has no exact original owner at {pointer:?}")]
+    NumberHintMismatch {
+        /// Admitted RFC 6901 pointer within the candidate result document.
+        pointer: String,
+    },
     /// The original protocol wrapper's structural refusal, without native authority.
     #[error(transparent)]
     StepWire(#[from] crate::TemporalCounterexampleReadRefusal),
@@ -1076,10 +1085,20 @@ struct NativeProtocolPrefixScope<'a> {
     refused: std::cell::RefCell<Option<NativeProtocolPrefixRefusal>>,
 }
 impl NativeProtocolPrefixScope<'_> {
+    #[implements("FR-895-AC-57")]
     fn remember<T>(
         &self,
         result: Result<T, NativeProtocolPrefixRefusal>,
     ) -> Result<T, NativeProtocolPrefixRefusal> {
+        // Candidate wire/number mismatches own admitted diagnostic strings.
+        // Return them once; they are not a resource latch to clone here.
+        if matches!(
+            &result,
+            Err(NativeProtocolPrefixRefusal::JsonRead(_)
+                | NativeProtocolPrefixRefusal::NumberHintMismatch { .. })
+        ) {
+            return result;
+        }
         if let Err(error) = &result {
             let mut first = self.refused.borrow_mut();
             if first.is_none() {
@@ -1324,7 +1343,6 @@ impl NativeProtocolPrefixScope<'_> {
         }
     }
 
-    #[implements("FR-895-AC-57")]
     fn joined_pointer(
         &self,
         parts: &[&str],
@@ -2014,4 +2032,52 @@ pub fn clone_recording_read_json(
         &mut NativeProtocolPrefixModelBudget(&scope),
         cancel,
     ))
+}
+
+/// Materialize candidate recording bytes under the private read owner's
+/// original controls. Original numbers are ownership hints at exactly the
+/// same structural position; they grant no result/native provenance.
+///
+/// # Errors
+/// Preserves the original canonical byte-wire cause, exact hint mismatch
+/// pointer and original resource/cancellation failure.
+pub fn materialize_recording_read_json(
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    bytes: &[u8],
+    max_bytes: u64,
+    original_json: &Json,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<Json, NativeProtocolPrefixRefusal> {
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.poll()?;
+    let document = filament_canonical::read_with_reservation(
+        bytes,
+        max_bytes.min(original.1.input_bytes),
+        &mut NativeProtocolPrefixReservation(&scope),
+    );
+    // A typed first denial/poison precedes any generic reader sentinel.
+    scope.poll()?;
+    let document = document.map_err(NativeProtocolPrefixRefusal::JsonRead)?;
+    let result = crate::reference_codec::materialize_recording_document_with_budget(
+        &document,
+        original_json,
+        &mut NativeProtocolPrefixModelBudget(&scope),
+        cancel,
+    );
+    scope.poll()?;
+    match result {
+        Ok(value) => Ok(value),
+        Err(crate::reference_codec::RecordingJsonBuildError::Key(error)) => scope.key(Err(error)),
+        Err(crate::reference_codec::RecordingJsonBuildError::NumberHintMismatch { pointer }) => {
+            Err(NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
+        }
+    }
 }
