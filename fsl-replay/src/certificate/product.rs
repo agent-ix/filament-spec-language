@@ -16,6 +16,7 @@ use fsl_eval::hyper::{
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelEvaluator, ModelSystem};
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, SymmetryGroup, TransitionSystem};
+use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_semantics::check::{CheckedHyperClause, CopyGroup, HyperForm};
 use ix_trace_rs::implements;
 
@@ -327,6 +328,14 @@ pub enum ProductClosureRefusal {
     /// A subject's model does not admit.
     #[error("hyper certificate model does not admit: {0}")]
     Admission(Box<fsl_semantics::model::observation::AdmissionFailure>),
+    /// Request-owned output storage refused retaining the original rejection.
+    #[error("output admission refused certificate locus retention: {failure:?}")]
+    OutputAdmission {
+        /// The original rule and typed locus returned unchanged by the owner.
+        rejection: CertificateRejection,
+        /// The original typed owner denial.
+        failure: OutputAdmissionFailure,
+    },
     /// The product could not be constructed or expanded.
     #[error("hyper certificate recomputation failed: {0}")]
     Recompute(&'static str),
@@ -339,9 +348,11 @@ impl ProductClosureRefusal {
         match self {
             Self::NativeConstruction(stop) => stop.allocation_requested,
             Self::Admission(failure) => failure.allocation_requested(),
-            Self::Stopped(_) | Self::FamilyIncomplete(_) | Self::Input(_) | Self::Recompute(_) => {
-                None
-            }
+            Self::Stopped(_)
+            | Self::FamilyIncomplete(_)
+            | Self::Input(_)
+            | Self::OutputAdmission { .. }
+            | Self::Recompute(_) => None,
         }
     }
 }
