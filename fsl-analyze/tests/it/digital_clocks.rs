@@ -2222,10 +2222,10 @@ fn the_every_instant_minimum_of_nine_tenths_is_rejected_at_the_initial_key() {
         panic!("the certificate is rejected: {:?}", terminal.value());
     };
     assert_eq!(*rule, fsl_replay::CertificateRule::InequalityFails);
-    assert_eq!(
-        *at,
-        fsl_replay::CertificateLocus::ProbabilityProductState(initial.clone())
-    );
+    let fsl_replay::CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
+        panic!("the rejection names a probability product state");
+    };
+    assert_eq!(actual, initial);
 }
 
 /// `Trio` of FR-204's worked example over the timed fixture's `Call`: its
