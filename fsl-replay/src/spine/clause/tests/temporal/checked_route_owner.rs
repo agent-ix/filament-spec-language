@@ -279,7 +279,7 @@ fn a_timestamped_listing_out_of_stamp_order_is_evaluated_in_canonical_order() {
         Some(5),
     ));
     assert!(matches!(outcome(&listed), TemporalVerdict::Holds));
-    assert_eq!(outcome(&listed), outcome(&in_order));
+    assert_temporal_metadata(outcome(&listed), outcome(&in_order));
     assert_eq!(window_report(&listed).basis, SettlementBasis::ClosedScope);
     assert_eq!(window_report(&listed).support, support_of_position_two());
     assert_eq!(
