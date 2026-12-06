@@ -8395,6 +8395,7 @@ mod tests {
                                 value_occurrences: 1,
                                 work_units: 1,
                                 result_units: 1,
+                                projection_bytes: 1,
                             },
                             occurrence_key: None,
                             supplied:
@@ -8961,6 +8962,7 @@ mod tests {
             value_occurrences: 16,
             work_units: 100,
             result_units: 10,
+            projection_bytes: 1024,
         };
         let success = Verdict::from_category(Category::Success);
         let arm = InputArmResult::settle(
