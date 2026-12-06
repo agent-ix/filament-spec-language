@@ -892,8 +892,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
             .iter()
             .filter_map(|record| {
                 record
-                    .shared_recording_output
-                    .clone()
+                    .recording_owner
+                    .as_ref()
+                    .map(|owner| owner.publication.clone())
+                    .or_else(|| record.shared_recording_output.clone())
                     .map(|output| (record.request_index, output))
             })
             .collect();
@@ -929,8 +931,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
                     .map(|d| (record.request_index, d))
             })
             .collect();
-        let (records, counterexamples) = super::split_records(settled, package);
+        let (records, counterexamples, recording_settlements) =
+            super::split_records_retaining(settled, package);
         Ok(Staged::new(super::AnalyzeOutcome {
+            recording_settlements,
             shared_recording_outputs,
             records,
             counterexamples,
@@ -1474,6 +1478,9 @@ fn work<'a>(
                                     _form.recording_compensation_limits,
                                     item.options.execution_instance.clone(),
                                     item.options.workflow_bindings.clone(),
+                                    _form.max_messages,
+                                    _form.max_live_instances,
+                                    item.options.assessed_root_draft.as_ref(),
                                 )
                             } else {
                                 crate::protocol_analysis::conformance::global_behavior_item(

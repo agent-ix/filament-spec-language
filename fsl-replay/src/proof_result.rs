@@ -2009,6 +2009,8 @@ pub struct TerminalRecord {
     /// The `detail` of `diagnostic` for a record an engine settled, naming
     /// what the refusal concerns (a replayed trace step's position).
     diagnostic_detail: Option<serde_json::Map<String, serde_json::Value>>,
+    recording_diagnostic: Option<crate::outcome::RecordingDiagnostic>,
+    recording_document_diagnostics: Option<crate::outcome::RecordingDocumentDiagnostics>,
     /// Backend spelling retained while the actual reference runtime was live.
     /// The original native cause remains in `value` for settlement and replay.
     backend_transition: Option<crate::ReferenceOutput>,
@@ -2021,6 +2023,8 @@ impl PartialEq for TerminalRecord {
         self.request_index == other.request_index
             && self.backend == other.backend
             && self.value == other.value
+            && self.recording_diagnostic == other.recording_diagnostic
+            && self.recording_document_diagnostics == other.recording_document_diagnostics
             && self.cross_check == other.cross_check
             && self.replay == other.replay
             && self.protocol_analysis_key == other.protocol_analysis_key
@@ -2036,6 +2040,75 @@ impl PartialEq for TerminalRecord {
 }
 
 impl Eq for TerminalRecord {}
+
+/// Pre-funded duplicate backend text for the public observation copy of a native
+/// recording terminal. It contains no terminal, proof, context or native fact.
+#[derive(Debug)]
+pub struct RecordingObservationStorage {
+    backend: Option<BackendId>,
+    // The recording method's fixed exhaustive basis, never a proof terminal.
+    uncertified_basis: Box<ProofBasis>,
+}
+impl RecordingObservationStorage {
+    pub fn prepare(
+        original: &fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &filament_exact::Cancel,
+        backend: Option<&str>,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        use crate::NativeProtocolPrefixRefusal as P;
+        use filament_contract_model::NativeJoinChargeKind as K;
+        // Fixed record copying and Arc-handle increments are funded before the
+        // computation can deny; no late policy check is needed for a partial.
+        crate::admit_recording_read_charge(
+            original,
+            cancel,
+            K::Work,
+            std::mem::size_of::<TerminalRecord>() as u128,
+            locus,
+        )?;
+        let backend = backend
+            .map(|text| {
+                crate::admit_recording_read_charge(
+                    original,
+                    cancel,
+                    K::Work,
+                    text.len() as u128,
+                    locus,
+                )?;
+                crate::admit_recording_read_charge(
+                    original,
+                    cancel,
+                    K::Storage,
+                    text.len() as u128,
+                    locus,
+                )?;
+                let mut owned = String::new();
+                owned.try_reserve_exact(text.len()).map_err(|_| {
+                    P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation {
+                            requested: text.len(),
+                        },
+                    ))
+                })?;
+                owned.push_str(text);
+                Ok::<_, P>(BackendId::new(owned))
+            })
+            .transpose()?;
+        crate::admit_recording_read_charge(
+            original,
+            cancel,
+            K::Storage,
+            std::mem::size_of::<ProofBasis>() as u128,
+            locus,
+        )?;
+        let uncertified_basis = Box::new(ProofBasis::Exhaustive);
+        Ok(Self {
+            backend,
+            uncertified_basis,
+        })
+    }
+}
 
 impl TerminalRecord {
     /// Retain the backend transition spelling of the original native cause.
@@ -2170,6 +2243,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -2519,6 +2594,47 @@ impl TerminalRecord {
         )
     }
 
+    /// A result-acquisition disposition, independent of original engine execution.
+    /// Returns None for a proof or other successful execution value.
+    pub fn recording_acquisition_disposition(
+        request_index: RequestIndex,
+        value: TerminalValue,
+        diagnostic: CatalogCode,
+        detail: serde_json::Map<String, serde_json::Value>,
+    ) -> Option<Self> {
+        if !matches!(
+            &value,
+            TerminalValue::Declined { .. }
+                | TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+                | TerminalValue::Incomplete(_)
+                | TerminalValue::Failed
+        ) {
+            return None;
+        }
+        Some(Self {
+            request_index,
+            backend: None,
+            value,
+            replay: None,
+            protocol_analysis_key: None,
+            protocol_analysis_root: None,
+            diagnostic: Some(diagnostic),
+            exact_certificate: None,
+            exact_certificate_document: None,
+            exact_counterpart_document: None,
+            disposition_detail: None,
+            diagnostic_detail: Some(detail),
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
+            disposed: true,
+            cross_check: None,
+            warnings: Vec::new(),
+        })
+    }
+
     /// Build a declined record settled by request disposition, with no
     /// producing backend and the disposition's diagnostic.
     pub fn disposition_declined(
@@ -2540,6 +2656,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -2593,6 +2711,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -2640,6 +2760,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -2688,6 +2810,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -2894,6 +3018,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -2928,6 +3054,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -2960,6 +3088,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -3005,6 +3135,8 @@ impl TerminalRecord {
             },
             disposition_detail: disposed.then(serde_json::Map::new),
             diagnostic_detail: None,
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -3044,6 +3176,8 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            recording_diagnostic: None,
+            recording_document_diagnostics: None,
             backend_transition: None,
             backend_verdict: None,
             backend_basis: None,
@@ -3141,6 +3275,182 @@ impl TerminalRecord {
         } else {
             self.backend.as_ref().or(negotiated)
         }
+    }
+
+    /// Copy the native recording terminal for public observations under the
+    /// original resource owner. Shared diagnostic handles do not copy rows or
+    /// errors; this method grants no evidence or result provenance.
+    pub fn clone_recording_observation(
+        &self,
+        prepared: RecordingObservationStorage,
+    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
+        use crate::NativeProtocolPrefixRefusal as P;
+        let proof_box =
+            match &self.value {
+                TerminalValue::Proved {
+                    basis: ProofBasis::Exhaustive,
+                    ..
+                }
+                | TerminalValue::Refuted
+                | TerminalValue::Inconclusive(InconclusiveCause::OpenHistory)
+                | TerminalValue::Declined { .. }
+                | TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+                | TerminalValue::Incomplete(
+                    IncompleteCause::TimedOut
+                    | IncompleteCause::ResourceExhausted
+                    | IncompleteCause::Cancelled { .. }
+                    | IncompleteCause::LimitReached { required: None, .. },
+                )
+                | TerminalValue::Failed => false,
+                TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                    basis, ..
+                }) if matches!(basis.as_deref(), Some(ProofBasis::Exhaustive)) => true,
+                _ => {
+                    return Err(P::Fault(
+                        "recording observation terminal is outside its original closed owner",
+                    ));
+                }
+            };
+        if self.replay.is_some()
+            || self.protocol_analysis_key.is_some()
+            || self.protocol_analysis_root.is_some()
+            || self.exact_certificate.is_some()
+            || self.exact_certificate_document.is_some()
+            || self.exact_counterpart_document.is_some()
+            || self.disposition_detail.is_some()
+            || self.diagnostic_detail.is_some()
+            || self.backend_transition.is_some()
+            || self.backend_verdict.is_some()
+            || self.backend_basis.is_some()
+            || self.cross_check.is_some()
+            || !self.warnings.is_empty()
+        {
+            return Err(P::Fault(
+                "recording observation retains an unprepared nested owner",
+            ));
+        }
+        if self.backend.as_ref().map(BackendId::as_str)
+            != prepared.backend.as_ref().map(BackendId::as_str)
+        {
+            return Err(P::Fault(
+                "recording observation backend differs from its original prepared selection",
+            ));
+        }
+        let backend = prepared.backend;
+        let value = if proof_box {
+            let TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                certification,
+                ..
+            }) = &self.value
+            else {
+                unreachable!("closed matched terminal");
+            };
+            TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                basis: Some(prepared.uncertified_basis),
+                certification: *certification,
+            })
+        } else {
+            self.value.clone()
+        };
+        Ok(Self {
+            request_index: self.request_index,
+            backend,
+            value,
+            replay: None,
+            protocol_analysis_key: None,
+            protocol_analysis_root: None,
+            diagnostic: self.diagnostic,
+            exact_certificate: None,
+            exact_certificate_document: None,
+            exact_counterpart_document: None,
+            disposition_detail: None,
+            diagnostic_detail: None,
+            recording_diagnostic: self.recording_diagnostic.clone(),
+            recording_document_diagnostics: self.recording_document_diagnostics.clone(),
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
+            disposed: self.disposed,
+            cross_check: None,
+            warnings: Vec::new(),
+        })
+    }
+
+    /// Original funded native diagnostic, shared without copying error metadata.
+    pub fn recording_diagnostic(&self) -> Option<&crate::outcome::RecordingDiagnostic> {
+        self.recording_diagnostic.as_ref()
+    }
+
+    pub fn recording_document_diagnostics(
+        &self,
+    ) -> Option<&crate::outcome::RecordingDocumentDiagnostics> {
+        self.recording_document_diagnostics.as_ref()
+    }
+    pub fn with_recording_document_diagnostics(
+        mut self,
+        diagnostics: crate::outcome::RecordingDocumentDiagnostics,
+    ) -> Result<Self, Self> {
+        if self.diagnostic != Some(diagnostics.catalog()) {
+            return Err(self);
+        }
+        self.recording_document_diagnostics = Some(diagnostics);
+        Ok(self)
+    }
+
+    /// Whether the original disposition actually carries its diagnostic.
+    pub fn has_disposition_diagnostic(&self) -> bool {
+        self.disposition_detail.is_some() || (self.disposed && self.recording_diagnostic.is_some())
+    }
+
+    /// Attach existing prepared diagnostic storage; catalog identity must match
+    /// the original terminal. This grants no lifecycle or result provenance.
+    pub fn with_recording_diagnostic(
+        mut self,
+        diagnostic: crate::outcome::RecordingDiagnostic,
+    ) -> Result<Self, Self> {
+        if self
+            .diagnostic
+            .is_some_and(|original| original != diagnostic.catalog())
+        {
+            return Err(self);
+        }
+        self.diagnostic = Some(diagnostic.catalog());
+        self.recording_diagnostic = Some(diagnostic);
+        Ok(self)
+    }
+
+    /// Preserve an original engine Unsupported disposition with its funded
+    /// typed diagnostic, without creating a later detail Map.
+    pub fn disposition_unsupported_by_recording(
+        request_index: RequestIndex,
+        backend: BackendId,
+        diagnostic: crate::outcome::RecordingDiagnostic,
+    ) -> Self {
+        let mut record =
+            Self::unsupported(request_index, backend, UnavailabilityCause::Disposition);
+        record.disposed = true;
+        record.diagnostic = Some(diagnostic.catalog());
+        record.recording_diagnostic = Some(diagnostic);
+        record
+    }
+
+    /// Existing invalid-request disposition using its original funded metadata.
+    /// Result/cause omission follows the same disposition policy as the map arm.
+    pub fn disposition_invalid_request_by_recording(
+        request_index: RequestIndex,
+        backend: BackendId,
+        diagnostic: crate::outcome::RecordingDiagnostic,
+    ) -> Self {
+        let mut record = Self::declined_with(
+            request_index,
+            backend,
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(Code::InvalidRequest),
+            diagnostic.catalog(),
+        );
+        record.disposed = true;
+        record.recording_diagnostic = Some(diagnostic);
+        record
     }
 
     /// The `detail` of the diagnostic of a record a disposition settled

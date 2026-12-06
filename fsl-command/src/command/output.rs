@@ -14,35 +14,120 @@ use serde_json::Value;
 /// Construction stays inside the output adapter; callers can inspect or serialize it.
 #[derive(Debug, serde::Serialize)]
 #[serde(transparent)]
-pub struct NativeResult(Value);
+pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<()>>);
+
+/// Storage allocated under the original read owner before computation begins.
+/// Its unique preparation handle cannot be cloned or publicly constructed.
+#[derive(Debug)]
+pub(in crate::command) struct PreparedAnalyzeDocument(std::rc::Rc<OriginalAnalyzeDocument>);
+
+/// The original produced JSON is immutable and shared only after its one move.
+/// Native evidence remains on the separate protected typed completion.
+#[derive(Debug)]
+pub(in crate::command) struct OriginalAnalyzeDocument(Value);
+impl OriginalAnalyzeDocument {
+    pub(in crate::command) fn value(&self) -> &Value {
+        &self.0
+    }
+}
+impl PreparedAnalyzeDocument {
+    pub(in crate::command) fn prepare(
+        selection: &fsl_analyze::analyze::document::AnalyzeSelection<'_>,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<Self, fsl_replay::NativeProtocolPrefixRefusal> {
+        selection.admit_recording_read(
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            (std::mem::size_of::<OriginalAnalyzeDocument>() + 2 * std::mem::size_of::<usize>())
+                as u128,
+            locus,
+        )?;
+        // No result, terminal or proof is present during preparation.
+        Ok(Self(std::rc::Rc::new(OriginalAnalyzeDocument(Value::Null))))
+    }
+
+    pub(in crate::command) fn finish(
+        mut self,
+        document: Value,
+    ) -> std::rc::Rc<OriginalAnalyzeDocument> {
+        // This preparation type exposes no handle or Clone implementation.
+        std::rc::Rc::get_mut(&mut self.0)
+            .expect("unshared private result preparation")
+            .0 = document;
+        self.0
+    }
+}
+impl Drop for OriginalAnalyzeDocument {
+    fn drop(&mut self) {
+        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
+    }
+}
+
+#[derive(Debug)]
+enum NativeResultDocument {
+    Ordinary(Value),
+    Original(std::rc::Rc<OriginalAnalyzeDocument>),
+}
+impl NativeResultDocument {
+    fn value(&self) -> &Value {
+        match self {
+            Self::Ordinary(value) => value,
+            Self::Original(value) => value.value(),
+        }
+    }
+    // These two private mutations serve ordinary export/generated-flow adapters.
+    // A protected recording result has no mutable document route.
+    fn ordinary_mut(&mut self) -> &mut Value {
+        match self {
+            Self::Ordinary(value) => value,
+            Self::Original(_) => {
+                unreachable!("ordinary output adapter received protected recording output")
+            }
+        }
+    }
+}
+impl serde::Serialize for NativeResultDocument {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(self.value(), serializer)
+    }
+}
+impl Drop for NativeResultDocument {
+    fn drop(&mut self) {
+        if let Self::Ordinary(value) = self {
+            fsl_foundation::node_wire::discard_node_json(std::mem::take(value));
+        }
+    }
+}
 
 impl NativeResult {
+    fn ordinary(document: Value) -> Self {
+        Self(NativeResultDocument::Ordinary(document), None)
+    }
     /// The native result document's canonical RFC 8785 bytes.
     #[implements("FR-286-AC-26", "FR-286-AC-32")]
     pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
-        fsl_foundation::canonical_json::encode_value(&self.0)
+        fsl_foundation::canonical_json::encode_value(self.as_value())
     }
 
     /// The FR-661 build inventory emitted by `version`.
     pub(super) fn version_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The in-process `check` command's native check outcome document.
     pub(super) fn check_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The `export` run result: FSpec FR-817's outcome as the `export` member.
     pub(super) fn export_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The FR-1038 plan run result: FSpec FR-824's outcome as the
     /// `verification_plan` member.
     #[implements("FR-1038-AC-1")]
     pub(super) fn plan_document(document: Value) -> Self {
-        Self(Value::Object(
+        Self::ordinary(Value::Object(
             [("verification_plan".to_owned(), document)]
                 .into_iter()
                 .collect(),
@@ -51,7 +136,7 @@ impl NativeResult {
 
     /// The FR-621 `analyze` document, written by `fsl-analyze`.
     pub(super) fn analyze_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// Mark generated flow items whose bounded tuple expansion stopped
@@ -61,7 +146,9 @@ impl NativeResult {
         &mut self,
         claim_names: &std::collections::BTreeSet<String>,
     ) {
-        let Some(items) = self.0.get_mut("items").and_then(Value::as_array_mut) else {
+        self.1 = None;
+        let document = self.0.ordinary_mut();
+        let Some(items) = document.get_mut("items").and_then(Value::as_array_mut) else {
             return;
         };
         let mut stopped = std::collections::BTreeSet::new();
@@ -99,8 +186,7 @@ impl NativeResult {
         if stopped.is_empty() {
             return;
         }
-        if let Some(gaps) = self
-            .0
+        if let Some(gaps) = document
             .pointer_mut("/aggregate/gaps")
             .and_then(Value::as_array_mut)
         {
@@ -114,31 +200,31 @@ impl NativeResult {
                 }
             }
         }
-        self.0["category"] = Value::String("incomplete".to_owned());
+        document["category"] = Value::String("incomplete".to_owned());
     }
 
     /// The FR-644 `filament.monitor-run/1` document.
     pub(super) fn monitor_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The FR-931 `native-tl-lowering-result/1` document.
     pub(super) fn lowering_document(
         document: &super::wire::TlLoweringDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(Self)
+        serde_json::to_value(document).map(|value| Self::ordinary(value))
     }
 
     /// The FR-1030 `native-refinement-transfer-result/1` document.
     pub(super) fn transfer_document(
         document: &super::wire::RefinementTransferDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(Self)
+        serde_json::to_value(document).map(|value| Self::ordinary(value))
     }
 
     /// FR-1037's bounded synthesis outcome.
     pub(super) fn synthesis_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The FR-752 `native-model-based-test-result/1` document of a direct
@@ -146,41 +232,49 @@ impl NativeResult {
     pub(super) fn model_based_test_document(
         document: &super::wire::ModelBasedTestDocument,
     ) -> Result<Self, serde_json::Error> {
-        serde_json::to_value(document).map(Self)
+        serde_json::to_value(document).map(|value| Self::ordinary(value))
     }
 
     /// The FR-862 replay result: FR-323's `results` disposition.
     pub(super) fn replay_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
     }
 
     /// The FR-651 result document for several independently settled items.
     pub(super) fn items_document(document: Value) -> Self {
-        Self(document)
+        Self::ordinary(document)
+    }
+
+    /// Bind the immutable output only inside its original private computation.
+    pub(in crate::command) fn analyze_document_bound(
+        document: std::rc::Rc<OriginalAnalyzeDocument>,
+        session: std::rc::Rc<()>,
+    ) -> Self {
+        Self(NativeResultDocument::Original(document), Some(session))
+    }
+
+    pub(in crate::command) fn is_original_analyze_result(&self, session: &std::rc::Rc<()>) -> bool {
+        self.1
+            .as_ref()
+            .is_some_and(|owner| std::rc::Rc::ptr_eq(owner, session))
     }
 
     /// Inspect the encoded observations without changing the admitted shape.
     pub fn as_value(&self) -> &Value {
-        &self.0
+        self.0.value()
     }
 
     /// Mutable access for a sibling outcome adapter that adds typed fields
     /// after the shared result document has been constructed.
     pub(super) fn as_value_mut(&mut self) -> &mut Value {
-        &mut self.0
-    }
-}
-
-impl Drop for NativeResult {
-    #[implements("FR-356-AC-14")]
-    fn drop(&mut self) {
-        fsl_foundation::node_wire::discard_node_json(std::mem::take(&mut self.0));
+        self.1 = None;
+        self.0.ordinary_mut()
     }
 }
 
 impl std::fmt::Display for NativeResult {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(formatter)
+        self.as_value().fmt(formatter)
     }
 }
 
@@ -672,6 +766,15 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
         ),
     };
+    let details = match (&error.recording_retained, details) {
+        (Some(retained), types::Details::Object(fields)) if !retained.items().is_empty() => {
+            types::Details::Recording {
+                fields,
+                recording: retained.items().as_slice(),
+            }
+        }
+        (_, details) => details,
+    };
     let mut failure = types::Failure {
         format: types::Format::RunResult,
         stage,
@@ -862,7 +965,7 @@ fn clause_result(
     Ok(RunResult {
         // FR-285: a finite-window `pending` exits 0 and `indeterminate` 11.
         exit_code: report.disposition.exit_code(),
-        value: NativeResult(value),
+        value: NativeResult::ordinary(value),
         outcome: Some(outcome),
         requirements: None,
         sources: crate::Sources::default(),
@@ -1334,7 +1437,7 @@ fn spine_run_document(
     };
     Ok(RunResult {
         exit_code,
-        value: NativeResult(serde_json::to_value(document).map_err(RunCause::Output)?),
+        value: NativeResult::ordinary(serde_json::to_value(document).map_err(RunCause::Output)?),
         outcome: Some(lifecycle),
         requirements: results,
         sources: crate::Sources::default(),
@@ -2553,5 +2656,42 @@ mod tests {
             assert_eq!(native["diagnostics"][0]["code"], code);
             assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
         }
+    }
+}
+
+#[cfg(test)]
+mod recording_origin_tests {
+    use super::NativeResult;
+    use ix_trace_rs::trace;
+    use std::rc::Rc;
+
+    #[test]
+    #[trace("FR-621-AC-42")]
+    fn native_result_origin_is_private_and_never_serializes_or_accepts_a_foreign_session() {
+        let original = Rc::new(());
+        let foreign = Rc::new(());
+        let value = serde_json::json!({"format":"filament-outcome/1","items":[]});
+        let result = NativeResult::analyze_document_bound(
+            Rc::new(super::OriginalAnalyzeDocument(value.clone())),
+            original.clone(),
+        );
+        assert!(result.is_original_analyze_result(&original));
+        assert!(!result.is_original_analyze_result(&foreign));
+        assert_eq!(serde_json::to_value(&result).unwrap(), value);
+        let ordinary = NativeResult::analyze_document(value);
+        assert!(!ordinary.is_original_analyze_result(&original));
+    }
+
+    #[test]
+    #[trace("FR-621-AC-42")]
+    fn protected_result_and_original_session_share_one_immutable_document() {
+        let original = Rc::new(());
+        let document = Rc::new(super::OriginalAnalyzeDocument(
+            serde_json::json!({"items":[]}),
+        ));
+        let result = NativeResult::analyze_document_bound(document.clone(), original.clone());
+        assert!(std::ptr::eq(result.as_value(), document.value()));
+        drop(result);
+        assert_eq!(document.value()["items"], serde_json::json!([]));
     }
 }

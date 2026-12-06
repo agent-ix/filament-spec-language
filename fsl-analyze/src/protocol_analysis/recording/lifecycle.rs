@@ -26,6 +26,13 @@ pub(crate) struct AdmittedRecording {
     pub(super) lifecycle: Option<Value>,
 }
 
+impl AdmittedRecording {
+    /// The actual local observation count of this admitted prefix owner.
+    pub(crate) fn observation_count(&self) -> usize {
+        self.observations.len()
+    }
+}
+
 /// Opaque owned facts produced by the original recording operation before wire output.
 /// This type has no public constructor and accepts no result JSON as evidence.
 #[derive(Debug, Eq, PartialEq)]
@@ -3433,16 +3440,36 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         document.original_indices = Some(indices);
     }
     let deciding_key = deciding_key(&assessment, protocol, &mut charge)?;
-    assessment.safe_output = Some(before_prefix(&assessment, &document, deciding_key)?);
+    let prepared = before_prefix(&assessment, &document, deciding_key);
+    let mut preparation_refusal = None;
+    assessment.safe_output = Some(match prepared {
+        Ok(output) => output,
+        Err(mut error) => match error.take_safe_output() {
+            Some(output) => {
+                preparation_refusal = Some(error);
+                output
+            }
+            None => return Err(error),
+        },
+    });
     assessment.native = Some(Arc::new(RecordingNativeFacts {
         admitted: None,
         original_count: count,
         selected: None,
-        authority: incomplete(),
+        authority: match preparation_refusal {
+            Some(error) => NativeAuthority::OwnerRefused(error),
+            None => incomplete(),
+        },
         lifecycle: None,
     }));
     let mut owner = Arc::new(assessment);
     let facts = unique_facts(&mut owner)?;
+    if matches!(facts.authority, NativeAuthority::OwnerRefused(_)) {
+        // Original row projection succeeded, but later preparation stopped.
+        // Keep that same output and error before retaining inputs or invoking
+        // the original native prefix factory.
+        return Ok(owner);
+    }
     let retained = (|| {
         own_recording(system, original, cancel, locus, &document)?;
         if let Some(key) = document.execution_instance.as_ref() {

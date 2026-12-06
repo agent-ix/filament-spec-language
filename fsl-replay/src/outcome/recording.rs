@@ -9,7 +9,9 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 /// The native lifecycle owner's unchanged five summary spellings.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, filament_canonical::FixedShape,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum ConformanceRecoveryOutcome {
     /// No registration activated.
@@ -25,7 +27,7 @@ pub enum ConformanceRecoveryOutcome {
 }
 
 /// One original workflow instance's final authoritative native summary.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, filament_canonical::FixedShape)]
 #[serde(deny_unknown_fields)]
 pub struct ConformanceInstanceRecoveryOutput {
     /// The original runtime's exact authority-qualified opaque key.
@@ -634,6 +636,16 @@ fn evidence_diagnostic(
         if !valid_pointer(actual) {
             return Err(invalid(&child(&at, "pointer")));
         }
+        if recording {
+            if let Some(pointer) = terminal
+                .get("detail")
+                .and_then(|detail| detail.get("pointer"))
+            {
+                if pointer.as_str() != Some(actual) {
+                    return Err(invalid(&child(&at, "pointer")));
+                }
+            }
+        }
         if !recording {
             let member = terminal
                 .get("detail")
@@ -1162,10 +1174,14 @@ mod tests {
         } else {
             "invalid_runtime_input"
         };
-        let detail = json!({"member":pointer})
-            .as_object()
-            .expect("details")
-            .clone();
+        let detail = if selection {
+            json!({"member":pointer})
+        } else {
+            json!({"pointer":pointer})
+        }
+        .as_object()
+        .expect("details")
+        .clone();
         let terminal = if selection {
             TerminalRecord::disposition_invalid_request(
                 RequestIndex::new(0),
@@ -1226,6 +1242,32 @@ mod tests {
             let read =
                 read_outcome_document(&bytes).expect("native nested terminal shares classifier");
             assert_eq!(read.items()[0], item);
+            if !selection {
+                let schema = crate::outcome::outcome_schema().expect("published schema compiles");
+                let mut changed = document.clone();
+                changed["items"][0]["diagnostics"][0]["details"]["extra"] = json!(true);
+                assert!(!schema.is_valid(&changed), "pointer detail stays closed");
+                changed = document.clone();
+                changed["items"][0]["diagnostics"][0]["code"] = json!("runtime_invariant");
+                assert!(
+                    !schema.is_valid(&changed),
+                    "pointer detail needs its catalog"
+                );
+                changed = document.clone();
+                changed["items"][0]["diagnostics"][0]["locus"]["document"] = Value::Null;
+                assert!(
+                    !schema.is_valid(&changed),
+                    "recording pointer needs a Document reference"
+                );
+                let mut changed = item.clone();
+                changed["record"]["diagnostic"]["detail"]["pointer"] = json!("/foreign");
+                changed["diagnostics"][0]["details"]["pointer"] = json!("/foreign");
+                refusal(
+                    &changed,
+                    RecordingResultCause::InvalidValue,
+                    "/diagnostics/0/locus/pointer",
+                );
+            }
             let mut changed = item.clone();
             let mut prefix = json!({"observations":0,"obligations":[],"diagnostic":item["record"]["diagnostic"]});
             if !selection {

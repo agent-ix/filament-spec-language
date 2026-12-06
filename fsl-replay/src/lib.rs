@@ -468,8 +468,9 @@ pub use model_check::replay::replay_timed_counterexample;
 pub use model_check::replay::{
     admit_native_protocol_charge, admit_native_protocol_json_ownership,
     admit_recording_read_charge, clone_recording_read_json, materialize_recording_read_json,
-    native_protocol_recording_root_matches, project_native_protocol_node_text,
-    project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
+    materialize_recording_read_json_with_ordinary_items, native_protocol_recording_root_matches,
+    project_native_protocol_node_text, project_native_protocol_output,
+    read_native_protocol_node_key, read_native_protocol_step_owned,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,

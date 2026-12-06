@@ -423,6 +423,11 @@ pub(super) fn package_settlement_cause(
 
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
+        AnalyzeDocumentError::RecordingPreparation(failure) => {
+            RunCause::RecordingResultRead(
+                super::analyze::AnalyzeReadError::RecordingPreparation(failure),
+            )
+        }
         AnalyzeDocumentError::ReferenceOutput(error) => {
             super::analyze::reference_output_cause(error)
         }

@@ -1436,6 +1436,7 @@ pub struct AnalyzeRequest<'a> {
 /// item in request order.
 #[derive(Debug)]
 pub struct AnalyzeOutcome {
+    pub(crate) recording_settlements: Vec<RecordingSettlement>,
     pub shared_recording_outputs:
         std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     /// The per-item outcomes.
@@ -3288,9 +3289,138 @@ fn unsupported_kind(kind: Capability) -> Diagnostic {
     }
 }
 
+/// Coherent original admission + pre-funded accounting storage from native producer.
+#[derive(Debug)]
+pub(crate) struct RecordingReportOwner {
+    pub(crate) withheld_global: Option<serde_json::Value>,
+    pub(crate) withheld_prefix_label: Option<serde_json::Value>,
+    pub(crate) counterexample_owner: Option<(
+        Vec<usize>,
+        Option<usize>,
+        filament_exact::NodeKey,
+        fsl_replay::SeparatingWitnessRecord,
+        serde_json::Value,
+    )>,
+    pub(crate) native_counterexample: Option<Box<serde_json::Value>>,
+    pub(crate) counterexample_wire: Option<(serde_json::Value, BackendId)>,
+    pub(crate) native_prefixes:
+        Option<Vec<std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>>>,
+    pub(crate) preparation_refusal: Option<crate::protocol_analysis::recording::RecordingRefusal>,
+    pub(crate) payload: Option<serde_json::Value>,
+    pub(crate) publication: fsl_replay::outcome::SharedRecordingOutput,
+    pub(crate) assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
+    pub(crate) accounting: fsl_replay::outcome::accounting::RecordingAccountingStorage,
+}
+
+impl RecordingReportOwner {
+    /// Move pre-funded alternate metadata; raw rows and summaries have one owner.
+    fn withhold_proofs(&mut self) {
+        self.publication.withhold_proofs();
+        let Some(payload) = self.payload.as_mut() else {
+            return;
+        };
+        if let Some(withheld) = self.withheld_global.take() {
+            if let Some(global) = payload.get_mut("global") {
+                *global = withheld;
+            }
+        }
+        if let Some(withheld) = self.withheld_prefix_label.take() {
+            if let Some(label) = payload
+                .get_mut("prefixes")
+                .and_then(serde_json::Value::as_array_mut)
+                .and_then(|prefixes| prefixes.last_mut())
+                .and_then(|prefix| prefix.get_mut("label"))
+            {
+                if label.as_str() == Some("proved") {
+                    *label = withheld;
+                }
+            }
+        }
+    }
+}
+
+/// Original recording assessment and accounting moved before wire rendering.
+/// Only engine settlement constructs this owner; candidate JSON supplies no facts.
+#[derive(Debug)]
+pub struct RecordingSettlement {
+    counterexample_owner: Option<(
+        Vec<usize>,
+        Option<usize>,
+        filament_exact::NodeKey,
+        fsl_replay::SeparatingWitnessRecord,
+        serde_json::Value,
+    )>,
+    native_prefixes:
+        Option<Vec<std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>>>,
+    preparation_refusal: Option<crate::protocol_analysis::recording::RecordingRefusal>,
+    payload: Option<serde_json::Value>,
+    publication: fsl_replay::outcome::SharedRecordingOutput,
+    request_index: RequestIndex,
+    accounting: fsl_replay::outcome::accounting::RecordedRecordingAccounting,
+    assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
+}
+impl RecordingSettlement {
+    pub(crate) fn take_preparation_refusal(
+        &mut self,
+    ) -> Option<crate::protocol_analysis::recording::RecordingRefusal> {
+        self.preparation_refusal.take()
+    }
+
+    /// Borrow the original preparation source retained before any native factory
+    /// call. No second error copy is manufactured for the writer failure.
+    pub(crate) fn preparation_source(
+        &self,
+    ) -> Option<&crate::protocol_analysis::recording::RecordingRefusal> {
+        self.assessment.native_facts()?.owner_refusal()
+    }
+
+    /// Move the original pre-prefix-funded payload into its single public item.
+    pub(crate) fn take_payload(&mut self) -> Option<serde_json::Value> {
+        self.payload.take()
+    }
+
+    pub fn request_index(&self) -> RequestIndex {
+        self.request_index
+    }
+    pub fn accounting(
+        &self,
+    ) -> &Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    > {
+        self.accounting.original()
+    }
+    pub fn assessment(&self) -> &crate::protocol_analysis::recording::RecordingAssessment {
+        &self.assessment
+    }
+    /// The original pre-prefix raw publication, sharing its funded rows.
+    pub fn safe_output(&self) -> Option<&std::sync::Arc<fsl_replay::ProtocolConformanceOutput>> {
+        self.assessment.safe_output()
+    }
+
+    /// Share the original typed accounting handle without copying counters.
+    pub fn accounting_owner(&self) -> fsl_replay::outcome::accounting::RecordedRecordingAccounting {
+        self.accounting.clone()
+    }
+    /// Compare an admitted result entry with the original protected domain owner.
+    pub fn validate_result_entry(
+        &self,
+        value: &serde_json::Value,
+    ) -> Result<(), fsl_replay::OutcomeReadError> {
+        crate::protocol_analysis::recording::read_original_result_entry(
+            &self.assessment,
+            &self.publication,
+            self.native_prefixes.as_deref(),
+            self.counterexample_owner.as_ref(),
+            value,
+        )
+    }
+}
+
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord {
+    pub(crate) recording_owner: Option<RecordingReportOwner>,
     pub(crate) shared_recording_output: Option<fsl_replay::outcome::SharedRecordingOutput>,
     /// The actual route's accounting core, without a fabricated diagnostic stream.
     pub accounting: Result<
@@ -3429,6 +3559,7 @@ impl AnalyzeRecord {
                 request_index,
                 settled_by,
             ),
+            recording_owner: None,
             recording_identity: None,
             recording_refusal: None,
             backend_counterexample: None,
@@ -3489,6 +3620,9 @@ impl AnalyzeRecord {
             Settlement::Disposed(_) => false,
         };
         if !certified {
+            if let Some(owner) = &mut self.recording_owner {
+                owner.withhold_proofs();
+            }
             if let Some(output) = &mut self.protocol_conformance {
                 output.withhold_proofs();
             }
@@ -3636,6 +3770,13 @@ impl AnalyzeRecord {
     /// Move out the counterexample the engine that settled this record
     /// holds.
     fn take_counterexample(&mut self) -> Option<Counterexample> {
+        if let Some(owner) = &mut self.recording_owner {
+            if owner.preparation_refusal.is_none() {
+                if let Some(found) = owner.native_counterexample.take() {
+                    return Some(Counterexample::GlobalConformance(found));
+                }
+            }
+        }
         if let Some(found) = self
             .protocol_analysis
             .as_ref()
@@ -3758,13 +3899,17 @@ impl AnalyzeRecord {
         Some(
             wire.map_err(OutcomeItemError::from)
                 .and_then(|wire| OutcomeItem::from_analyze(terminal, wire, undefined))
-                .map(
-                    |item| match (&self.shared_recording_output, &self.protocol_conformance) {
-                        (Some(output), _) => item.with_shared_recording_output(output.clone()),
-                        (None, Some(output)) => item.with_protocol_conformance(output.clone()),
-                        (None, None) => item,
-                    },
-                )
+                .map(|item| {
+                    if let Some(owner) = &self.recording_owner {
+                        item.with_shared_recording_output(owner.publication.clone())
+                    } else {
+                        match (&self.shared_recording_output, &self.protocol_conformance) {
+                            (Some(output), _) => item.with_shared_recording_output(output.clone()),
+                            (None, Some(output)) => item.with_protocol_conformance(output.clone()),
+                            (None, None) => item,
+                        }
+                    }
+                })
                 .map(|item| item.with_outcome_diagnostics(self.item_diagnostics.clone())),
         )
     }
@@ -4010,11 +4155,36 @@ pub(crate) fn split_records_over(
     records: Vec<AnalyzeRecord>,
     package: Option<&CheckedPackage>,
 ) -> (Vec<TerminalRecord>, Vec<ItemCounterexample>) {
+    let (records, counterexamples, _) = split_records_over_retaining(records, package);
+    (records, counterexamples)
+}
+
+pub(crate) fn split_records_retaining(
+    records: Vec<AnalyzeRecord>,
+    package: &CheckedPackage,
+) -> (
+    Vec<TerminalRecord>,
+    Vec<ItemCounterexample>,
+    Vec<RecordingSettlement>,
+) {
+    split_records_over_retaining(records, Some(package))
+}
+
+pub(crate) fn split_records_over_retaining(
+    records: Vec<AnalyzeRecord>,
+    package: Option<&CheckedPackage>,
+) -> (
+    Vec<TerminalRecord>,
+    Vec<ItemCounterexample>,
+    Vec<RecordingSettlement>,
+) {
     let mut terminals = Vec::with_capacity(records.len());
     let mut counterexamples = Vec::new();
+    let mut recording_settlements = Vec::new();
     for mut record in records {
         if let Some(graph) = record.state_graph.take() {
-            let terminal = into_terminal(record);
+            let (terminal, retained) = into_terminal_with_recording(record);
+            recording_settlements.extend(retained);
             if let Some(backend) = terminal.backend().cloned() {
                 counterexamples.push(ItemCounterexample {
                     request_index: terminal.request_index(),
@@ -4029,9 +4199,20 @@ pub(crate) fn split_records_over(
             terminals.push(terminal);
             continue;
         }
-        let wire = record.spell(package);
+        let prepared_wire = record.recording_owner.as_mut().and_then(|owner| {
+            if owner.preparation_refusal.is_some() {
+                None
+            } else {
+                owner.counterexample_wire.take()
+            }
+        });
+        let (wire, native_backend) = match prepared_wire {
+            Some((wire, backend)) => (Some(Ok(wire)), Some(backend)),
+            None => (record.spell(package), None),
+        };
         let counterexample = record.take_counterexample();
-        let mut terminal = into_terminal(record);
+        let (mut terminal, retained) = into_terminal_with_recording(record);
+        recording_settlements.extend(retained);
         if matches!(terminal.value(), TerminalValue::Refuted) {
             if let (Some(Err(_)), Some(backend)) = (&wire, terminal.backend()) {
                 terminal = TerminalRecord::failed(terminal.request_index(), backend.clone());
@@ -4040,7 +4221,7 @@ pub(crate) fn split_records_over(
             {
                 counterexamples.push(ItemCounterexample {
                     request_index: terminal.request_index(),
-                    backend: backend.clone(),
+                    backend: native_backend.unwrap_or_else(|| backend.clone()),
                     wire,
                     counterexample,
                 });
@@ -4048,11 +4229,39 @@ pub(crate) fn split_records_over(
         }
         terminals.push(terminal);
     }
-    (terminals, counterexamples)
+    (terminals, counterexamples, recording_settlements)
 }
 
 fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
-    match record.settlement {
+    terminal_from_settlement(record.request_index, record.settlement)
+}
+
+fn into_terminal_with_recording(
+    record: AnalyzeRecord,
+) -> (TerminalRecord, Option<RecordingSettlement>) {
+    let AnalyzeRecord {
+        request_index,
+        settlement,
+        accounting,
+        recording_owner,
+        ..
+    } = record;
+    let terminal = terminal_from_settlement(request_index, settlement);
+    let retained = recording_owner.map(|owner| RecordingSettlement {
+        native_prefixes: owner.native_prefixes,
+        counterexample_owner: owner.counterexample_owner,
+        preparation_refusal: owner.preparation_refusal,
+        payload: owner.payload,
+        request_index,
+        accounting: owner.accounting.record(accounting),
+        assessment: owner.assessment,
+        publication: owner.publication,
+    });
+    (terminal, retained)
+}
+
+fn terminal_from_settlement(request_index: RequestIndex, settlement: Settlement) -> TerminalRecord {
+    match settlement {
         Settlement::Terminal(terminal) => *terminal,
         Settlement::Disposed(disposed) => {
             let detail = disposed
@@ -4069,17 +4278,11 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
                 ));
             match disposed.kind {
                 DispositionKind::RequiresBound | DispositionKind::Unsupported => {
-                    TerminalRecord::disposition_unsupported(
-                        record.request_index,
-                        diagnostic,
-                        detail,
-                    )
+                    TerminalRecord::disposition_unsupported(request_index, diagnostic, detail)
                 }
-                DispositionKind::InvalidRequest => TerminalRecord::disposition_invalid_request(
-                    record.request_index,
-                    diagnostic,
-                    detail,
-                ),
+                DispositionKind::InvalidRequest => {
+                    TerminalRecord::disposition_invalid_request(request_index, diagnostic, detail)
+                }
             }
         }
     }
@@ -4599,6 +4802,7 @@ fn settle(
                 );
             }
             AnalyzeRecord {
+                recording_owner: report.recording_owner,
                 shared_recording_output: report.shared_recording_output,
                 protocol_conformance: report.output,
                 protocol_conformance_counterexample: report.counterexample,

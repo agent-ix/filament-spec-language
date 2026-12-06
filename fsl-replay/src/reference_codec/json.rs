@@ -152,6 +152,7 @@ enum HintPath<'d> {
 }
 struct NumberHints<'d> {
     identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ordinary_item: Option<&'d dyn Fn(usize) -> bool>,
     current: Option<&'d Value>,
     parents: Vec<Option<&'d Value>>,
     path: Vec<HintPath<'d>>,
@@ -163,10 +164,40 @@ impl<'d> NumberHints<'d> {
     ) -> Self {
         Self {
             identity,
+            ordinary_item: None,
             current: Some(original),
             parents: Vec::new(),
             path: Vec::new(),
         }
+    }
+    fn uses_ordinary_numbers(&self, admission: &Admission<'_>) -> Result<bool, ModelKeyError> {
+        let Some(ordinary_item) = self.ordinary_item else {
+            return Ok(false);
+        };
+        admission.work(1)?;
+        let [HintPath::Name(name), HintPath::Index(position), ..] = self.path.as_slice() else {
+            return Ok(false);
+        };
+        admission.work(name.len().min("items".len()) + 1)?;
+        if *name != "items" {
+            return Ok(false);
+        }
+        admission.work(1)?;
+        let Some(items) = self
+            .parents
+            .get(1)
+            .copied()
+            .flatten()
+            .and_then(Value::as_array)
+        else {
+            return Ok(false);
+        };
+        admission.work(1)?;
+        if items.get(*position).is_none() {
+            return Ok(false);
+        }
+        admission.work(1)?;
+        Ok(ordinary_item(*position))
     }
     #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn enter(&mut self, admission: &Admission<'_>) -> Result<(), ModelKeyError> {
@@ -506,6 +537,26 @@ impl Admission<'_> {
         )
     }
 
+    /// Ordinary numeric leaves retain their existing serde policy. This selector
+    /// is supplied by the original item owner, never by candidate metadata, and
+    /// supplies no native provenance or reservation hooks for serde internals.
+    pub(super) fn recording_json_document_with_ordinary_items<'d>(
+        &self,
+        document: &'d filament_canonical::Document,
+        original: &'d Value,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        ordinary_item: &'d dyn Fn(usize) -> bool,
+    ) -> Result<Value, RecordingJsonBuildError> {
+        let mut hints = NumberHints::new(original, identity);
+        hints.ordinary_item = Some(ordinary_item);
+        self.build_json(
+            Input::Parsed(document.root()),
+            usize::MAX,
+            NumberPolicy::TrustedWrittenInteger,
+            Some(hints),
+        )
+    }
+
     #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn build_json<'d>(
         &self,
@@ -532,13 +583,14 @@ impl Admission<'_> {
                         }
                         Kind::Number(number) => {
                             let number = if let Some(hints) = &hints {
-                                hints.number(self, number)?
+                                if hints.uses_ordinary_numbers(self)? {
+                                    legacy_json_number(number)?
+                                } else {
+                                    hints.number(self, number)?
+                                }
                             } else {
                                 match policy {
-                                    NumberPolicy::LegacyText => number
-                                        .text()
-                                        .parse()
-                                        .map_err(|_| ModelKeyError::Unsupported(MALFORMED))?,
+                                    NumberPolicy::LegacyText => legacy_json_number(number)?,
                                     NumberPolicy::TrustedWrittenInteger => {
                                         self.json_written_integer(number)?
                                     }
@@ -660,6 +712,16 @@ impl Admission<'_> {
             .take()
             .ok_or_else(|| ModelKeyError::Unsupported(MALFORMED).into())
     }
+}
+
+/// The existing ordinary JSON scalar owner, without native allocation claims.
+fn legacy_json_number(
+    number: filament_canonical::Number<'_>,
+) -> Result<serde_json::Number, ModelKeyError> {
+    number
+        .text()
+        .parse()
+        .map_err(|_| ModelKeyError::Unsupported(MALFORMED))
 }
 
 /// Only the new owned-hint scalar route pays typed canonical writer events.

@@ -1338,8 +1338,10 @@ fn with_package_settlement<R>(
             .iter()
             .filter_map(|record| {
                 record
-                    .shared_recording_output
-                    .clone()
+                    .recording_owner
+                    .as_ref()
+                    .map(|owner| owner.publication.clone())
+                    .or_else(|| record.shared_recording_output.clone())
                     .map(|output| (record.request_index, output))
             })
             .collect();
@@ -1352,7 +1354,8 @@ fn with_package_settlement<R>(
                     .map(|output| (record.request_index, output))
             })
             .collect();
-        let (mut records, counterexamples) = super::super::split_records_over(records, None);
+        let (mut records, counterexamples, recording_settlements) =
+            super::super::split_records_over_retaining(records, None);
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
         let mut simulated = Vec::new();
@@ -1382,6 +1385,7 @@ fn with_package_settlement<R>(
         }
         Ok(write_run(
             SettledParts {
+                recording_settlements,
                 shared_recording_outputs,
                 records,
                 counterexamples,
@@ -1418,6 +1422,12 @@ fn with_package_settlement<R>(
             &simulated,
             engines,
             operation,
+            model_input
+                .as_ref()
+                .and_then(|input| input.reference_budget())
+                .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits))
+                .as_ref(),
+            Some(cancel),
         )?)
     });
     Ok(visit(super::AdmittedAnalyze::new(
@@ -4313,7 +4323,7 @@ struct WorkInputs<'w, 'a> {
     invocation: Option<&'w fsl_foundation::witness::InvocationDocumentRef>,
 }
 
-impl<'a> WorkInputs<'_, 'a> {
+impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     /// The analysis item of the negotiated `negotiated` on the package
     /// route, as the source route's `work` builds it: a temporal clause
     /// over its package form, a derived deadlock-freedom item over the
@@ -4326,7 +4336,7 @@ impl<'a> WorkInputs<'_, 'a> {
     #[implements("FR-621-AC-37")]
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
-    fn item(&self, route: Option<Route<'a>>, negotiated: &NegotiatedItem) -> AnalyzeItem<'a> {
+    fn item(&self, route: Option<Route<'a>>, negotiated: &'w NegotiatedItem) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
         let temporal_kind = match &item.form {
@@ -4454,7 +4464,14 @@ impl<'a> WorkInputs<'_, 'a> {
                         crate::protocol_analysis::conformance::package_global_recording_item(
                             item.request_index,
                             crate::protocol_analysis::conformance::PackageRecordingRequest {
+                                assessed_root: item.options.assessed_root_draft.as_ref(),
                                 input: self.input.input(),
+                                max_messages: item.form.as_ref().and_then(|form| match form {
+                                    ItemForm::Temporal(form) => form.max_messages, _ => None,
+                                }),
+                                max_live_instances: item.form.as_ref().and_then(|form| match form {
+                                    ItemForm::Temporal(form) => form.max_live_instances, _ => None,
+                                }),
                                 selected_protocol: protocol,
                                 subject,
                                 selected_execution_instance: item.options.execution_instance.clone(),

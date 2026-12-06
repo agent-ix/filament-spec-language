@@ -759,6 +759,11 @@ impl Transfer<'_> {
             self.settle.cancel,
         )
         .map_err(|error| match error {
+            AnalyzeDocumentError::RecordingPreparation(failure) => {
+                RunCause::RecordingResultRead(
+                    super::analyze::AnalyzeReadError::RecordingPreparation(failure),
+                )
+            }
             AnalyzeDocumentError::ReferenceOutput(error) => {
                 super::analyze::reference_output_cause(error)
             }

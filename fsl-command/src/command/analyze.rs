@@ -53,6 +53,9 @@ fn receipt_failure(
     error: fsl_analyze::analyze::document::effect_decision::ReceiptError,
 ) -> RunCause {
     match error.into_analyze_error() {
+        AnalyzeDocumentError::RecordingPreparation(failure) => {
+            RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
+        }
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
         AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
@@ -647,6 +650,9 @@ fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
             detail: pending.detail(),
             locus: pending.locus(),
         },
+        PackageRunError::Document(AnalyzeDocumentError::RecordingPreparation(failure)) => {
+            RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
+        }
         PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) => {
             admission_cause(refusal)
         }
@@ -1755,7 +1761,7 @@ pub struct AnalyzeExecution<'a> {
 }
 
 mod execution;
-mod persisted;
+pub(super) mod persisted;
 pub use execution::AnalyzeMeaningError;
 pub use persisted::{
     AnalyzeCompute, AnalyzeFacts, AnalyzeFinishError, AnalyzeReadContext, AnalyzeReadError,
@@ -1775,7 +1781,12 @@ impl<'a> AnalyzeExecution<'a> {
     /// Preserves the original execution cause and admitted sources.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
-        self.into_parts().1.execute()
+        let (reader, compute) = self.into_parts();
+        let result = compute.execute()?;
+        reader
+            .validate_original_recording_result(&result)
+            .map_err(|error| reader.recording_result_error(error))?;
+        Ok(result)
     }
 
     /// The caller's original cancellation handle.
@@ -1789,17 +1800,25 @@ impl<'a> AnalyzeExecution<'a> {
     #[implements("FR-620-AC-19", "FR-621-AC-36")]
     pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
         let (selection, execute) = self.admitted.into_parts();
-        let session = std::rc::Rc::new(());
+        let session = std::rc::Rc::new(persisted::AnalyzeSession::new());
         let registry = selection.registry();
+        let selection = std::rc::Rc::new(selection);
         (
             AnalyzeReadContext::new(
-                selection,
+                selection.clone(),
                 self.sources.clone(),
                 self.cancel,
                 self.inputs,
                 session.clone(),
             ),
-            AnalyzeCompute::new(execute, self.sources, self.cancel, session, registry),
+            AnalyzeCompute::new(
+                execute,
+                self.sources,
+                self.cancel,
+                session,
+                registry,
+                selection,
+            ),
         )
     }
 
@@ -2808,6 +2827,9 @@ fn with_settled_items<'u, R>(
 #[implements("FR-620-AC-21")]
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
+        AnalyzeDocumentError::RecordingPreparation(failure) => {
+            RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
+        }
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
         AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
@@ -3719,7 +3741,7 @@ fn package_loop_proofs_unreadable(
                     cause: Some("established-invariant-broken".to_owned()),
                     pointer: None,
                     message: refusal.to_string(),
-                })
+                });
             }
         };
         for control in form

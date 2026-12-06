@@ -157,6 +157,12 @@ pub(super) enum Details<'a> {
     /// FR-286 "Diagnostic details": a stage-`call` refusal's closed object,
     /// member for member what the outcome diagnostic carries.
     Object(serde_json::Map<String, serde_json::Value>),
+    /// The same typed recording items as the native error document.
+    Recording {
+        #[serde(flatten)]
+        fields: serde_json::Map<String, serde_json::Value>,
+        recording: &'a [fsl_replay::OutcomeItem],
+    },
     /// FR-049-AC-2: the call's entry refused the object environment,
     /// naming the object and, when one attribute is at fault, the attribute.
     ObjectEnvironment {

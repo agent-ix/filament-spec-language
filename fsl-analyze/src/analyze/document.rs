@@ -333,14 +333,18 @@ impl ProtocolSelection {
         for role in self.roles.values() {
             let Some(input) = &role.quire_assignment else {
                 if role.expected_role_spec.is_some() || role.selected_scope.is_some() {
-                    return Err("subject.protocol.roles expected_role_spec and selected_scope require quire_assignment");
+                    return Err(
+                        "subject.protocol.roles expected_role_spec and selected_scope require quire_assignment",
+                    );
                 }
                 continue;
             };
             let (Some(expected_role_spec), Some(selected_scope)) =
                 (&role.expected_role_spec, &role.selected_scope)
             else {
-                return Err("subject.protocol.roles.quire_assignment requires independent expected_role_spec and selected_scope identities");
+                return Err(
+                    "subject.protocol.roles.quire_assignment requires independent expected_role_spec and selected_scope identities",
+                );
             };
             let identities = [
                 expected_role_spec,
@@ -359,39 +363,55 @@ impl ProtocolSelection {
                 return Err("subject.protocol.roles.quire_assignment contains an empty identity");
             }
             if input.assigned_principal != input.principal {
-                return Err("subject.protocol.roles.quire_assignment assigned_principal does not resolve to its Principal");
+                return Err(
+                    "subject.protocol.roles.quire_assignment assigned_principal does not resolve to its Principal",
+                );
             }
             if input.assigned_role != input.role_spec {
-                return Err("subject.protocol.roles.quire_assignment assigned_role does not resolve to its RoleSpec");
+                return Err(
+                    "subject.protocol.roles.quire_assignment assigned_role does not resolve to its RoleSpec",
+                );
             }
             if input.role_spec != *expected_role_spec {
-                return Err("subject.protocol.roles.quire_assignment RoleSpec does not match expected_role_spec");
+                return Err(
+                    "subject.protocol.roles.quire_assignment RoleSpec does not match expected_role_spec",
+                );
             }
             if input.applies_to_scope.is_empty()
                 || input.applies_to_scope.iter().any(|reference| {
                     reference.authority.is_empty() || reference.identity.is_empty()
                 })
             {
-                return Err("subject.protocol.roles.quire_assignment.applies_to_scope must contain resolved identities");
+                return Err(
+                    "subject.protocol.roles.quire_assignment.applies_to_scope must contain resolved identities",
+                );
             }
             let scopes: BTreeSet<_> = input.applies_to_scope.iter().collect();
             if scopes.len() != input.applies_to_scope.len() {
-                return Err("subject.protocol.roles.quire_assignment.applies_to_scope contains an ambiguous duplicate reference");
+                return Err(
+                    "subject.protocol.roles.quire_assignment.applies_to_scope contains an ambiguous duplicate reference",
+                );
             }
             if !input.applies_to_scope.contains(selected_scope) {
-                return Err("subject.protocol.roles.quire_assignment.applies_to_scope does not include selected_scope");
+                return Err(
+                    "subject.protocol.roles.quire_assignment.applies_to_scope does not include selected_scope",
+                );
             }
             if !declarations.insert((
                 input.declaration.authority.as_str(),
                 input.declaration.identity.as_str(),
             )) {
-                return Err("subject.protocol.roles contains an ambiguous duplicate RoleAssignment declaration");
+                return Err(
+                    "subject.protocol.roles contains an ambiguous duplicate RoleAssignment declaration",
+                );
             }
             if !assignments.insert((
                 input.assignment.authority.as_str(),
                 input.assignment.identity.as_str(),
             )) {
-                return Err("subject.protocol.roles contains an ambiguous duplicate RoleAssignment reference");
+                return Err(
+                    "subject.protocol.roles contains an ambiguous duplicate RoleAssignment reference",
+                );
             }
         }
         Ok(())
@@ -5034,9 +5054,99 @@ pub struct AnalyzeRun<'a> {
     pub selections: &'a [ItemSelection],
 }
 
+/// A recording-only result acquisition refusal owning actual computation.
+#[derive(Debug)]
+pub struct RecordingPreparationFailure {
+    request_index: RequestIndex,
+    source: RecordingPreparationSource,
+    records: Vec<TerminalRecord>,
+    recording_settlements: Vec<super::RecordingSettlement>,
+}
+#[derive(Debug)]
+enum RecordingPreparationSource {
+    Accounting,
+    RecordingOwner,
+    NativePrefix(fsl_replay::NativeProtocolPrefixRefusal),
+    Recording(crate::protocol_analysis::recording::RecordingRefusal),
+}
+impl std::fmt::Display for RecordingPreparationFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.source {
+            RecordingPreparationSource::Accounting => {
+                formatter.write_str("original recording accounting projection was refused")
+            }
+            RecordingPreparationSource::RecordingOwner => std::fmt::Display::fmt(
+                self.original_preparation_source()
+                    .expect("original owner source was retained before writer transfer"),
+                formatter,
+            ),
+            RecordingPreparationSource::NativePrefix(source) => {
+                std::fmt::Display::fmt(source, formatter)
+            }
+            RecordingPreparationSource::Recording(source) => {
+                std::fmt::Display::fmt(source, formatter)
+            }
+        }
+    }
+}
+impl std::error::Error for RecordingPreparationFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.source {
+            RecordingPreparationSource::NativePrefix(source) => return Some(source),
+            RecordingPreparationSource::Recording(source) => return Some(source),
+            RecordingPreparationSource::RecordingOwner => {
+                return self
+                    .original_preparation_source()
+                    .map(|source| source as &(dyn std::error::Error + 'static));
+            }
+            RecordingPreparationSource::Accounting => {}
+        }
+        self.recording_settlements
+            .iter()
+            .find(|slot| slot.request_index() == self.request_index)
+            .and_then(|slot| slot.accounting().as_ref().err())
+            .map(|error| error as &(dyn std::error::Error + 'static))
+    }
+}
+impl RecordingPreparationFailure {
+    fn original_preparation_source(
+        &self,
+    ) -> Option<&crate::protocol_analysis::recording::RecordingRefusal> {
+        self.recording_settlements
+            .iter()
+            .find(|slot| slot.request_index() == self.request_index)
+            .and_then(super::RecordingSettlement::preparation_source)
+    }
+
+    pub fn request_index(&self) -> RequestIndex {
+        self.request_index
+    }
+    pub fn records(&self) -> &[TerminalRecord] {
+        &self.records
+    }
+    pub fn recording_settlements(&self) -> &[super::RecordingSettlement] {
+        &self.recording_settlements
+    }
+    /// Original owned read-preparation denial; accounting errors keep their
+    /// independently retained original Err in the corresponding actual slot.
+    pub fn native_prefix(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
+        match &self.source {
+            RecordingPreparationSource::NativePrefix(source) => Some(source),
+            RecordingPreparationSource::Recording(source) => source.native_prefix(),
+            RecordingPreparationSource::RecordingOwner => {
+                self.original_preparation_source()?.native_prefix()
+            }
+            RecordingPreparationSource::Accounting => None,
+        }
+    }
+}
+
 /// Why no FR-621 document could be written.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeDocumentError {
+    /// Original recording accounting and rows survive the writer refusal.
+    #[error("{0}")]
+    RecordingPreparation(#[from] RecordingPreparationFailure),
     /// Original native physical failure, retaining its available expression point.
     #[error("native construction failed: {0:?}")]
     NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
@@ -5222,6 +5332,7 @@ impl RegistryEntry {
 /// counterexamples, each item's FR-621 entry, the registry, the FR-621
 /// document over them and its FR-285 exit code.
 pub struct SettledRun {
+    pub recording_settlements: Vec<super::RecordingSettlement>,
     /// One terminal record per item, in request-index order.
     pub records: Vec<TerminalRecord>,
     /// Exactly one reproduced counterexample per `refuted` record.
@@ -5910,6 +6021,7 @@ fn with_settlement<'a, R>(
                 }
                 write_run(
                     SettledParts {
+                        recording_settlements: outcome.recording_settlements,
                         shared_recording_outputs: outcome.shared_recording_outputs,
                         records: outcome.records,
                         counterexamples: outcome.counterexamples,
@@ -5925,6 +6037,11 @@ fn with_settlement<'a, R>(
                     &simulated,
                     engines,
                     operation,
+                    source_input
+                        .reference_budget()
+                        .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits))
+                        .as_ref(),
+                    Some(cancel),
                 )
             });
             visit(
@@ -6391,6 +6508,7 @@ fn negotiated_routes(
 
 /// What the engines settled for a run's negotiated items.
 struct SettledParts {
+    recording_settlements: Vec<super::RecordingSettlement>,
     shared_recording_outputs: BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     records: Vec<TerminalRecord>,
     counterexamples: Vec<super::ItemCounterexample>,
@@ -6414,7 +6532,7 @@ struct SettledParts {
 #[implements("FR-621-AC-36")]
 #[implements("FR-621-AC-42")]
 fn write_run(
-    outcome: SettledParts,
+    mut outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
@@ -6422,6 +6540,8 @@ fn write_run(
     simulated: &[(Value, Category)],
     engines: &Engines,
     operation: fsl_replay::Operation,
+    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+    cancel: Option<&Cancel>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
@@ -6435,6 +6555,89 @@ fn write_run(
         .any(|record| record.value().is_unlisted_certificate_rejection())
     {
         return Err(AnalyzeDocumentError::Fault);
+    }
+    if let Some((request_index, source)) =
+        outcome.recording_settlements.iter_mut().find_map(|slot| {
+            slot.take_preparation_refusal()
+                .map(|source| (slot.request_index(), source))
+        })
+    {
+        return Err(AnalyzeDocumentError::RecordingPreparation(
+            RecordingPreparationFailure {
+                request_index,
+                source: RecordingPreparationSource::Recording(source),
+                records,
+                recording_settlements: outcome.recording_settlements,
+            },
+        ));
+    }
+    if let Some(request_index) = outcome
+        .recording_settlements
+        .iter()
+        .find(|slot| slot.preparation_source().is_some())
+        .map(super::RecordingSettlement::request_index)
+    {
+        return Err(AnalyzeDocumentError::RecordingPreparation(
+            RecordingPreparationFailure {
+                request_index,
+                source: RecordingPreparationSource::RecordingOwner,
+                records,
+                recording_settlements: outcome.recording_settlements,
+            },
+        ));
+    }
+    // Inspect the original moved value before any JSON/accounting projection.
+    if let Some(request_index) = outcome
+        .recording_settlements
+        .iter()
+        .find(|slot| slot.accounting().is_err())
+        .map(super::RecordingSettlement::request_index)
+    {
+        return Err(AnalyzeDocumentError::RecordingPreparation(
+            RecordingPreparationFailure {
+                request_index,
+                source: RecordingPreparationSource::Accounting,
+                records,
+                recording_settlements: outcome.recording_settlements,
+            },
+        ));
+    }
+    // Admit the original read-preparation phase BEFORE a stopped native
+    // owner could trigger any output/row materialization. This is the SAME
+    // original resource capability, not another engine pass or fresh ledger.
+    if let Some(request_index) = outcome
+        .recording_settlements
+        .first()
+        .map(super::RecordingSettlement::request_index)
+    {
+        let at = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::PreparationOutput(
+                request_index.get(),
+            ),
+            form: "recording_result_preparation",
+        };
+        let admitted = match (original, cancel) {
+            (Some(original), Some(cancel)) => fsl_replay::admit_recording_read_charge(
+                original,
+                cancel,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                0,
+                at,
+            ),
+            _ => Err(fsl_replay::NativeProtocolPrefixRefusal::Fault(
+                "original recording result preparation controls are unavailable",
+            )),
+        };
+        if let Err(source) = admitted {
+            return Err(AnalyzeDocumentError::RecordingPreparation(
+                RecordingPreparationFailure {
+                    request_index,
+                    source: RecordingPreparationSource::NativePrefix(source),
+                    records,
+                    recording_settlements: outcome.recording_settlements,
+                },
+            ));
+        }
     }
     let entered_stage = records
         .iter()
@@ -6479,16 +6682,25 @@ fn write_run(
                 written["counterpart"] = counterpart_member(document);
             }
         }
-        if let Some(output) = outcome
-            .shared_recording_outputs
-            .get(&index)
-            .map(fsl_replay::outcome::SharedRecordingOutput::output)
-            .or_else(|| outcome.protocol_conformance.get(&index))
+        let recording_payload = match outcome
+            .recording_settlements
+            .iter_mut()
+            .find(|slot| slot.request_index() == index)
         {
-            if let (Some(record), Ok(Value::Object(members))) =
-                (written.as_object_mut(), serde_json::to_value(output))
+            Some(slot) => Some(slot.take_payload().ok_or(AnalyzeDocumentError::Fault)?),
+            None => None,
+        };
+        // Ordinary exploration keeps its existing owner. Native recording rows
+        // have already been materialized under the pre-prefix original scope.
+        if recording_payload.is_none() {
+            if let Some(Ok(Value::Object(members))) = outcome
+                .protocol_conformance
+                .get(&index)
+                .map(serde_json::to_value)
             {
-                record.extend(members);
+                if let Some(record) = written.as_object_mut() {
+                    record.extend(members);
+                }
             }
         }
         let detail = outcome
@@ -6545,6 +6757,7 @@ fn write_run(
         let mut item = item_document(
             written,
             ItemMembers {
+                recording_payload,
                 accounting,
                 claim_name,
                 request: echo.map(|echo| echo.request.clone()),
@@ -6664,6 +6877,7 @@ fn write_run(
             .as_json();
     }
     Ok(SettledRun {
+        recording_settlements: outcome.recording_settlements,
         records,
         counterexamples,
         items,
@@ -6740,6 +6954,7 @@ fn unavailable_graph_item(
     item_document(
         document["items"][0].clone(),
         ItemMembers {
+            recording_payload: None,
             accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record)
                 .map_err(|_| AnalyzeDocumentError::Fault)?,
             claim_name: claim_name.as_str().map(str::to_owned),
@@ -6881,6 +7096,7 @@ struct Echo {
 
 /// The FR-621 members [`item_document`] adds to an FR-286 item.
 struct ItemMembers {
+    recording_payload: Option<Value>,
     accounting: fsl_replay::outcome::accounting::ItemAccounting,
     claim_name: Option<String>,
     request: Option<Value>,
@@ -7163,6 +7379,7 @@ fn generic_finite_replay_disposition(
 #[implements("FR-941-AC-8")]
 fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
+        recording_payload,
         accounting,
         claim_name,
         request,
@@ -7283,12 +7500,21 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
         "global",
         "projections",
         "prefixes",
+        "instance_recovery",
         "recording",
         "verdict",
     ] {
         if let Some(value) = record.get(member) {
             item.insert(member.to_owned(), value.clone());
         }
+    }
+    if let Some(payload) = recording_payload {
+        let Value::Object(members) = payload else {
+            return Err(AnalyzeDocumentError::Fault);
+        };
+        // MOVE one funded row payload into the item. It is intentionally not
+        // copied into the terminal record as a second recording payload.
+        item.extend(members);
     }
     if !disposed {
         if let Some(identity) = detail
@@ -7464,6 +7690,7 @@ mod unlisted_rejection_route_tests {
         );
         write_run(
             SettledParts {
+                recording_settlements: Vec::new(),
                 shared_recording_outputs: BTreeMap::new(),
                 records: vec![record],
                 counterexamples: Vec::new(),
@@ -7479,6 +7706,8 @@ mod unlisted_rejection_route_tests {
             &[],
             &Engines::default(),
             operation,
+            None,
+            None,
         )
     }
 
@@ -7590,6 +7819,7 @@ mod item_notes_tests {
         let item = super::item_document(
             written,
             super::ItemMembers {
+                recording_payload: None,
                 accounting: fsl_replay::outcome::accounting::ItemAccounting::new(
                     fsl_foundation::RequestIndex::new(0),
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
