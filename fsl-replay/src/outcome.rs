@@ -2872,6 +2872,7 @@ fn clause_run_diagnostic(report: &ClauseRunReport) -> Option<ItemDiagnostic> {
     })
 }
 
+#[implements("FR-286-AC-11", "FR-286-AC-12")]
 fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause> {
     let catalog = |code: &'static str, cause: &'static str| ItemCause {
         code: Some(code.to_owned()),
@@ -2899,6 +2900,17 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 format!("position {at}"),
                 cause.reason(),
             )),
+            TemporalVerdict::SharedWindowUndefined(evaluation) => {
+                let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+                else {
+                    // The item-record reader rejects this source shape before cause projection.
+                    return None;
+                };
+                Some(ItemCause::undefined_evaluation(
+                    format!("position {}", undefined.at.index()),
+                    crate::undefined_reason(&undefined.cause),
+                ))
+            }
             TemporalVerdict::Indeterminate { at, reason } => Some(ItemCause {
                 at: Some(ItemWhere::Text(format!("position {at}"))),
                 kind: None,
@@ -2912,7 +2924,9 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             TemporalVerdict::Incomplete(incomplete) => {
                 Some(accounting_limit_cause(incomplete, "limit-reached", None))
             }
-            TemporalVerdict::FamilyIncomplete(_) => None,
+            TemporalVerdict::FamilyIncomplete(_)
+            | TemporalVerdict::SharedFamilyIncomplete(_)
+            | TemporalVerdict::SharedWindowFamilyIncomplete(_) => None,
             TemporalVerdict::Cancelled(source) => Some(ItemCause {
                 source: Some(*source),
                 ..ItemCause::kind("cancelled")
