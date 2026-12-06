@@ -2030,6 +2030,19 @@ impl ProtocolTransition {
         }
     }
 
+    /// The recovery summary retained by the actual native Finish step.
+    /// The successor may already have removed that instance. No other step
+    /// acquires a summary, and no record Boolean is classified here.
+    pub fn finished_recovery_summary(&self) -> Option<&str> {
+        if self.kind != StepKind::Finish {
+            return None;
+        }
+        match &self.members {
+            Members::Record { recovery_summary, .. } => recovery_summary.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The owning thread's path; `None` for a channel or memory step.
     pub fn thread(&self) -> Option<&ThreadPath> {
         self.thread.as_ref()

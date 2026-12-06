@@ -569,3 +569,288 @@ fn native_prefix_genuine_package_uses_same_raw_step_and_concrete_checkpoint() {
     )
     .expect("source and genuine package share native matching and full keys");
 }
+
+// An original engine graph supplies only genuine transitions/keys to the raw
+// fixture. No state is imported into the prefix factory.
+fn raw_path_to_business_effect(system: &ProtocolSystem<'_, Sc>) -> (Vec<Json>, u64) {
+    let (reached, _) = crate::fill::reachable_with_workers(
+        system,
+        std::num::NonZeroUsize::new(1).expect("one fixture worker"),
+    );
+    let mut parents = vec![None; reached.len()];
+    let mut pending = std::collections::VecDeque::from([0usize]);
+    while let Some(at) = pending.pop_front() {
+        for (edge, (transition, next)) in reached[at].steps.iter().enumerate() {
+            if let Some(effect) = transition.business_effect() {
+                let mut path = vec![(at, edge)];
+                let mut before = at;
+                while let Some((parent, edge)) = parents[before] {
+                    path.push((parent, edge));
+                    before = parent;
+                }
+                path.reverse();
+                let raw = path.into_iter().map(|(at, edge)| {
+                    let (transition, next) = &reached[at].steps[edge];
+                    let key = system.encoded_state_key(&reached[*next].state, system.identity_limits()).expect("original full key");
+                    let mut raw = serde_json::json!({
+                        "transition": fsl_replay::shared_wire::protocol_transition_wire(transition).expect("original transition wire"),
+                        "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
+                    });
+                    if let Some(send) = transition.send_record() {
+                        raw["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send).expect("original send wire");
+                    }
+                    raw
+                }).collect();
+                return (raw, effect.instance());
+            }
+            if *next != 0 && parents[*next].is_none() {
+                parents[*next] = Some((at, edge));
+                pending.push_back(*next);
+            }
+        }
+    }
+    panic!("the original compensation fixture takes its authored Paid effect")
+}
+
+#[trace("FSpec-FR-737-AC-7", "FSpec-FR-736-AC-3")]
+#[test]
+fn native_prefix_getters_keep_original_template_record_and_finished_instance() {
+    let world = World::new(&pay_by_role("scope"), &["c"], &[0]);
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let (reached, _) = crate::fill::reachable_with_workers(
+        &system,
+        std::num::NonZeroUsize::new(1).expect("one worker"),
+    );
+    let initial_instances = system
+        .recording_instances(&reached[0].state)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        initial_instances.len(),
+        1,
+        "authored origin has one actual slot"
+    );
+    let origin = initial_instances[0];
+    let declared = &world
+        .checked
+        .graph()
+        .protocol("R")
+        .expect("original declaration")
+        .obligations
+        .compensations[0];
+    let mut registered = false;
+    let mut finished = false;
+    let mut attempted = false;
+    let mut unread_recovery = false;
+    for before in &reached {
+        for (transition, next) in &before.steps {
+            if let Some(effect) = transition.business_effect() {
+                assert_eq!(effect.instance(), origin);
+                let rows = system
+                    .recording_registrations(&reached[*next].state, origin)
+                    .expect("effect's actual live instance");
+                for row in rows {
+                    let row = row.expect("original native template");
+                    assert_eq!(row.template_index(), 0, "the fixture declares one template");
+                    assert_eq!(row.template(), "R::Refund");
+                    assert_eq!(row.effect_node(), effect.node());
+                    assert_eq!(row.effect_node(), "Main/Paid");
+                    assert_eq!(row.thread(), effect.path());
+                    assert!(
+                        row.template_identity().is_none(),
+                        "the original source Program stores no checked template root"
+                    );
+                    registered = true;
+                }
+            }
+            match transition.kind() {
+                StepKind::CAttempt => {
+                    assert_eq!(
+                        system.recording_record_type(transition),
+                        Some(&declared.attempt_type)
+                    );
+                    assert!(
+                        transition.binder_record().is_none(),
+                        "encoded attempt record does not mint a retained Value"
+                    );
+                    attempted = true;
+                }
+                StepKind::CEnd => {
+                    assert_eq!(
+                        system.recording_record_type(transition),
+                        Some(&declared.recover.binder.value_type)
+                    );
+                    if transition.binder_record().is_none() {
+                        unread_recovery = true;
+                    }
+                }
+                StepKind::CExpire => assert!(system.recording_record_type(transition).is_none()),
+                StepKind::Finish => {
+                    assert_eq!(
+                        system.recording_record_type(transition),
+                        Some(&filament_exact::ValueType::Boolean)
+                    );
+                    assert_eq!(
+                        transition.finished_recovery_summary(),
+                        system.recording_recovery_summary(&before.state, origin)
+                    );
+                    assert!(
+                        system
+                            .recording_instances(&reached[*next].state)
+                            .next()
+                            .is_none(),
+                        "Finish removes the genuine origin instance"
+                    );
+                    finished = true;
+                }
+                _ => {}
+            }
+            if transition.kind() != StepKind::Finish {
+                assert!(transition.finished_recovery_summary().is_none());
+            }
+        }
+    }
+    assert!(
+        registered && attempted && unread_recovery && finished,
+        "real fixture covers registration, encoded attempt, unread recovery and Finish"
+    );
+}
+
+#[trace("FR-895-AC-56", "FSpec-FR-737-AC-7")]
+#[test]
+fn native_prefix_path_comparison_keeps_original_thread_wire_and_rejects_foreign_fields() {
+    let world = World::new(&pay_by_role("scope"), &["c"], &[0]);
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let (raw, origin) = raw_path_to_business_effect(&system);
+    let steps = raw.iter().map(read).collect::<Vec<_>>();
+    with_native_protocol_prefix(&system, &allowance, 0, &steps, &cancel, |prefix| {
+        let effect_step = prefix.len() - 1;
+        let effect = prefix
+            .transition(effect_step)
+            .expect("actual effect")
+            .business_effect()
+            .expect("Paid effect");
+        assert!(
+            effect.path().steps.is_empty(),
+            "authored Paid is on the root thread"
+        );
+        assert_eq!(effect.path().instance, origin);
+        let path =
+            serde_json::json!({"type":"thread-path", "instance":origin.to_string(), "steps":[]});
+        assert_eq!(
+            prefix.business_effect_path_matches(effect_step, &path),
+            Ok(Some(true))
+        );
+        let mut different = path.clone();
+        different["instance"] = Json::from((origin + 1).to_string());
+        assert_eq!(
+            prefix.business_effect_path_matches(effect_step, &different),
+            Ok(Some(false))
+        );
+        let mut foreign = path.clone();
+        foreign["foreign"] = Json::Bool(true);
+        assert_eq!(
+            prefix.business_effect_path_matches(effect_step, &foreign),
+            Ok(Some(false))
+        );
+        let mut wrong_kind = path;
+        wrong_kind["instance"] = Json::from(origin);
+        assert_eq!(
+            prefix.business_effect_path_matches(effect_step, &wrong_kind),
+            Ok(Some(false))
+        );
+        assert_eq!(
+            prefix.business_effect_path_matches(prefix.len(), &Json::Null),
+            Ok(None)
+        );
+        let plain = (0..prefix.len())
+            .find(|index| {
+                prefix
+                    .transition(*index)
+                    .expect("step")
+                    .business_effect()
+                    .is_none()
+            })
+            .expect("original attempt before effect");
+        assert_eq!(
+            prefix.business_effect_path_matches(plain, &Json::Null),
+            Ok(None)
+        );
+    })
+    .expect("original funded path convention");
+}
+
+#[trace("FR-895-AC-56", "FR-895-AC-57")]
+#[test]
+fn native_prefix_path_comparison_keeps_original_callback_allowance_and_cancellation() {
+    let world = World::new(&pay_by_role("scope"), &["c"], &[0]);
+    for stop in 0..4 {
+        let allowance = budget(WORK, STORAGE);
+        let cancel = Cancel::new();
+        let system = original(&world, Some(&allowance), Some(&cancel));
+        let (raw, origin) = raw_path_to_business_effect(&system);
+        let steps = raw.iter().map(read).collect::<Vec<_>>();
+        let result = with_native_protocol_prefix(
+            &system,
+            &allowance,
+            0,
+            &steps,
+            &cancel,
+            |prefix| {
+                if stop < 2 {
+                    let mut ledger = allowance.0.lock().expect("original callback ledger");
+                    let consumed = ledger.consumed();
+                    let (kind, remaining) = if stop == 0 {
+                        (NativeJoinChargeKind::Work, WORK - consumed.work)
+                    } else {
+                        (NativeJoinChargeKind::Storage, STORAGE - consumed.storage)
+                    };
+                    ledger
+                        .accounted_charge(
+                            kind,
+                            u128::from(remaining),
+                            NativeJoinLocus {
+                                source: NativeJoinLocusSource::Package,
+                                form: "actual-callback-spend",
+                            },
+                        )
+                        .expect("actual remaining allowance spent");
+                } else {
+                    cancel.cancel(if stop == 2 {
+                        CancelCause::Requested
+                    } else {
+                        CancelCause::Deadline
+                    });
+                }
+                let path = serde_json::json!({"type":"thread-path", "instance":origin.to_string(), "steps":[]});
+                let inner = prefix.business_effect_path_matches(prefix.len() - 1, &path);
+                assert!(inner.is_err(), "comparison keeps the original stop");
+                // The caller cannot hide the same scope's latched refusal by
+                // returning success after ignoring the comparison Result.
+            },
+        );
+        match stop {
+            0 => assert!(
+                matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == NativeJoinChargeKind::Work)
+            ),
+            1 => assert!(
+                matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == NativeJoinChargeKind::Storage)
+            ),
+            2 => assert!(matches!(
+                result,
+                Err(NativeProtocolPrefixRefusal::Cancelled(
+                    CancelCause::Requested
+                ))
+            )),
+            _ => assert!(matches!(
+                result,
+                Err(NativeProtocolPrefixRefusal::Cancelled(
+                    CancelCause::Deadline
+                ))
+            )),
+        }
+    }
+}
