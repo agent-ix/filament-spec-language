@@ -1,0 +1,3204 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Original recording evidence admission and retained native-reference facts.
+
+use std::collections::BTreeMap;
+
+use filament_exact::NodeKey;
+use serde_json::{Map, Value};
+
+use super::{Observation, ObservationKind, RecordingRefusal};
+
+/// Original admitted recording fields moved from the raw assessor, before wire output.
+/// Closure and decided rows remain owned by the same RecordingAssessment.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct AdmittedRecording {
+    pub input_bytes: usize,
+    pub recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
+    pub protocol: String,
+    pub execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
+    pub observations: Vec<Observation>,
+    pub local_order: BTreeMap<String, Vec<usize>>,
+    pub correlations: Vec<super::Correlation>,
+    pub lifecycle: Option<Value>,
+}
+
+/// Opaque owned facts produced by the original recording operation before wire output.
+/// This type has no public constructor and accepts no result JSON as evidence.
+#[derive(Debug, Eq, PartialEq)]
+pub struct RecordingNativeFacts {
+    admitted: Option<AdmittedRecording>,
+    original_indices: Option<Vec<usize>>,
+    original_count: usize,
+    selected: Option<SelectedWorkflow>,
+    authority: NativeAuthority,
+    lifecycle: Option<PreparedLifecycle>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SelectedWorkflow {
+    Origin(fsl_foundation::WorkflowInstanceKey),
+    OnEach(Option<super::RecordingWorkflowBindings>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum NativeAuthority {
+    Incomplete {
+        source: Option<fsl_replay::NativeProtocolPrefixRefusal>,
+    },
+    EvidenceRefused(RecordingRefusal),
+    OriginalStopped(fsl_replay::NativeProtocolPrefixRefusal),
+    OwnerRefused(RecordingRefusal),
+    Complete {
+        horizon: usize,
+        summaries: std::sync::Arc<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>,
+        registrations: Vec<CoveredRegistration>,
+    },
+}
+
+/// Owned provenance of actual covered native registrations; never caller facts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CoveredRegistration {
+    definition: NodeKey,
+    creation: usize,
+    effect_observation: usize,
+    activation_observation: Option<usize>,
+    attempt_observations: Vec<usize>,
+    captures: usize,
+    live_threads: usize,
+    status: fsl_eval::simulation::protocol::Status,
+}
+
+impl RecordingNativeFacts {
+    pub(super) fn admitted_recording(&self) -> Option<&AdmittedRecording> {
+        self.admitted.as_ref()
+    }
+    pub(super) fn original_observation_indices(&self) -> Option<&[usize]> {
+        self.original_indices.as_deref()
+    }
+    pub(super) fn original_observation_count(&self) -> usize {
+        self.original_count
+    }
+
+    /// A precise post-admission evidence refusal, alongside the retained raw rows.
+    pub fn evidence_refusal(&self) -> Option<&RecordingRefusal> {
+        match &self.authority {
+            NativeAuthority::EvidenceRefused(error) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// Original native failure that prevented a covering prefix, without inventing an input fault.
+    pub fn prefix_refusal(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
+        match &self.authority {
+            NativeAuthority::Incomplete { source } => source.as_ref(),
+            NativeAuthority::EvidenceRefused(error) => error.native_prefix(),
+            NativeAuthority::OriginalStopped(error) => Some(error),
+            NativeAuthority::OwnerRefused(error) => error.native_prefix(),
+            NativeAuthority::Complete { .. } => None,
+        }
+    }
+
+    pub fn stopped(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
+        match &self.authority {
+            NativeAuthority::OriginalStopped(error) => Some(error),
+            _ => None,
+        }
+    }
+    pub fn owner_refusal(&self) -> Option<&RecordingRefusal> {
+        match &self.authority {
+            NativeAuthority::OwnerRefused(error) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// Share the original funded supplement without copying instance keys or rows.
+    pub(crate) fn instance_recovery_handle(
+        &self,
+    ) -> Option<&std::sync::Arc<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>> {
+        match &self.authority {
+            NativeAuthority::Complete { summaries, .. } => Some(summaries),
+            _ => None,
+        }
+    }
+
+    /// Only complete native coverage makes final owner summaries publishable.
+    pub fn instance_recovery(&self) -> Option<&[fsl_replay::ConformanceInstanceRecoveryOutput]> {
+        match &self.authority {
+            NativeAuthority::Complete { summaries, .. } => Some(summaries.as_slice()),
+            _ => None,
+        }
+    }
+}
+
+/// Verify the recording facade and native system borrow the exact original declaration owner.
+fn same_original_scope<M: fsl_eval::simulation::protocol::MemoryModel>(
+    input: &super::CheckedPackage<'_, '_>,
+    protocol: &str,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+) -> bool {
+    let actual = system.model().input();
+    if system.protocol_name() != protocol {
+        return false;
+    }
+    match input {
+        super::CheckedPackage::Source(source) => {
+            actual
+                .reference_source_owner()
+                .is_some_and(|owner| std::ptr::eq(*source, owner))
+                && source
+                    .graph()
+                    .protocol(protocol)
+                    .is_some_and(|selected| std::ptr::eq(selected, system.protocol()))
+        }
+        input @ (super::CheckedPackage::Package(_) | super::CheckedPackage::PackageBorrowed(_)) => {
+            let Some(input) = input.package_input() else {
+                return false;
+            };
+            match (
+                input.package_owner(),
+                actual.package_owner(),
+                input.admitted_package(),
+                actual.admitted_package(),
+            ) {
+                (Some(expected), Some(actual), Some(expected_package), Some(actual_package)) => {
+                    std::ptr::eq(expected, actual) && std::ptr::eq(expected_package, actual_package)
+                }
+                _ => false,
+            }
+        }
+    }
+}
+
+const MAX_SELECTOR: u64 = (1_u64 << 53) - 1;
+
+#[derive(Clone, Debug)]
+pub(super) struct PreparedLifecycle {
+    pub initial_state: usize,
+    pub steps: Vec<fsl_replay::ProtocolWireStep>,
+    initial_pointer: String,
+    send_record_pointers: Vec<String>,
+    post_state_pointers: Vec<String>,
+    /// Full original indices; no prefix slicing rewrites this correspondence.
+    pub by_observation: Vec<Option<usize>>,
+    pub binding_positions: Vec<Option<usize>>,
+    pub evidence: EvidenceIndex,
+}
+
+impl PartialEq for PreparedLifecycle {
+    fn eq(&self, other: &Self) -> bool {
+        self.initial_state == other.initial_state
+            && self.by_observation == other.by_observation
+            && self.binding_positions == other.binding_positions
+            && self.evidence == other.evidence
+            && self.steps.len() == other.steps.len()
+            && self.steps.iter().zip(&other.steps).all(|(a, b)| {
+                a.pointer() == b.pointer()
+                    && a.transition() == b.transition()
+                    && a.send_record() == b.send_record()
+                    && a.post_state() == b.post_state()
+            })
+    }
+}
+impl Eq for PreparedLifecycle {}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct EvidenceIndex(Vec<(usize, Evidence)>);
+impl EvidenceIndex {
+    fn get(&self, index: &usize) -> Option<&Evidence> {
+        self.0
+            .iter()
+            .find(|(position, _)| position == index)
+            .map(|(_, value)| value)
+    }
+    fn iter(&self) -> impl Iterator<Item = (&usize, &Evidence)> {
+        self.0.iter().map(|(index, value)| (index, value))
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum Evidence {
+    Activation {
+        definition: NodeKey,
+        trigger: usize,
+        checkpoint: usize,
+    },
+    Recovery {
+        definition: NodeKey,
+        checkpoint: usize,
+    },
+}
+
+impl Evidence {
+    pub fn definition(&self) -> &NodeKey {
+        match self {
+            Self::Activation { definition, .. } | Self::Recovery { definition, .. } => definition,
+        }
+    }
+    pub fn checkpoint(&self) -> usize {
+        match self {
+            Self::Activation { checkpoint, .. } | Self::Recovery { checkpoint, .. } => *checkpoint,
+        }
+    }
+}
+
+fn fail(cause: &'static str, pointer: impl Into<String>) -> RecordingRefusal {
+    RecordingRefusal::lifecycle_evidence(cause, pointer.into())
+}
+
+fn token(value: &str) -> String {
+    value.replace('~', "~0").replace('/', "~1")
+}
+
+fn replay_identity(observation: &Observation) -> Option<(&'static str, &Value)> {
+    let key = match observation.kind {
+        ObservationKind::Send => "message",
+        ObservationKind::Receive => "delivery",
+        ObservationKind::Attempt => "attempt",
+        ObservationKind::Effect => "business_effect",
+        ObservationKind::CompensationAttempt => "compensation_attempt",
+        ObservationKind::Activate | ObservationKind::Recovery => "registration",
+        _ => return None,
+    };
+    observation.keys.get(key).map(|value| (key, value))
+}
+
+/// Equal complete-key facts alone nominate replay; the native match still proves its action.
+fn replay(left: &Observation, right: &Observation) -> bool {
+    replay_identity(left).is_some_and(|identity| replay_identity(right) == Some(identity))
+        && left == right
+}
+
+fn atomic_candidate(
+    left: usize,
+    right: usize,
+    left_kind: ObservationKind,
+    right_kind: ObservationKind,
+    prepared: &PreparedLifecycle,
+) -> bool {
+    if left_kind == right_kind {
+        return false;
+    }
+    prepared.evidence.iter().any(|(activation, annotation)| {
+        let Evidence::Activation { trigger, .. } = annotation else {
+            return false;
+        };
+        let Some(step) = prepared.by_observation[*activation] else {
+            return false;
+        };
+        if prepared.by_observation[*trigger] != Some(step)
+            || prepared.by_observation[left] != Some(step)
+            || prepared.by_observation[right] != Some(step)
+        {
+            return false;
+        }
+        // Nominate the genuine three-role fold, including its effect/trigger edge.
+        // The original callback must still prove the effect and activation delta.
+        let role = |index, kind| {
+            index == *activation || index == *trigger || kind == ObservationKind::Effect
+        };
+        role(left, left_kind)
+            && role(right, right_kind)
+            && (left == *activation
+                || right == *activation
+                || left == *trigger
+                || right == *trigger)
+    })
+}
+
+/// Preserve each raw causal edge; equal-step contraction is only a candidate until native roles prove it.
+pub(super) fn preserve_causality(
+    document: &AdmittedRecording,
+    original_indices: &[usize],
+    prepared: &PreparedLifecycle,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<(), RecordingRefusal> {
+    let mut compare = |from: usize, to: usize| {
+        let Some(left) = document.observations.get(from) else {
+            return Ok(());
+        };
+        let Some(right) = document.observations.get(to) else {
+            return Ok(());
+        };
+        let original_left = original_indices[from];
+        let original_right = original_indices[to];
+        let (Some(a), Some(b)) = (
+            prepared.by_observation[original_left],
+            prepared.by_observation[original_right],
+        ) else {
+            return Ok(());
+        };
+        if a > b
+            || (a == b
+                && !replay(left, right)
+                && !atomic_candidate(
+                    original_left,
+                    original_right,
+                    left.kind,
+                    right.kind,
+                    prepared,
+                ))
+        {
+            let position = prepared.binding_positions[original_right].ok_or_else(|| {
+                RecordingRefusal::fault(
+                    "recording-lifecycle-binding",
+                    "a bound observation lost its original pair",
+                )
+            })?;
+            let pair = metadata_index("/lifecycle/bindings", position, charge)?;
+            Err(fail(
+                "invalid-value",
+                metadata_member(&pair, "transition", charge)?,
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    for order in document.local_order.values() {
+        for pair in order.windows(2) {
+            compare(pair[0], pair[1])?;
+        }
+    }
+    for pair in &document.correlations {
+        compare(pair.send, pair.receive)?;
+    }
+    // A complete replay identity denotes one physical action even if no raw
+    // local-order edge connects its two admitted occurrences.
+    for (right, observation) in document.observations.iter().enumerate() {
+        for (left, previous) in document.observations[..right].iter().enumerate() {
+            if replay(previous, observation) {
+                let a = prepared.by_observation[original_indices[left]];
+                let b = prepared.by_observation[original_indices[right]];
+                if a.is_some() && b.is_some() && a != b {
+                    let position =
+                        prepared.binding_positions[original_indices[right]].ok_or_else(|| {
+                            RecordingRefusal::fault(
+                                "recording-lifecycle-binding",
+                                "a replay lost its original binding pair",
+                            )
+                        })?;
+                    let pair = metadata_index("/lifecycle/bindings", position, charge)?;
+                    return Err(fail(
+                        "invalid-value",
+                        metadata_member(&pair, "transition", charge)?,
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// First unequal admitted binding member in FR-737's declared diagnostic order.
+pub(super) fn first_difference(left: &Observation, right: &Observation) -> Option<String> {
+    for (name, differs) in [
+        ("kind", left.kind != right.kind),
+        ("node", left.node != right.node),
+        ("role", left.role != right.role),
+        ("instance", left.instance != right.instance),
+        ("role_instance", left.role_instance != right.role_instance),
+    ] {
+        if differs {
+            return Some(name.to_owned());
+        }
+    }
+    if let Some(key) = left
+        .keys
+        .keys()
+        .chain(right.keys.keys())
+        .filter(|key| left.keys.get(*key) != right.keys.get(*key))
+        .min()
+    {
+        return Some(format!("keys/{}", token(key)));
+    }
+    for (name, differs) in [
+        ("record", left.record != right.record),
+        ("outcome", left.outcome != right.outcome),
+    ] {
+        if differs {
+            return Some(name.to_owned());
+        }
+    }
+    if let Some(key) = left
+        .clocks
+        .keys()
+        .chain(right.clocks.keys())
+        .filter(|key| left.clocks.get(*key) != right.clocks.get(*key))
+        .min()
+    {
+        return Some(format!("clocks/{}", token(key)));
+    }
+    match (&left.occurrence, &right.occurrence) {
+        (Some(a), Some(b)) if a.path != b.path => return Some("occurrence/path".to_owned()),
+        (Some(a), Some(b)) if a.ordinal != b.ordinal => {
+            return Some("occurrence/ordinal".to_owned())
+        }
+        (None, Some(_)) | (Some(_), None) => return Some("occurrence".to_owned()),
+        _ => {}
+    }
+    if left.evidence != right.evidence {
+        match (
+            left.evidence.as_ref().map(|evidence| &evidence.value),
+            right.evidence.as_ref().map(|evidence| &evidence.value),
+        ) {
+            (Some(Value::Object(a)), Some(Value::Object(b))) => {
+                for field in ["definition", "trigger", "checkpoint"] {
+                    if a.get(field) != b.get(field) {
+                        return Some(format!("evidence/{field}"));
+                    }
+                }
+                if let Some(key) = a
+                    .keys()
+                    .chain(b.keys())
+                    .filter(|key| a.get(*key) != b.get(*key))
+                    .min()
+                {
+                    return Some(format!("evidence/{}", token(key)));
+                }
+            }
+            _ => return Some("evidence".to_owned()),
+        }
+    }
+    None
+}
+
+/// Shape-valid selections do not supply workflow-start or lifecycle coverage.
+/// Missing entries await authority; contradictory supplied entries have typed blame.
+pub(super) fn admit_carrier_with(
+    document: &AdmittedRecording,
+    original_indices: &[usize],
+    original_count: usize,
+    selected: Option<&super::RecordingWorkflowBindings>,
+    lifecycle: Option<&PreparedLifecycle>,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<bool, RecordingRefusal> {
+    let Some(selected) = selected else {
+        return Ok(false);
+    };
+    let invalid = |entry: usize, member: &str, charge: &mut MetadataCharge<'_>| {
+        let pair = metadata_index("/workflow_bindings/entries", entry, charge)?;
+        let pointer = metadata_member(&pair, member, charge)?;
+        let mut refusal = RecordingRefusal::lifecycle_evidence("invalid-value", pointer);
+        refusal.kind = super::RefusalKind::LifecycleSelection;
+        Ok::<_, RecordingRefusal>(refusal)
+    };
+    for (entry, binding) in selected.entries().iter().enumerate() {
+        charge(ChargeKind::Work, entry as u128 + 1)?;
+        if binding.observation() >= original_count
+            || selected.entries()[..entry]
+                .iter()
+                .any(|previous| previous.observation() == binding.observation())
+        {
+            return Err(invalid(entry, "observation", charge)?);
+        }
+    }
+    let mut complete = selected.entries().len() == original_count;
+    for (observation, original) in document.observations.iter().zip(original_indices) {
+        charge(ChargeKind::Work, selected.entries().len() as u128 + 1)?;
+        let Some((entry, binding)) = selected
+            .entries()
+            .iter()
+            .enumerate()
+            .find(|(_, binding)| binding.observation() == *original)
+        else {
+            complete = false;
+            continue;
+        };
+        let supplied = observation.instance.as_ref();
+        charge(
+            ChargeKind::Work,
+            (binding.instance().authority().len()
+                + binding.instance().identity().len()
+                + selected.authority().as_str().len()
+                + supplied.map_or(0, |key| key.authority().len() + key.identity().len()))
+                as u128
+                + 1,
+        )?;
+        if binding.instance().authority() != selected.authority().as_str()
+            || supplied != Some(binding.instance())
+        {
+            return Err(invalid(entry, "instance", charge)?);
+        }
+        let Some(lifecycle) = lifecycle else {
+            complete = false;
+            continue;
+        };
+        if binding.activation() >= lifecycle.steps.len() {
+            return Err(invalid(entry, "activation", charge)?);
+        }
+    }
+    Ok(complete)
+}
+
+#[cfg(test)]
+fn admit_carrier(
+    document: &AdmittedRecording,
+    indices: &[usize],
+    count: usize,
+    selected: Option<&super::RecordingWorkflowBindings>,
+    lifecycle: Option<&PreparedLifecycle>,
+) -> Result<bool, RecordingRefusal> {
+    // Structural-only tests never construct native authority.
+    admit_carrier_with(
+        document,
+        indices,
+        count,
+        selected,
+        lifecycle,
+        &mut |_, _| Ok(()),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn admitted(value: Value) -> AdmittedRecording {
+        let input_bytes = serde_json::to_vec(&value).unwrap().len();
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let mut document: super::super::RecordingDocument = serde_json::from_slice(&bytes).unwrap();
+        super::super::bind_evidence_ranges(&mut document, &bytes).unwrap();
+        AdmittedRecording {
+            recording_identity: document._identity,
+            input_bytes,
+            protocol: document.protocol,
+            execution_instance: document.execution_instance,
+            observations: document.observations,
+            local_order: document.local_order,
+            correlations: document.correlations,
+            lifecycle: document.lifecycle,
+        }
+    }
+
+    fn empty() -> Value {
+        json!({"format":"filament.protocol-recording/1","protocol":"P",
+            "observations":[],"local_order":{},"correlations":[],
+            "closure":{"state":"closed","premises":[]}})
+    }
+
+    fn zero_lifecycle() -> Value {
+        json!({"initial_state":0,"prefix":[],"bindings":[],
+            "horizon":{"observations":0,"checkpoint":0}})
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-9", "FSpec-FR-737-AC-10")]
+    fn omitted_lifecycle_is_unavailable_and_present_null_is_invalid() {
+        assert!(prepare_structural(&mut admitted(empty()), &[], 0)
+            .unwrap()
+            .is_none());
+        let mut value = empty();
+        value["lifecycle"] = Value::Null;
+        let refused = prepare_structural(&mut admitted(value), &[], 0).unwrap_err();
+        assert!(refused.is_lifecycle_evidence());
+        assert_eq!(refused.cause(), "invalid-value");
+        assert_eq!(refused.pointer(), Some("/lifecycle"));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-9")]
+    fn lifecycle_selectors_and_horizon_have_exact_original_loci() {
+        for (field, invalid, pointer) in [
+            ("initial_state", json!(-1), "/lifecycle/initial_state"),
+            ("initial_state", json!("0"), "/lifecycle/initial_state"),
+            (
+                "initial_state",
+                json!(9007199254740992_u64),
+                "/lifecycle/initial_state",
+            ),
+            (
+                "horizon",
+                json!({"observations":1,"checkpoint":0}),
+                "/lifecycle/horizon/observations",
+            ),
+            (
+                "horizon",
+                json!({"observations":0,"checkpoint":1}),
+                "/lifecycle/horizon/checkpoint",
+            ),
+        ] {
+            let mut value = empty();
+            value["lifecycle"] = zero_lifecycle();
+            value["lifecycle"][field] = invalid;
+            let refused = prepare_structural(&mut admitted(value), &[], 0).unwrap_err();
+            assert_eq!(refused.pointer(), Some(pointer));
+            assert_eq!(refused.cause(), "invalid-value");
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-7", "FSpec-FR-737-AC-8")]
+    fn required_recovery_evidence_names_the_original_prefix_observation() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"recovery","node":"Refund","role":"R"}]);
+        let refused = prepare_structural(&mut admitted(value), &[7], 9).unwrap_err();
+        assert_eq!(refused.pointer(), Some("/observations/7/evidence"));
+        assert_eq!(refused.cause(), "missing-member");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-9")]
+    fn evidence_on_other_observation_kinds_is_invalid_even_if_null() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R","evidence":null}]);
+        let refused = prepare_structural(&mut admitted(value), &[0], 1).unwrap_err();
+        assert_eq!(refused.pointer(), Some("/observations/0/evidence"));
+        assert_eq!(refused.cause(), "invalid-value");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-4", "FSpec-FR-737-AC-5")]
+    fn identity_difference_uses_declared_member_order_and_escapes_tokens() {
+        let left: Observation =
+            serde_json::from_value(json!({"kind":"effect","node":"Paid","role":"R",
+            "keys":{"business_effect":{"id":1},"a~/b":0},"record":1,
+            "occurrence":{"path":[],"ordinal":0}}))
+            .unwrap();
+        let mut right = left.clone();
+        right.record = Some(json!(2));
+        right.occurrence.as_mut().unwrap().ordinal = 1;
+        assert_eq!(first_difference(&left, &right).as_deref(), Some("record"));
+        right.keys.insert("a~/b".to_owned(), json!(1));
+        assert_eq!(
+            first_difference(&left, &right).as_deref(),
+            Some("keys/a~0~1b")
+        );
+        right = left.clone();
+        right.occurrence.as_mut().unwrap().ordinal = 1;
+        assert_eq!(
+            first_difference(&left, &right).as_deref(),
+            Some("occurrence/ordinal")
+        );
+        right = left.clone();
+        right.role_instance = Some(super::super::RecordingRoleInstance {
+            authority: "A".to_owned(),
+            identity: "B".to_owned(),
+        });
+        right.record = Some(json!(2));
+        assert_eq!(
+            first_difference(&left, &right).as_deref(),
+            Some("role_instance")
+        );
+    }
+    #[test]
+    #[trace("FSpec-FR-737-AC-11")]
+    fn missing_workflow_relationship_stays_incomplete_not_missing_member() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R",
+            "instance":{"authority":"A","kind":"workflow-instance","identity":[1]}}]);
+        let document = admitted(value);
+        assert!(!admit_carrier(&document, &[7], 9, None, None).unwrap());
+        let carrier = serde_json::from_value(json!({"authority":"A","entries":[]})).unwrap();
+        assert!(!admit_carrier(&document, &[7], 9, Some(&carrier), None).unwrap());
+    }
+
+    #[test]
+    #[trace("FSpec-FR-737-AC-11")]
+    fn incremental_carrier_relationships_wait_for_original_observation_scope() {
+        let mut value = empty();
+        value["observations"] = json!([{"kind":"event","node":"Paid","role":"R",
+            "instance":{"authority":"A","kind":"workflow-instance","identity":[1]}}]);
+        let carrier = serde_json::from_value(json!({"authority":"A","entries":[
+            {"observation":7,"instance":{"authority":"A","kind":"workflow-instance","identity":[1]},"activation":2},
+            {"observation":8,"instance":{"authority":"B","kind":"workflow-instance","identity":[2]},"activation":2}
+        ]})).unwrap();
+        assert!(!admit_carrier(&admitted(value.clone()), &[7], 9, Some(&carrier), None).unwrap());
+        value["observations"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"event","node":"Paid","role":"R",
+            "instance":{"authority":"B","kind":"workflow-instance","identity":[2]}}));
+        let refused =
+            admit_carrier(&admitted(value), &[7, 8], 9, Some(&carrier), None).unwrap_err();
+        assert!(refused.is_lifecycle_evidence());
+        assert!(refused.is_selection());
+        assert_eq!(
+            refused.pointer(),
+            Some("/workflow_bindings/entries/1/instance")
+        );
+    }
+}
+
+use filament_contract_model::NativeJoinChargeKind as ChargeKind;
+type MetadataCharge<'a> = dyn FnMut(ChargeKind, u128) -> Result<(), RecordingRefusal> + 'a;
+
+fn metadata_text(value: &str, charge: &mut MetadataCharge<'_>) -> Result<String, RecordingRefusal> {
+    charge(ChargeKind::Work, value.len() as u128 + 1)?;
+    charge(ChargeKind::Storage, value.len() as u128)?;
+    let mut result = String::new();
+    result.try_reserve_exact(value.len()).map_err(|_| {
+        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested: value.len(),
+                },
+            ),
+        ))
+    })?;
+    result.push_str(value);
+    Ok(result)
+}
+fn metadata_member(
+    base: &str,
+    member: &str,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<String, RecordingRefusal> {
+    charge(ChargeKind::Work, member.len() as u128 + 1)?;
+    let escapes = member
+        .bytes()
+        .filter(|byte| matches!(byte, b'~' | b'/'))
+        .count();
+    let length = base
+        .len()
+        .checked_add(1)
+        .and_then(|length| length.checked_add(member.len()))
+        .and_then(|length| length.checked_add(escapes))
+        .ok_or_else(|| {
+            RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))
+        })?;
+    charge(ChargeKind::Storage, length as u128)?;
+    let mut result = String::new();
+    result.try_reserve_exact(length).map_err(|_| {
+        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested: length },
+            ),
+        ))
+    })?;
+    result.push_str(base);
+    result.push('/');
+    for ch in member.chars() {
+        match ch {
+            '~' => result.push_str("~0"),
+            '/' => result.push_str("~1"),
+            ch => result.push(ch),
+        }
+    }
+    Ok(result)
+}
+fn metadata_index(
+    base: &str,
+    index: usize,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<String, RecordingRefusal> {
+    use std::fmt::Write;
+    // Reserve the real maximum index text capacity before std's stack formatter.
+    let length = base.len().checked_add(21).ok_or_else(|| {
+        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+        ))
+    })?;
+    charge(ChargeKind::Work, length as u128)?;
+    charge(ChargeKind::Storage, length as u128)?;
+    let mut result = String::new();
+    result.try_reserve_exact(length).map_err(|_| {
+        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested: length },
+            ),
+        ))
+    })?;
+    write!(&mut result, "{base}/{index}")
+        .map_err(|_| RecordingRefusal::fault("recording-pointer", "admitted String writer"))?;
+    Ok(result)
+}
+fn metadata_failure(
+    cause: &'static str,
+    pointer: &str,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<RecordingRefusal, RecordingRefusal> {
+    Ok(RecordingRefusal::lifecycle_evidence(
+        cause,
+        metadata_text(pointer, charge)?,
+    ))
+}
+fn metadata_closed<'a>(
+    value: &'a Value,
+    fields: &[&str],
+    pointer: &str,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<&'a Map<String, Value>, RecordingRefusal> {
+    charge(ChargeKind::Work, 1)?;
+    let Some(map) = value.as_object() else {
+        return Err(metadata_failure("invalid-value", pointer, charge)?);
+    };
+    let height = usize::BITS - map.len().leading_zeros();
+    for field in fields {
+        charge(
+            ChargeKind::Work,
+            ((field.len() + 1) as u128) * (2 * height as u128 + 1),
+        )?;
+        if !map.contains_key(*field) {
+            return Err(RecordingRefusal::lifecycle_evidence(
+                "missing-member",
+                metadata_member(pointer, field, charge)?,
+            ));
+        }
+    }
+    let mut keys = map.keys();
+    loop {
+        charge(ChargeKind::Work, 1)?;
+        let Some(key) = keys.next() else {
+            break;
+        };
+        charge(
+            ChargeKind::Work,
+            fields
+                .iter()
+                .map(|field| key.len().min(field.len()) as u128 + 1)
+                .sum(),
+        )?;
+        if !fields.contains(&key.as_str()) {
+            return Err(RecordingRefusal::lifecycle_evidence(
+                "unknown-member",
+                metadata_member(pointer, key, charge)?,
+            ));
+        }
+    }
+    Ok(map)
+}
+fn metadata_selector(
+    value: &Value,
+    pointer: &str,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<usize, RecordingRefusal> {
+    charge(ChargeKind::Work, 1)?;
+    match value
+        .as_u64()
+        .filter(|value| *value <= MAX_SELECTOR)
+        .and_then(|value| usize::try_from(value).ok())
+    {
+        Some(value) => Ok(value),
+        None => Err(metadata_failure("invalid-value", pointer, charge)?),
+    }
+}
+pub(super) fn metadata_reserve<T>(
+    values: &mut Vec<T>,
+    extra: usize,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<(), RecordingRefusal> {
+    charge(ChargeKind::Work, 1)?;
+    let needed = values.len().checked_add(extra).ok_or_else(|| {
+        RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+        ))
+    })?;
+    if needed > values.capacity() {
+        let capacity = values
+            .capacity()
+            .checked_mul(2)
+            .map(|capacity| capacity.max(needed))
+            .ok_or_else(|| {
+                RecordingRefusal::native_prefix_failure(
+                    fsl_replay::NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                    ),
+                )
+            })?;
+        let bytes = capacity
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or_else(|| {
+                RecordingRefusal::native_prefix_failure(
+                    fsl_replay::NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                    ),
+                )
+            })?;
+        charge(ChargeKind::Storage, bytes as u128)?;
+        values
+            .try_reserve_exact(capacity - values.len())
+            .map_err(|_| {
+                RecordingRefusal::native_prefix_failure(
+                    fsl_replay::NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::Encoding(
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                        ),
+                    ),
+                )
+            })?;
+    }
+    Ok(())
+}
+
+fn evidence_with(
+    observation: &Observation,
+    original: usize,
+    count: usize,
+    charge: &mut MetadataCharge<'_>,
+    definition: &mut dyn FnMut(
+        &super::ObservationEvidence,
+        String,
+    ) -> Result<NodeKey, RecordingRefusal>,
+) -> Result<Option<Evidence>, RecordingRefusal> {
+    let pointer = metadata_member(
+        &metadata_index("/observations", original, charge)?,
+        "evidence",
+        charge,
+    )?;
+    let fields = match observation.kind {
+        ObservationKind::Activate => &["definition", "trigger", "checkpoint"][..],
+        ObservationKind::Recovery => &["definition", "checkpoint"][..],
+        _ => {
+            return if observation.evidence.is_some() {
+                Err(RecordingRefusal::lifecycle_evidence(
+                    "invalid-value",
+                    pointer,
+                ))
+            } else {
+                Ok(None)
+            }
+        }
+    };
+    let Some(raw) = observation.evidence.as_ref() else {
+        return Err(RecordingRefusal::lifecycle_evidence(
+            "missing-member",
+            pointer,
+        ));
+    };
+    let value = metadata_closed(raw, fields, &pointer, charge)?;
+    let identity_pointer = metadata_member(&pointer, "definition", charge)?;
+    let identity = definition(raw, identity_pointer)?;
+    let checkpoint_pointer = metadata_member(&pointer, "checkpoint", charge)?;
+    let checkpoint = metadata_selector(&value["checkpoint"], &checkpoint_pointer, charge)?;
+    Ok(Some(if observation.kind == ObservationKind::Activate {
+        let trigger_pointer = metadata_member(&pointer, "trigger", charge)?;
+        let trigger = metadata_selector(&value["trigger"], &trigger_pointer, charge)?;
+        if trigger >= count {
+            return Err(RecordingRefusal::lifecycle_evidence(
+                "invalid-value",
+                trigger_pointer,
+            ));
+        }
+        Evidence::Activation {
+            definition: identity,
+            trigger,
+            checkpoint,
+        }
+    } else {
+        Evidence::Recovery {
+            definition: identity,
+            checkpoint,
+        }
+    }))
+}
+
+fn prepare_with(
+    document: &mut AdmittedRecording,
+    original_indices: &[usize],
+    original_count: usize,
+    charge: &mut MetadataCharge<'_>,
+    definition: &mut dyn FnMut(
+        &super::ObservationEvidence,
+        String,
+    ) -> Result<NodeKey, RecordingRefusal>,
+    step_reader: &mut dyn FnMut(
+        Value,
+        String,
+    ) -> Result<fsl_replay::ProtocolWireStep, RecordingRefusal>,
+) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
+    if original_indices.len() != document.observations.len() {
+        return Err(RecordingRefusal::fault(
+            "recording-original-indices",
+            "prefix indices do not cover admitted observations",
+        ));
+    }
+    for (position, index) in original_indices.iter().enumerate() {
+        charge(ChargeKind::Work, position as u128 + 1)?;
+        if *index >= original_count || original_indices[..position].contains(index) {
+            return Err(RecordingRefusal::fault(
+                "recording-original-indices",
+                "prefix indices are not distinct original observations",
+            ));
+        }
+    }
+    let mut annotations = EvidenceIndex::default();
+    for (observation, original) in document.observations.iter().zip(original_indices) {
+        charge(ChargeKind::Work, 1)?;
+        if let Some(value) =
+            evidence_with(observation, *original, original_count, charge, definition)?
+        {
+            metadata_reserve(&mut annotations.0, 1, charge)?;
+            annotations.0.push((*original, value));
+        }
+    }
+    let Some(mut raw) = document.lifecycle.take() else {
+        return Ok(None);
+    };
+    let value = metadata_closed(
+        &raw,
+        &["initial_state", "prefix", "bindings", "horizon"],
+        "/lifecycle",
+        charge,
+    )?;
+    let initial_state =
+        metadata_selector(&value["initial_state"], "/lifecycle/initial_state", charge)?;
+    let Some(prefix) = value["prefix"].as_array() else {
+        return Err(metadata_failure(
+            "invalid-value",
+            "/lifecycle/prefix",
+            charge,
+        )?);
+    };
+    let prefix_len = prefix.len();
+    let horizon = metadata_closed(
+        &value["horizon"],
+        &["observations", "checkpoint"],
+        "/lifecycle/horizon",
+        charge,
+    )?;
+    if metadata_selector(
+        &horizon["observations"],
+        "/lifecycle/horizon/observations",
+        charge,
+    )? != original_count
+    {
+        return Err(metadata_failure(
+            "invalid-value",
+            "/lifecycle/horizon/observations",
+            charge,
+        )?);
+    }
+    if metadata_selector(
+        &horizon["checkpoint"],
+        "/lifecycle/horizon/checkpoint",
+        charge,
+    )? != prefix_len
+    {
+        return Err(metadata_failure(
+            "invalid-value",
+            "/lifecycle/horizon/checkpoint",
+            charge,
+        )?);
+    }
+    let prefix = raw
+        .as_object_mut()
+        .and_then(|object| object.get_mut("prefix"))
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| {
+            RecordingRefusal::fault("recording-lifecycle-prefix", "admitted prefix array")
+        })?;
+    let initial_pointer = metadata_text("/lifecycle/initial_state", charge)?;
+    let mut send_record_pointers = Vec::new();
+    let mut post_state_pointers = Vec::new();
+    metadata_reserve(&mut send_record_pointers, prefix_len, charge)?;
+    metadata_reserve(&mut post_state_pointers, prefix_len, charge)?;
+    let mut steps = Vec::new();
+    metadata_reserve(&mut steps, prefix_len, charge)?;
+    for (index, value) in std::mem::take(prefix).into_iter().enumerate() {
+        charge(ChargeKind::Work, 1)?;
+        let pointer = metadata_index("/lifecycle/prefix", index, charge)?;
+        send_record_pointers.push(metadata_member(&pointer, "send_record", charge)?);
+        post_state_pointers.push(metadata_member(&pointer, "post_state", charge)?);
+        steps.push(step_reader(value, pointer)?);
+    }
+    let value = raw.as_object().ok_or_else(|| {
+        RecordingRefusal::fault("recording-lifecycle", "admitted lifecycle object")
+    })?;
+    let Some(bindings) = value["bindings"].as_array() else {
+        return Err(metadata_failure(
+            "invalid-value",
+            "/lifecycle/bindings",
+            charge,
+        )?);
+    };
+    let mut by_observation = Vec::new();
+    let mut binding_positions = Vec::new();
+    metadata_reserve(&mut by_observation, original_count, charge)?;
+    metadata_reserve(&mut binding_positions, original_count, charge)?;
+    by_observation.resize(original_count, None);
+    binding_positions.resize(original_count, None);
+    for (index, pair) in bindings.iter().enumerate() {
+        charge(ChargeKind::Work, 1)?;
+        let pointer = metadata_index("/lifecycle/bindings", index, charge)?;
+        let pair = metadata_closed(pair, &["observation", "transition"], &pointer, charge)?;
+        let observation_pointer = metadata_member(&pointer, "observation", charge)?;
+        let observation = metadata_selector(&pair["observation"], &observation_pointer, charge)?;
+        let transition_pointer = metadata_member(&pointer, "transition", charge)?;
+        let transition = metadata_selector(&pair["transition"], &transition_pointer, charge)?;
+        if observation >= original_count {
+            return Err(RecordingRefusal::lifecycle_evidence(
+                "invalid-value",
+                observation_pointer,
+            ));
+        }
+        if transition >= steps.len() || by_observation[observation].replace(transition).is_some() {
+            return Err(RecordingRefusal::lifecycle_evidence(
+                "invalid-value",
+                transition_pointer,
+            ));
+        }
+        binding_positions[observation] = Some(index);
+    }
+    for (original, annotation) in annotations.iter() {
+        charge(ChargeKind::Work, 1)?;
+        if let Some(transition) = by_observation[*original] {
+            if annotation.checkpoint() != transition + 1 {
+                let observation = metadata_index("/observations", *original, charge)?;
+                let pointer = metadata_member(
+                    &metadata_member(&observation, "evidence", charge)?,
+                    "checkpoint",
+                    charge,
+                )?;
+                return Err(RecordingRefusal::lifecycle_evidence(
+                    "invalid-value",
+                    pointer,
+                ));
+            }
+            if let Evidence::Activation { trigger, .. } = annotation {
+                if by_observation[*trigger].is_some_and(|causing| causing != transition) {
+                    let observation = metadata_index("/observations", *original, charge)?;
+                    let evidence = metadata_member(&observation, "evidence", charge)?;
+                    return Err(RecordingRefusal::lifecycle_evidence(
+                        "invalid-value",
+                        metadata_member(&evidence, "trigger", charge)?,
+                    ));
+                }
+            }
+        }
+    }
+    Ok(Some(PreparedLifecycle {
+        initial_state,
+        steps,
+        initial_pointer,
+        send_record_pointers,
+        post_state_pointers,
+        by_observation,
+        binding_positions,
+        evidence: annotations,
+    }))
+}
+
+#[cfg(test)]
+fn prepare_structural(
+    document: &mut AdmittedRecording,
+    indices: &[usize],
+    count: usize,
+) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
+    prepare_with(
+        document,
+        indices,
+        count,
+        &mut |_, _| Ok(()),
+        &mut |raw, pointer| {
+            fsl_foundation::node_wire::node_key_from_json(&raw["definition"])
+                .map_err(|_| fail("invalid-value", pointer))
+        },
+        &mut |value, pointer| {
+            fsl_replay::read_protocol_step_owned(value, pointer).map_err(|source| {
+                RecordingRefusal::native_prefix_failure(
+                    fsl_replay::NativeProtocolPrefixRefusal::StepWire(source),
+                )
+            })
+        },
+    )
+}
+
+use fsl_eval::simulation::protocol::{
+    MemoryModel, ProtocolSystem, RecordingRegistrationView, Status, StepKind,
+};
+use fsl_replay::{NativeProtocolPrefixRefusal, NativeProtocolPrefixView};
+
+fn incomplete() -> NativeAuthority {
+    NativeAuthority::Incomplete { source: None }
+}
+
+fn evidence_invalid_at<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    base: &'static str,
+    index: usize,
+    member: &'static str,
+) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
+    use std::fmt::Write;
+    // This chosen capacity includes the maximum usize decimal representation.
+    // Its exact allocation is admitted before either formatting or reserve.
+    let capacity = base
+        .len()
+        .checked_add(22)
+        .and_then(|n| n.checked_add(member.len()))
+        .ok_or(NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+        ))?;
+    prefix.admit_work(capacity as u128)?;
+    prefix.admit_owned_storage(capacity as u128)?;
+    let mut pointer = String::new();
+    pointer.try_reserve_exact(capacity).map_err(|_| {
+        NativeProtocolPrefixRefusal::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation {
+                requested: capacity,
+            },
+        ))
+    })?;
+    write!(&mut pointer, "{base}/{index}/{member}")
+        .map_err(|_| NativeProtocolPrefixRefusal::Fault("admitted diagnostic String writer"))?;
+    Ok(NativeAuthority::EvidenceRefused(fail(
+        "invalid-value",
+        pointer,
+    )))
+}
+
+fn same_path<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    a: &fsl_eval::simulation::protocol::ThreadPath,
+    b: &fsl_eval::simulation::protocol::ThreadPath,
+) -> Result<bool, NativeProtocolPrefixRefusal> {
+    prefix.admit_work((a.steps.len() + b.steps.len()) as u128 + 1)?;
+    let text = a
+        .steps
+        .iter()
+        .chain(&b.steps)
+        .map(|part| part.text_len() as u128)
+        .sum::<u128>();
+    prefix.admit_work(text)?;
+    Ok(a == b)
+}
+
+/// These are coordinates inside one authentic checkpoint, not persistent occurrence IDs.
+fn same_registration<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    a: &RecordingRegistrationView<'_>,
+    b: &RecordingRegistrationView<'_>,
+) -> Result<bool, NativeProtocolPrefixRefusal> {
+    prefix.admit_work(1)?;
+    if a.template_index() != b.template_index() || a.ordinal() != b.ordinal() {
+        return Ok(false);
+    }
+    same_path(prefix, a.thread(), b.thread())
+}
+
+fn snapshots<'p, M: MemoryModel>(
+    system: &'p ProtocolSystem<'_, M>,
+    prefix: &NativeProtocolPrefixView<'p, M>,
+    checkpoint: usize,
+    instance: u64,
+) -> Result<Vec<RecordingRegistrationView<'p>>, NativeProtocolPrefixRefusal> {
+    let mut result = Vec::new();
+    let Some(state) = prefix.checkpoint(checkpoint) else {
+        return Err(NativeProtocolPrefixRefusal::Fault(
+            "admitted prefix checkpoint",
+        ));
+    };
+    let Some(mut entries) = system.recording_registrations(state, instance) else {
+        return Ok(result);
+    };
+    loop {
+        prefix.admit_work(1)?;
+        let Some(entry) = entries.next() else {
+            break;
+        };
+        let entry = entry.map_err(|error| NativeProtocolPrefixRefusal::Expansion(error.into()))?;
+        prefix.reserve_items(&mut result, 1)?;
+        result.push(entry);
+    }
+    Ok(result)
+}
+
+fn active_threads<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    registration: &RecordingRegistrationView<'_>,
+) -> Result<usize, NativeProtocolPrefixRefusal> {
+    let mut threads = registration.live_compensation_threads();
+    // filter_map hides rejected entries. Its native Map upper bound is the
+    // whole original compensating-table length, prepaid once before traversal.
+    let Some(upper) = threads.size_hint().1 else {
+        return Err(NativeProtocolPrefixRefusal::Fault(
+            "native compensation traversal upper bound",
+        ));
+    };
+    prefix.admit_work(upper as u128 + 1)?;
+    let mut count = 0;
+    for _ in threads.by_ref() {
+        prefix.admit_work(1)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+struct Generation<'p> {
+    registration: RecordingRegistrationView<'p>,
+    creation: usize,
+    effect: usize,
+    activation: Option<usize>,
+    attempts: Vec<usize>,
+    status: Status,
+    registration_label: Option<usize>,
+    captures: usize,
+    live_threads: usize,
+}
+
+fn physical_kind(observation: ObservationKind, step: StepKind) -> bool {
+    matches!(
+        (observation, step),
+        (ObservationKind::Attempt, StepKind::Attempt)
+            | (
+                ObservationKind::Event | ObservationKind::Effect | ObservationKind::Commit,
+                StepKind::Event
+            )
+            | (ObservationKind::Send, StepKind::Send)
+            | (ObservationKind::Receive, StepKind::Receive)
+            | (
+                ObservationKind::CompensationAttempt,
+                StepKind::CAttempt | StepKind::CFail | StepKind::CTimeout
+            )
+            | (
+                ObservationKind::Recovery,
+                StepKind::CEnd | StepKind::CExpire
+            )
+            | (ObservationKind::Finish, StepKind::Finish)
+    )
+}
+
+fn recovery_outcome(status: Status) -> Option<&'static str> {
+    match status {
+        Status::Recovered => Some("successful"),
+        Status::Unrecovered => Some("failed"),
+        Status::TimedOut => Some("timed-out"),
+        _ => None,
+    }
+}
+
+fn summary(outcome: &str) -> Option<fsl_replay::ConformanceRecoveryOutcome> {
+    use fsl_replay::ConformanceRecoveryOutcome as R;
+    match outcome {
+        "untriggered" => Some(R::Untriggered),
+        "pending" => Some(R::Pending),
+        "recovered" => Some(R::Recovered),
+        "partially-recovered" => Some(R::PartiallyRecovered),
+        "unrecovered" => Some(R::Unrecovered),
+        _ => None,
+    }
+}
+
+/// Private algorithm stage. The eventual private controller supplies only actual
+/// original-node and sealed-record codec operations; no external facts enter.
+fn inspect_origin<'p, M: MemoryModel>(
+    system: &'p ProtocolSystem<'_, M>,
+    prefix: &NativeProtocolPrefixView<'p, M>,
+    protocol: &super::CheckedProtocol<'_>,
+    document: &AdmittedRecording,
+    original_indices: &[usize],
+    original_count: usize,
+    prepared: &PreparedLifecycle,
+) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
+    if document.observations.len() != original_count || protocol.on_each {
+        return Ok(incomplete());
+    }
+    let Some(external) = document.execution_instance.as_ref() else {
+        return Err(NativeProtocolPrefixRefusal::Fault(
+            "admitted origin workflow key",
+        ));
+    };
+    let initial = prefix
+        .checkpoint(0)
+        .ok_or(NativeProtocolPrefixRefusal::Fault(
+            "native initial checkpoint",
+        ))?;
+    let mut initial_instances = system.recording_instances(initial);
+    prefix.admit_work(1)?;
+    let Some(instance) = initial_instances.next() else {
+        return Ok(incomplete());
+    };
+    prefix.admit_work(1)?;
+    if initial_instances.next().is_some() {
+        return Ok(incomplete());
+    }
+
+    if !snapshots(system, prefix, 0, instance)?.is_empty() {
+        // This raw scope contains no earlier effect/capture authority.
+        return Ok(incomplete());
+    }
+
+    // A structurally valid key from another declaration scope is an explicit
+    // supplied identity contradiction, never a same-text template alias.
+    for (original, evidence) in prepared.evidence.iter() {
+        prefix.admit_work(1)?;
+        let mut belongs = false;
+        for index in 0..protocol.obligations.compensations.len() {
+            prefix.admit_work(1)?;
+            let definition = protocol.order_keys.compensation(index).map_err(|_| {
+                NativeProtocolPrefixRefusal::Fault("original checked template slot")
+            })?;
+            let expected = prefix.node_key_json(&definition)?;
+            if prefix.wire_value_matches(evidence.definition(), &expected)? {
+                belongs = true;
+                break;
+            }
+        }
+        if !belongs {
+            return evidence_invalid_at(prefix, "/observations", *original, "evidence/definition");
+        }
+    }
+
+    let mut admitted_records = Vec::new();
+    prefix.reserve_items(&mut admitted_records, original_count)?;
+    admitted_records.resize_with(original_count, || None);
+    let mut covered = Vec::new();
+    prefix.reserve_items(&mut covered, original_count)?;
+    covered.resize(original_count, false);
+    let mut by_step = Vec::<Vec<usize>>::new();
+    prefix.reserve_items(&mut by_step, prefix.len())?;
+    by_step.resize_with(prefix.len(), Vec::new);
+    for (position, observation) in document.observations.iter().enumerate() {
+        prefix.admit_work(1)?;
+        let original = original_indices[position];
+        let Some(step) = prepared.by_observation[original] else {
+            return Ok(incomplete());
+        };
+        let transition = prefix
+            .transition(step)
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
+                "bound native transition",
+            ))?;
+        if observation.kind != ObservationKind::Activate {
+            if !physical_kind(observation.kind, transition.kind())
+                || !node_matches(system, prefix, protocol, step, instance, observation)?
+            {
+                return evidence_invalid_at(
+                    prefix,
+                    "/lifecycle/bindings",
+                    prepared.binding_positions[original]
+                        .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?,
+                    "transition",
+                );
+            }
+        }
+        if observation.kind == ObservationKind::Attempt
+            && observation
+                .outcome
+                .as_deref()
+                .is_some_and(|outcome| outcome != "successful")
+        {
+            return evidence_invalid_at(prefix, "/observations", original, "outcome");
+        }
+        if transition
+            .thread()
+            .is_none_or(|thread| thread.instance != instance)
+        {
+            return evidence_invalid_at(prefix, "/observations", original, "instance");
+        }
+        let (matches, admitted) = record_matches(
+            system,
+            prefix,
+            protocol,
+            document.input_bytes,
+            step,
+            observation,
+        )?;
+        match matches {
+            None => return Ok(incomplete()),
+            Some(false) => return evidence_invalid_at(prefix, "/observations", original, "record"),
+            Some(true) => admitted_records[position] = admitted,
+        }
+        if observation.kind == ObservationKind::Effect {
+            let Some(effect) = transition.business_effect() else {
+                return evidence_invalid_at(prefix, "/observations", original, "occurrence");
+            };
+            let occurrence =
+                observation
+                    .occurrence
+                    .as_ref()
+                    .ok_or(NativeProtocolPrefixRefusal::Fault(
+                        "admitted effect occurrence",
+                    ))?;
+            if effect.ordinal() != occurrence.ordinal {
+                return evidence_invalid_at(
+                    prefix,
+                    "/observations",
+                    original,
+                    "occurrence/ordinal",
+                );
+            }
+            if prefix.business_effect_path_matches(step, &occurrence.path)? != Some(true) {
+                return evidence_invalid_at(prefix, "/observations", original, "occurrence/path");
+            }
+        }
+        if observation.kind == ObservationKind::CompensationAttempt {
+            if observation.outcome.as_deref() != transition.compensation_outcome() {
+                return evidence_invalid_at(prefix, "/observations", original, "outcome");
+            }
+        }
+        if !matches!(
+            observation.kind,
+            ObservationKind::Activate | ObservationKind::Recovery
+        ) {
+            covered[position] = true;
+        }
+        prefix.reserve_items(&mut by_step[step], 1)?;
+        by_step[step].push(position);
+    }
+    if let Some(authority) = inspect_communications(prefix, document, original_indices, prepared)? {
+        return Ok(authority);
+    }
+    if let Some(authority) = inspect_effect_sources(
+        system,
+        prefix,
+        protocol,
+        document,
+        original_indices,
+        prepared,
+    )? {
+        return Ok(authority);
+    }
+    let mut generations = Vec::<Generation<'p>>::new();
+    let mut finished = None;
+    for step in 0..prefix.len() {
+        prefix.admit_work(1)?;
+        let transition = prefix
+            .transition(step)
+            .ok_or(NativeProtocolPrefixRefusal::Fault("native transition"))?;
+        if matches!(
+            transition.kind(),
+            StepKind::Activate
+                | StepKind::Fork
+                | StepKind::Join
+                | StepKind::Memory
+                | StepKind::Fence
+                | StepKind::Recommend
+                | StepKind::Spawn
+                | StepKind::Retire
+                | StepKind::Duplicate
+                | StepKind::Lose
+                | StepKind::Timeout
+        ) {
+            return Ok(incomplete());
+        }
+        if by_step[step]
+            .iter()
+            .all(|position| document.observations[*position].kind == ObservationKind::Activate)
+        {
+            return Ok(incomplete());
+        }
+        for (index, left) in by_step[step].iter().enumerate() {
+            for right in by_step[step].iter().skip(index + 1) {
+                prefix.admit_work(1)?;
+                let a = &document.observations[*left];
+                let b = &document.observations[*right];
+                if !replay(a, b)
+                    && !atomic_candidate(
+                        original_indices[*left],
+                        original_indices[*right],
+                        a.kind,
+                        b.kind,
+                        prepared,
+                    )
+                {
+                    return evidence_invalid_at(
+                        prefix,
+                        "/lifecycle/bindings",
+                        prepared.binding_positions[original_indices[*right]]
+                            .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?,
+                        "transition",
+                    );
+                }
+            }
+        }
+        let checkpoint = prefix
+            .checkpoint(step + 1)
+            .ok_or(NativeProtocolPrefixRefusal::Fault("native post checkpoint"))?;
+        let mut slots = system.recording_instances(checkpoint);
+        loop {
+            prefix.admit_work(1)?;
+            let Some(slot) = slots.next() else {
+                break;
+            };
+            if slot != instance {
+                return Ok(incomplete());
+            }
+        }
+        let before = snapshots(system, prefix, step, instance)?;
+        let after = snapshots(system, prefix, step + 1, instance)?;
+        let created_start = generations.len();
+        for current in &after {
+            prefix.admit_work(1)?;
+            let mut previous = None;
+            for entry in &before {
+                if same_registration(prefix, current, entry)? {
+                    previous = Some(entry);
+                    break;
+                }
+            }
+            let compensation = protocol
+                .obligations
+                .compensations
+                .get(current.template_index())
+                .ok_or(NativeProtocolPrefixRefusal::Fault(
+                    "original checked template slot",
+                ))?;
+            let closes = match compensation.commit() {
+                fsl_semantics::check::CheckedCommit::Never => false,
+                fsl_semantics::check::CheckedCommit::Node(node) => {
+                    native_control_node(system, prefix, protocol, step)? == Some(node)
+                }
+            };
+            if closes
+                && !by_step[step].iter().any(|position| {
+                    document.observations[*position].kind == ObservationKind::Commit
+                })
+            {
+                return Ok(incomplete());
+            }
+            let new_generation = current.status() == Status::Registered
+                && previous.is_none_or(|old| {
+                    !matches!(old.status(), Status::Registered | Status::Activated)
+                        || (closes && old.status() == Status::Registered)
+                });
+            if previous.is_some_and(|old| old.status() == Status::Registered)
+                && current.status() == Status::Closed
+                && !closes
+            {
+                return Ok(incomplete());
+            }
+            let live_threads = active_threads(prefix, current)?;
+            if live_threads != usize::from(current.status() == Status::Activated) {
+                return Ok(incomplete());
+            }
+            let mut captures = current.captures();
+            let mut capture_count = 0;
+            loop {
+                prefix.admit_work(1)?;
+                let Some(capture) = captures.next() else {
+                    break;
+                };
+                prefix.admit_work(capture.name().len() as u128)?;
+                capture_count += 1;
+            }
+            let definition = protocol
+                .order_keys
+                .compensation(current.template_index())
+                .map_err(|_| {
+                    NativeProtocolPrefixRefusal::Fault("original checked template slot")
+                })?;
+            if let Some(actual) = current.template_identity() {
+                let expected = prefix.node_key_json(&definition)?;
+                if !prefix.wire_value_matches(actual, &expected)? {
+                    return Err(NativeProtocolPrefixRefusal::Fault(
+                        "native template belongs to original checked declaration",
+                    ));
+                }
+            }
+            if new_generation {
+                let Some(effect) = transition.business_effect() else {
+                    return Ok(incomplete());
+                };
+                prefix.admit_work((current.effect_node().len() + effect.node().len()) as u128)?;
+                if current.effect_node() != effect.node()
+                    || !same_path(prefix, current.thread(), effect.path())?
+                {
+                    return Ok(incomplete());
+                }
+                let Some(effect_observation) = by_step[step]
+                    .iter()
+                    .find(|position| {
+                        document.observations[**position].kind == ObservationKind::Effect
+                    })
+                    .copied()
+                else {
+                    return Ok(incomplete());
+                };
+                prefix.reserve_items(&mut generations, 1)?;
+                generations.push(Generation {
+                    registration: *current,
+                    creation: step,
+                    effect: effect_observation,
+                    activation: None,
+                    attempts: Vec::new(),
+                    status: current.status(),
+                    registration_label: None,
+                    captures: capture_count,
+                    live_threads,
+                });
+            }
+            let mut generation = None;
+            for (index, entry) in generations.iter().enumerate().rev() {
+                if same_registration(prefix, &entry.registration, current)? {
+                    generation = Some(index);
+                    break;
+                }
+            }
+            let Some(index) = generation else {
+                return Ok(incomplete());
+            };
+            let generation = &mut generations[index];
+            if previous.is_some_and(|old| old.status() == Status::Registered)
+                && current.status() == Status::Activated
+            {
+                let expected_definition = prefix.node_key_json(&definition)?;
+                let mut activation = None;
+                for position in by_step[step].iter().copied() {
+                    prefix.admit_work(prepared.evidence.len() as u128 + 1)?;
+                    let Some(Evidence::Activation {
+                        definition: offered,
+                        ..
+                    }) = prepared.evidence.get(&original_indices[position])
+                    else {
+                        continue;
+                    };
+                    if !prefix.wire_value_matches(offered, &expected_definition)? {
+                        continue;
+                    }
+                    if let Some(label) = generation.registration_label {
+                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        if document.observations[label].keys.get("registration")
+                            != document.observations[position].keys.get("registration")
+                        {
+                            continue;
+                        }
+                    }
+                    if let Some(previous) = activation {
+                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        if !replay(
+                            &document.observations[previous],
+                            &document.observations[position],
+                        ) {
+                            return Ok(incomplete());
+                        }
+                    } else {
+                        activation = Some(position);
+                    }
+                }
+                let Some(activation) = activation else {
+                    return Ok(incomplete());
+                };
+                let original = original_indices[activation];
+                let Some(Evidence::Activation { trigger, .. }) = prepared.evidence.get(&original)
+                else {
+                    return Ok(incomplete());
+                };
+                let Some(trigger_position) =
+                    original_indices.iter().position(|index| index == trigger)
+                else {
+                    return Ok(incomplete());
+                };
+                if prepared.by_observation[*trigger] != Some(step)
+                    || document.observations[trigger_position].kind == ObservationKind::Activate
+                {
+                    return evidence_invalid_at(
+                        prefix,
+                        "/observations",
+                        original,
+                        "evidence/trigger",
+                    );
+                }
+                let Some(offered) = document.observations[activation].keys.get("registration")
+                else {
+                    return Ok(incomplete());
+                };
+                if let Some(label) = generation.registration_label {
+                    prefix.admit_work(document.input_bytes as u128)?;
+                    if document.observations[label].keys.get("registration") != Some(offered) {
+                        return evidence_invalid_at(
+                            prefix,
+                            "/observations",
+                            original,
+                            "keys/registration",
+                        );
+                    }
+                } else {
+                    generation.registration_label = Some(activation);
+                }
+                if document.observations[activation].checked_node
+                    != Some(protocol.obligations.compensations[current.template_index()].effect())
+                {
+                    return evidence_invalid_at(prefix, "/observations", original, "node");
+                }
+                if active_threads(prefix, current)? != 1 {
+                    return Ok(incomplete());
+                }
+                generation.activation = Some(activation);
+                covered[activation] = true;
+            }
+            if let Some(outcome) = recovery_outcome(current.status())
+                .filter(|_| previous.is_some_and(|old| old.status() == Status::Activated))
+            {
+                let expected_definition = prefix.node_key_json(&definition)?;
+                let mut recovery = None;
+                for position in by_step[step].iter().copied() {
+                    prefix.admit_work(prepared.evidence.len() as u128 + 1)?;
+                    let Some(Evidence::Recovery {
+                        definition: offered,
+                        ..
+                    }) = prepared.evidence.get(&original_indices[position])
+                    else {
+                        continue;
+                    };
+                    if !prefix.wire_value_matches(offered, &expected_definition)? {
+                        continue;
+                    }
+                    if let Some(label) = generation.registration_label {
+                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        if document.observations[label].keys.get("registration")
+                            != document.observations[position].keys.get("registration")
+                        {
+                            continue;
+                        }
+                    }
+                    if let Some(previous) = recovery {
+                        prefix.admit_work(document.input_bytes as u128 + 1)?;
+                        if !replay(
+                            &document.observations[previous],
+                            &document.observations[position],
+                        ) {
+                            return Ok(incomplete());
+                        }
+                    } else {
+                        recovery = Some(position);
+                    }
+                }
+                let Some(recovery) = recovery else {
+                    return Ok(incomplete());
+                };
+                let original = original_indices[recovery];
+                if !matches!(transition.kind(), StepKind::CEnd | StepKind::CExpire)
+                    || active_threads(prefix, current)? != 0
+                {
+                    return evidence_invalid_at(
+                        prefix,
+                        "/observations",
+                        original,
+                        "evidence/checkpoint",
+                    );
+                }
+                if document.observations[recovery].outcome.as_deref() != Some(outcome) {
+                    return evidence_invalid_at(prefix, "/observations", original, "outcome");
+                }
+                let Some(offered) = document.observations[recovery].keys.get("registration") else {
+                    return Ok(incomplete());
+                };
+                covered[recovery] = true;
+                let Some(label) = generation.registration_label else {
+                    return Ok(incomplete());
+                };
+                prefix.admit_work(document.input_bytes as u128)?;
+                if document.observations[label].keys.get("registration") != Some(offered) {
+                    return evidence_invalid_at(
+                        prefix,
+                        "/observations",
+                        original,
+                        "keys/registration",
+                    );
+                }
+            }
+            let mut native_attempts = current.attempts();
+            let mut native_count = 0;
+            let mut last_attempt = None;
+            loop {
+                prefix.admit_work(1)?;
+                let Some(attempt) = native_attempts.next() else {
+                    break;
+                };
+                native_count += 1;
+                last_attempt = Some(attempt);
+            }
+            if native_count < generation.attempts.len()
+                || native_count > generation.attempts.len() + 1
+            {
+                return Ok(incomplete());
+            }
+            if native_count > generation.attempts.len() {
+                let Some(attempt) = last_attempt else {
+                    return Ok(incomplete());
+                };
+                if !matches!(
+                    transition.kind(),
+                    StepKind::CAttempt | StepKind::CFail | StepKind::CTimeout
+                ) {
+                    return Ok(incomplete());
+                }
+                let Some(position) = by_step[step].iter().copied().find(|position| {
+                    document.observations[*position].kind == ObservationKind::CompensationAttempt
+                }) else {
+                    return Ok(incomplete());
+                };
+                let original = original_indices[position];
+                let observation = &document.observations[position];
+                let Some(label) = generation.registration_label else {
+                    return Ok(incomplete());
+                };
+                prefix.admit_work(document.input_bytes as u128)?;
+                if observation.keys.get("registration")
+                    != document.observations[label].keys.get("registration")
+                {
+                    return evidence_invalid_at(
+                        prefix,
+                        "/observations",
+                        original,
+                        "keys/registration",
+                    );
+                }
+                let Some(record) = admitted_records[position].as_ref() else {
+                    return Ok(incomplete());
+                };
+                if !prefix.supplied_value_matches(attempt.record(), record)?
+                    || observation.outcome.as_deref() != Some(attempt.outcome())
+                {
+                    return evidence_invalid_at(prefix, "/observations", original, "record");
+                }
+                let retry = match attempt.retry_of() {
+                    Some(index) => usize::try_from(index)
+                        .ok()
+                        .and_then(|index| generation.attempts.get(index))
+                        .and_then(|position| {
+                            document.observations[*position]
+                                .keys
+                                .get("compensation_attempt")
+                        }),
+                    None => None,
+                };
+                if attempt.retry_of().is_some() && retry.is_none() {
+                    return Ok(incomplete());
+                }
+                prefix.admit_work(document.input_bytes as u128)?;
+                if observation.keys.get("retry_of") != retry {
+                    return evidence_invalid_at(prefix, "/observations", original, "keys/retry_of");
+                }
+                prefix.reserve_items(&mut generation.attempts, 1)?;
+                generation.attempts.push(position);
+            }
+            // Native captures are created only by the original registration/
+            // activation actions just covered above; this census owns their
+            // actual cardinality without rebuilding values or evaluating slots.
+            generation.captures = capture_count;
+            generation.live_threads = live_threads;
+            generation.status = current.status();
+        }
+        if generations.len() == created_start + 1 {
+            let generation = &mut generations[created_start];
+            if document.observations[generation.effect]
+                .keys
+                .contains_key("registration")
+            {
+                generation.registration_label = Some(generation.effect);
+            }
+        }
+        if transition.kind() == StepKind::Finish {
+            if !after.is_empty() {
+                return Ok(incomplete());
+            }
+            let Some(outcome) = transition.finished_recovery_summary() else {
+                return Ok(incomplete());
+            };
+            finished = Some((step, outcome));
+        }
+    }
+    for position in 0..covered.len() {
+        if covered[position] {
+            continue;
+        }
+        let mut replayed = false;
+        for previous in 0..covered.len() {
+            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            if covered[previous]
+                && replay(
+                    &document.observations[previous],
+                    &document.observations[position],
+                )
+                && prepared.by_observation[original_indices[previous]]
+                    == prepared.by_observation[original_indices[position]]
+            {
+                replayed = true;
+                break;
+            }
+        }
+        if !replayed {
+            return Ok(incomplete());
+        }
+    }
+    for (index, generation) in generations.iter().enumerate() {
+        for other in generations.iter().skip(index + 1) {
+            let (Some(a), Some(b)) = (generation.registration_label, other.registration_label)
+            else {
+                continue;
+            };
+            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            if document.observations[a].keys.get("registration")
+                == document.observations[b].keys.get("registration")
+            {
+                return evidence_invalid_at(
+                    prefix,
+                    "/observations",
+                    original_indices[b],
+                    "keys/registration",
+                );
+            }
+        }
+        if generation.status == Status::Activated && generation.activation.is_none() {
+            return Ok(incomplete());
+        }
+    }
+    // A waiting registration in an open native lifetime is activation-unknown.
+    // A raw closed assertion or an observed false guard cannot close its future
+    // trigger scope. Covered native Finish, or its actual selected Closed status,
+    // supplies that closure; the empty-origin case has no registration to infer.
+    if finished.is_none()
+        && generations
+            .iter()
+            .any(|generation| generation.status == Status::Registered)
+    {
+        return Ok(incomplete());
+    }
+    let final_state = prefix
+        .checkpoint(prefix.len())
+        .ok_or(NativeProtocolPrefixRefusal::Fault(
+            "final native checkpoint",
+        ))?;
+    let mut instances = system.recording_instances(final_state);
+    prefix.admit_work(1)?;
+    let present = instances.next();
+    prefix.admit_work(1)?;
+    if instances.next().is_some() || present.is_some_and(|actual| actual != instance) {
+        return Ok(incomplete());
+    }
+    let outcome = if present.is_some() {
+        if finished.is_some() {
+            return Ok(incomplete());
+        }
+        let Some(outcome) = system.recording_recovery_summary(final_state, instance) else {
+            return Ok(incomplete());
+        };
+        outcome
+    } else {
+        let Some((step, outcome)) = finished else {
+            return Ok(incomplete());
+        };
+        if step + 1 != prefix.len() {
+            return Ok(incomplete());
+        }
+        outcome
+    };
+    let Some(outcome) = summary(outcome) else {
+        return Err(NativeProtocolPrefixRefusal::Fault("native summary label"));
+    };
+    let mut summaries = Vec::new();
+    prefix.reserve_items(&mut summaries, 1)?;
+    prefix.admit_owned_storage((external.authority().len() + external.identity().len()) as u128)?;
+    summaries.push(fsl_replay::ConformanceInstanceRecoveryOutput {
+        instance: external.clone(),
+        outcome,
+    });
+    let mut registrations = Vec::new();
+    prefix.reserve_items(&mut registrations, generations.len())?;
+    for mut generation in generations {
+        prefix.admit_work(generation.attempts.len() as u128 + 1)?;
+        for position in &mut generation.attempts {
+            *position = original_indices[*position];
+        }
+        let definition = protocol
+            .order_keys
+            .compensation(generation.registration.template_index())
+            .map_err(|_| NativeProtocolPrefixRefusal::Fault("original checked template slot"))?;
+        registrations.push(CoveredRegistration {
+            definition,
+            creation: generation.creation,
+            effect_observation: original_indices[generation.effect],
+            activation_observation: generation
+                .activation
+                .map(|position| original_indices[position]),
+            attempt_observations: generation.attempts,
+            captures: generation.captures,
+            live_threads: generation.live_threads,
+            status: generation.status,
+        });
+    }
+    prefix.admit_owned_storage(
+        (std::mem::size_of::<Vec<fsl_replay::ConformanceInstanceRecoveryOutput>>()
+            + 2 * std::mem::size_of::<usize>()) as u128,
+    )?;
+    let summaries = std::sync::Arc::new(summaries);
+    Ok(NativeAuthority::Complete {
+        horizon: prefix.len(),
+        summaries,
+        registrations,
+    })
+}
+
+fn record_matches<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    protocol: &super::CheckedProtocol<'_>,
+    original_bytes: usize,
+    step: usize,
+    observation: &Observation,
+) -> Result<(Option<bool>, Option<filament_exact::Value>), NativeProtocolPrefixRefusal> {
+    let transition = prefix
+        .transition(step)
+        .ok_or(NativeProtocolPrefixRefusal::Fault("record transition"))?;
+    let Some(record) = observation.record.as_ref() else {
+        return Ok((
+            match (observation.kind, transition.kind()) {
+                (ObservationKind::Recovery, StepKind::CExpire) => Some(true),
+                (ObservationKind::Recovery, _) => None,
+                _ => Some(true),
+            },
+            None,
+        ));
+    };
+    if (transition.kind() == StepKind::CEnd && transition.binder_record().is_none())
+        || (transition.binder_record().is_none() && transition.record_encoding().is_none())
+    {
+        return Ok((None, None));
+    }
+    // The public metadata getter scans original controls/templates. Their held
+    // checked-table counts and the actual sought text bound that scan, including
+    // fixed-key binder lookup; no supplied label creates a declaration identity.
+    let visits = protocol.controls.controls.len() as u128
+        + protocol.obligations.compensations.len() as u128
+        + 2;
+    let text = transition.node().map_or(0, str::len) as u128
+        + transition.template().map_or(0, str::len) as u128
+        + 1;
+    prefix.admit_work(visits * text)?;
+    let Some(value_type) = system.recording_record_type(transition) else {
+        return Ok((None, None));
+    };
+    let Some(admitted) = super::recording_value_funded(
+        record,
+        value_type,
+        system.model().input().types,
+        prefix,
+        original_bytes,
+    )?
+    else {
+        return Ok((Some(false), None));
+    };
+    let matches = if transition.binder_record().is_some() {
+        prefix.bound_supplied_value_matches(step, &admitted)?
+    } else if let Some(actual) = transition.record_encoding() {
+        Some(prefix.supplied_value_matches(actual, &admitted)?)
+    } else {
+        None
+    };
+    Ok((matches, Some(admitted)))
+}
+
+/// Translate an original program control through its retained checked facade map.
+/// The caller has already verified the same original selected clause.
+fn native_control_node<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    protocol: &super::CheckedProtocol<'_>,
+    step: usize,
+) -> Result<Option<fsl_semantics::source::ProtocolNodeId>, NativeProtocolPrefixRefusal> {
+    let transition = prefix
+        .transition(step)
+        .ok_or(NativeProtocolPrefixRefusal::Fault(
+            "original control transition",
+        ))?;
+    let Some(node) = system.recording_control_node(transition) else {
+        return Ok(None);
+    };
+    let Some(nodes) = &protocol.package_control_nodes else {
+        return Ok(Some(node));
+    };
+    // Native Finish holds the unique Finish member of this same checked clause;
+    // its program slot includes native-only labels and is not a facade position.
+    if transition.kind() == StepKind::Finish {
+        return protocol.finish.as_ref().map(|(node, _)| Some(*node)).ok_or(
+            NativeProtocolPrefixRefusal::Fault("original package Finish member"),
+        );
+    }
+    // This upper bound covers every fixed-width key comparison in the lookup.
+    prefix.admit_work(nodes.len() as u128 + 1)?;
+    nodes
+        .get(&node)
+        .copied()
+        .map(Some)
+        .ok_or(NativeProtocolPrefixRefusal::Fault(
+            "original package control facade member",
+        ))
+}
+
+fn node_matches<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    protocol: &super::CheckedProtocol<'_>,
+    step: usize,
+    instance: u64,
+    observation: &Observation,
+) -> Result<bool, NativeProtocolPrefixRefusal> {
+    let Some(expected) = observation.checked_node else {
+        return Err(NativeProtocolPrefixRefusal::Fault(
+            "ordinary admission retained checked node",
+        ));
+    };
+    let transition = prefix
+        .transition(step)
+        .ok_or(NativeProtocolPrefixRefusal::Fault("node transition"))?;
+    let actual = if let Some(node) = native_control_node(system, prefix, protocol, step)? {
+        Some(node)
+    } else if let Some(key) = transition.registration() {
+        let mut actual = None;
+        for registration in snapshots(system, prefix, step, instance)? {
+            prefix.admit_work(
+                (registration.template().len()
+                    + key.template.len()
+                    + registration.thread().steps.len()
+                    + key.thread.steps.len()) as u128
+                    + 1,
+            )?;
+            let text = registration
+                .thread()
+                .steps
+                .iter()
+                .chain(&key.thread.steps)
+                .map(|part| part.text_len() as u128)
+                .sum::<u128>();
+            prefix.admit_work(text)?;
+            if registration.ordinal() == key.ordinal
+                && registration.template() == key.template
+                && registration.thread() == &key.thread
+            {
+                actual = protocol
+                    .obligations
+                    .compensations
+                    .get(registration.template_index())
+                    .map(|template| template.effect());
+                break;
+            }
+        }
+        actual
+    } else {
+        None
+    };
+    if actual != Some(expected) {
+        return Ok(false);
+    }
+    // The original checked by-role table is retained on both facades.
+    prefix.admit_work(protocol.owners.len() as u128)?;
+    if let Some(owner) = protocol.owners.iter().find(|owner| owner.node == expected) {
+        let role = protocol
+            .roles
+            .get(owner.role)
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
+                "original checked role slot",
+            ))?;
+        prefix.admit_work((role.name.len() + observation.role.len()) as u128)?;
+        if role.name != observation.role {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn selected_invalid<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    entry: usize,
+    member: &'static str,
+) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
+    let mut authority = evidence_invalid_at(prefix, "/workflow_bindings/entries", entry, member)?;
+    if let NativeAuthority::EvidenceRefused(error) = &mut authority {
+        error.kind = super::RefusalKind::LifecycleSelection;
+    }
+    Ok(authority)
+}
+
+fn inspect_on_each<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    document: &AdmittedRecording,
+    original_indices: &[usize],
+    prepared: &PreparedLifecycle,
+    selected: Option<&super::RecordingWorkflowBindings>,
+) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
+    let Some(selected) = selected else {
+        return Ok(incomplete());
+    };
+    for (position, observation) in document.observations.iter().enumerate() {
+        prefix.admit_work(selected.entries().len() as u128)?;
+        let original = original_indices[position];
+        let Some((entry, binding)) = selected
+            .entries()
+            .iter()
+            .enumerate()
+            .find(|(_, binding)| binding.observation() == original)
+        else {
+            continue;
+        };
+        let Some(activation) = prefix.transition(binding.activation()) else {
+            return selected_invalid(prefix, entry, "activation");
+        };
+        if activation.kind() != StepKind::Activate {
+            return selected_invalid(prefix, entry, "activation");
+        }
+        let Some(instance) = activation.started_instance() else {
+            return selected_invalid(prefix, entry, "activation");
+        };
+        let Some(step) = prepared.by_observation[original] else {
+            continue;
+        };
+        if step <= binding.activation() {
+            return selected_invalid(prefix, entry, "activation");
+        }
+        let Some(action) = prefix.transition(step) else {
+            return Ok(incomplete());
+        };
+        if action
+            .thread()
+            .is_none_or(|thread| thread.instance != instance)
+        {
+            return selected_invalid(prefix, entry, "activation");
+        }
+        for index in binding.activation() + 1..=step {
+            prefix.admit_work(1)?;
+            let transition = prefix
+                .transition(index)
+                .ok_or(NativeProtocolPrefixRefusal::Fault(
+                    "native lifetime transition",
+                ))?;
+            if transition.kind() == StepKind::Activate
+                && transition.started_instance() == Some(instance)
+            {
+                return selected_invalid(prefix, entry, "activation");
+            }
+            if index < step
+                && transition.kind() == StepKind::Finish
+                && transition
+                    .thread()
+                    .is_some_and(|thread| thread.instance == instance)
+            {
+                return selected_invalid(prefix, entry, "activation");
+            }
+        }
+        for other in selected.entries().iter().take(entry) {
+            prefix.admit_work(original_indices.len() as u128 + 1)?;
+            if !original_indices.contains(&other.observation()) {
+                continue;
+            }
+            prefix.admit_work(
+                (binding.instance().authority().len()
+                    + binding.instance().identity().len()
+                    + other.instance().authority().len()
+                    + other.instance().identity().len()) as u128
+                    + 1,
+            )?;
+            if binding.instance() == other.instance() && binding.activation() != other.activation()
+            {
+                return selected_invalid(prefix, entry, "activation");
+            }
+            if binding.activation() == other.activation() && binding.instance() != other.instance()
+            {
+                return selected_invalid(prefix, entry, "instance");
+            }
+        }
+        let _ = observation;
+    }
+    // Selected relationships never cover native workflow Activate. There is
+    // deliberately no approved raw workflow-start arm, even after these joins.
+    Ok(incomplete())
+}
+
+fn same_message<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    a: &fsl_eval::simulation::protocol::MessageOccurrence,
+    b: &fsl_eval::simulation::protocol::MessageOccurrence,
+) -> Result<bool, NativeProtocolPrefixRefusal> {
+    prefix.admit_work((a.node().len() + b.node().len()) as u128 + 1)?;
+    Ok(a.instance() == b.instance()
+        && a.ordinal() == b.ordinal()
+        && a.node() == b.node()
+        && same_path(prefix, a.path(), b.path())?)
+}
+
+/// Opaque recording keys associate actual native occurrences; their bytes are
+/// never interpreted as the native key encoding or generated from its ordinal.
+fn inspect_communications<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    document: &AdmittedRecording,
+    indices: &[usize],
+    prepared: &PreparedLifecycle,
+) -> Result<Option<NativeAuthority>, NativeProtocolPrefixRefusal> {
+    for (position, observation) in document.observations.iter().enumerate() {
+        prefix.admit_work(1)?;
+        if !matches!(
+            observation.kind,
+            ObservationKind::Send | ObservationKind::Receive
+        ) {
+            continue;
+        }
+        let Some(step) = prepared.by_observation[indices[position]] else {
+            return Ok(Some(incomplete()));
+        };
+        let transition = prefix
+            .transition(step)
+            .ok_or(NativeProtocolPrefixRefusal::Fault(
+                "admitted communication transition",
+            ))?;
+        let Some(message) = transition
+            .message()
+            .or_else(|| transition.delivery().map(|key| key.message()))
+        else {
+            return Ok(Some(incomplete()));
+        };
+        prefix.admit_work(document.input_bytes as u128 + 1)?;
+        let Some(label) = observation.keys.get("message") else {
+            return Ok(Some(incomplete()));
+        };
+        for (previous_position, previous) in document.observations[..position].iter().enumerate() {
+            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            if !matches!(
+                previous.kind,
+                ObservationKind::Send | ObservationKind::Receive
+            ) {
+                continue;
+            }
+            let Some(previous_step) = prepared.by_observation[indices[previous_position]] else {
+                return Ok(Some(incomplete()));
+            };
+            let previous_step =
+                prefix
+                    .transition(previous_step)
+                    .ok_or(NativeProtocolPrefixRefusal::Fault(
+                        "admitted communication transition",
+                    ))?;
+            let Some(previous_message) = previous_step
+                .message()
+                .or_else(|| previous_step.delivery().map(|key| key.message()))
+            else {
+                return Ok(Some(incomplete()));
+            };
+            if (previous.keys.get("message") == Some(label))
+                != same_message(prefix, message, previous_message)?
+            {
+                return Ok(Some(evidence_invalid_at(
+                    prefix,
+                    "/observations",
+                    indices[position],
+                    "keys/message",
+                )?));
+            }
+            if let (Some(a), Some(b)) = (transition.delivery(), previous_step.delivery()) {
+                prefix.admit_work(document.input_bytes as u128 + 1)?;
+                let same_delivery =
+                    a.index() == b.index() && same_message(prefix, a.message(), b.message())?;
+                if (observation.keys.get("delivery") == previous.keys.get("delivery"))
+                    != same_delivery
+                {
+                    return Ok(Some(evidence_invalid_at(
+                        prefix,
+                        "/observations",
+                        indices[position],
+                        "keys/delivery",
+                    )?));
+                }
+            }
+        }
+        if observation.kind == ObservationKind::Send {
+            // A Send exposes its message occurrence, not a DeliveryIdentity.
+            // Only an actual correlated receive authenticates that offered label.
+            let mut matched = false;
+            for correlation in &document.correlations {
+                prefix.admit_work(1)?;
+                if correlation.send != position {
+                    continue;
+                }
+                let Some(receive) = document.observations.get(correlation.receive) else {
+                    continue;
+                };
+                let Some(receive_step) = prepared.by_observation[indices[correlation.receive]]
+                else {
+                    continue;
+                };
+                let Some(delivery) = prefix
+                    .transition(receive_step)
+                    .and_then(|step| step.delivery())
+                else {
+                    continue;
+                };
+                prefix.admit_work(document.input_bytes as u128 + 1)?;
+                if !same_message(prefix, message, delivery.message())?
+                    || observation.keys.get("delivery") != receive.keys.get("delivery")
+                {
+                    return Ok(Some(evidence_invalid_at(
+                        prefix,
+                        "/observations",
+                        indices[position],
+                        "keys/delivery",
+                    )?));
+                }
+                matched = true;
+            }
+            if !matched {
+                return Ok(Some(incomplete()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn inspect_effect_sources<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    protocol: &super::CheckedProtocol<'_>,
+    document: &AdmittedRecording,
+    indices: &[usize],
+    prepared: &PreparedLifecycle,
+) -> Result<Option<NativeAuthority>, NativeProtocolPrefixRefusal> {
+    for (position, observation) in document.observations.iter().enumerate() {
+        prefix.admit_work(1)?;
+        if observation.kind != ObservationKind::Effect {
+            continue;
+        }
+        prefix.admit_work(protocol.edges.len() as u128 + 1)?;
+        let Some(source) = protocol
+            .edges
+            .iter()
+            .find(|edge| {
+                edge.kind == fsl_semantics::check::EdgeKind::Effect
+                    && Some(edge.to.node) == observation.checked_node
+            })
+            .map(|edge| edge.from.node)
+        else {
+            return Ok(Some(incomplete()));
+        };
+        let Some(step) = prepared.by_observation[indices[position]] else {
+            return Ok(Some(incomplete()));
+        };
+        let Some(effect) = prefix
+            .transition(step)
+            .and_then(|step| step.business_effect())
+        else {
+            return Ok(Some(incomplete()));
+        };
+        let mut original_attempt = None;
+        for index in (0..step).rev() {
+            prefix.admit_work(1)?;
+            let transition = prefix
+                .transition(index)
+                .ok_or(NativeProtocolPrefixRefusal::Fault(
+                    "effect original predecessor",
+                ))?;
+            if transition.kind() == StepKind::Attempt
+                && native_control_node(system, prefix, protocol, index)? == Some(source)
+            {
+                if let Some(path) = transition.thread() {
+                    if same_path(prefix, path, effect.path())? {
+                        original_attempt = Some(index);
+                        break;
+                    }
+                }
+            }
+        }
+        let Some(original_attempt) = original_attempt else {
+            return Ok(Some(incomplete()));
+        };
+        let mut covered = false;
+        for (candidate, attempt) in document.observations.iter().enumerate() {
+            prefix.admit_work(document.input_bytes as u128 + 1)?;
+            if attempt.kind == ObservationKind::Attempt
+                && prepared.by_observation[indices[candidate]] == Some(original_attempt)
+                && attempt.checked_node == Some(source)
+            {
+                if attempt.keys.get("attempt") != observation.keys.get("attempt") {
+                    return Ok(Some(evidence_invalid_at(
+                        prefix,
+                        "/observations",
+                        indices[position],
+                        "keys/attempt",
+                    )?));
+                }
+                covered = true;
+            }
+        }
+        if !covered {
+            return Ok(Some(incomplete()));
+        }
+    }
+    Ok(None)
+}
+
+use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus};
+use filament_exact::Cancel;
+use fsl_eval::simulation::model::ReferenceBudget;
+use std::sync::Arc;
+
+fn original_definition_text<'a>(
+    evidence: &super::ObservationEvidence,
+    bytes: &'a [u8],
+) -> Result<&'a str, RecordingRefusal> {
+    if !evidence.relative {
+        return Err(RecordingRefusal::fault(
+            "recording-original-evidence",
+            "unbound evidence token",
+        ));
+    }
+    let raw = bytes.get(evidence.source.clone()).ok_or_else(|| {
+        RecordingRefusal::fault(
+            "recording-original-evidence",
+            "evidence is outside its original bytes",
+        )
+    })?;
+    let raw = std::str::from_utf8(raw).map_err(|_| {
+        RecordingRefusal::fault(
+            "recording-original-evidence",
+            "admitted JSON evidence UTF-8",
+        )
+    })?;
+    #[derive(serde::Deserialize)]
+    struct DefinitionToken<'a> {
+        #[serde(borrow)]
+        definition: &'a serde_json::value::RawValue,
+    }
+    let token: DefinitionToken<'_> = serde_json::from_str(raw).map_err(|_| {
+        RecordingRefusal::fault(
+            "recording-original-evidence",
+            "closed evidence preserves its original definition token",
+        )
+    })?;
+    Ok(token.definition.get())
+}
+
+fn prepare_native<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &ReferenceBudget,
+    cancel: &Cancel,
+    locus: NativeJoinLocus,
+    bytes: &[u8],
+    document: &mut AdmittedRecording,
+    indices: &[usize],
+    count: usize,
+) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
+    let mut charge = |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    prepare_with(
+        document,
+        indices,
+        count,
+        &mut charge,
+        &mut |raw, pointer| {
+            // Borrow original RawValue text; no parsed-Value rendering/copy.
+            fsl_replay::admit_native_protocol_charge(
+                system,
+                original,
+                cancel,
+                NativeJoinChargeKind::Work,
+                raw.source.len() as u128,
+                locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?;
+            let text = original_definition_text(raw, bytes)?;
+            fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
+                .map_err(|failure| {
+                    RecordingRefusal::native_prefix_failure(failure).at_recording(pointer)
+                })
+        },
+        &mut |value, pointer| {
+            fsl_replay::read_native_protocol_step_owned(
+                system, original, cancel, value, pointer, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)
+        },
+    )
+}
+
+fn classify_prefix(
+    failure: NativeProtocolPrefixRefusal,
+    prepared: &mut PreparedLifecycle,
+) -> NativeAuthority {
+    use fsl_eval::simulation::model::ModelKeyError;
+    use fsl_eval::simulation::EncodingRefusal;
+    let pointer = match &failure {
+        NativeProtocolPrefixRefusal::Initial { .. } => {
+            Some(std::mem::take(&mut prepared.initial_pointer))
+        }
+        NativeProtocolPrefixRefusal::Mismatch { step, member } => {
+            let pointers = match member {
+                fsl_replay::NativeProtocolPrefixMember::SendRecord => {
+                    Some(&mut prepared.send_record_pointers)
+                }
+                fsl_replay::NativeProtocolPrefixMember::PostState => {
+                    Some(&mut prepared.post_state_pointers)
+                }
+                fsl_replay::NativeProtocolPrefixMember::Transition => None,
+            };
+            pointers
+                .and_then(|pointers| pointers.get_mut(*step))
+                .map(std::mem::take)
+        }
+        _ => None,
+    };
+    match failure {
+        failure @ (NativeProtocolPrefixRefusal::Mismatch {
+            member: fsl_replay::NativeProtocolPrefixMember::Transition,
+            ..
+        }
+        | NativeProtocolPrefixRefusal::Key(ModelKeyError::Unsupported(_))
+        | NativeProtocolPrefixRefusal::Key(ModelKeyError::Encoding(
+            EncodingRefusal::NoEncoding(_),
+        ))) => NativeAuthority::Incomplete {
+            source: Some(failure),
+        },
+        failure @ (NativeProtocolPrefixRefusal::Initial { .. }
+        | NativeProtocolPrefixRefusal::Mismatch { .. }
+        | NativeProtocolPrefixRefusal::StepWire(_)
+        | NativeProtocolPrefixRefusal::NodeWire(_)) => {
+            let mut refusal = RecordingRefusal::native_prefix_failure(failure);
+            if let Some(pointer) = pointer {
+                refusal.pointer = Some(pointer);
+            }
+            if refusal.is_lifecycle_evidence() {
+                NativeAuthority::EvidenceRefused(refusal)
+            } else {
+                NativeAuthority::OwnerRefused(refusal)
+            }
+        }
+        failure => NativeAuthority::OriginalStopped(failure),
+    }
+}
+
+fn own_text<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &ReferenceBudget,
+    cancel: &Cancel,
+    locus: NativeJoinLocus,
+    text: &str,
+) -> Result<(), RecordingRefusal> {
+    // Existing shallow owner tariff: one directly owned buffer plus its initialized bytes.
+    fsl_replay::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        NativeJoinChargeKind::Work,
+        1,
+        locus,
+    )
+    .map_err(RecordingRefusal::native_prefix_failure)?;
+    fsl_replay::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        NativeJoinChargeKind::Storage,
+        text.len() as u128 + 1,
+        locus,
+    )
+    .map_err(RecordingRefusal::native_prefix_failure)
+}
+fn own_recording<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &ReferenceBudget,
+    cancel: &Cancel,
+    locus: NativeJoinLocus,
+    document: &AdmittedRecording,
+) -> Result<(), RecordingRefusal> {
+    let charge = |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    own_text(system, original, cancel, locus, &document.protocol)?;
+    charge(
+        NativeJoinChargeKind::Storage,
+        document.observations.len() as u128 + 1,
+    )?;
+    for observation in &document.observations {
+        charge(NativeJoinChargeKind::Work, 1)?;
+        own_text(system, original, cancel, locus, &observation.node)?;
+        own_text(system, original, cancel, locus, &observation.role)?;
+        if let Some(instance) = observation.instance.as_ref() {
+            own_text(system, original, cancel, locus, instance.authority())?;
+            charge(
+                NativeJoinChargeKind::Storage,
+                instance.identity().len() as u128 + 1,
+            )?;
+        }
+        if let Some(instance) = observation.role_instance.as_ref() {
+            own_text(system, original, cancel, locus, &instance.authority)?;
+            own_text(system, original, cancel, locus, &instance.identity)?;
+        }
+        if let Some(outcome) = observation.outcome.as_ref() {
+            own_text(system, original, cancel, locus, outcome)?;
+        }
+        for map in [&observation.keys, &observation.clocks] {
+            charge(NativeJoinChargeKind::Storage, map.len() as u128 + 1)?;
+            for (name, value) in map {
+                charge(NativeJoinChargeKind::Work, 1)?;
+                own_text(system, original, cancel, locus, name)?;
+                fsl_replay::admit_native_protocol_json_ownership(
+                    system, original, cancel, value, locus,
+                )
+                .map_err(RecordingRefusal::native_prefix_failure)?;
+            }
+        }
+        if let Some(value) = observation.record.as_ref() {
+            fsl_replay::admit_native_protocol_json_ownership(
+                system, original, cancel, value, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?;
+        }
+        if let Some(value) = observation.evidence.as_ref() {
+            fsl_replay::admit_native_protocol_json_ownership(
+                system,
+                original,
+                cancel,
+                &value.value,
+                locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?;
+        }
+        if let Some(value) = observation.occurrence.as_ref() {
+            fsl_replay::admit_native_protocol_json_ownership(
+                system,
+                original,
+                cancel,
+                &value.path,
+                locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?;
+        }
+    }
+    charge(
+        NativeJoinChargeKind::Storage,
+        document.local_order.len() as u128 + 1,
+    )?;
+    for (role, indices) in &document.local_order {
+        charge(NativeJoinChargeKind::Work, 1)?;
+        own_text(system, original, cancel, locus, role)?;
+        charge(NativeJoinChargeKind::Storage, indices.len() as u128 + 1)?;
+    }
+    charge(
+        NativeJoinChargeKind::Storage,
+        document.correlations.len() as u128 + 1,
+    )?;
+    if let Some(raw) = document.lifecycle.as_ref() {
+        fsl_replay::admit_native_protocol_json_ownership(system, original, cancel, raw, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)?;
+    }
+    Ok(())
+}
+
+fn own_workflow_key<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &ReferenceBudget,
+    cancel: &Cancel,
+    locus: NativeJoinLocus,
+    key: &fsl_foundation::WorkflowInstanceKey,
+) -> Result<(), RecordingRefusal> {
+    own_text(system, original, cancel, locus, key.authority())?;
+    fsl_replay::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        NativeJoinChargeKind::Work,
+        key.identity().len() as u128 + 1,
+        locus,
+    )
+    .map_err(RecordingRefusal::native_prefix_failure)?;
+    fsl_replay::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        NativeJoinChargeKind::Storage,
+        key.identity().len() as u128 + 1,
+        locus,
+    )
+    .map_err(RecordingRefusal::native_prefix_failure)
+}
+
+fn retain_selected<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &ReferenceBudget,
+    cancel: &Cancel,
+    locus: NativeJoinLocus,
+    origin: Option<&fsl_foundation::WorkflowInstanceKey>,
+    carrier: Option<&super::RecordingWorkflowBindings>,
+    on_each: bool,
+) -> Result<SelectedWorkflow, RecordingRefusal> {
+    if !on_each {
+        let key = origin.ok_or_else(|| {
+            RecordingRefusal::fault(
+                "recording-selected-origin",
+                "ordinary admission kept selected origin",
+            )
+        })?;
+        own_workflow_key(system, original, cancel, locus, key)?;
+        return Ok(SelectedWorkflow::Origin(key.clone()));
+    }
+    if let Some(carrier) = carrier {
+        own_text(
+            system,
+            original,
+            cancel,
+            locus,
+            carrier.authority().as_str(),
+        )?;
+        fsl_replay::admit_native_protocol_charge(
+            system,
+            original,
+            cancel,
+            NativeJoinChargeKind::Storage,
+            std::mem::size_of_val(carrier.entries()) as u128,
+            locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)?;
+        for entry in carrier.entries() {
+            own_workflow_key(system, original, cancel, locus, entry.instance())?;
+        }
+    }
+    Ok(SelectedWorkflow::OnEach(carrier.cloned()))
+}
+
+/// Prepare the settled safe owner before any native/evidence phase can refuse.
+/// Admission fields remain absent until their actual retained storage is paid.
+pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
+    input: &super::CheckedPackage<'a, '_>,
+    protocol: &super::CheckedProtocol<'a>,
+    mut assessment: super::RecordingAssessment,
+    document: AdmittedRecording,
+    original_indices: Option<(&[usize], usize)>,
+    selected_execution: Option<&fsl_foundation::WorkflowInstanceKey>,
+    selected_carrier: Option<&super::RecordingWorkflowBindings>,
+    system: &ProtocolSystem<'a, M>,
+    original: &ReferenceBudget,
+    cancel: &Cancel,
+    locus: NativeJoinLocus,
+    before_prefix: impl FnOnce(
+        &super::RecordingAssessment,
+    )
+        -> Result<Arc<fsl_replay::ProtocolConformanceOutput>, RecordingRefusal>,
+) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
+    if !same_original_scope(input, &document.protocol, system) {
+        return Err(RecordingRefusal::fault(
+            "recording-original-native-scope",
+            "recording and native subject do not share their original checked owner",
+        ));
+    }
+    let mut charge = |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    // Both handles must exist to preserve the prepared safe rows if later
+    // ownership admission fails. No payload is retained by these empty slots.
+    charge(
+        NativeJoinChargeKind::Storage,
+        (std::mem::size_of::<super::RecordingAssessment>()
+            + std::mem::size_of::<RecordingNativeFacts>()
+            + 4 * std::mem::size_of::<usize>()) as u128,
+    )?;
+    assessment.safe_output = Some(before_prefix(&assessment)?);
+    let count = original_indices.map_or(document.observations.len(), |(_, count)| count);
+    assessment.native = Some(Arc::new(RecordingNativeFacts {
+        admitted: None,
+        original_indices: None,
+        original_count: count,
+        selected: None,
+        authority: incomplete(),
+        lifecycle: None,
+    }));
+    let mut owner = Arc::new(assessment);
+    let facts = unique_facts(&mut owner)?;
+    let retained = (|| {
+        own_recording(system, original, cancel, locus, &document)?;
+        if let Some(key) = document.execution_instance.as_ref() {
+            own_workflow_key(system, original, cancel, locus, key)?;
+        }
+        if let Some(identity) = document.recording_identity.as_ref() {
+            own_text(system, original, cancel, locus, &identity.authority)?;
+            own_text(system, original, cancel, locus, &identity.identity)?;
+        }
+        let selected = retain_selected(
+            system,
+            original,
+            cancel,
+            locus,
+            selected_execution,
+            selected_carrier,
+            protocol.on_each,
+        )?;
+        let mut indices = Vec::new();
+        let length =
+            original_indices.map_or(document.observations.len(), |(indices, _)| indices.len());
+        metadata_reserve(&mut indices, length, &mut charge)?;
+        match original_indices {
+            Some((given, _)) => indices.extend_from_slice(given),
+            None => indices.extend(0..length),
+        }
+        Ok((selected, indices))
+    })();
+    match retained {
+        Ok((selected, indices)) => {
+            facts.admitted = Some(document);
+            facts.original_indices = Some(indices);
+            facts.selected = Some(selected);
+        }
+        Err(error) => facts.authority = NativeAuthority::OwnerRefused(error),
+    }
+    Ok(owner)
+}
+
+fn unique_facts(
+    owner: &mut Arc<super::RecordingAssessment>,
+) -> Result<&mut RecordingNativeFacts, RecordingRefusal> {
+    Arc::get_mut(owner)
+        .and_then(|assessment| assessment.native.as_mut())
+        .and_then(Arc::get_mut)
+        .ok_or_else(|| {
+            RecordingRefusal::fault(
+                "recording-native-facts-owner",
+                "private native facts have one owner",
+            )
+        })
+}
+
+/// Keep the already prepared settled owner if another required artifact refuses.
+pub(super) fn retain_owner_refusal(
+    owner: &mut Arc<super::RecordingAssessment>,
+    error: RecordingRefusal,
+) -> Result<(), RecordingRefusal> {
+    unique_facts(owner)?.authority = NativeAuthority::OwnerRefused(error);
+    Ok(())
+}
+
+/// Transfer a failed partial owner into the already prepared settled owner.
+pub(super) fn take_owner_refusal(
+    owner: &mut Arc<super::RecordingAssessment>,
+) -> Result<Option<RecordingRefusal>, RecordingRefusal> {
+    let facts = unique_facts(owner)?;
+    match std::mem::replace(&mut facts.authority, incomplete()) {
+        NativeAuthority::OwnerRefused(error) => Ok(Some(error)),
+        authority => {
+            facts.authority = authority;
+            Ok(None)
+        }
+    }
+}
+
+/// Qualify once, after the settled and all requested raw prefix owners exist.
+pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
+    owner: &mut Arc<super::RecordingAssessment>,
+    protocol: &super::CheckedProtocol<'a>,
+    bytes: &[u8],
+    system: &ProtocolSystem<'a, M>,
+    original: &ReferenceBudget,
+    cancel: &Cancel,
+    locus: NativeJoinLocus,
+) -> Result<(), RecordingRefusal> {
+    let facts = unique_facts(owner)?;
+    if !matches!(facts.authority, NativeAuthority::Incomplete { .. }) {
+        return Ok(());
+    }
+    let (Some(document), Some(indices)) =
+        (facts.admitted.as_mut(), facts.original_indices.as_ref())
+    else {
+        return Err(RecordingRefusal::fault(
+            "recording-admitted-native-owner",
+            "retention completed with original admitted fields",
+        ));
+    };
+    // Full N/final L is the only authority scope. A cut folded step does not
+    // become a new native step, nor expose a future observation relationship.
+    if document.observations.len() != facts.original_count {
+        return Ok(());
+    }
+    let prepared = match prepare_native(
+        system,
+        original,
+        cancel,
+        locus,
+        bytes,
+        document,
+        indices,
+        facts.original_count,
+    ) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            facts.authority = if error.is_lifecycle_evidence() {
+                NativeAuthority::EvidenceRefused(error)
+            } else {
+                NativeAuthority::OwnerRefused(error)
+            };
+            return Ok(());
+        }
+    };
+    facts.lifecycle = prepared;
+    let Some(prepared) = facts.lifecycle.as_mut() else {
+        return Ok(());
+    };
+    let causal_work = (document.input_bytes as u128 + 1)
+        .checked_mul((document.observations.len() as u128 + 1).pow(2));
+    let Some(causal_work) = causal_work else {
+        facts.authority = NativeAuthority::OwnerRefused(RecordingRefusal::native_prefix_failure(
+            NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ),
+        ));
+        return Ok(());
+    };
+    if let Err(error) = fsl_replay::admit_native_protocol_charge(
+        system,
+        original,
+        cancel,
+        NativeJoinChargeKind::Work,
+        causal_work,
+        locus,
+    ) {
+        facts.authority = NativeAuthority::OriginalStopped(error);
+        return Ok(());
+    }
+    let mut charge = |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    if let Err(error) = preserve_causality(document, indices, prepared, &mut charge) {
+        facts.authority = if error.is_lifecycle_evidence() {
+            NativeAuthority::EvidenceRefused(error)
+        } else {
+            NativeAuthority::OwnerRefused(error)
+        };
+        return Ok(());
+    }
+    let carrier = match facts.selected.as_ref() {
+        Some(SelectedWorkflow::OnEach(carrier)) => carrier.as_ref(),
+        Some(SelectedWorkflow::Origin(_)) => None,
+        None => {
+            return Err(RecordingRefusal::fault(
+                "recording-selected-native-owner",
+                "retained original selection",
+            ))
+        }
+    };
+    if let Err(error) = admit_carrier_with(
+        document,
+        indices,
+        facts.original_count,
+        carrier,
+        Some(prepared),
+        &mut charge,
+    ) {
+        facts.authority = if error.is_lifecycle_evidence() {
+            NativeAuthority::EvidenceRefused(error)
+        } else {
+            NativeAuthority::OwnerRefused(error)
+        };
+        return Ok(());
+    }
+    let observed = fsl_replay::with_native_protocol_prefix(
+        system,
+        original,
+        prepared.initial_state,
+        &prepared.steps,
+        cancel,
+        |prefix| {
+            if protocol.on_each {
+                inspect_on_each(&prefix, document, indices, prepared, carrier)
+            } else {
+                inspect_origin(
+                    system,
+                    &prefix,
+                    protocol,
+                    document,
+                    indices,
+                    facts.original_count,
+                    prepared,
+                )
+            }
+        },
+    );
+    facts.authority = match observed {
+        Ok(Ok(authority)) => authority,
+        Ok(Err(error)) | Err(error) => classify_prefix(error, prepared),
+    };
+    Ok(())
+}

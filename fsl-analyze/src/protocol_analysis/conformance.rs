@@ -289,7 +289,7 @@ fn prefix_refusal(refused: super::recording::PrefixRefusal) -> crate::analyze::R
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn recording_result(
     index: fsl_foundation::RequestIndex,
-    package: &super::recording_input::Input<'_>,
+    package: &super::recording_input::Input<'_, '_>,
     selected_protocol: &str,
     subject: Option<&fsl_eval::model_subject::ProtocolSubject<'_>>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
@@ -786,7 +786,7 @@ pub(crate) fn package_global_behavior_item<'a>(
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn global_recording_item_in<'a>(
     index: fsl_foundation::RequestIndex,
-    package: super::recording_input::Input<'a>,
+    package: super::recording_input::Input<'a, 'a>,
     selected_protocol: String,
     capacities: Vec<fsl_eval::model_subject::CapacityBinding>,
     subject: Option<fsl_eval::model_subject::ProtocolSubject<'a>>,
@@ -2783,6 +2783,8 @@ mod tests {
                     cause: Some("violation".to_owned()),
                 },
                 trace_position: Some(3),
+                native: None,
+                safe_output: None,
             },
             &fsl_semantics::model::observation::DocumentRef {
                 authority: "test".to_owned(),

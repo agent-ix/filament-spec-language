@@ -109,11 +109,19 @@ pub(in crate::simulation::model) fn admit_reference_clone(
     value: &ObjectReference,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionStop> {
+    admit_reference_components_clone(reference_effective(value), reference_text(value), policy)
+}
+
+pub(in crate::simulation::model) fn admit_reference_components_clone(
+    effective: &filament_exact::EffectiveId,
+    object: &str,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<(), ExpansionStop> {
     visit(policy, 1)?;
     // UniverseId owns one Box<NodeKey>; NodeKey::clone itself only shares Arc.
     admit(policy, size_of::<filament_exact::NodeKey>())?;
-    text(reference_text(value), policy)?;
-    let originals = reference_effective(value).owner_chain();
+    text(object, policy)?;
+    let originals = effective.owner_chain();
     admit(
         policy,
         originals
