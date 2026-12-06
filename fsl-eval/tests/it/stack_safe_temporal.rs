@@ -16,8 +16,8 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{Integer, Meter, NodeKey, PathSegment, Rational, ValueType};
 use fsl_eval::temporal::{
-    AtomReading, ClauseStream, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
-    TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep,
+    AtomReading, ClauseStream, LetterStop, TemporalLetters, TemporalOutcome, TemporalOutcomeView,
+    TemporalPosition, TickBound, TickMonitorReference, TickMonitorSpec, TickOutcome, TickStep,
 };
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
@@ -278,7 +278,7 @@ fn alternating_scans(depth: usize) -> Vec<FormulaNode> {
 }
 
 /// The stream's outcome after one position where both atoms are false.
-fn stream_outcome(depth: usize) -> TemporalOutcome {
+fn stream_outcome(depth: usize) -> TemporalOutcomeView {
     let clause = clause(formula(alternating_scans(depth)));
     let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     let mut stream = ClauseStream::open(&clause, &mut meter)
@@ -307,12 +307,16 @@ const STREAM_DEPTH: usize = 5_000;
 fn clause_stream_carries_a_deep_residual_on_a_small_stack() {
     let shallow = stream_outcome(3);
     match shallow {
-        TemporalOutcome::Violated { at } => assert_eq!(at, TemporalPosition::new(0)),
+        TemporalOutcomeView::Owned(TemporalOutcome::Violated { at }) => {
+            assert_eq!(at, TemporalPosition::new(0));
+        }
         other => panic!("the shallow stream violates at position zero: {other:?}"),
     }
     let deep = on_small_stack(|| stream_outcome(STREAM_DEPTH));
     match deep {
-        TemporalOutcome::Violated { at } => assert_eq!(at, TemporalPosition::new(0)),
+        TemporalOutcomeView::Owned(TemporalOutcome::Violated { at }) => {
+            assert_eq!(at, TemporalPosition::new(0));
+        }
         other => panic!("the deep stream matches the shallow violation: {other:?}"),
     }
 }
