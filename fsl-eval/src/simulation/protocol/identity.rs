@@ -2033,6 +2033,7 @@ impl ProtocolTransition {
     /// The recovery summary retained by the actual native Finish step.
     /// The successor may already have removed that instance. No other step
     /// acquires a summary, and no record Boolean is classified here.
+    #[implements("FSpec-FR-736-AC-3")]
     pub fn finished_recovery_summary(&self) -> Option<&str> {
         if self.kind != StepKind::Finish {
             return None;

@@ -30,17 +30,20 @@ impl<'view> RecordingRegistrationView<'view> {
     /// The template slot in this original native execution program.
     /// Registration ordinals reuse non-live slots; this does not identify a
     /// business-effect occurrence or an external workflow identity.
+    #[implements("FSpec-FR-737-AC-7")]
     pub fn template_index(&self) -> usize {
         self.key.template
     }
 
     /// The actual static effect path bound by this admitted template, in
     /// the same original convention as BusinessEffectOccurrence::node.
+    #[implements("FSpec-FR-737-AC-7")]
     pub fn effect_node(&self) -> &'view str {
         self.effect_node
     }
 
     /// The original checked template root when this program retains one.
+    #[implements("FSpec-FR-737-AC-7")]
     pub fn template_identity(&self) -> Option<&'view NodeKey> {
         self.template.identity.as_ref()
     }
@@ -200,6 +203,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Native instance slots actually present in this authentic state.
     /// Iterator consumption is admitted by the original caller's scope.
     /// No external workflow identity is synthesized from these coordinates.
+    #[implements("FSpec-FR-737-AC-7")]
     pub fn recording_instances<'state>(
         &self,
         state: &'state ProtocolState<M>,
@@ -211,6 +215,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// This is metadata, not a claim that a transition retains a Value:
     /// unread recovery records and encoded-only attempt/activation records
     /// keep their existing absence and ownership contracts.
+    #[implements("FSpec-FR-737-AC-7")]
     pub fn recording_record_type(&self, transition: &ProtocolTransition) -> Option<&ValueType> {
         match transition.kind() {
             StepKind::Activate => self
