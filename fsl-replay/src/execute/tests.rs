@@ -1210,7 +1210,8 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
         input(parameter(&compiled, "small", 0), 7),
     );
     wire.byte_provision = provision;
-    recompile_wire(wire).expect("the provision recompiles the package the request names");
+    recompile_wire(wire.clone()).expect("the provision recompiles the package the request names");
+    function_replay_refuses_without_source_observation(wire);
 }
 
 /// FR-098's witness decoder joins transcript entries by parameter node id.
@@ -1349,7 +1350,8 @@ fn tc_444_a_domain_package_comes_from_the_byte_provision() {
 
     let mut with_package = wire();
     with_package.documents.push(document);
-    recompile_wire(with_package).expect("the supplied package reaches I1");
+    recompile_wire(with_package.clone()).expect("the supplied package reaches I1");
+    function_replay_refuses_without_source_observation(with_package);
 
     let refused = recompile_wire(wire()).unwrap_err();
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
@@ -1438,13 +1440,15 @@ fn tc_444_an_arity_mismatch_refuses() {
     let x = parameter(&compiled, "small", 0);
     let b = parameter(&compiled, "flag", 0);
     let with = |assignments: Vec<CanonicalAssignment>| {
-        let control = function_control(request(
+        let wire = request(
             source.as_bytes(),
             &compiled,
             name(&["small"]),
             ReplaySource::Input(assignments),
-        ))
-        .expect("function and claim resolve before argument joining");
+        );
+        function_replay_refuses_without_source_observation(wire.clone());
+        let control =
+            function_control(wire).expect("function and claim resolve before argument joining");
         joined_arguments(&control).unwrap_err()
     };
 
@@ -1497,13 +1501,15 @@ fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
     let with = |function: &str, value: WitnessValue| {
-        let control = function_control(request(
+        let wire = request(
             source.as_bytes(),
             &compiled,
             name(&[function]),
             typed_input(parameter(&compiled, function, 0), value),
-        ))
-        .expect("function and claim resolve before argument conversion");
+        );
+        function_replay_refuses_without_source_observation(wire.clone());
+        let control =
+            function_control(wire).expect("function and claim resolve before argument conversion");
         let values = joined_arguments(&control).expect("one source value joins");
         let target = control
             .request
@@ -1719,7 +1725,8 @@ fn tc_444_the_package_reference_recompiles_multiple_sources() {
     });
     two.byte_provision
         .push((AUTHORITY.to_owned(), "test:other".to_owned(), other));
-    recompile_wire(two).expect("both referenced sources recompile together");
+    recompile_wire(two.clone()).expect("both referenced sources recompile together");
+    function_replay_refuses_without_source_observation(two);
 }
 
 /// FR-098-AC-4: selection still identifies a non-predicate function before
@@ -1881,8 +1888,9 @@ impl Importing {
 #[test]
 fn tc_444_a_package_with_a_dependency_recompiles() {
     let importing = Importing::new();
-    recompile_wire(importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]))
-        .expect("dependency source reaches the recompiled package");
+    let wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
+    recompile_wire(wire.clone()).expect("dependency source reaches the recompiled package");
+    function_replay_refuses_without_source_observation(wire);
 }
 
 /// The request must carry C's source even though A's lock selects only B.
@@ -1946,7 +1954,8 @@ fn transitive_only_library_source_reaches_replay() {
         .byte_provision
         .iter()
         .any(|(_, identity, _)| identity == "test:c"));
-    recompile_wire(wire).expect("transitive C reaches the recompiled package");
+    recompile_wire(wire.clone()).expect("transitive C reaches the recompiled package");
+    function_replay_refuses_without_source_observation(wire);
 }
 
 /// FR-121-AC-4 (TC-516): `call_site` compiles TC-444 step 7's importing
@@ -1983,7 +1992,8 @@ fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
 
     let mut wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
     wire.source = input(node.clone(), 3);
-    recompile_wire(wire).expect("call_site parameter key reaches the recompiled request");
+    recompile_wire(wire.clone()).expect("call_site parameter key reaches the recompiled request");
+    function_replay_refuses_without_source_observation(wire);
 
     let refusal = locate(&crate::DependencyInput::default())
         .expect_err("no library is supplied as test/units");
