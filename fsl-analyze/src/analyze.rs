@@ -2982,6 +2982,8 @@ pub(crate) enum Refusal {
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// The original owned or shared exact-product physical failure source.
     NativeExactBuild(fsl_replay::ExactProbBuildIssue),
+    /// The original owned or shared statistical settlement failure source.
+    NativeStatistical(fsl_replay::statistical::UnsettledRefusal),
     /// Original physical allocation evidence, with its producer-owned point when available.
     Allocation {
         /// Original physical request in bytes.
@@ -5585,6 +5587,18 @@ fn settle(
             None,
         ),
         EngineReport::Refused(Refusal::NativeExactBuild(issue)) => match issue.allocation() {
+            Some((requested, location)) => record(
+                terminal(TerminalRecord::allocation_failed_with_location(
+                    index, backend, requested, location,
+                )),
+                None,
+            ),
+            None => record(
+                terminal(TerminalRecord::failed_with(index, backend, items::BROKEN)),
+                None,
+            ),
+        },
+        EngineReport::Refused(Refusal::NativeStatistical(issue)) => match issue.allocation() {
             Some((requested, location)) => record(
                 terminal(TerminalRecord::allocation_failed_with_location(
                     index, backend, requested, location,

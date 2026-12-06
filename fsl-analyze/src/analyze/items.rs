@@ -922,29 +922,7 @@ pub fn statistical_item<'a>(
                     match settled {
                         Ok(record) => EngineReport::Statistical(Box::new(record), transition)
                             .with_accounting(accounting),
-                        Err(fsl_replay::statistical::UnsettledRefusal::NativeConstruction(
-                            stop,
-                        )) => EngineReport::Refused(match stop.allocation_requested {
-                            Some(requested) => Refusal::Allocation {
-                                requested,
-                                location: None,
-                            },
-                            None => Refusal::Failed(stop.cause),
-                        })
-                        .with_accounting(accounting),
-                        Err(fsl_replay::statistical::UnsettledRefusal::PredicateShared(
-                            outcome,
-                        )) => statistical_refusal(
-                            fsl_replay::statistical::StatisticalRefusal::PredicateShared(outcome),
-                        )
-                        .with_accounting(accounting),
-                        Err(fsl_replay::statistical::UnsettledRefusal::PredicateRefused(
-                            outcome,
-                        )) => statistical_refusal(
-                            fsl_replay::statistical::StatisticalRefusal::PredicateRefused(outcome),
-                        )
-                        .with_accounting(accounting),
-                        Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN))
+                        Err(stop) => EngineReport::Refused(Refusal::NativeStatistical(stop))
                             .with_accounting(accounting),
                     }
                 }
@@ -2339,7 +2317,7 @@ pub(super) fn statistical_refusal(
         // rows (its own code, or `incomplete`/`limit-reached`).
         settled => match settle_statistical_refusal(settled) {
             Ok(record) => return EngineReport::Statistical(Box::new(record), Default::default()),
-            Err(_) => Refusal::Failed(BROKEN),
+            Err(stop) => Refusal::NativeStatistical(stop),
         },
     })
 }
@@ -2513,6 +2491,7 @@ mod tests {
             | Refusal::Incomplete(_)
             | Refusal::SpillStorage(_)
             | Refusal::Allocation { .. }
+            | Refusal::NativeStatistical(_)
             | Refusal::NativeExactBuild(_)
             | Refusal::Identity(_) => None,
         }
