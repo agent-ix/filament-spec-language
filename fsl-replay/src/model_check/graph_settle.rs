@@ -483,11 +483,11 @@ impl Certified<'_, '_> {
         &self,
         certificate: &StateGraphCertificate,
         output: &mut OutputAdmission,
-        accepted: impl FnOnce(&mut OutputAdmission) -> Result<Row, fsl_eval::simulation::ExpansionStop>,
+        accepted: impl FnOnce(&mut OutputAdmission) -> Result<Row, ModelCheckSettlementError>,
     ) -> Result<Row, ModelCheckSettlementError> {
         let checked = check_state_graph(&self.request, certificate, self.limits, self.cancel);
         match checked {
-            Ok(TemporalCertificateCheck::Accepted) => accepted(output).map_err(Into::into),
+            Ok(TemporalCertificateCheck::Accepted) => accepted(output),
             checked => Row::of_check(
                 checked,
                 || unreachable!("the accepted check already invoked its callback"),
@@ -502,7 +502,7 @@ impl Certified<'_, '_> {
 fn replayed(
     result: Result<GraphReplayResult, ReplayRefusal>,
     reproduced: impl FnOnce() -> Row,
-) -> Result<Row, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Row, ModelCheckSettlementError> {
     Ok(match result {
         Ok(GraphReplayResult { settlement, .. }) => match settlement {
             GraphReplaySettlement::Reproduced => reproduced(),
@@ -518,7 +518,7 @@ fn replayed(
                 Some(reached),
             ),
         },
-        Err(refusal) => Row::refused(&refusal)?,
+        Err(refusal) => Row::refused(refusal)?,
     })
 }
 
@@ -609,5 +609,70 @@ mod stop_custody_tests {
             panic!("an unnamed resource stop preserves its original shared source")
         };
         assert!(Arc::ptr_eq(&cause, terminal));
+    }
+}
+
+#[cfg(test)]
+mod replay_refusal_tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn replay_materialization_refusals_keep_the_original_typed_source() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let work = output.admit_work(1).unwrap_err();
+        let bytes = output.admit_output_materialization(1).unwrap_err();
+        for (refusal, admission, requested) in [
+            (ReplayRefusal::OutputAdmission(work), Some(work), None),
+            (ReplayRefusal::OutputAdmission(bytes), Some(bytes), None),
+            (
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 17 },
+                None,
+                Some(17),
+            ),
+            (
+                ReplayRefusal::ReplayMaterializationReservationSizeOverflow,
+                None,
+                None,
+            ),
+        ] {
+            let Err(error) = replayed(Err(refusal), || {
+                panic!("a refused replay cannot reproduce evidence")
+            }) else {
+                panic!("materialization refusal must not become a terminal verdict")
+            };
+            assert_eq!(error.admission_failure().copied(), admission);
+            assert_eq!(error.native_allocation_requested(), requested);
+            match error.replay_refusal() {
+                Some(ReplayRefusal::OutputAdmission(failure)) => {
+                    assert_eq!(Some(*failure), admission);
+                    assert!(matches!(
+                        failure,
+                        OutputAdmissionFailure::Work {
+                            limit: 0,
+                            consumed: 0,
+                            requested: 1
+                        } | OutputAdmissionFailure::OutputBytes {
+                            limit: 0,
+                            consumed: 0,
+                            requested: 1
+                        }
+                    ));
+                }
+                Some(ReplayRefusal::ReplayMaterializationHostAllocationFailed {
+                    requested: original,
+                }) => assert_eq!(Some(*original), requested),
+                Some(ReplayRefusal::ReplayMaterializationReservationSizeOverflow) => {
+                    assert!(admission.is_none());
+                    assert!(requested.is_none());
+                }
+                _ => panic!("the exact original refusal variant must survive graph settlement"),
+            }
+        }
     }
 }
