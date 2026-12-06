@@ -1296,6 +1296,9 @@ pub enum RunCause {
     /// analyze request was refused before any item ran.
     #[error("{0}")]
     AnalyzeRefused(Box<fsl_analyze::analyze::AnalyzeRefusal>),
+    /// Original recording-result admission failure under its retained analyze owner.
+    #[error("{0}")]
+    RecordingResultRead(#[source] AnalyzeReadError),
     /// FR-644: the monitor session refused the request, with FR-643's record.
     #[error("{0:?}")]
     MonitorRefused(Box<fsl_analyze::monitor::MonitorRefusal>),
@@ -1581,6 +1584,7 @@ impl RunCause {
             Self::AnalyzeUniverse(
                 fsl_analyze::analyze::document::UniverseRefusal::Incomplete { .. },
             ) => Code::IncompletePopulation,
+            Self::RecordingResultRead(error) => recording_read_code(error),
             Self::AnalyzeRefused(refusal) => refusal
                 .document()
                 .diagnostics()
@@ -1673,6 +1677,266 @@ pub(crate) fn identity_cause(error: fsl_analyze::analyze::document::HeldIdentity
         }
         fsl_analyze::analyze::document::HeldIdentityError::NotInGraph(_) => RunCause::AnalyzeFault,
     }
+}
+
+fn recording_read_code(error: &AnalyzeReadError) -> Code {
+    use analyze::AnalyzeMeaningError;
+    use AnalyzeReadError as Read;
+    match error {
+        Read::NativeJoin(native) => native
+            .limit()
+            .and_then(|limit| {
+                use filament_semantic_value::catalog::CatalogCoded;
+                Code::from_code(limit.catalog_code().code())
+            })
+            .unwrap_or(Code::RuntimeInvariant),
+        Read::Cancelled(_) => Code::Cancelled,
+        Read::Limit { .. } | Read::ReplayLimit => Code::StageLimitExceeded,
+        Read::Unsupported(_) | Read::Meaning(AnalyzeMeaningError::Unavailable) => {
+            Code::UnsupportedConstruct
+        }
+        Read::Outcome(error) => match error {
+            fsl_replay::OutcomeReadError::Canonical(error) => recording_canonical_read_code(error),
+            fsl_replay::OutcomeReadError::Encoding(_)
+            | fsl_replay::OutcomeReadError::SchemaDefinition(_) => Code::RuntimeInvariant,
+            fsl_replay::OutcomeReadError::Recording { .. }
+            | fsl_replay::OutcomeReadError::Schema { .. }
+            | fsl_replay::OutcomeReadError::Member { .. } => Code::InvalidResult,
+        },
+        Read::Record(error) => Code::from_code(error.cause.code()).unwrap_or(Code::InvalidResult),
+        Read::Assignments(error) => {
+            Code::from_code(error.catalog().0).unwrap_or(Code::InvalidResult)
+        }
+        Read::Request(error) => {
+            Code::from_code(error.cause.code()).unwrap_or(Code::RuntimeInvariant)
+        }
+        Read::CanonicalRead(error) => recording_canonical_read_code(error),
+        Read::Canonical(error) | Read::Meaning(AnalyzeMeaningError::Canonical(error)) => {
+            recording_canonical_code(error)
+        }
+        Read::Output(_) => Code::OutputFailure,
+        Read::Evaluation(_) | Read::Meaning(AnalyzeMeaningError::Utf8(_)) => Code::RuntimeInvariant,
+        Read::SourceTarget(error) => match error.as_ref() {
+            fsl_replay::value_check::Selection::Fault(_) => Code::RuntimeInvariant,
+            fsl_replay::value_check::Selection::MissingNode => Code::UnsupportedConstruct,
+            fsl_replay::value_check::Selection::NoForm => Code::InvalidResult,
+        },
+        Read::PackageTarget(error) => match error.as_ref() {
+            fsl_replay::value_check::PackageSelection::Selection(
+                fsl_replay::value_check::Selection::Fault(_),
+            ) => Code::RuntimeInvariant,
+            fsl_replay::value_check::PackageSelection::Selection(
+                fsl_replay::value_check::Selection::NoForm,
+            ) => Code::InvalidResult,
+            fsl_replay::value_check::PackageSelection::Selection(
+                fsl_replay::value_check::Selection::MissingNode,
+            )
+            | fsl_replay::value_check::PackageSelection::Unread(_)
+            | fsl_replay::value_check::PackageSelection::UnresolvedRequirementHolder => {
+                Code::UnsupportedConstruct
+            }
+        },
+        Read::Json(_) | Read::Context(_) | Read::Item(_) | Read::Identity(_) => Code::InvalidResult,
+    }
+}
+
+fn recording_canonical_code(error: &filament_canonical::Error) -> Code {
+    match error {
+        filament_canonical::Error::Limit(_) => Code::StageLimitExceeded,
+        filament_canonical::Error::Allocation { .. } => Code::ResourceExhausted,
+        _ => Code::RuntimeInvariant,
+    }
+}
+
+fn recording_canonical_read_code(error: &filament_canonical::ReadError) -> Code {
+    use filament_canonical::ReadError;
+    match error {
+        ReadError::Limit(_) => Code::StageLimitExceeded,
+        ReadError::Allocation { .. } | ReadError::ReservationDenied { .. } => {
+            Code::ResourceExhausted
+        }
+        ReadError::Malformed { .. }
+        | ReadError::NumberOutOfRange { .. }
+        | ReadError::DuplicateName { .. } => Code::InvalidResult,
+        // AdmissionDenied without the original native owner must not invent its limit.
+        _ => Code::RuntimeInvariant,
+    }
+}
+
+fn recording_read_cause(error: &AnalyzeReadError) -> Option<&str> {
+    use analyze::AnalyzeMeaningError;
+    use AnalyzeReadError as Read;
+    match error {
+        Read::NativeJoin(native) => native.limit().map(|limit| limit.kind().catalog_cause()),
+        Read::Outcome(fsl_replay::OutcomeReadError::Recording { cause, .. }) => {
+            Some(cause.as_str())
+        }
+        Read::Record(error) => Some(error.cause.as_str()),
+        Read::Assignments(error) => Some(error.catalog().1),
+        Read::Request(error) => Some(error.cause.as_str()),
+        Read::Unsupported(_) | Read::Meaning(AnalyzeMeaningError::Unavailable) => {
+            Some("not-yet-implemented")
+        }
+        Read::Evaluation(_) | Read::Meaning(AnalyzeMeaningError::Utf8(_)) => {
+            Some("established-invariant-broken")
+        }
+        Read::Cancelled(_)
+        | Read::Limit { .. }
+        | Read::ReplayLimit
+        | Read::Output(_)
+        | Read::Canonical(_)
+        | Read::CanonicalRead(_)
+        | Read::Meaning(AnalyzeMeaningError::Canonical(_)) => None,
+        Read::Outcome(fsl_replay::OutcomeReadError::Canonical(error)) => {
+            match recording_canonical_read_code(error) {
+                Code::InvalidResult => Some("invalid-value"),
+                _ => None,
+            }
+        }
+        Read::Outcome(
+            fsl_replay::OutcomeReadError::Encoding(_)
+            | fsl_replay::OutcomeReadError::SchemaDefinition(_),
+        ) => Some("established-invariant-broken"),
+        Read::Outcome(
+            fsl_replay::OutcomeReadError::Schema { .. }
+            | fsl_replay::OutcomeReadError::Member { .. },
+        )
+        | Read::Json(_)
+        | Read::Context(_)
+        | Read::Item(_)
+        | Read::Identity(_) => Some("invalid-value"),
+        Read::SourceTarget(_) | Read::PackageTarget(_) => match recording_read_code(error) {
+            Code::RuntimeInvariant => Some("established-invariant-broken"),
+            Code::UnsupportedConstruct => Some("not-yet-implemented"),
+            _ => Some("invalid-value"),
+        },
+    }
+}
+
+fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::{json, Map, Value};
+    use AnalyzeReadError as Read;
+    let mut details = Map::new();
+    match error {
+        Read::NativeJoin(native) => {
+            if let Some(limit) = native.limit() {
+                details = package_read_limit_details(limit, None);
+            }
+        }
+        Read::Outcome(fsl_replay::OutcomeReadError::Recording { pointer, locus, .. }) => {
+            details.insert("pointer".to_owned(), json!(pointer));
+            details.insert("locus".to_owned(), json!(locus));
+        }
+        Read::Outcome(fsl_replay::OutcomeReadError::Schema { pointer, .. }) => {
+            details.insert("pointer".to_owned(), json!(pointer));
+        }
+        Read::Context(pointer) => {
+            details.insert("pointer".to_owned(), json!(pointer));
+        }
+        Read::Outcome(fsl_replay::OutcomeReadError::Member { path, .. }) => {
+            details.insert("pointer".to_owned(), json!(path));
+        }
+        Read::Record(error) => {
+            details.insert("pointer".to_owned(), json!(error.pointer));
+            details.insert("item_index".to_owned(), json!(error.item_index));
+        }
+        Read::Assignments(error) => {
+            if let Some(pointer) = error.catalog().2 {
+                details.insert("pointer".to_owned(), json!(pointer));
+            }
+        }
+        Read::Request(error) => {
+            details.insert("pointer".to_owned(), json!(error.pointer));
+        }
+        Read::Cancelled(source) => {
+            details.insert(
+                "source".to_owned(),
+                json!(match source {
+                    filament_exact::CancelCause::Requested => "requested",
+                    filament_exact::CancelCause::Deadline => "deadline",
+                }),
+            );
+        }
+        Read::Limit { resource, limit } => {
+            details.insert("resource".to_owned(), json!(resource));
+            details.insert("value".to_owned(), json!(limit.to_string()));
+        }
+        Read::ReplayLimit => {
+            details.insert("resource".to_owned(), json!("replay-cases"));
+        }
+        Read::Unsupported(pointer) => {
+            details.insert("pointer".to_owned(), json!(pointer));
+        }
+        Read::Json(error) => {
+            details.insert("line".to_owned(), json!(error.line()));
+            details.insert("column".to_owned(), json!(error.column()));
+        }
+        Read::Evaluation(error) => {
+            details.insert("stage".to_owned(), json!(error.stage()));
+            details.insert("invariant".to_owned(), json!(error.invariant()));
+            for (name, value) in error.named() {
+                details.insert((*name).to_owned(), json!(value));
+            }
+        }
+        Read::CanonicalRead(error)
+        | Read::Outcome(fsl_replay::OutcomeReadError::Canonical(error)) => match error {
+            filament_canonical::ReadError::Limit(limit) => {
+                details = recording_canonical_limit_details(limit);
+            }
+            filament_canonical::ReadError::NumberOutOfRange {
+                pointer,
+                lexeme,
+                offset,
+            } => {
+                details.insert("pointer".to_owned(), json!(pointer));
+                details.insert("value".to_owned(), json!(lexeme));
+                details.insert("offset".to_owned(), json!(offset));
+            }
+            filament_canonical::ReadError::DuplicateName { pointer, offset } => {
+                details.insert("pointer".to_owned(), json!(pointer));
+                details.insert("offset".to_owned(), json!(offset));
+            }
+            filament_canonical::ReadError::Allocation { requested }
+            | filament_canonical::ReadError::ReservationDenied { requested } => {
+                details.insert("requested".to_owned(), json!(requested));
+            }
+            _ => {}
+        },
+        Read::Canonical(filament_canonical::Error::Limit(limit))
+        | Read::Meaning(analyze::AnalyzeMeaningError::Canonical(
+            filament_canonical::Error::Limit(limit),
+        )) => {
+            details = recording_canonical_limit_details(limit);
+        }
+        Read::Output(fsl_foundation::canonical_json::CanonicalJsonError::UnsafeInteger {
+            pointer,
+            value,
+        }) => {
+            details.insert("pointer".to_owned(), json!(pointer));
+            details.insert("value".to_owned(), Value::String(value.clone()));
+        }
+        _ => {}
+    }
+    details
+}
+
+fn recording_canonical_limit_details(
+    limit: &filament_canonical::LimitExceeded,
+) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([
+        (
+            "resource".to_owned(),
+            serde_json::json!(limit.kind.to_string()),
+        ),
+        (
+            "bound".to_owned(),
+            serde_json::json!(limit.bound.to_string()),
+        ),
+        (
+            "actual".to_owned(),
+            serde_json::json!(limit.required.to_string()),
+        ),
+    ])
 }
 
 /// Failed command with its typed cause.
@@ -1801,6 +2065,17 @@ impl RunError {
             .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
             RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
             RunCause::AnalyzeRefused(refusal) => refusal.document_for(operation),
+            RunCause::RecordingResultRead(error) => {
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        recording_read_cause(error),
+                        self.cause.code().as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(Some(recording_read_details(error))),
+                ])
+            }
             RunCause::MonitorRefused(refusal) => refusal.document(),
             RunCause::Replay(failure) => {
                 fsl_replay::OutcomeDocument::from_replay_refusal(&failure.refusal)

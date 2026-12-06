@@ -42,6 +42,9 @@ pub enum AnalyzeReadError {
         /// The caller-supplied ceiling value.
         limit: u64,
     },
+    /// Original recording read work/storage denial, preserving its native owner.
+    #[error("{0}")]
+    NativeJoin(#[from] fsl_package::NativeJoinFailure),
     /// Native value replay exhausted the read's cumulative work allowance.
     #[error("analyze result replay exceeded its case allowance")]
     ReplayLimit,
@@ -55,7 +58,7 @@ pub enum AnalyzeReadError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     /// The authoritative outcome reader retained its original source.
-    #[error(transparent)]
+    #[error("{0}")]
     Outcome(#[from] fsl_replay::OutcomeReadError),
     /// The authoritative record reader retained its original source.
     #[error(transparent)]
@@ -301,6 +304,13 @@ struct ReadItem {
 }
 
 impl<'a> AnalyzeReadContext<'a> {
+    pub(super) fn recording_result_error(&self, error: AnalyzeReadError) -> Box<RunError> {
+        Box::new(RunError {
+            cause: RunCause::RecordingResultRead(error),
+            sources: self.sources.clone(),
+        })
+    }
+
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-36")]
     pub(super) fn new(
