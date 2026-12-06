@@ -133,7 +133,7 @@ fn assert_refused(declarations: &str, code: Code, cause: &str) -> SemanticCheckR
     };
     assert_eq!(refusal.cause.code(), code, "{refusal:?}");
     assert_eq!(refusal.cause.cause(), Some(cause), "{refusal:?}");
-    refusal.clone()
+    refusals.into_iter().next().expect("the sole typed refusal")
 }
 
 #[trace("TC-1820", "FR-680-AC-1", "FSpec-FR-144-AC-31")]
