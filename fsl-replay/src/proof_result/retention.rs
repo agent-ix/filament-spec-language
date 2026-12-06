@@ -20,6 +20,7 @@ pub struct RetainedUncertifiedProof {
 
 impl RetainedUncertifiedProof {
     /// Validate an already shared proof without admission or allocation.
+    #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     pub(crate) fn new(original: Arc<TerminalValue>) -> Result<Self, Arc<TerminalValue>> {
         if original.certification().is_some_and(|certification| {
             CertificationPolicy::RequireCertified.withholds(certification)
@@ -31,6 +32,7 @@ impl RetainedUncertifiedProof {
     }
 
     /// Borrow the original proof basis whose certification was withheld.
+    #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     pub fn basis(&self) -> &ProofBasis {
         self.original
             .proof_basis()
@@ -38,6 +40,7 @@ impl RetainedUncertifiedProof {
     }
 
     /// The original proof's certification.
+    #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     pub fn certification(&self) -> Certification {
         self.original
             .certification()
@@ -45,11 +48,13 @@ impl RetainedUncertifiedProof {
     }
 
     /// Share the source with its existing canonical output view.
+    #[implements("FSpec-FR-331-AC-87")]
     pub(crate) fn source(&self) -> &Arc<TerminalValue> {
         &self.original
     }
 
     /// Retain only a proof already checked by its consuming record policy.
+    #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     pub(super) fn retain_checked(
         original: TerminalValue,
         owner: &mut OutputAdmission,

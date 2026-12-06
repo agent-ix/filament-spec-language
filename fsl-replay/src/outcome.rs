@@ -777,6 +777,7 @@ enum ProofBasisOutput {
 }
 
 /// Reuse the native basis serializer while borrowing its admitted source.
+#[implements("FSpec-FR-331-AC-87", "FR-1052-AC-5")]
 fn serialize_shared_proof_basis<S: serde::Serializer>(
     source: &std::sync::Arc<TerminalValue>,
     serializer: S,
