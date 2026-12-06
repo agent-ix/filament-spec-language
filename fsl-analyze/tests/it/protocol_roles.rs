@@ -1248,7 +1248,7 @@ fn protocol_liveness_worker_modes_preserve_the_result() {
             "workers={workers}: {outcome:?}"
         );
         if let Some(expected) = &expected {
-            assert_eq!(&outcome, expected, "workers={workers}");
+            crate::protocol_counted_steps::assert_protocol_holds_fields(&outcome, expected);
         } else {
             expected = Some(outcome);
         }
