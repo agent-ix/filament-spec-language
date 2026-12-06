@@ -120,9 +120,10 @@ fn hybrid_plugin_cause_reads_insufficient_horizon() {
         exhaustive: BTreeSet::from([crate::hybrid::BoundDimension::Time]),
     };
     assert_eq!(read_plugin_inconclusive_cause(&cause), Ok(expected.clone()));
-    let record = TerminalRecord::from_plugin_inconclusive(RequestIndex::new(0), plugin(), expected)
-        .expect("plugin cause is admitted");
-    let item = serde_json::to_value(crate::outcome::OutcomeItem::from_terminal(&record))
+    let mut record =
+        TerminalRecord::from_plugin_inconclusive(RequestIndex::new(0), plugin(), expected)
+            .expect("plugin cause is admitted");
+    let item = serde_json::to_value(crate::outcome::OutcomeItem::from_terminal(&mut record))
         .expect("serializes");
     assert_eq!(item["cause"]["kind"], "insufficient-horizon");
     assert_eq!(item["cause"]["exhaustive"], json!(["time"]));

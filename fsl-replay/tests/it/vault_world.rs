@@ -1338,8 +1338,7 @@ mod tp4 {
         let cause_schema = validator("#/$defs/InconclusiveCause");
 
         for (row, (primary, run, mut expected)) in table.into_iter().enumerate() {
-            let settled = primary
-                .clone()
+            let mut settled = primary
                 .with_cross_check(run)
                 .expect("the table has a row for the pair");
             assert_eq!(settled.backend(), Some(&BackendId::new("cvc5")), "{row}");
@@ -1348,7 +1347,7 @@ mod tp4 {
                 expected["result"] == "refuted",
                 "row {row}"
             );
-            let item = serde_json::to_value(OutcomeItem::from_terminal(&settled))
+            let item = serde_json::to_value(OutcomeItem::from_terminal(&mut settled))
                 .expect("the item serializes");
             let expected_warnings = expected
                 .as_object_mut()
