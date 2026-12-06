@@ -197,8 +197,8 @@ pub(super) fn hybrid_item<'a>(
                             graph,
                             checked,
                             certificate.as_ref(),
-                            output_owner,
                             &mut meter,
+                            output_owner,
                         ),
                         HybridVerdict::Refuted(claimed) => {
                             HybridSettlement::from_provider_certified(
@@ -206,8 +206,8 @@ pub(super) fn hybrid_item<'a>(
                                 checked,
                                 *claimed,
                                 certificate.as_ref(),
-                                output_owner,
                                 &mut meter,
+                                output_owner,
                             )
                         }
                         HybridVerdict::Unsupported(construct) => {
