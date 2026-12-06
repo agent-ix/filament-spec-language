@@ -21,6 +21,31 @@ impl CauseCodecError {
         }
     }
 
+    /// The original physical allocator's byte request, if the native error
+    /// supplies one. Capacity overflow, caller denial and element counts are
+    /// not physical allocation requests and never acquire a fabricated size.
+    pub fn native_allocation_requested(&self) -> Option<usize> {
+        if self.catalog() != (Code::ResourceExhausted, "allocation-failed") {
+            return None;
+        }
+        if let Some(requested) = self.native_requested_bytes() {
+            return Some(requested);
+        }
+        match self {
+            Self::Storage {
+                failure: EnvironmentFailure::Allocation(request),
+                ..
+            }
+            | Self::ValueWire(ValueWireError::Storage {
+                failure: EnvironmentFailure::Allocation(request),
+                ..
+            }) if request.unit() == filament_semantic_value::declaration::StorageUnit::Bytes => {
+                Some(request.amount())
+            }
+            _ => None,
+        }
+    }
+
     /// The catalog pair for the original typed failure. Structural codec
     /// failures retain their existing output-failure classification.
     pub fn catalog(&self) -> (Code, &'static str) {
@@ -273,6 +298,10 @@ mod tests {
             ),
         ] {
             assert!(error.output_admission_failure().is_none());
+            assert_eq!(
+                error.native_allocation_requested(),
+                (cause == "allocation-failed").then_some(requested)
+            );
             let wire =
                 serde_json::to_value(crate::OutcomeDiagnostic::from_cause_codec_error(&error))
                     .unwrap();
