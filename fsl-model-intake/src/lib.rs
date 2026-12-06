@@ -552,12 +552,17 @@ fn fcd_refusal(
     let (node, reference, origin) = fcd_diagnostic_context(document, &tokens);
     let location = document_location(&tokens);
     let member = MemberPath::from_document_location(&location);
+    let existing_redefinition = diagnostic.code == "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
+        && tokens.last().is_some_and(|member| member == "redefines")
+        && reference
+            .as_deref()
+            .is_some_and(|reference| model_member_exists(document, reference));
     let unresolved_reference = matches!(
         diagnostic.code,
         "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
             | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
             | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
-    );
+    ) && !existing_redefinition;
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
         // FR-056/FR-512 locate a repeated member at the declaration's
@@ -615,6 +620,24 @@ fn fcd_refusal(
             diagnostic.code, diagnostic.pointer, diagnostic.message
         ),
     }
+}
+
+fn model_member_exists(document: &agent_ix_semantic_ir::json::Json, identity: &str) -> bool {
+    use agent_ix_semantic_ir::json::Json;
+
+    let Some(Json::Array(types)) = document.get("types") else {
+        return false;
+    };
+    types.iter().any(|owner| {
+        ["fields", "operations"].into_iter().any(|collection| {
+            let Some(Json::Array(members)) = owner.get(collection) else {
+                return false;
+            };
+            members
+                .iter()
+                .any(|member| member.get("identity").and_then(Json::as_str) == Some(identity))
+        })
+    })
 }
 
 fn fcd_diagnostic_context(
