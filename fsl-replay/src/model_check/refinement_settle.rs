@@ -126,7 +126,9 @@ pub fn settle_refinement_refusal(
 ///
 /// Returns the original physical native construction failure or the original
 /// typed rejection and output-owner denial before publishing a terminal
-/// record; a configured limit keeps its existing settlement rule.
+/// record. If retaining an inconclusive native replay is refused, returns
+/// that original replay settlement with the typed output-owner denial. A
+/// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
 #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
 pub fn settle_refinement(
@@ -169,7 +171,9 @@ pub fn settle_refinement(
 ///
 /// Returns the original physical native construction failure or the original
 /// typed rejection and output-owner denial before publishing a terminal
-/// record; a configured limit keeps its existing settlement rule.
+/// record. If retaining an inconclusive native replay is refused, returns
+/// that original replay settlement with the typed output-owner denial. A
+/// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
 #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
 pub fn settle_refinement_with_assumption_replay(
@@ -388,7 +392,9 @@ fn record_of(
 ///
 /// Returns the original physical native construction failure or the original
 /// typed rejection and output-owner denial before publishing a terminal
-/// record; a configured limit keeps its existing settlement rule.
+/// record. If retaining an inconclusive native replay is refused, returns
+/// that original replay settlement with the typed output-owner denial. A
+/// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
 pub fn settle_refinement_safety(
     outcome: SafetyOutcome,
@@ -668,6 +674,10 @@ mod retained_source_tests {
         );
 
         let record = refinement_record(safety, Some(liveness), Some(liveness_source));
+        assert!(std::ptr::eq(
+            safety_original,
+            retained_cause(&record.record.value) as *const _
+        ));
         assert!(std::ptr::eq(
             safety_original,
             retained_cause(record.safety().unwrap()) as *const _
