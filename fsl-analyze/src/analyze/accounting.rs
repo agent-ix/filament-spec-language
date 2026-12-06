@@ -98,7 +98,7 @@ pub(crate) fn hyper_parameters(
         fingerprint_bits,
         fingerprint_seed,
         fingerprint_key_inputs,
-    }) = &hyper.value
+    }) = hyper.value.native_value()
     {
         accounting.set_fingerprint(*fingerprint_bits, fingerprint_seed, *fingerprint_key_inputs)?;
     }
@@ -183,7 +183,7 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
 }
 
 pub(crate) fn exploration_method(value: &TerminalValue) -> AccountingMethod {
-    match value {
+    match value.native_value() {
         TerminalValue::Proved {
             basis: ProofBasis::Reduced { reductions },
             ..

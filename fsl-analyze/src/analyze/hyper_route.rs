@@ -470,8 +470,11 @@ fn single(
                 }
             }
         }
-        let refuted = matches!(settled.record.value, TerminalValue::Refuted);
-        let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
+        let refuted = matches!(settled.record.value.native_value(), TerminalValue::Refuted);
+        let proved = matches!(
+            settled.record.value.native_value(),
+            TerminalValue::Proved { .. }
+        );
         // FSpec FR-390: a non-proved record names its instance,
         // in the one typed form of the state-graph items (FR-621-AC-24).
         let named = if proved || clause.parameters().len() != 1 {

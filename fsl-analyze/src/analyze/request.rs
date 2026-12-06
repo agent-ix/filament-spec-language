@@ -904,12 +904,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let closed_form = settled
-            .iter()
+            .iter_mut()
             .filter_map(|record| {
                 record
                     .closed_form
-                    .as_deref()
-                    .map(|outcome| (record.request_index, outcome.clone()))
+                    .take()
+                    .map(|outcome| (record.request_index, *outcome))
             })
             .collect();
         let item_diagnostics = settled

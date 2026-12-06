@@ -217,7 +217,7 @@ pub(super) fn hybrid_item<'a>(
                     };
                     match settled {
                         Ok(settled) => {
-                            let disagreement = match &settled.value {
+                            let disagreement = match settled.value.native_value() {
                                 TerminalValue::Inconclusive(
                                     fsl_replay::InconclusiveCause::ReplayParity(
                                         fsl_replay::DisagreementCause::HybridTrace(found),

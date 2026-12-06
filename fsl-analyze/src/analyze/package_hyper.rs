@@ -431,8 +431,11 @@ impl<'a> PackageHyperSubject<'a> {
             } else {
                 None
             };
-            let refuted = matches!(settled.record.value, TerminalValue::Refuted);
-            let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
+            let refuted = matches!(settled.record.value.native_value(), TerminalValue::Refuted);
+            let proved = matches!(
+                settled.record.value.native_value(),
+                TerminalValue::Proved { .. }
+            );
             reports.push(super::GraphReport {
                 backend_instance: None,
                 backend_counterexample: None,
