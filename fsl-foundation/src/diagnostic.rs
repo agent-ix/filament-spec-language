@@ -8,16 +8,22 @@ use alloc::{
     vec::Vec,
 };
 
+mod admission_path;
 mod budget;
+mod evaluation;
 mod fault;
 mod locus;
 mod stage;
+mod warning;
+pub use admission_path::AdmissionPath;
 pub use budget::{BudgetDenial, BudgetOwner, DeniedCharge};
+pub use evaluation::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
 pub use fault::FaultEnvelope;
 pub use locus::{InvalidJsonPointer, JsonPointer, Locus, UnresolvedLocus};
 pub use stage::{
     LimitExceeded, LimitKind, RenderedLimit, RequestKind, StageFailure, StageWork, Staged, Stopped,
 };
+pub use warning::LoadBufferingWarning;
 
 pub use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{CatalogCoded, Category};
