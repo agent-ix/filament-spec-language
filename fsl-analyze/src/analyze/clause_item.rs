@@ -786,15 +786,10 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .is_some()
             .then(|| invocation.cloned())
             .flatten(),
-        observation: shape
-            .members
-            .function
-            .as_ref()
-            .and(invocation)
-            .map(|invocation| fsl_foundation::witness::ObservationIdentity {
-                authority: invocation.authority.clone(),
-                identity: invocation.identity.clone(),
-            }),
+        // The source wire arm carries no independently selected observation.
+        // Leave this absent so decode refuses function replay before evaluation;
+        // invocation identity cannot stand in for observation identity.
+        observation: None,
         source_invocation: shape
             .members
             .function
@@ -1011,14 +1006,8 @@ pub(crate) fn replay_protocol_over(
             .is_some()
             .then(|| inputs.invocation.cloned())
             .flatten(),
-        observation: members
-            .function
-            .as_ref()
-            .and(inputs.invocation)
-            .map(|invocation| fsl_foundation::witness::ObservationIdentity {
-                authority: invocation.authority.clone(),
-                identity: invocation.identity.clone(),
-            }),
+        // FR-197's source arm has no observation metadata to bind here.
+        observation: None,
         source_invocation: members
             .function
             .is_some()

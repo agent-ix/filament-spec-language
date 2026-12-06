@@ -224,10 +224,9 @@ pub fn replay_request(
             value: fsl_replay::WitnessValue::Integer(1),
         }]),
         invocation: Some(invocation.clone()),
-        observation: Some(fsl_foundation::witness::ObservationIdentity {
-            authority: invocation.authority.clone(),
-            identity: invocation.identity.clone(),
-        }),
+        // The benchmark's Input source carries no independently selected
+        // observation metadata, so invocation labels cannot populate it.
+        observation: None,
         source_invocation: Some(invocation.clone()),
         certificate: None,
         obligation_identity: site.site.obligation_identity().clone(),
@@ -465,10 +464,9 @@ impl ReplayProbeArtifact {
                 value: fsl_replay::WitnessValue::Integer(1),
             }]),
             invocation: Some(invocation.clone()),
-            observation: Some(fsl_foundation::witness::ObservationIdentity {
-                authority: invocation.authority.clone(),
-                identity: invocation.identity.clone(),
-            }),
+            // The benchmark's Input source carries no independently selected
+            // observation metadata, so invocation labels cannot populate it.
+            observation: None,
             source_invocation: Some(invocation),
             certificate: None,
             obligation_identity: obligation,
@@ -650,9 +648,9 @@ mod tests {
         }
     }
 
-    #[trace("NFR-141-AC-3")]
+    #[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
-    fn every_package_size_compiles_emits_and_replays() {
+    fn function_replay_refuses_without_source_observation() {
         for count in MODEL_COUNTS {
             let fixture = super::fixture(count).expect("timed package fixture compiles");
             assert!(
@@ -665,7 +663,18 @@ mod tests {
                 super::replay_request(&fixture, &unit, &invocation).expect("replay request builds");
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
             let result = fsl_replay::replay(request, &fixture.packages, limits);
-            assert!(result.is_ok(), "M={count} replay succeeds: {result:?}");
+            assert!(
+                matches!(
+                    &result,
+                    Err(fsl_replay::ReplayRefusal::Request(
+                        fsl_replay::ReplayRequestRefusal::ObservationIdentity {
+                            pointer: "/replay/observation",
+                            cause: fsl_replay::InvocationIdentityCause::Missing,
+                        }
+                    ))
+                ),
+                "M={count} refuses before evaluation without an independently selected observation: {result:?}"
+            );
         }
     }
 
