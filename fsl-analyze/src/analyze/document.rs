@@ -5819,7 +5819,7 @@ fn with_settlement<'a, R>(
                         protocol_conformance: outcome.protocol_conformance,
                         graphs: outcome.graphs,
                     },
-                    &settled,
+                    settled,
                     &echoes,
                     &targets,
                     &routes,
@@ -6318,7 +6318,7 @@ struct SettledParts {
 #[implements("FR-621-AC-18")]
 fn write_run(
     outcome: SettledParts,
-    settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
+    settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
@@ -6333,7 +6333,19 @@ fn write_run(
         .into_iter()
         .map(|detail| (detail.request_index, detail))
         .collect();
-    records.extend(settled.values().map(|(_, record)| record.clone()));
+    let mut settled_names = BTreeMap::new();
+    let mut settled_diagnostic_items = Vec::new();
+    for (index, (name, record)) in settled {
+        settled_names.insert(index, name);
+        if limits.diagnostics.is_some() && operation == fsl_replay::Operation::Prove {
+            settled_diagnostic_items.push(fsl_replay::DiagnosticItemContext {
+                request_index: record.request_index(),
+                applicable: false,
+                disposition_settled: record.settled_by_disposition(),
+            });
+        }
+        records.push(record);
+    }
     records.sort_by_key(TerminalRecord::request_index);
     // The base FR-621 writer turns an unlisted certificate-rejection pair
     // into an internal-failure document. Do not then overlay the original
@@ -6363,7 +6375,7 @@ fn write_run(
         },
     );
     let base = super::analyze_document_routed_with_conformance(
-        &records,
+        &mut records,
         &outcome.counterexamples,
         routes,
         &BTreeMap::new(),
@@ -6417,7 +6429,7 @@ fn write_run(
         }
         let claim_name = match echo {
             Some(echo) => Some(echo.claim_name.clone()),
-            None => settled.get(&index).and_then(|(name, _)| name.clone()),
+            None => settled_names.get(&index).cloned().flatten(),
         };
         let required = echo.is_none_or(|echo| echo.required);
         let disposed = record.settled_by_disposition();
@@ -6505,9 +6517,12 @@ fn write_run(
                 .and_then(|index| usize::try_from(index).ok())
                 .map(RequestIndex::new)
                 .ok_or(AnalyzeDocumentError::Fault)?;
-            let record = unavailable_graph_record(index, &cause)?;
-            item =
-                unavailable_graph_item(&record, item["claim_name"].clone(), &mut output_admission)?;
+            let mut record = unavailable_graph_record(index, &cause)?;
+            item = unavailable_graph_item(
+                &mut record,
+                item["claim_name"].clone(),
+                &mut output_admission,
+            )?;
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
             unavailable.insert(index);
@@ -6534,7 +6549,7 @@ fn write_run(
             .map(|(index, route)| (*index, *route))
             .collect();
         let base = super::analyze_document_routed(
-            &records,
+            &mut records,
             &counterexamples,
             &routes,
             &mut output_admission,
@@ -6581,13 +6596,7 @@ fn write_run(
     let mut diagnostic_items = outcome.diagnostic_items;
     if limits.diagnostics.is_some() && operation == fsl_replay::Operation::Prove {
         // These items settled before native dispatch. They own no diagnostic stream.
-        diagnostic_items.extend(settled.values().map(|(_, record)| {
-            fsl_replay::DiagnosticItemContext {
-                request_index: record.request_index(),
-                applicable: false,
-                disposition_settled: record.settled_by_disposition(),
-            }
-        }));
+        diagnostic_items.extend(settled_diagnostic_items);
         // A graph refusal replaces the record with its final disposition.
         for item in &mut diagnostic_items {
             if unavailable.contains(&item.request_index) {
@@ -6675,12 +6684,12 @@ fn unavailable_graph_record(
 /// A graph stop carries no request locus or evidence requiring that graph.
 #[implements("FR-621-AC-30")]
 fn unavailable_graph_item(
-    record: &TerminalRecord,
+    record: &mut TerminalRecord,
     claim_name: Value,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, AnalyzeDocumentError> {
     let base = super::analyze_document_routed(
-        std::slice::from_ref(record),
+        std::slice::from_mut(record),
         &[],
         &BTreeMap::new(),
         output_owner,
@@ -7500,7 +7509,7 @@ mod unlisted_rejection_route_tests {
                 protocol_conformance: BTreeMap::new(),
                 graphs: super::super::DocumentGraphs::default(),
             },
-            &BTreeMap::new(),
+            BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),

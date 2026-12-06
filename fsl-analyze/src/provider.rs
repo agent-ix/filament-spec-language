@@ -63,10 +63,12 @@ impl ProviderResults {
     /// # Errors
     ///
     /// As [`crate::analyze::analyze_document`].
-    pub fn document(&self) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
+    pub fn document(
+        &mut self,
+    ) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         crate::analyze::analyze_document(
-            &self.records,
+            &mut self.records,
             &self.counterexamples,
             &mut output_admission,
         )

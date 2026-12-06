@@ -155,7 +155,7 @@ pub fn try_record_native_protocol_record(
 /// independent H. There is no source fallback for the strict-package route.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
-    record: AnalyzeRecord,
+    mut record: AnalyzeRecord,
     system: ProtocolSystem<'_, M>,
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
@@ -184,7 +184,7 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
 /// never a model paired with reconstructed Program, subject or certificate.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::analyze) fn consume_protocol_preparation(
-    record: AnalyzeRecord,
+    mut record: AnalyzeRecord,
     preparation: ProtocolPreparation<'_>,
     max_live_instances: u64,
     identity: IdentityLimits,
@@ -215,7 +215,7 @@ pub(in crate::analyze) fn consume_protocol_preparation(
 /// Native cache errors remain with that model's actual consuming producer.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::analyze) fn consume_model_prepared_protocol(
-    record: AnalyzeRecord,
+    mut record: AnalyzeRecord,
     model: fsl_eval::simulation::model::ModelSystem<'_>,
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
@@ -240,7 +240,7 @@ pub(in crate::analyze) fn consume_model_prepared_protocol(
 /// main refusal remains separate from the fixed required-context native cause.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(in crate::analyze) fn consume_unprepared_protocol(
-    record: AnalyzeRecord,
+    mut record: AnalyzeRecord,
     session: SessionLimits,
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
