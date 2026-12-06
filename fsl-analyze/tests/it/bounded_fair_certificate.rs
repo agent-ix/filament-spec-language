@@ -19,6 +19,16 @@ use ix_trace_rs::trace;
 
 const CLAIM: &str = "probabilistic Likely using ev on M over (m: M::Msg) under every scheduler fair weak Msg::send_a fair strong each Msg::send_b on origin { probability >= 0.95 [ eventually[0,2] holds(m.delivered) ] }\n";
 
+fn assert_cancelled<T: std::fmt::Debug>(
+    result: Result<T, ProbabilityDocumentError>,
+    expected: CancelCause,
+) {
+    let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
+        panic!("expected cancellation {expected:?}, got {result:?}");
+    };
+    assert_eq!(actual, expected);
+}
+
 #[trace("TC-1406", "FR-201-AC-50")]
 #[test]
 fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
@@ -70,16 +80,17 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     let PredicateReading::Undefined { cause, .. } = reading else {
         panic!("the actual input must evaluate as undefined, not refuse or return false");
     };
-    assert_eq!(
-        subject.check_document(
+    let result = subject.check_document(
             undefined.package.graph().probabilistic_model().claims(),
             &item,
             &bytes,
             limits(),
             &Cancel::new()
-        ),
-        Err(ProbabilityDocumentError::UndefinedPredicate(cause))
-    );
+        );
+    let Err(ProbabilityDocumentError::UndefinedPredicate(actual)) = result else {
+        panic!("the exact undefined predicate cause is returned: {result:?}");
+    };
+    assert_eq!(actual, cause);
 }
 
 #[trace("TC-1406", "FR-201-AC-47", "FR-201-AC-48", "FR-201-AC-50")]
@@ -130,7 +141,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
-            assert_eq!(stopped, Err(ProbabilityDocumentError::Cancelled(cause)));
+            assert_cancelled(stopped, cause);
         }
     }
     for cap in 0..7 {
@@ -182,13 +193,13 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
         )
         .expect("the declared analysis output allowance admits this request")
     };
-    assert_eq!(
+    assert!(matches!(
         records[0]
             .terminal()
             .expect("no instance is a terminal record")
             .value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
-    );
+        fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    ));
     assert!(records[0].exact_probabilistic.is_none());
     assert!(records[0].counterexample().is_none());
     for world in [
