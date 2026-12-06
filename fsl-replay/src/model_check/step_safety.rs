@@ -64,6 +64,13 @@ pub enum StepRecordVerdict {
 #[derive(Debug)]
 pub struct SharedOtherBackendResult(Arc<TerminalValue>);
 
+enum BackendTerminalKind {
+    Holds,
+    Counterexample,
+    Other,
+    NotBackendResult,
+}
+
 impl StepRecordVerdict {
     /// The verdict of the FR-331 result `value` a backend returned for a
     /// per-step simulation record: `proved` holds, `refuted` is a
@@ -73,45 +80,53 @@ impl StepRecordVerdict {
     /// `operation-contract` obligation.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn of_backend(value: TerminalValue) -> Option<Self> {
-        Some(match value {
-            TerminalValue::Shared(original) => match original.native_value() {
-                TerminalValue::Proved { .. } => Self::Holds,
-                TerminalValue::Refuted => Self::Counterexample,
-                TerminalValue::Tested
-                | TerminalValue::Measured(_)
-                | TerminalValue::Declined { .. } => return None,
-                TerminalValue::Inconclusive(_)
-                | TerminalValue::Incomplete(_)
-                | TerminalValue::IncompleteShared(_)
-                | TerminalValue::Unsupported(_)
-                | TerminalValue::Failed
-                | TerminalValue::SpillStorageFailed(_)
-                | TerminalValue::ToolFailed(_) => {
+        let kind = match value.native_value() {
+            TerminalValue::Proved { .. } => BackendTerminalKind::Holds,
+            TerminalValue::Refuted => BackendTerminalKind::Counterexample,
+            TerminalValue::Tested
+            | TerminalValue::Measured(_)
+            | TerminalValue::Declined { .. } => BackendTerminalKind::NotBackendResult,
+            TerminalValue::Inconclusive(_)
+            | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
+            | TerminalValue::Unsupported(_)
+            | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => BackendTerminalKind::Other,
+            TerminalValue::Shared(_) => unreachable!("native_value resolves shared wrappers"),
+        };
+        match kind {
+            BackendTerminalKind::Holds => Some(Self::Holds),
+            BackendTerminalKind::Counterexample => Some(Self::Counterexample),
+            BackendTerminalKind::NotBackendResult => None,
+            BackendTerminalKind::Other => Some(match value {
+                TerminalValue::Shared(original) => {
                     Self::SharedOther(SharedOtherBackendResult(original))
                 }
-                TerminalValue::Shared(_) => {
-                    unreachable!("native_value resolves shared wrappers")
+                TerminalValue::Inconclusive(cause) => {
+                    Self::Other(OtherBackendResult::Inconclusive(cause))
                 }
-            },
-            TerminalValue::Proved { .. } => Self::Holds,
-            TerminalValue::Refuted => Self::Counterexample,
-            TerminalValue::Inconclusive(cause) => {
-                Self::Other(OtherBackendResult::Inconclusive(cause))
-            }
-            TerminalValue::Incomplete(cause) => Self::Other(OtherBackendResult::Incomplete(cause)),
-            TerminalValue::IncompleteShared(cause) => {
-                Self::Other(OtherBackendResult::IncompleteShared(cause))
-            }
-            TerminalValue::Unsupported(cause) => {
-                Self::Other(OtherBackendResult::Unsupported(cause))
-            }
-            TerminalValue::Failed
-            | TerminalValue::SpillStorageFailed(_)
-            | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
-            TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Declined { .. } => {
-                return None
-            }
-        })
+                TerminalValue::Incomplete(cause) => {
+                    Self::Other(OtherBackendResult::Incomplete(cause))
+                }
+                TerminalValue::IncompleteShared(cause) => {
+                    Self::Other(OtherBackendResult::IncompleteShared(cause))
+                }
+                TerminalValue::Unsupported(cause) => {
+                    Self::Other(OtherBackendResult::Unsupported(cause))
+                }
+                TerminalValue::Failed
+                | TerminalValue::SpillStorageFailed(_)
+                | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
+                TerminalValue::Proved { .. }
+                | TerminalValue::Refuted
+                | TerminalValue::Tested
+                | TerminalValue::Measured(_)
+                | TerminalValue::Declined { .. } => {
+                    unreachable!("the borrowed terminal classification remains unchanged")
+                }
+            }),
+        }
     }
 }
 
