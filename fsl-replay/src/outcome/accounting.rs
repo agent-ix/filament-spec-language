@@ -406,6 +406,12 @@ pub enum AccountingCompositionReadError<E: std::error::Error + 'static> {
 /// A violation of accounting's identity, applicability or scalar contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AccountingError {
+    /// A retained native warning needs its actual request output owner.
+    #[error("retained warning accounting requires its originating output owner")]
+    OutputOwnerRequired,
+    /// Warning view storage exceeds the addressable initialized size.
+    #[error("retained warning view storage exceeds address space")]
+    WarningStorageOverflow,
     /// The originating request cannot fund retained warning comparison/storage.
     #[error("warning accounting admission refused: {0:?}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
@@ -821,6 +827,47 @@ impl ItemAccounting {
     /// Returns an exact-index or applicability violation.
     #[implements("FR-621-AC-37")]
     pub fn from_terminal(record: &crate::TerminalRecord) -> Result<Self, AccountingError> {
+        if record.retained_warning_count() != 0 {
+            return Err(AccountingError::OutputOwnerRequired);
+        }
+        Self::from_admitted_terminal(record)
+    }
+
+    /// Capture retained warning views only after the actual request admits them.
+    ///
+    /// # Errors
+    /// Preserves the original output denial or accounting identity refusal.
+    #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub fn from_terminal_using(
+        record: &crate::TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, AccountingError> {
+        Self::admit_warning_views(record, owner)?;
+        Self::from_admitted_terminal(record)
+    }
+
+    pub(super) fn admit_warning_views(
+        record: &crate::TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(), AccountingError> {
+        let count = record.retained_warning_count();
+        if count != 0 {
+            let bytes = count
+                .checked_mul(std::mem::size_of::<crate::RecordedWarning>())
+                .ok_or(AccountingError::WarningStorageOverflow)?;
+            owner
+                .admit_work(
+                    u64::try_from(count).map_err(|_| AccountingError::WarningStorageOverflow)?,
+                )
+                .map_err(AccountingError::OutputAdmission)?;
+            owner
+                .admit_output_materialization(bytes)
+                .map_err(AccountingError::OutputAdmission)?;
+        }
+        Ok(())
+    }
+
+    fn from_admitted_terminal(record: &crate::TerminalRecord) -> Result<Self, AccountingError> {
         let settlement = if record.settled_by_disposition() {
             AccountingSettlement::Disposition
         } else {
@@ -1010,6 +1057,12 @@ impl OutcomeAccounting {
     pub(super) fn from_terminal(record: &crate::TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_terminal(record).map(Some),
+        }
+    }
+
+    pub(super) fn from_admitted_terminal(record: &crate::TerminalRecord) -> Self {
+        Self {
+            core: ItemAccounting::from_admitted_terminal(record).map(Some),
         }
     }
 

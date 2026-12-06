@@ -2223,16 +2223,11 @@ impl OutcomeItem {
         record: &TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, crate::CauseCodecError> {
-        let retained_warnings = record.retained_warning_count();
-        if retained_warnings != 0 {
-            let bytes = retained_warnings.checked_mul(std::mem::size_of::<crate::RecordedWarning>())
-                .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
-            owner.admit_work(u64::try_from(retained_warnings)
-                .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?)
-                .map_err(crate::CauseCodecError::OutputAdmission)?;
-            owner.admit_output_materialization(bytes)
-                .map_err(crate::CauseCodecError::OutputAdmission)?;
-        }
+        accounting::ItemAccounting::admit_warning_views(record, owner).map_err(|failure| match failure {
+            accounting::AccountingError::OutputAdmission(failure) => crate::CauseCodecError::OutputAdmission(failure),
+            accounting::AccountingError::WarningStorageOverflow => crate::CauseCodecError::PathAdmissionSizeOverflow,
+            _ => unreachable!("warning view admission returns only size or output denial"),
+        })?;
         let incomplete_cause = record.value().incomplete_cause();
         let family_cause = incomplete_cause.and_then(IncompleteCause::semantic_cause);
         if let Some(cause) = incomplete_cause {
@@ -2252,6 +2247,7 @@ impl OutcomeItem {
                 .map_err(crate::CauseCodecError::OutputAdmission)?;
         }
         let mut item = Self::terminal_item(record);
+        item.accounting = accounting::OutcomeAccounting::from_admitted_terminal(record);
         if let Some(cause) = family_cause {
             let fields = crate::incomplete_fields_json(cause, owner)?;
             let value_path = cause

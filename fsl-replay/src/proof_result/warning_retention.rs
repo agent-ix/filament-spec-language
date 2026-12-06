@@ -9,6 +9,9 @@ use ix_trace_rs::implements;
 
 use super::{RecordedWarning, TerminalRecord, TerminalValue};
 
+#[cfg(test)]
+mod tests;
+
 /// Native warnings before retention, or the same immutable admitted source.
 #[derive(Debug)]
 pub struct RecordWarnings(Storage);
