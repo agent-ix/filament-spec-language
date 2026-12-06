@@ -353,7 +353,7 @@ impl TerminalRecord {
         self.settle_beside(run)
     }
 
-    #[implements("FR-290-AC-16", "FR-226-AC-6")]
+    #[implements("FR-290-AC-16", "FR-226-AC-6", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
     fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, Box<CrossCheckRefused>> {
         let (CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) = &run;
@@ -381,15 +381,19 @@ impl TerminalRecord {
         }
         let primary = match self.value.native_value() {
             TerminalValue::Shared(_) => unreachable!("native_value resolves shared storage"),
-            TerminalValue::Proved {
-                basis: ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. },
-                certification: Certification::Certified | Certification::Uncertified,
-            } => CrossCheckVerdict::Proved,
-            TerminalValue::Proved { .. } => {
-                return Err(Box::new(CrossCheckRefused {
-                    refusal: CrossCheckRefusal::NotAnSmtProof,
-                    record: self,
-                }));
+            TerminalValue::Proved { .. } | TerminalValue::ProofView(_) => {
+                let (basis, _) = self.value.proof_view().expect("the value is a proof");
+                if matches!(
+                    basis,
+                    ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. }
+                ) {
+                    CrossCheckVerdict::Proved
+                } else {
+                    return Err(Box::new(CrossCheckRefused {
+                        refusal: CrossCheckRefusal::NotAnSmtProof,
+                        record: self,
+                    }));
+                }
             }
             TerminalValue::Refuted => CrossCheckVerdict::Refuted,
             // FSpec FR-349-AC-8: any other cvc5 result keeps its settlement
@@ -413,13 +417,10 @@ impl TerminalRecord {
                 }));
             }
         };
-        let certified = matches!(
-            self.value.native_value(),
-            TerminalValue::Proved {
-                certification: Certification::Certified,
-                ..
-            }
-        );
+        let certified = self
+            .value
+            .proof_view()
+            .is_some_and(|(_, certification)| certification == Certification::Certified);
         if certified || check.verdict == primary {
             if primary == CrossCheckVerdict::Proved {
                 self.cross_check = Some(CrossCheckRun::Ran(check));
@@ -641,6 +642,65 @@ mod shared_value_tests {
                 record.cross_check().map(|check| check.verdict),
                 (verdict != CrossCheckVerdict::Proved).then_some(verdict)
             );
+            assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
+        }
+    }
+}
+
+#[cfg(test)]
+mod proof_view_tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-290-AC-16", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    fn byte_read_proof_cross_check_uses_effective_certification() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100,
+            output_bytes: 65536,
+        });
+        owner.admit_work(3).unwrap();
+        for verdict in [
+            CrossCheckVerdict::Proved,
+            CrossCheckVerdict::Refuted,
+            CrossCheckVerdict::Inconclusive,
+        ] {
+            let value = TerminalValue::Proved {
+                basis: ProofBasis::BoundedComplete { depth: 5 },
+                certification: Certification::Certified,
+            }
+            .try_cap_certification_from_bytes(&mut owner)
+            .unwrap();
+            assert_eq!(value.certification(), Some(Certification::Uncertified));
+            let original_basis = std::ptr::from_ref(value.proof_basis().unwrap());
+            let prefix = (owner.work_units(), owner.output_bytes());
+            let record =
+                TerminalRecord::with_backend(RequestIndex::new(7), BackendId::new("cvc5"), value)
+                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                        tool: "z3".into(),
+                        verdict,
+                    }))
+                    .unwrap();
+            assert_eq!(record.request_index(), RequestIndex::new(7));
+            assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
+            if verdict == CrossCheckVerdict::Proved {
+                assert_eq!(
+                    record.value().certification(),
+                    Some(Certification::Uncertified)
+                );
+                assert_eq!(
+                    std::ptr::from_ref(record.value().proof_basis().unwrap()),
+                    original_basis
+                );
+                assert_eq!(record.cross_check().unwrap().verdict, verdict);
+            } else {
+                assert!(
+                    matches!(record.value(), TerminalValue::Inconclusive(InconclusiveCause::CrossCheckDisagreement {
+                    primary: CrossCheckVerdict::Proved, cross_check, tool,
+                }) if *cross_check == verdict && tool == "z3")
+                );
+            }
             assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
         }
     }
