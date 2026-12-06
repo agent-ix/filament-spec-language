@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! A genuine native Text admission during the original finite FIRST product.
+
+use super::*;
+use crate::simulation::model::{ModelCheckInput, PackageModelInput};
+use filament_exact::LimitKind;
+use fsl_foundation::diagnostic::DiagnosticEvaluation;
+use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
+
+fn with_text_product(mut run: impl FnMut(&str, ModelSystem<'_>)) {
+    let mut document: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../../../examples/config-version/model.semantic-ir.json"
+    ))
+    .expect("original config-version model");
+    let text_model: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../../../examples/checked-handoff/model.semantic-ir.json"
+    ))
+    .expect("original bounded Text declaration recipe");
+    let text = text_model["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .find(|row| row["identity"] == "ix://agent-ix/checked-handoff/ObjectId")
+        .expect("original scalar Text type");
+    let mut text: serde_json::Value = serde_json::from_str(
+        &serde_json::to_string(text)
+            .expect("fixture declaration")
+            .replace(
+                "ix://agent-ix/checked-handoff/ObjectId",
+                "ix://example/config-version/Label",
+            ),
+    )
+    .expect("authored declaration with independent fixture identity");
+    for constraint in text["constraints"]
+        .as_array_mut()
+        .expect("native constraints")
+    {
+        match constraint["keyword"].as_str().expect("keyword") {
+            "minLength" | "maxLength" => constraint["operands"]["value"] = serde_json::json!(1),
+            "format" => {
+                constraint["operands"]["name"] = serde_json::json!("text-profile:unicode-scalars")
+            }
+            _ => panic!("the original bounded Text recipe has only its native constraints"),
+        }
+    }
+    let types = document["types"]
+        .as_array_mut()
+        .expect("actual model declarations");
+    let object = types
+        .iter_mut()
+        .find(|row| row["identity"] == "ix://example/config-version/ConfigVersion")
+        .expect("actual object");
+    object["fields"].as_array_mut().expect("native fields").push(serde_json::json!({
+        "identity":"ix://example/config-version/ConfigVersion/label", "name":"label",
+        "typeRef":"ix://example/config-version/Label", "presence":"required", "nullable":false,
+        "defaultKind":"none", "multiplicity":{"lower":1,"upper":1,"ordered":false,"unique":false},
+        "origin":{"generated":{"generatorIdentity":"ix://example/config-version/ConfigVersion/label",
+            "generatorVersion":"1.0.0", "inputIdentities":["ix://example/config-version/ConfigVersion/label"]}}
+    }));
+    let construct = text_model["constructs"]
+        .as_array()
+        .expect("original construct recipes")
+        .iter()
+        .find(|row| row["kind"] == text["kind"])
+        .expect("the copied Text type's authentic construct recipe")
+        .clone();
+    types.push(text);
+    let constructs = document["constructs"]
+        .as_array_mut()
+        .expect("actual construct declarations");
+    if !constructs.iter().any(|row| row == &construct) {
+        constructs.push(construct);
+    }
+    let bytes = serde_json::to_vec(&document).expect("authored native model document");
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("native model intake");
+    super::super::source_tests::with_source(
+        r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "example/config-version";
+protocol Flow using p over (input: Boolean) on origin {
+ role Observer on M::ConfigVersion;
+ run sequence Main { check Ready using v { true }; }
+ finish End as (finished: Boolean) { true };
+}
+"#,
+        &packages,
+        |source, _| {
+            let snapshots = BTreeMap::new();
+            let request = ModelSimulationRequest {
+                input: ModelCheckInput::source(source),
+                packages: &packages,
+                normalization: ModelNormalizationLimits::default(),
+                snapshots: &snapshots,
+                initial: Vec::new(),
+                universes: vec![PopulationUniverse {
+                    population: filament_checked::key::DeclarationKey {
+                        package: "example/config-version".to_owned(),
+                        node: "ix://example/config-version/config_history".to_owned(),
+                    },
+                    keys: vec!["c1".to_owned()],
+                }],
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 10_000,
+                },
+                meter: LIMITS,
+                emit: fsl_package::EmitLimits::fixture(),
+            };
+            run(
+                "source",
+                ModelSystem::new_for_initial_domain(request.clone())
+                    .expect("original finite product"),
+            );
+            let read = fsl_package::read_evaluation_package(
+                source,
+                fsl_semantics::library::LibraryName::new(source.graph().package_name())
+                    .expect("library"),
+                &packages,
+                V2ReadLimits::fixture(),
+                fsl_package::EmitLimits::fixture(),
+            )
+            .expect("checked package emits and strictly reads");
+            let identities = read
+                .emission()
+                .identity_rows(
+                    read.admitted(),
+                    &mut V2ReadLimits::fixture().native_join_budget(),
+                )
+                .expect("original identities");
+            let equality = read
+                .emission()
+                .equality_witness(
+                    read.admitted(),
+                    &mut V2ReadLimits::fixture().native_join_budget(),
+                )
+                .expect("original equality witness");
+            let bare = BarePackage::new(read.admitted())
+                .with_supply(
+                    BareSupply {
+                        identities: &identities,
+                        equality: Some(&equality),
+                    },
+                    &mut V2ReadLimits::fixture().native_join_budget(),
+                )
+                .expect("strict Bare supply");
+            let input =
+                PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
+                    .expect("original Bare model context");
+            let mut request = request;
+            request.input = input.input();
+            run(
+                "bare",
+                ModelSystem::new_for_initial_domain(request).expect("original Bare finite product"),
+            );
+        },
+    );
+}
+
+#[trace("FR-226-AC-13", "FR-226-AC-16")]
+#[test]
+fn actual_first_text_scalar_stop_moves_before_the_model_is_dropped() {
+    with_text_product(|route, model| {
+        // Native minLength1 forces the first ordinary product to admit a
+        // nonempty Text. No private stage/domain/value or error is installed.
+        let ordinary = model
+            .generated_initial()
+            .next()
+            .expect("original nonempty finite product")
+            .expect("fixture native state generation succeeds");
+        assert!(ordinary.state().populations.values().flat_map(|rows| rows.values())
+            .flat_map(|object| object.fields.values()).any(|value| matches!(value, filament_exact::Value::Text(text) if !text.payload().as_str().is_empty())));
+        let request = Cancel::new();
+        let owner = DiagnosticBudget::new(
+            100_000_000,
+            filament_exact::ScalarLimits {
+                text_input_bytes: 0,
+                ..LIMITS
+            },
+            &request,
+        );
+        let mut model = model.for_diagnostics(
+            &owner,
+            ExpansionLimits {
+                max_candidates: 10_000,
+            },
+        );
+        let mut producers = Producers::new(&owner);
+        let result =
+            super::super::native::prepare_precheck_observation(&mut model, &mut producers, SESSION);
+        let prefix = owner.usage();
+        assert!(
+            model.prepared_precheck_state().is_none(),
+            "a native failed FIRST is not published as exhaustion"
+        );
+        assert!(
+            model.take_diagnostic_stop().is_none(),
+            "the actual model-owned cause was moved before its owner can drop"
+        );
+        drop(model);
+        owner.cancel(CancelCause::Deadline);
+        assert_eq!(owner.usage(), prefix);
+        let Err(super::super::native::Stop::Evaluation(DiagnosticEvaluation::Stopped {
+            cause:
+                DiagnosticStop::KernelAccounting {
+                    record,
+                    configured_limit,
+                },
+            location: None,
+            locus: None,
+        })) = result
+        else {
+            panic!("{route}: preserve the original native Text accounting result before generic expansion unwind");
+        };
+        assert_eq!(record.limit_kind, LimitKind::TextInputBytes);
+        assert_eq!(record.limit, 0);
+        assert_eq!(configured_limit, 0);
+        assert_eq!(request.tripped(), None);
+    });
+}

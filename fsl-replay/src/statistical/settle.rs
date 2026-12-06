@@ -80,6 +80,7 @@ impl StatisticalRecord {
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
@@ -152,7 +153,7 @@ pub enum UnsettledRefusal {
 /// configured bound an expansion stop naming a limit settles with.
 #[implements("FR-262-AC-14")]
 pub fn settle_statistical(
-    outcome: &StatisticalOutcome,
+    outcome: StatisticalOutcome,
     subject: SubjectLimits<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     Ok(match outcome {
@@ -177,13 +178,13 @@ pub fn settle_statistical(
             }))
         }
         StatisticalOutcome::Completed(verdict) => {
-            StatisticalRecord::of(TerminalValue::Measured(verdict.clone()))
+            StatisticalRecord::of(TerminalValue::Measured(verdict))
         }
         StatisticalOutcome::Stopped { stop, .. } => match stop {
             StatisticalStop::Limit { limit, value } => {
                 StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::Statistical(*limit),
-                    value: *value,
+                    limit: ModelCheckLimit::Statistical(limit),
+                    value,
                     required: None,
                 }))
             }
@@ -192,52 +193,46 @@ pub fn settle_statistical(
                 value,
                 required,
             } => StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::Statistical(*limit),
-                value: *value,
-                required: Some(required.clone()),
+                limit: ModelCheckLimit::Statistical(limit),
+                value,
+                required: Some(required),
             })),
             StatisticalStop::FamilyIncomplete(cause) => {
                 StatisticalRecord::of(TerminalValue::Incomplete(
-                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 ))
             }
-            StatisticalStop::Expansion(stop) => expansion_stop(stop, subject)?,
+            StatisticalStop::Expansion(stop) => expansion_stop(&stop, subject)?,
             StatisticalStop::IdleTailUndecided(stop) => StatisticalRecord::of(
-                TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop.clone())),
+                TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop)),
             ),
             StatisticalStop::AutomatonStates { value } => {
                 StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::MaxAutomatonStates,
-                    value: *value,
+                    value,
                     required: None,
                 }))
             }
             StatisticalStop::Cancelled(source) => {
                 StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: *source,
+                    source,
                 }))
             }
         },
         StatisticalOutcome::Unsupported { cause, .. } => {
             StatisticalRecord::of(TerminalValue::Unsupported(match cause {
-                StatisticalUnsupported::NotMarkov(cause) => {
-                    UnavailabilityCause::NotMarkov(cause.clone())
-                }
+                StatisticalUnsupported::NotMarkov(cause) => UnavailabilityCause::NotMarkov(cause),
                 StatisticalUnsupported::TotalAboveDrawRange { total } => {
-                    UnavailabilityCause::TotalAboveDrawRange {
-                        total: total.clone(),
-                    }
+                    UnavailabilityCause::TotalAboveDrawRange { total }
                 }
                 StatisticalUnsupported::NotStochastic { state, identity } => {
                     UnavailabilityCause::NotStochastic {
-                        state: crate::proof_result::NotStochasticState::Model(state.clone()),
-                        identity: identity.clone(),
+                        state: crate::proof_result::NotStochasticState::Model(state),
+                        identity,
                     }
                 }
                 StatisticalUnsupported::NotStochasticIdleTail { state } => {
-                    UnavailabilityCause::NotStochasticIdleTail {
-                        state: state.clone(),
-                    }
+                    UnavailabilityCause::NotStochasticIdleTail { state }
                 }
             }))
         }
@@ -283,7 +278,7 @@ fn expansion_stop(
 /// [`UnsettledRefusal`] for a `NotStatistical`, `RequiresBound`,
 /// `Admission`, `Symmetry` or `Workers` refusal, which settles no terminal record.
 pub fn settle_statistical_refusal(
-    refusal: &StatisticalRefusal,
+    refusal: StatisticalRefusal,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     let request = |refusal| {
         StatisticalRecord::of(TerminalValue::Unsupported(
@@ -292,12 +287,12 @@ pub fn settle_statistical_refusal(
     };
     Ok(match refusal {
         StatisticalRefusal::NativeConstruction(stop) => {
-            return Err(UnsettledRefusal::NativeConstruction(*stop))
+            return Err(UnsettledRefusal::NativeConstruction(stop))
         }
         StatisticalRefusal::NotStatistical { method, form } => {
             return Err(UnsettledRefusal::NotStatistical(NotStatisticalRequest {
-                method: *method,
-                form: *form,
+                method,
+                form,
             }))
         }
         StatisticalRefusal::RequiresBound(_) => return Err(UnsettledRefusal::RequiresBound),
@@ -314,7 +309,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::FractionForEvent => {
             request(StatisticalRequestRefusal::FractionForEvent)
         }
-        StatisticalRefusal::OnEach(read) => settle_on_each(read)?,
+        StatisticalRefusal::OnEach(read) => settle_on_each(&read)?,
         StatisticalRefusal::EveryScheduler => request(StatisticalRequestRefusal::EveryScheduler),
         StatisticalRefusal::ExactOnlyForm => request(StatisticalRequestRefusal::ExactOnlyForm),
         StatisticalRefusal::MissingConfidence => {
@@ -363,7 +358,7 @@ fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefus
             Document::Cancelled(cause) | Document::Graph(Graph::Cancelled(cause)),
         ) => cancelled(*cause),
         OnEachRead::Document(Document::Graph(Graph::NativeConstruction(stop))) => {
-            return Err(UnsettledRefusal::NativeConstruction(*stop))
+            return Err(UnsettledRefusal::NativeConstruction(stop))
         }
         OnEachRead::Document(Document::Graph(Graph::RequiresBound)) => {
             return Err(UnsettledRefusal::RequiresBound)
@@ -392,11 +387,11 @@ fn settle_on_each(read: &OnEachRead) -> Result<StatisticalRecord, UnsettledRefus
 /// `failed` with the refusal's own code and cause; an exhausted accounting
 /// counter is `incomplete` naming the counter and its configured bound
 /// (FR-255 Behavior 9); every other outcome is a broken invariant.
-fn predicate_refused(outcome: &ClauseOutcome) -> Result<StatisticalRecord, UnsettledRefusal> {
+fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, UnsettledRefusal> {
     Ok(match outcome {
         ClauseOutcome::Allocation { requested, .. } => {
             return Err(UnsettledRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(*requested),
+                fsl_eval::simulation::ExpansionStop::allocation(requested),
             ))
         }
         ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
@@ -404,7 +399,7 @@ fn predicate_refused(outcome: &ClauseOutcome) -> Result<StatisticalRecord, Unset
             _ => StatisticalRecord::failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
-            StatisticalRecord::failed(*code)
+            StatisticalRecord::failed(code)
         }
         ClauseOutcome::Incomplete(incomplete) => {
             StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -416,7 +411,7 @@ fn predicate_refused(outcome: &ClauseOutcome) -> Result<StatisticalRecord, Unset
             }))
         }
         ClauseOutcome::FamilyIncomplete(cause) => StatisticalRecord::of(TerminalValue::Incomplete(
-            IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
         )),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
@@ -547,7 +542,7 @@ mod tests {
         }
     }
 
-    fn settle(outcome: &StatisticalOutcome) -> StatisticalRecord {
+    fn settle(outcome: StatisticalOutcome) -> StatisticalRecord {
         settle_statistical(
             outcome,
             SubjectLimits {
@@ -580,7 +575,7 @@ mod tests {
         for count in [1, 2, 4] {
             let mut cause = not_markov();
             cause.post_states = count;
-            let record = settle(&StatisticalOutcome::Unsupported {
+            let record = settle(StatisticalOutcome::Unsupported {
                 cause: StatisticalUnsupported::NotMarkov(Box::new(cause)),
                 provenance: provenance(),
             });
@@ -625,7 +620,7 @@ mod tests {
             draws: 0,
             undefined: None,
         }];
-        let record = settle(&StatisticalOutcome::Completed(verdict));
+        let record = settle(StatisticalOutcome::Completed(verdict));
         assert_eq!(record.measured(), Some(undecided));
         let json = wire(record);
         assert_eq!(json["result"], "measured", "{json}");
@@ -647,11 +642,12 @@ mod tests {
             ),
         ] {
             let outcome = completed(decision);
-            let record = settle(&outcome);
             let StatisticalOutcome::Completed(verdict) = &outcome else {
                 unreachable!("a completed outcome")
             };
-            assert_eq!(record.value, TerminalValue::Measured(verdict.clone()));
+            let expected = TerminalValue::Measured(verdict.clone());
+            let record = settle(outcome);
+            assert_eq!(record.value, expected);
             assert_eq!(record.measured(), Some(decision));
             assert_eq!(record.category(), category);
             assert_eq!(record.diagnostic, None);
@@ -660,7 +656,7 @@ mod tests {
             assert!(json.get("basis").is_none() && json.get("certification").is_none());
         }
 
-        let budget = settle(&stopped(StatisticalStop::Limit {
+        let budget = settle(stopped(StatisticalStop::Limit {
             limit: StatisticalLimit::MaxSamples,
             value: 5,
         }));
@@ -675,7 +671,7 @@ mod tests {
         assert!(json.get("basis").is_none());
 
         let expansion = |limit, cause| {
-            settle(&stopped(StatisticalStop::Expansion(ExpansionStop {
+            settle(stopped(StatisticalStop::Expansion(ExpansionStop {
                 allocation_requested: None,
                 cause,
                 limit,
@@ -755,10 +751,7 @@ mod tests {
         assert_eq!(own.diagnostic, Some(refused));
 
         assert_eq!(
-            settle(&stopped(StatisticalStop::AutomatonStates {
-                value: 1 << 20
-            }))
-            .value,
+            settle(stopped(StatisticalStop::AutomatonStates { value: 1 << 20 })).value,
             TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::MaxAutomatonStates,
                 value: 1 << 20,
@@ -766,13 +759,13 @@ mod tests {
             })
         );
         assert_eq!(
-            settle(&stopped(StatisticalStop::Cancelled(CancelCause::Requested))).value,
+            settle(stopped(StatisticalStop::Cancelled(CancelCause::Requested))).value,
             TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested
             })
         );
 
-        let not_markov_record = settle(&StatisticalOutcome::Unsupported {
+        let not_markov_record = settle(StatisticalOutcome::Unsupported {
             cause: StatisticalUnsupported::NotMarkov(Box::new(not_markov())),
             provenance: provenance(),
         });
@@ -783,7 +776,7 @@ mod tests {
         assert_eq!(not_markov_record.category(), Category::Unsupported);
         assert!(wire(not_markov_record).get("basis").is_none());
         let total = Integer::from(7_i64);
-        let range = settle(&StatisticalOutcome::Unsupported {
+        let range = settle(StatisticalOutcome::Unsupported {
             cause: StatisticalUnsupported::TotalAboveDrawRange {
                 total: total.clone(),
             },
@@ -811,7 +804,7 @@ mod tests {
             filament_canonical::Limits::new(u64::MAX),
         )
         .expect("canonical typed operation");
-        let race = settle(&StatisticalOutcome::Unsupported {
+        let race = settle(StatisticalOutcome::Unsupported {
             cause: StatisticalUnsupported::NotStochastic {
                 state: state.clone(),
                 identity,
@@ -842,10 +835,10 @@ mod tests {
     #[test]
     fn each_refusal_row_settles_as_the_map_states() {
         let settled = |refusal: StatisticalRefusal| {
-            settle_statistical_refusal(&refusal).expect("a terminal record")
+            settle_statistical_refusal(refusal).expect("a terminal record")
         };
         assert_eq!(
-            settle_statistical_refusal(&StatisticalRefusal::Workers),
+            settle_statistical_refusal(StatisticalRefusal::Workers),
             Err(UnsettledRefusal::Workers)
         );
         assert_eq!(
@@ -933,7 +926,7 @@ mod tests {
         assert_eq!(json["cause"]["kind"], "established-invariant-broken");
         assert_eq!(json["cause"]["code"], "runtime_invariant");
 
-        let negotiation = settle_statistical_refusal(&StatisticalRefusal::NotStatistical {
+        let negotiation = settle_statistical_refusal(StatisticalRefusal::NotStatistical {
             method: StatisticalMethod::Sprt,
             form: ClaimForm::MeanOfFraction,
         })
@@ -952,13 +945,13 @@ mod tests {
             )),
         ));
         assert_eq!(
-            settle_statistical_refusal(&refused),
+            settle_statistical_refusal(refused),
             Err(UnsettledRefusal::Admission)
         );
     }
 
     fn predicate(outcome: ClauseOutcome) -> StatisticalRecord {
-        settle_statistical_refusal(&StatisticalRefusal::PredicateRefused(outcome))
+        settle_statistical_refusal(StatisticalRefusal::PredicateRefused(outcome))
             .expect("a refused predicate read settles a record")
     }
 
@@ -1050,7 +1043,7 @@ mod tests {
     #[test]
     fn a_measured_item_writes_its_decision_and_no_basis() {
         let item = |decision| {
-            let record = settle(&completed(decision))
+            let record = settle(completed(decision))
                 .into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
             OutcomeItem::from_terminal(&record)
         };

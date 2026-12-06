@@ -6,7 +6,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, label, litmus_request, package_selection, Run, Workspace,
+    analyze, label, litmus_request, package_selection, zero_diagnostic_grant, Run, Workspace,
 };
 use crate::litmus::{sb_run, sb_unit};
 
@@ -148,6 +148,7 @@ fn package_protocol_graph<M: crate::fill::Explored + Clone>(
             source_absent,
             cycle_keys,
             snapshot: None,
+            max_live_instances: None,
         },
         inspect,
     )
@@ -158,6 +159,7 @@ struct PackageProtocolGraphOptions<'a> {
     source_absent: bool,
     cycle_keys: bool,
     snapshot: Option<Vec<u8>>,
+    max_live_instances: Option<u64>,
 }
 
 fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
@@ -181,6 +183,7 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         source_absent,
         cycle_keys,
         snapshot,
+        max_live_instances,
     } = options;
 
     let _ = package_request(ws, path);
@@ -285,6 +288,9 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         memory.clone(),
     )
     .expect("source roles");
+    if let Some(bound) = max_live_instances {
+        source_system = source_system.with_max_live_instances(bound);
+    }
     if cycle_keys {
         source_system = source_system.with_cycle_keys(std::collections::BTreeSet::new());
     }
@@ -300,6 +306,9 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         memory,
     )
     .expect("package roles");
+    if let Some(bound) = max_live_instances {
+        package_system = package_system.with_max_live_instances(bound);
+    }
     if cycle_keys {
         package_system = package_system.with_cycle_keys(std::collections::BTreeSet::new());
     }
@@ -3304,6 +3313,16 @@ fn package_parallel_send_preserves_weak_model_reads() {
                     )
                     .as_bytes(),
             );
+            if memory == "ra" {
+                let mut request: Value = serde_json::from_slice(
+                    &std::fs::read(&path).expect("the native protocol request"),
+                )
+                .expect("request JSON");
+                request["request"]["diagnostics"] =
+                    json!({"load_buffering": zero_diagnostic_grant()});
+                std::fs::write(&path, serde_json::to_vec(&request).expect("request JSON"))
+                    .expect("the authored release/acquire diagnostic policy");
+            }
             let source = analyze(&path);
             assert!(
                 source.item(0).get("record").is_some(),
@@ -3454,6 +3473,7 @@ fn channel_related_graph(ws: &Workspace, path: &std::path::Path, related: bool, 
             source_absent: false,
             cycle_keys: false,
             snapshot: Some(snapshot),
+            max_live_instances: None,
         },
         |_, _| {},
     );
@@ -4062,6 +4082,175 @@ fn the_tso_litmus_claim_has_source_and_package_route_parity() {
     assert_eq!(package.item(0)["replay"]["reproduced"], true);
 }
 
+/// Source and strict-package protocol constructors require the same explicit
+/// grant before their actual native release/acquire work dispatches.
+#[trace("FSpec-FR-520-AC-11")]
+#[test]
+fn native_diagnostic_request_requires_grant_on_both_protocol_routes() {
+    let body = sb_unit(&sb_run("", "release", "acquire"));
+    for (index, item) in [
+        json!({"claim": "NoBothZero"}),
+        json!({"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ws = Workspace::new(&format!("native-diagnostic-missing-grant-{index}"));
+        let mut extra = request_extra(json!([item]));
+        extra["memory"][0]["model"] = json!("ra");
+        let path = litmus_request(&ws, &body, extra);
+        let source = analyze(&path);
+        let package = package_run(&ws, &path);
+        for run in [&source, &package] {
+            assert_eq!(run.exit, 20, "{}", run.document());
+            assert_eq!(run.document()["items"], json!([]));
+        }
+        assert_eq!(
+            package.document()["diagnostics"],
+            source.document()["diagnostics"]
+        );
+        assert_eq!(
+            package.document()["category"],
+            source.document()["category"]
+        );
+    }
+}
+
+/// The real diagnostic stop survives both final Prove reads on both routes.
+#[trace(
+    "FR-226-AC-13",
+    "FR-226-AC-15",
+    "FSpec-FR-331-AC-81",
+    "FSpec-FR-833-AC-20"
+)]
+#[test]
+fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
+    use fsl_foundation::budget::{
+        BudgetStop, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream,
+    };
+    use fsl_replay::{
+        DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError, OutcomeReadError,
+        ReplayLimits, RequestIndex,
+    };
+
+    let ws = Workspace::new("prove-native-diagnostic-read");
+    let grant = DiagnosticGrant {
+        retained_bytes: 0,
+        scalar_limits: fsl_replay::spine::default_accounting(1_000_000_000),
+        max_candidates: 1_000_000,
+    };
+    let body = sb_unit(&sb_run("", "release", "acquire"));
+    let mut extra = request_extra(json!([{"claim": "NoBothZero"}]));
+    extra["memory"][0]["model"] = json!("ra");
+    extra["diagnostics"] = json!({"load_buffering": grant});
+    let source_path = litmus_request(&ws, &body, extra);
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(source_path).expect("source request exists"))
+            .expect("source request is JSON");
+    let (package, _) = package_selection(&ws, &request["request"]);
+
+    for (route, members) in [("source", request["request"].clone()), ("package", package)] {
+        let document = json!({"format": "native-prove/1", "request": members});
+        let path = ws.write(
+            &format!("prove-{route}.json"),
+            document.to_string().as_bytes(),
+        );
+        let result = fsl_command::command::prove(
+            &path,
+            &crate::analyze_cli_support::Fr290,
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap_or_else(|error| {
+            panic!("{route} validates its originally granted outcome: {error:?}")
+        });
+        let item = &result.outcome.items()[0];
+        assert_eq!(item["record"]["settled_by"], "result");
+        assert!(result.outcome.accounting(0).is_some());
+        assert!(item.get("load_buffering_diagnostics").is_none());
+        let stream: fsl_replay::RecordedDiagnosticStream =
+            serde_json::from_value(item["record"]["load_buffering_diagnostics"].clone())
+                .expect("the canonical record holds the native diagnostic stream");
+        let DiagnosticWarningStream::Incomplete {
+            warnings, cause, ..
+        } = stream.native()
+        else {
+            panic!("the zero grant must retain the original incomplete diagnostic");
+        };
+        assert!(warnings.is_empty());
+        assert!(matches!(
+            cause.native_stop(),
+            Some(DiagnosticStop::Budget(BudgetStop::Limit(limit)))
+                if limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes
+                    && limit.configured_bound() == 0
+        ));
+
+        let bytes = result
+            .outcome
+            .to_bytes()
+            .expect("the validated outcome writes");
+        assert!(matches!(
+            fsl_replay::read_outcome_document(&bytes),
+            Err(OutcomeReadError::Diagnostics(
+                DiagnosticReadError::ContextRequired
+            ))
+        ));
+        let wrong_route = [DiagnosticItemContext {
+            request_index: RequestIndex::new(0),
+            applicable: false,
+            disposition_settled: false,
+        }];
+        let context = DiagnosticReadContext {
+            grant: Some(&grant),
+            items: &wrong_route,
+        };
+        assert!(matches!(
+            fsl_replay::read_outcome_document_with_diagnostics(
+                &bytes,
+                ReplayLimits::default(),
+                &context,
+            ),
+            Err(OutcomeReadError::Diagnostics(
+                DiagnosticReadError::InapplicableStream(_)
+            ))
+        ));
+    }
+}
+
+#[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
+#[test]
+fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() {
+    let ws = Workspace::new("native-diagnostic-no-endpoints");
+    let body = sb_unit(
+        "parallel Both {
+            branch left sequence Left { }
+            branch right sequence Right { }
+        } join all [left, right];",
+    );
+    let mut extra = request_extra(json!([
+        {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}
+    ]));
+    extra["memory"][0]["model"] = json!("ra");
+    extra["diagnostics"] = json!({"load_buffering": zero_diagnostic_grant()});
+    let source_request = litmus_request(&ws, &body, extra);
+
+    for run in [analyze(&source_request), package_run(&ws, &source_request)] {
+        let item = run.item(0);
+        assert_eq!(item["record"]["settled_by"], "result", "{item}");
+        let stream = serde_json::from_value::<fsl_replay::RecordedDiagnosticStream>(
+            item["record"]["load_buffering_diagnostics"].clone(),
+        )
+        .unwrap_or_else(|error| panic!("the native RA result records its stream: {error}: {item}"));
+        let fsl_foundation::budget::DiagnosticWarningStream::Complete { warnings, usage } =
+            stream.native()
+        else {
+            panic!("no endpoints prove an empty frontier: {item}");
+        };
+        assert!(warnings.is_empty());
+        assert_eq!(usage.work_units, 0);
+        assert_eq!(usage.retained_bytes, 0);
+    }
+}
+
 /// Release/acquire uses the same package protocol, effective memory model
 /// and bytes-only counterexample replay as the source route.
 #[trace("TC-2958", "FR-940-AC-6")]
@@ -4071,6 +4260,7 @@ fn the_ra_litmus_claim_has_source_and_package_route_parity() {
     let ws = Workspace::new("package-litmus-ra");
     let mut extra = request_extra(json!([{"claim": "NoBothZero"}]));
     extra["memory"][0]["model"] = json!("ra");
+    extra["diagnostics"] = json!({"load_buffering": zero_diagnostic_grant()});
     let source_request = litmus_request(&ws, &body, extra);
     let source = analyze(&source_request);
     assert_eq!(label(&source.item(0)), "refuted", "{}", source.document());
@@ -4691,4 +4881,355 @@ fn a_replicated_role_object_names_the_admitted_member_type_on_both_routes() {
             }
         },
     );
+}
+
+fn native_form_request(
+    ws: &Workspace,
+    activation: &str,
+    captures: &str,
+    run: &str,
+    finish: &str,
+) -> std::path::PathBuf {
+    let path = terminal_request(ws, captures, "terminal any;", false);
+    let source = std::fs::read_to_string(ws.path("program.fsl")).expect("native form source");
+    assert!(source.contains("run sequence Main {}"));
+    let source = source
+        .replace("on origin {", &format!("{activation} {{"))
+        .replace("run sequence Main {}", &format!("run {run}"))
+        .replace(
+            "finish Done as (d: Boolean) { d };",
+            &format!("finish Done as (d: Boolean) {{ {finish} }};"),
+        );
+    ws.write("program.fsl", source.as_bytes());
+    path
+}
+
+fn state_native_flag_result(ws: &Workspace, result: bool) {
+    let source = std::fs::read_to_string(ws.path("program.fsl")).expect("native result source");
+    let post = "post FlagPost using v on M::Cell::flag { self.v - pre(self.v) = 1 }";
+    assert!(
+        source.contains(post),
+        "the fixture declares the actual operation postcondition"
+    );
+    let source = source.replace(post, &format!(
+        "post FlagPost using v on M::Cell::flag {{ self.v - pre(self.v) = 1 and result = {result} }}"
+    ));
+    ws.write("program.fsl", source.as_bytes());
+}
+
+/// Event and commit bind their own admitted records and preserve a prior Boolean correlation.
+#[trace("FR-226-AC-7", "FR-940-AC-6")]
+#[test]
+fn package_native_event_and_commit_keep_prior_binder_correlation() {
+    use fsl_eval::simulation::protocol::{Sc, StepKind};
+    for (name, prior, enabled) in [("true", "prior", true), ("false", "not prior", false)] {
+        let ws = Workspace::new(&format!("package-native-event-commit-{name}"));
+        let run = format!(
+            "sequence Main {{ event Prior by w as (prior: Boolean) {{ {prior} }}; \
+             event Later by w as (later: Boolean) {{ prior and later }}; \
+             commit Store by w as (stored: Boolean) {{ later and stored }}; }}"
+        );
+        let path = native_form_request(&ws, "on origin", "", &run, "stored");
+        let graph = package_protocol_graph(&ws, &path, Sc, &["w"], true, false, |_, _| {});
+        let transitions: Vec<_> = graph
+            .iter()
+            .flat_map(|state| &state.steps)
+            .map(|(step, _)| step)
+            .collect();
+        assert!(transitions
+            .iter()
+            .any(|step| step.node() == Some("Main/Prior")));
+        for node in ["Main/Later", "Main/Store"] {
+            assert_eq!(
+                transitions.iter().any(|step| step.node() == Some(node)),
+                enabled,
+                "{name}: {node}"
+            );
+        }
+        assert_eq!(
+            transitions
+                .iter()
+                .any(|step| step.kind() == StepKind::Finish),
+            enabled,
+            "{name}: finish consumes commit binder"
+        );
+    }
+}
+
+/// An effect consumes its actual attempt result even when its predicate never reads that binder.
+#[trace("FR-226-AC-7", "FR-940-AC-6")]
+#[test]
+fn package_native_effect_keeps_unread_actual_attempt_result() {
+    use fsl_eval::simulation::protocol::{Sc, StepKind};
+    let ws = Workspace::new("package-native-effect-implicit-keeper");
+    let attempt = crate::fill::attempt("Try", "flag", "FlagPre, FlagPost", "actual", "actual");
+    let run = format!(
+        "sequence Main {{ {attempt} effect Applied of Try as (applied: Boolean) {{ applied }}; \
+         commit Stored by w as (stored: Boolean) {{ applied and stored }}; }}"
+    );
+    let path = native_form_request(&ws, "on origin", "", &run, "stored");
+    state_native_flag_result(&ws, true);
+    let graph = package_protocol_graph(&ws, &path, Sc, &["w"], true, false, |_, _| {});
+    for node in ["Main/Try", "Main/Applied", "Main/Stored"] {
+        assert!(
+            graph
+                .iter()
+                .flat_map(|state| &state.steps)
+                .any(|(step, _)| step.node() == Some(node)),
+            "the native {node} step executes"
+        );
+    }
+    assert!(graph
+        .iter()
+        .flat_map(|state| &state.steps)
+        .any(|(step, _)| step.kind() == StepKind::Finish));
+}
+
+/// Each guards use the native trigger slot, and captures freeze in order before mutation and all-join.
+#[trace("FR-226-AC-9", "FR-940-AC-6")]
+#[test]
+fn package_native_each_guards_and_ordered_captures_survive_join_and_mutation() {
+    use fsl_eval::simulation::protocol::{Sc, StepKind};
+    for (name, activation, enabled) in [
+        ("absent", "on each (x: Boolean)", true),
+        ("true", "on each (x: Boolean) when (true)", true),
+        ("trigger", "on each (x: Boolean) when (x)", true),
+        ("false", "on each (x: Boolean) when (false)", false),
+    ] {
+        let ws = Workspace::new(&format!("package-native-each-captures-{name}"));
+        let captures = "capture lower: Boolean = x; capture later: Boolean = not lower; capture fresh: Boolean = k.v = 0;";
+        let run = format!(
+            "sequence Main {{ parallel Both memory sc {{ \
+             branch left sequence Left {{ event LeftValue by w as (left: Boolean) {{ left = lower }}; }} \
+             branch right sequence Right {{ event RightValue by w as (right: Boolean) {{ right = later }}; }} \
+             }} join all [left, right]; {} \
+             event Frozen by w as (frozen: Boolean) {{ frozen and lower and not later and fresh }}; }}",
+            crate::fill::attempt("Mutate", "inc", "IncPre, IncPost", "mutated", "true")
+        );
+        let path = native_form_request(&ws, activation, captures, &run, "true");
+        let graph = package_protocol_graph_with_snapshot(
+            &ws,
+            &path,
+            Sc,
+            PackageProtocolGraphOptions {
+                roles: &["w"],
+                source_absent: true,
+                cycle_keys: false,
+                snapshot: None,
+                max_live_instances: Some(1),
+            },
+            |_, _| {},
+        );
+        assert_eq!(
+            graph
+                .iter()
+                .flat_map(|state| &state.steps)
+                .any(|(step, _)| step.kind() == StepKind::Activate),
+            enabled,
+            "{name}: guard controls activation"
+        );
+        assert_eq!(
+            graph
+                .iter()
+                .flat_map(|state| &state.steps)
+                .any(|(step, _)| step.node() == Some("Main/Frozen")),
+            enabled,
+            "{name}: ordered captures remain frozen after mutation"
+        );
+        if enabled {
+            assert!(
+                graph
+                    .iter()
+                    .flat_map(|state| &state.steps)
+                    .any(|(step, next)| {
+                        step.kind() == StepKind::Finish
+                            && graph[*next]
+                                .steps
+                                .iter()
+                                .any(|(next, _)| next.kind() == StepKind::Activate)
+                    }),
+                "{name}: a completed instance's ordinal is reused for a new start"
+            );
+        }
+    }
+}
+
+/// A package Each clause with no required temporal rows still states its actual live-instance bound.
+#[trace("FR-226-AC-9", "FR-940-AC-6")]
+#[test]
+fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
+    let ws = Workspace::new("package-native-each-empty-requirements");
+    let path = native_form_request(
+        &ws,
+        "on each (x: Boolean) when (false)",
+        "",
+        "sequence Main {}",
+        "true",
+    );
+    with_capacity_subjects(&ws, &path, |mut source, mut package, _, _| {
+        let roles = vec![fsl_eval::model_subject::RoleBinding {
+            role: "w".to_owned(),
+            model: crate::fill::PACKAGE.to_owned(),
+        }];
+        source.roles = roles.clone();
+        package.roles = roles;
+        for subject in [source, package] {
+            let definition = subject
+                .model
+                .simulation
+                .input
+                .protocol_definition("Flow")
+                .expect("the selected route's actual protocol");
+            assert!(fsl_eval::simulation::protocol::definition_activates_on_each(&definition));
+            let outcome =
+                capacity_outcome(copy_capacity_subject(&subject)).expect("false guard checks");
+            let limits = fsl_replay::ModelCheckLimits::default();
+            let certificate = fsl_analyze::model_check::protocol_certificate_request(
+                subject,
+                &[],
+                fsl_replay::ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the selected route supplies a checked certificate subject");
+            let record = fsl_replay::settle_protocol_check(
+                &outcome,
+                &limits,
+                &certificate,
+                &filament_exact::Cancel::new(),
+                |_| panic!("false activation guard has no counterexample to replay"),
+            )
+            .expect("the false activation guard settles without a native construction stop");
+            assert_eq!(record.label, fsl_replay::ResultLabel::Proved);
+            assert_eq!(
+                record.instance_bound,
+                Some(fsl_replay::StatedInstanceBound {
+                    bound: fsl_replay::InstanceBound { value: 3 },
+                    reached: false,
+                })
+            );
+        }
+    });
+}
+
+/// Each, effect and commit generation roots retain the actual admitted binder in requires-bound.
+#[trace("FR-226-AC-7", "FR-226-AC-9", "FR-940-AC-6")]
+#[test]
+fn package_native_each_effect_commit_unbounded_roots_name_admitted_binders() {
+    use filament_semantic_value::bound::DomainKey;
+    use fsl_analyze::model_check::ModelCheckRefusal;
+    use fsl_eval::simulation::model::ProtocolDefinition;
+    use fsl_package::protocol_view::{ControlBody, ControlOperation};
+    for (name, activation, run, operation) in [
+        (
+            "each",
+            "on each (x: Integer)",
+            "sequence Main {}".to_owned(),
+            None,
+        ),
+        (
+            "effect",
+            "on origin",
+            format!(
+                "sequence Main {{ {} effect Applied of Try as (wide: Integer) {{ true }}; }}",
+                crate::fill::attempt("Try", "flag", "FlagPre, FlagPost", "actual", "true")
+            ),
+            Some(ControlOperation::Effect),
+        ),
+        (
+            "commit",
+            "on origin",
+            "sequence Main { commit Stored by w as (wide: Integer) { true }; }".to_owned(),
+            Some(ControlOperation::Commit),
+        ),
+    ] {
+        let ws = Workspace::new(&format!("package-native-unbounded-{name}"));
+        let path = native_form_request(&ws, activation, "", &run, "true");
+        with_capacity_subjects(&ws, &path, |_, mut package, _, _| {
+            package.roles = vec![fsl_eval::model_subject::RoleBinding {
+                role: "w".to_owned(),
+                model: crate::fill::PACKAGE.to_owned(),
+            }];
+            let input = &package.model.simulation.input;
+            let ProtocolDefinition::Package(form) = input
+                .protocol_definition("Flow")
+                .expect("native definition")
+            else {
+                panic!("the fixture must use the package route");
+            };
+            let binder = if let Some(operation) = operation {
+                let control = form
+                    .controls
+                    .iter()
+                    .find(|control| control.operation == operation)
+                    .expect("the authored native control");
+                match &control.body {
+                    ControlBody::Effect { binder, .. } | ControlBody::Commit { binder, .. } => {
+                        (*binder).clone()
+                    }
+                    _ => panic!("the typed effect or commit form must retain its binder"),
+                }
+            } else {
+                fsl_package::protocol_view::clause_activation_trigger(
+                    input.admitted_package().expect("native package"),
+                    form.protocol.clause(),
+                )
+                .expect("activation shape")
+                .expect("Each trigger")
+            };
+            let key = input
+                .evaluator
+                .package_node_key(&binder)
+                .expect("admitted binder identity");
+            std::fs::remove_file(ws.path("program.fsl"))
+                .expect("no source during package bounds check");
+            let ModelCheckRefusal::RequiresBound(bound) = capacity_outcome(package)
+                .expect_err("unbounded generation must precede exploration")
+            else {
+                panic!("{name}: expected the existing typed requires-bound refusal");
+            };
+            assert!(bound.domains.expect("the unbounded binder is a domain").iter().any(|(domain, _)| matches!(domain, DomainKey::Node { node, path } if node == &key && path.is_empty())), "{name}: the bound names its actual admitted binder");
+        });
+    }
+}
+
+/// A later record predicate reads the operation's actual Boolean result on both native routes.
+#[trace("FR-226-AC-7", "FR-940-AC-6")]
+#[test]
+fn package_native_operation_result_binder_keeps_true_false_correlation() {
+    use fsl_eval::simulation::protocol::Sc;
+    for (name, constraint, enabled) in [("true", "actual", true), ("false", "not actual", false)] {
+        let ws = Workspace::new(&format!("package-native-actual-result-{name}"));
+        let attempt =
+            crate::fill::attempt("Try", "flag", "FlagPre, FlagPost", "actual", constraint);
+        let run = format!("sequence Main {{ {attempt} event ReadActual by w as (read: Boolean) {{ actual and read }}; }}");
+        let path = native_form_request(&ws, "on origin", "", &run, "read");
+        state_native_flag_result(&ws, enabled);
+        let graph = package_protocol_graph(&ws, &path, Sc, &["w"], true, false, |_, _| {});
+        let attempts: Vec<_> = graph
+            .iter()
+            .flat_map(|state| &state.steps)
+            .filter(|(step, _)| step.node() == Some("Main/Try"))
+            .collect();
+        assert!(
+            !attempts.is_empty(),
+            "{name}: the actual operation executes"
+        );
+        for (step, _) in attempts {
+            assert!(
+                matches!(step.binder_record(), Some(filament_exact::Value::Boolean(value)) if *value == enabled),
+                "{name}: the operation's postcondition supplies its actual result"
+            );
+        }
+        assert_eq!(
+            graph
+                .iter()
+                .flat_map(|state| &state.steps)
+                .any(|(step, _)| step.node() == Some("Main/ReadActual")),
+            enabled,
+            "{name}: a later predicate retains that actual result"
+        );
+    }
 }

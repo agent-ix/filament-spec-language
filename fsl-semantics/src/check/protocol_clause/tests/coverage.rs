@@ -7,6 +7,7 @@ use ix_trace_rs::trace;
 use super::attempt_fixture::attempt_flow;
 use super::{assemble, checks, only_cause, recovery_flow, refusals};
 use crate::check::refusal::ProtocolAnchorCause;
+use crate::check::CheckCause;
 use filament_semantic_value::checking::CheckingLimits;
 
 fn checks_with_header(header: &str, source: &str) {
@@ -322,10 +323,13 @@ fn a_resolving_protocol_with_unchecked_content_still_refuses() {
         "as (applied: Boolean) related by Pays (applied, applied) { true }",
         1,
     );
-    let (refusal, cause) = only_cause(&source);
+    let refusal = only_cause(&source);
     assert_eq!(refusal.cause.code().as_str(), "missing_declaration");
     assert_eq!(refusal.cause.cause(), Some("missing-name"));
-    let ProtocolAnchorCause::MissingRelated { name, span, .. } = cause else {
+    let CheckCause::ProtocolAnchor(cause) = refusal.cause.as_ref() else {
+        panic!("a protocol anchor refusal, got {refusal:?}");
+    };
+    let ProtocolAnchorCause::MissingRelated { name, span, .. } = cause.as_ref() else {
         panic!("a missing relationship, got {cause:?}");
     };
     assert_eq!(name, "Pays");

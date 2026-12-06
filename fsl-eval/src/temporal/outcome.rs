@@ -35,7 +35,7 @@ pub struct InsufficientDataEvaluation {
 }
 
 /// The settlement of a clause on one trace (FR-327 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum TemporalOutcome {
     /// `Completed(true)`: every activation evaluated true. Evidence for this
     /// trace only (`tested`), never `proved` (ADR-014 section 8).
@@ -69,6 +69,26 @@ pub enum TemporalOutcome {
     WindowLimitReached(WindowLimitReached),
 }
 
+/// A repeatable stream read. Ordinary readings are owned; a semantic
+/// incomplete terminal is borrowed from the stream's retained terminal cause.
+#[derive(Debug)]
+pub enum TemporalOutcomeView {
+    /// An ordinary reading produced by this call.
+    Owned(TemporalOutcome),
+    /// The terminal semantic cause retained by the stream.
+    FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
+}
+
+impl TemporalOutcomeView {
+    /// The ADR-013 category of the represented outcome.
+    pub fn category(&self) -> Category {
+        match self {
+            Self::Owned(outcome) => outcome.category(),
+            Self::FamilyIncomplete(_) => Category::Incomplete,
+        }
+    }
+}
+
 impl TemporalOutcome {
     /// The ADR-013 O-16 category of this outcome (FR-327 "Results").
     pub fn category(&self) -> Category {
@@ -86,7 +106,7 @@ impl TemporalOutcome {
 }
 
 /// Why a trace cannot be read at all.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum TemporalRefusal {
     /// Native construction failed before the requested reading completed.
     #[error("native construction failed: {0:?} ")]

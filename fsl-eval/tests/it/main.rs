@@ -109,6 +109,7 @@ mod source_call;
 mod source_clock_scope;
 mod source_object_probabilistic;
 mod source_objects;
+mod source_operation_origins;
 mod stack_safe_automaton;
 mod stack_safe_domain;
 mod stack_safe_fairness;

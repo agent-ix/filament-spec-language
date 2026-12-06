@@ -77,12 +77,12 @@
 //! read-modify-write that applies as a load keeps the read-modify-write's
 //! larger footprint.
 
-use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::protocol::ChannelOverflow;
 use fsl_semantics::source::{CheckedJoinPolicy, CheckedOutstanding, ControlStep, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use filament_checked::model::temporal::FormulaNodeId;
 use fsl_semantics::source::footprint::FootprintRefusal;
@@ -91,7 +91,7 @@ use fsl_semantics::source::TemporalClauseNode;
 use super::access::{InstanceAccess, StateWeakAccesses, ThreadAttempt};
 use super::identity::{PositionAnchor, ProtocolTransition, RegistrationKey, StepKind, ThreadPath};
 use super::memory::{FootprintStep, GatedStep, MemoryModel};
-use super::program::{Cursor, Rest};
+use super::program::{ActivationGuard, Cursor, Rest};
 use super::{
     Disposition, Instance, ProtocolRefusal, ProtocolState, ProtocolSystem, Status, Thread,
 };
@@ -957,7 +957,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 // thread of the template that holds one, so it writes every
                 // such thread's control whether or not the state has a
                 // record, a footprint being static.
-                for (thread, compensating) in &instance.compensating {
+                for (thread, compensating) in &instance.lifecycle.compensating {
                     if compensating.registration.template == index {
                         built.write(control(thread));
                     }
@@ -967,6 +967,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 continue;
             }
             let waiting = instance
+                .lifecycle
                 .registrations
                 .iter()
                 .filter(|(key, registration)| {
@@ -1018,7 +1019,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             | Rest::End => return Err(unknown()),
         };
         let template = self.program.template(index)?;
-        let compensating = instance.compensating.get(path).ok_or_else(unknown)?;
+        let compensating = instance
+            .lifecycle
+            .compensating
+            .get(path)
+            .ok_or_else(unknown)?;
         let key = self.registration_key(&compensating.registration)?;
         if step.registration() != Some(&key) {
             return Err(unknown());
@@ -1141,6 +1146,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// it creates, the membership its trigger records range over and the
     /// model locations its guard reads.
     #[implements("FR-1048-AC-5")]
+    #[implements("FR-226-AC-9", "FR-940-AC-6")]
     fn activate_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -1158,13 +1164,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         if let Some(guard) = &activation.guard {
             let locations = match guard {
-                super::program::Expression::Source(body) => {
+                ActivationGuard::Source(body) => {
                     let parameters =
                         self.slot_parameters(&[self.program.activation_slot, Some(0)])?;
                     self.model
                         .slot_reads(&self.protocol_name, &parameters, body)?
                 }
-                super::program::Expression::Package { slot, .. } => {
+                ActivationGuard::Package(slot) => {
                     self.model.package_slot_reads(&self.protocol_name, slot)?
                 }
             };

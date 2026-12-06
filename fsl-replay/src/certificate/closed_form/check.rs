@@ -19,7 +19,7 @@ pub type ClaimTriple = OccurrenceKey;
 
 /// The closed-form result together with the identity of its originating
 /// obligation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ClosedFormResult {
     /// The obligation whose schedulability claim was analyzed.
     pub originating_obligation: fsl_package::ObligationIdentity,

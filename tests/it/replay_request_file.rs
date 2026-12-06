@@ -258,7 +258,7 @@ impl Fixture {
             }],
             replay_target: RequestTargetWire::function(entry(), site.site.declaration.clone()),
             source: ReplaySource::ClaimFree,
-            invocation: Some(fsl_replay::InvocationDocumentRef {
+            invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
                 authority: "test".to_owned(),
                 identity: "ix://test/invocation".to_owned(),
                 revision_namespace: "test-revisions".to_owned(),

@@ -8,17 +8,51 @@ use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use filament_exact::{ClockPlaceReference, FieldValue, NodeKey, ObjectReference, Value, ValueType};
+use filament_exact::{ClockPlaceReference, NodeKey, ObjectReference, Value, ValueType};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::clock_reference::identity::{
-    Decimal, PathEntry, PlaceIdentity, SlotIndex,
+    Decimal, PathEntry, PlaceIdentity, PopulationProjectionError, SlotIndex,
 };
-use fsl_semantics::model::clock_reference::{encode_identity, is_clock_type};
+use fsl_semantics::model::clock_reference::{encode_identity, encode_identity_text_with};
 
 use super::domain::{
     clock_reference_as_object, clock_reference_paths, ClockSelectorMaxima, Domain,
 };
+use super::walk::{NativeOriginBudget, Walk};
 use super::ModelSystem;
-use crate::simulation::ExpansionStop;
+use crate::simulation::expansion::ExpansionStop;
+
+mod construction;
+
+pub(super) struct ClockReferenceChoices {
+    pub(super) values: Vec<ClockPlaceReference>,
+    pub(super) populations: Vec<NodeKey>,
+}
+
+enum ClockChoiceFailure {
+    Native(ClockDomainRefusal),
+    Diagnostic(ExpansionStop),
+}
+
+enum ClockChoiceFunding<'call, 'constructor> {
+    Ordinary(&'call mut dyn filament_exact::Reservation),
+    Diagnostic {
+        construct: &'call super::walk::DiagnosticValueConstructor<'constructor>,
+        identity: IdentityLimits,
+    },
+}
+
+impl From<ClockDomainRefusal> for ClockChoiceFailure {
+    fn from(error: ClockDomainRefusal) -> Self {
+        Self::Native(error)
+    }
+}
+
+impl From<ExpansionStop> for ClockChoiceFailure {
+    fn from(error: ExpansionStop) -> Self {
+        Self::Diagnostic(error)
+    }
+}
 
 /// Why a `Reference<Clock>` domain cannot be enumerated. None of these is an
 /// empty domain: a caller never ranges a hidden field or parameter over fewer
@@ -57,6 +91,111 @@ pub enum ClockDomainRefusal {
 type Candidates = Result<Vec<ClockPlaceReference>, ClockDomainRefusal>;
 
 impl ModelSystem<'_> {
+    /// The same native clock producer, retaining the population at the point
+    /// each choice is generated or read from its admitted typed seed.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn clock_reference_choices_for(
+        &self,
+        value_type: &ValueType,
+        selectors: Option<&ClockSelectorMaxima>,
+        walk: &Walk<'_, '_>,
+    ) -> Result<Option<ClockReferenceChoices>, ExpansionStop> {
+        self.clock_reference_choices_with_constructor(
+            value_type,
+            selectors,
+            walk.diagnostic_value_constructor
+                .ok_or_else(|| super::walk::stop(super::BROKEN))?,
+            walk.diagnostic_identity
+                .ok_or_else(|| super::walk::stop(super::BROKEN))?,
+        )
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn clock_reference_choices_with_constructor(
+        &self,
+        value_type: &ValueType,
+        selectors: Option<&ClockSelectorMaxima>,
+        construct: &super::walk::DiagnosticValueConstructor<'_>,
+        identity: IdentityLimits,
+    ) -> Result<Option<ClockReferenceChoices>, ExpansionStop> {
+        let mut populations = Vec::new();
+        self.clock_reference_values_with_constructor(
+            value_type,
+            selectors,
+            construct,
+            identity,
+            Some(&mut populations),
+        )
+        .map(|values| {
+            values.map(|values| ClockReferenceChoices {
+                values,
+                populations,
+            })
+        })
+    }
+
+    /// Use the original paid producer without inventing a population column
+    /// for an unattributed initial-state value domain.
+    #[implements("FR-226-AC-13")]
+    pub(super) fn clock_reference_values_with_constructor(
+        &self,
+        value_type: &ValueType,
+        selectors: Option<&ClockSelectorMaxima>,
+        construct: &super::walk::DiagnosticValueConstructor<'_>,
+        identity: IdentityLimits,
+        populations: Option<&mut Vec<NodeKey>>,
+    ) -> Result<Option<Vec<ClockPlaceReference>>, ExpansionStop> {
+        self.diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| super::walk::stop(super::BROKEN))?;
+        let paths = super::walk::prepare_native_values(self, construct, &mut |admission| {
+            let paths =
+                super::domain::clock_reference_paths_with(value_type, self.types, admission);
+            paths.ok_or_else(|| {
+                admission.stopped.take().unwrap_or_else(|| {
+                    crate::simulation::model::ModelKeyExpansionError::Expansion(super::walk::stop(
+                        super::BROKEN,
+                    ))
+                })
+            })
+        })?;
+        if paths.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        match self.build_clock_reference_choices(
+            selectors,
+            ClockChoiceFunding::Diagnostic {
+                construct,
+                identity,
+            },
+            populations,
+        ) {
+            Ok(values) => Ok(Some(values)),
+            Err(ClockChoiceFailure::Diagnostic(stop)) => Err(stop),
+            Err(ClockChoiceFailure::Native(ClockDomainRefusal::TooMany { limit })) => {
+                if let Some(accounting) = &self.diagnostic_budget {
+                    let mut stopped = accounting.stopped.lock().expect("diagnostic stop lock");
+                    if stopped.is_none() {
+                        *stopped = Some(
+                            fsl_foundation::budget::BudgetStop::Limit(
+                                fsl_foundation::diagnostic::LimitExceeded::new(
+                                    fsl_foundation::setting::Setting::ExpansionMaxCandidates,
+                                    limit,
+                                    u128::from(limit) + 1,
+                                ),
+                            )
+                            .into(),
+                        );
+                    }
+                }
+                Err(super::walk::exhausted(
+                    crate::simulation::expansion::ExpansionLimit::MaxCandidates,
+                ))
+            }
+            Err(ClockChoiceFailure::Native(_)) => Ok(None),
+        }
+    }
+
     /// Every valid `Reference<Clock>` identity of this model universe under the
     /// declared selector maxima (FR-106 "Clock-reference domains"): the declared
     /// clock places of each admitted owner, then each identity the initial
@@ -219,83 +358,444 @@ impl ModelSystem<'_> {
         selectors: Option<&ClockSelectorMaxima>,
         allocation: &mut dyn filament_exact::Reservation,
     ) -> Candidates {
+        match self.build_clock_reference_choices(
+            selectors,
+            ClockChoiceFunding::Ordinary(allocation),
+            None,
+        ) {
+            Ok(values) => Ok(values),
+            Err(ClockChoiceFailure::Native(error)) => Err(error),
+            Err(ClockChoiceFailure::Diagnostic(_)) => {
+                unreachable!("ordinary clock production has no diagnostic visitor")
+            }
+        }
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    fn build_clock_reference_choices(
+        &self,
+        selectors: Option<&ClockSelectorMaxima>,
+        funding: ClockChoiceFunding<'_, '_>,
+        mut origins: Option<&mut Vec<NodeKey>>,
+    ) -> Result<Vec<ClockPlaceReference>, ClockChoiceFailure> {
+        let (construct, identity_limits, mut allocation) = match funding {
+            ClockChoiceFunding::Ordinary(allocation) => {
+                (None, IdentityLimits::default(), Some(allocation))
+            }
+            ClockChoiceFunding::Diagnostic {
+                construct,
+                identity,
+            } => (Some(construct), identity, None),
+        };
         let Some(table) = self.input.clock_declarations else {
-            return Err(ClockDomainRefusal::MissingAuthority);
+            return Err(ClockDomainRefusal::MissingAuthority.into());
         };
         let limit = self.limits.max_candidates;
         let mut found = Vec::new();
         let mut seen = BTreeSet::new();
+        let mut diagnostic_seen = Vec::new();
         let mut charged: u128 = 0;
-        let limits = filament_canonical::Limits::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
-        );
+        let limits = filament_canonical::Limits::new(identity_limits.input_bytes);
         let source = table.source_declarations();
         for population in &self.populations {
-            let Some(keys) = self.universes.get(&population.key) else {
+            let keys = match construct {
+                Some(construct) => {
+                    super::walk::prepare_native_values(self, construct, &mut |admission| {
+                        construction::universe_keys(
+                            &self.universes,
+                            &population.key,
+                            &mut construction::Funded(admission),
+                        )
+                    })?
+                }
+                None => self.universes.get(&population.key),
+            };
+            let Some(keys) = keys else {
                 continue;
             };
-            let scope = fsl_semantics::model::key::population_node_key(&population.key)
-                .ok()
-                .and_then(|node| source.declaration_scope_for_node(&node))
-                .or_else(|| source.catalog_scope(&population.key))
-                .cloned()
-                .or_else(|| source.scope(&population.key).ok());
+            let scope = match construct {
+                Some(construct) => {
+                    let node = super::walk::population_choice(self, &population.key)?;
+                    let scope = super::walk::prepare_native_values(
+                        self,
+                        construct,
+                        &mut |admission| {
+                            source.population_scope_with(&population.key, Some(&node), admission.budget).map_err(|error| match error {
+                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Denied => super::ModelKeyError::Denied.into(),
+                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Allocation { requested } => super::ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation { requested }).into(),
+                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::SizeOverflow => super::ModelKeyError::SizeOverflow.into(),
+                            fsl_semantics::model::object_environment::ReferenceOriginProjectionError::Unavailable { .. } | fsl_semantics::model::object_environment::ReferenceOriginProjectionError::InvalidPrefix { .. } => super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN)),
+                        })
+                        },
+                    )?;
+                    // The inner original source-key fault remains separate
+                    // from any failed admission above, as on the native path.
+                    scope.ok()
+                }
+                None => {
+                    let node = fsl_semantics::model::key::population_node_key(&population.key).ok();
+                    source.population_scope(&population.key, node.as_ref()).ok()
+                }
+            };
             let Some(scope) = scope else {
                 continue;
             };
             for key in keys {
-                let Some(object) = self.initial_base.iter().find_map(|state| {
-                    state
-                        .state()
-                        .populations
-                        .get(&population.key)?
-                        .get(key.as_str())
-                }) else {
+                let object = match construct {
+                    Some(construct) => {
+                        super::walk::prepare_native_values(self, construct, &mut |admission| {
+                            construction::initial_object(
+                                &self.initial_base,
+                                &population.key,
+                                key,
+                                &mut construction::Funded(admission),
+                            )
+                        })?
+                    }
+                    None => self.initial_base.iter().find_map(|state| {
+                        state
+                            .state()
+                            .populations
+                            .get(&population.key)?
+                            .get(key.as_str())
+                    }),
+                };
+                let Some(object) = object else {
                     continue;
                 };
-                let Ok(owner) = self.model.object_reference(&object.type_identity, key) else {
-                    continue;
+                let owner = match construct {
+                    Some(construct) => {
+                        let value = super::walk::construct_native_value(
+                            self,
+                            construct,
+                            &mut |admission| {
+                                Ok(admission
+                                    .object_reference(&self.model, &object.type_identity, key)
+                                    .map(Value::Reference))
+                            },
+                        )?;
+                        match value {
+                            Some(Value::Reference(owner)) => owner,
+                            None => continue,
+                            Some(_) => {
+                                return Err(ClockChoiceFailure::Diagnostic(super::walk::stop(
+                                    super::BROKEN,
+                                )))
+                            }
+                        }
+                    }
+                    None => match self.model.object_reference(&object.type_identity, key) {
+                        Ok(owner) => owner,
+                        Err(_) => continue,
+                    },
                 };
                 for (node, place) in table.run_places() {
-                    if !self
-                        .types
-                        .conforms(owner.object_type().clone(), place.owner.clone())
-                    {
+                    let conforms = match construct {
+                        Some(construct) => {
+                            super::walk::prepare_native_values(self, construct, &mut |admission| {
+                                let conforms = admission.conforms(
+                                    self.types,
+                                    owner.object_type(),
+                                    &place.owner,
+                                );
+                                admission.required(conforms)
+                            })?
+                        }
+                        None => self
+                            .types
+                            .conforms(owner.object_type().clone(), place.owner.clone()),
+                    };
+                    if !conforms {
                         continue;
                     }
-                    let ranges = selector_ranges(&place.template.path, node, selectors)?;
+                    let ranges = match construct {
+                        Some(construct) => super::walk::prepare_native_values(
+                            self,
+                            construct,
+                            &mut |admission| {
+                                construction::ranges(
+                                    &place.template.path,
+                                    node,
+                                    selectors,
+                                    &mut construction::Funded(admission),
+                                )
+                            },
+                        )??,
+                        None => selector_ranges(&place.template.path, node, selectors)?,
+                    };
                     // Charge the count before any identity is built.
                     let count = ranges.iter().fold(1_u128, |total, (_, maximum)| {
                         total.saturating_mul(u128::from(*maximum))
                     });
                     charged = charged.saturating_add(count);
                     if charged > u128::from(limit) {
-                        return Err(ClockDomainRefusal::TooMany { limit });
+                        if construct.is_some() {
+                            if let Some(accounting) = &self.diagnostic_budget {
+                                let mut stopped =
+                                    accounting.stopped.lock().expect("diagnostic stop lock");
+                                if stopped.is_none() {
+                                    *stopped = Some(fsl_foundation::budget::BudgetStop::Limit(
+                                        fsl_foundation::diagnostic::LimitExceeded::new(
+                                            fsl_foundation::setting::Setting::ExpansionMaxCandidates,
+                                            limit,
+                                            charged,
+                                        ),
+                                    ).into());
+                                }
+                            }
+                            return Err(ClockChoiceFailure::Diagnostic(super::walk::exhausted(
+                                crate::simulation::expansion::ExpansionLimit::MaxCandidates,
+                            )));
+                        }
+                        return Err(ClockDomainRefusal::TooMany { limit }.into());
                     }
-                    for indices in product(&ranges) {
-                        let identity = PlaceIdentity {
-                            population: scope.clone(),
-                            owner: key.clone(),
-                            template: place.template.as_ref().clone(),
-                            indices,
-                        };
-                        let Ok(reference) = encode_identity(&owner, &identity, limits) else {
-                            continue;
-                        };
-                        let reference = match ClockPlaceReference::new(
-                            owner.universe().clone(),
-                            reference.object().as_str(),
-                            &mut *allocation,
-                        ) {
-                            Ok(reference) => reference,
-                            Err(filament_exact::ClockPlaceReferenceError::Construction(_)) => {
-                                continue;
+                    let tuples = match construct {
+                        Some(construct) => {
+                            super::walk::prepare_native_values(self, construct, &mut |admission| {
+                                construction::product(&ranges, &mut construction::Funded(admission))
+                            })?
+                        }
+                        None => product(&ranges)?,
+                    };
+                    for indices in tuples {
+                        let identity = match construct {
+                            Some(construct) => {
+                                let mut indices = Some(indices);
+                                super::walk::prepare_native_values(
+                                    self,
+                                    construct,
+                                    &mut |admission| {
+                                        let population = admission.clock_scope_copy(&scope);
+                                        let population = admission.required(population)?;
+                                        let owner = admission.text(key);
+                                        let owner = admission.required(owner)?;
+                                        let template =
+                                            admission.clock_template_copy(place.template.as_ref());
+                                        let template = admission.required(template)?;
+                                        Ok(PlaceIdentity {
+                                            population,
+                                            owner,
+                                            template,
+                                            indices: indices.take().ok_or_else(|| {
+                                                super::ModelKeyExpansionError::Expansion(
+                                                    super::walk::stop(super::BROKEN),
+                                                )
+                                            })?,
+                                        })
+                                    },
+                                )?
                             }
-                            Err(failure) => {
-                                return Err(ClockDomainRefusal::NativeConstruction(failure));
+                            None => PlaceIdentity {
+                                population: scope.clone(),
+                                owner: key.clone(),
+                                template: place.template.as_ref().clone(),
+                                indices,
+                            },
+                        };
+                        let reference = match construct {
+                            Some(construct) => {
+                                let mut invalid_identity = false;
+                                let value = super::walk::construct_native_value(
+                                    self,
+                                    construct,
+                                    &mut |admission| {
+                                        use fsl_semantics::model::clock_reference::identity::IdentityError;
+                                        let text = match encode_identity_text_with(
+                                        &owner,
+                                        &identity,
+                                        limits,
+                                        admission.budget,
+                                    ) {
+                                        Ok(text) => text,
+                                        Err(IdentityError::Preparation(never)) => match never {},
+                                        Err(IdentityError::Malformed) => {
+                                            invalid_identity = true;
+                                            return Ok(None);
+                                        }
+                                        Err(IdentityError::Canonical(
+                                            filament_canonical::Error::ReservationDenied { .. }
+                                            | filament_canonical::Error::AdmissionDenied {
+                                                request:
+                                                    filament_canonical::ReservationRequest::Capacity { .. }
+                                                    | filament_canonical::ReservationRequest::Work { .. }
+                                                    | filament_canonical::ReservationRequest::Initialized { .. },
+                                            },
+                                        )) => return Err(super::ModelKeyError::Denied.into()),
+                                        Err(IdentityError::Canonical(error @ (
+                                            filament_canonical::Error::Limit(_)
+                                            | filament_canonical::Error::Allocation { .. }
+                                        ))) => {
+                                            return Err(super::ModelKeyError::Encoding(
+                                                crate::simulation::EncodingRefusal::of(
+                                                    &error,
+                                                    identity_limits,
+                                                ),
+                                            ).into());
+                                        }
+                                        Err(original) => {
+                                            return Err(admission.budget.preserve_clock_identity_failure(original));
+                                        }
+                                    };
+                                        let copied =
+                                            admission.node_copy_room(owner.universe().root_type());
+                                        admission.required(copied)?;
+                                        let result = ClockPlaceReference::new_with_funding(
+                                            owner.universe().clone(),
+                                            &text,
+                                            &mut |request| {
+                                                use filament_exact::ValueFundingRequest;
+                                                let initialized = match request {
+                                                    ValueFundingRequest::Work { units } => {
+                                                        let worked = admission.work(units);
+                                                        return admission.required(worked);
+                                                    }
+                                                    ValueFundingRequest::Reserve { bytes } => {
+                                                        return admission
+                                                            .budget
+                                                            .permit_allocation(bytes)
+                                                            .map_err(|_| {
+                                                                super::ModelKeyError::Denied.into()
+                                                            });
+                                                    }
+                                                    ValueFundingRequest::InitializePayload {
+                                                        initialized_bytes,
+                                                    } => initialized_bytes,
+                                                    ValueFundingRequest::InitializeInteger {
+                                                        previous_limbs32,
+                                                        initialized_limbs32,
+                                                    } => previous_limbs32
+                                                        .checked_add(initialized_limbs32)
+                                                        .and_then(|total| {
+                                                            total.div_ceil(2).checked_sub(
+                                                                previous_limbs32.div_ceil(2),
+                                                            )
+                                                        })
+                                                        .and_then(|delta| delta.checked_mul(8))
+                                                        .ok_or(
+                                                            super::ModelKeyError::SizeOverflow,
+                                                        )?,
+                                                };
+                                                let stored = admission.storage(initialized);
+                                                admission.required(stored)
+                                            },
+                                        );
+                                        match result {
+                                            Ok(Ok(reference)) => {
+                                                Ok(Some(Value::ClockReference(reference)))
+                                            }
+                                            Ok(Err(_original_construction_refusal)) => {
+                                                invalid_identity = true;
+                                                Ok(None)
+                                            }
+                                            Err(filament_exact::IdentityCopyError::Policy(
+                                                original,
+                                            )) => Err(original),
+                                            Err(
+                                                filament_exact::IdentityCopyError::Allocation {
+                                                    requested,
+                                                },
+                                            ) => Err(super::ModelKeyError::Encoding(
+                                                crate::simulation::EncodingRefusal::Allocation {
+                                                    requested,
+                                                },
+                                            )
+                                            .into()),
+                                            Err(filament_exact::IdentityCopyError::Capacity {
+                                                requested,
+                                            }) => {
+                                                Err(admission.budget.preserve_clock_copy_failure(
+                                                    filament_exact::IdentityCopyError::Capacity {
+                                                        requested,
+                                                    },
+                                                ))
+                                            }
+                                        }
+                                    },
+                                )?;
+                                if invalid_identity {
+                                    return Err(ClockDomainRefusal::InvalidAdmittedSeed.into());
+                                }
+                                match value {
+                                    Some(Value::ClockReference(reference)) => reference,
+                                    None => continue,
+                                    Some(_) => {
+                                        return Err(ClockChoiceFailure::Diagnostic(
+                                            super::walk::stop(super::BROKEN),
+                                        ))
+                                    }
+                                }
+                            }
+                            None => {
+                                let Ok(reference) = encode_identity(&owner, &identity, limits)
+                                else {
+                                    continue;
+                                };
+                                let reference = match ClockPlaceReference::new(
+                                    owner.universe().clone(),
+                                    reference.object().as_str(),
+                                    allocation.as_deref_mut().ok_or_else(|| {
+                                        ClockChoiceFailure::Diagnostic(super::walk::stop(
+                                            super::BROKEN,
+                                        ))
+                                    })?,
+                                ) {
+                                    Ok(reference) => reference,
+                                    Err(
+                                        filament_exact::ClockPlaceReferenceError::Construction(_),
+                                    ) => continue,
+                                    Err(original) => {
+                                        return Err(ClockDomainRefusal::NativeConstruction(
+                                            original,
+                                        )
+                                        .into())
+                                    }
+                                };
+                                reference
                             }
                         };
-                        if seen.insert(reference.clone()) {
+                        let inserted = match construct {
+                            Some(construct) => super::walk::prepare_native_values(
+                                self,
+                                construct,
+                                &mut |admission| {
+                                    construction::insert(
+                                        &mut diagnostic_seen,
+                                        &reference,
+                                        &mut construction::Funded(admission),
+                                    )
+                                },
+                            )?,
+                            None => seen.insert(reference.clone()),
+                        };
+                        if inserted {
+                            if let Some(origins) = &mut origins {
+                                super::walk::fund_reference_origins(
+                                    self,
+                                    std::mem::size_of::<NodeKey>(),
+                                    1,
+                                )
+                                .map_err(Walk::origin_failure)?;
+                                let population =
+                                    super::walk::population_choice(self, &population.key)?;
+                                origins
+                                    .try_reserve_exact(1)
+                                    .map_err(|_| super::walk::stop(super::EXHAUSTED))?;
+                                origins.push(population);
+                            }
+                            if let Some(construct) = construct {
+                                super::walk::prepare_native_values(
+                                    self,
+                                    construct,
+                                    &mut |admission| {
+                                        let result = admission.room(&mut found, 1);
+                                        result.ok_or_else(|| {
+                                        admission.stopped.take().unwrap_or_else(|| {
+                                            crate::simulation::model::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
+                                        })
+                                    })
+                                    },
+                                )?;
+                            }
                             found.push(reference);
                         }
                     }
@@ -311,19 +811,107 @@ impl ModelSystem<'_> {
                 .flat_map(|objects| objects.values())
             {
                 for value in object.fields.values() {
-                    collect_clock_references_using(
-                        value,
-                        &mut admitted,
-                        &mut charged,
-                        limit,
-                        allocation,
-                    )?;
+                    match construct {
+                        Some(construct) => super::walk::prepare_native_values(
+                            self,
+                            construct,
+                            &mut |admission| {
+                                construction::collect(
+                                    value,
+                                    &mut admitted,
+                                    &mut charged,
+                                    limit,
+                                    &mut construction::Funded(admission),
+                                )
+                            },
+                        )??,
+                        None => collect_clock_references_using(
+                            value,
+                            &mut admitted,
+                            &mut charged,
+                            limit,
+                            allocation.as_deref_mut().ok_or_else(|| {
+                                ClockChoiceFailure::Diagnostic(super::walk::stop(super::BROKEN))
+                            })?,
+                        )?,
+                    }
                 }
             }
         }
-        admitted.sort();
+        match construct {
+            Some(construct) => {
+                super::walk::prepare_native_values(self, construct, &mut |admission| {
+                    construction::sort(&mut admitted, &mut construction::Funded(admission))
+                })?
+            }
+            None => admitted.sort(),
+        }
         for reference in admitted {
-            if seen.insert(reference.clone()) {
+            let inserted = match construct {
+                Some(construct) => {
+                    super::walk::prepare_native_values(self, construct, &mut |admission| {
+                        construction::insert(
+                            &mut diagnostic_seen,
+                            &reference,
+                            &mut construction::Funded(admission),
+                        )
+                    })?
+                }
+                None => seen.insert(reference.clone()),
+            };
+            if inserted {
+                if let Some(origins) = &mut origins {
+                    super::walk::fund_reference_origins(self, std::mem::size_of::<NodeKey>(), 1)
+                        .map_err(Walk::origin_failure)?;
+                    let population_scope = PlaceIdentity::population_with(
+                        reference.text(),
+                        &mut NativeOriginBudget(self),
+                    )
+                    .map_err(|error| match error {
+                        PopulationProjectionError::Denied
+                        | PopulationProjectionError::Allocation { .. }
+                        | PopulationProjectionError::SizeOverflow => {
+                            ClockChoiceFailure::Diagnostic(super::walk::stop(super::EXHAUSTED))
+                        }
+                        PopulationProjectionError::Identity(_) => {
+                            ClockChoiceFailure::Native(ClockDomainRefusal::InvalidAdmittedSeed)
+                        }
+                    })?;
+                    let population = match population_scope {
+                        fsl_semantics::model::clock_reference::identity::DeclarationScope::Model { identity, declaration } => {
+                            let declared = filament_checked::key::DeclarationKey { package: identity, node: declaration };
+                            let mut found = None;
+                            for population in &self.populations {
+                                super::walk::fund_reference_origins(self, 0, 1).map_err(Walk::origin_failure)?;
+                                if fsl_semantics::model::key::declaration_equal_with_work(&population.key, &declared, &mut |units| super::walk::fund_reference_origins(self, 0, units)).map_err(Walk::origin_failure)? {
+                                    found = Some(&population.key);
+                                    break;
+                                }
+                            }
+                            super::walk::population_choice(self, found.ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?)?
+                        }
+                        scope @ fsl_semantics::model::clock_reference::identity::DeclarationScope::Source { .. } => {
+                            let population = source.node_for_scope_with_work(&scope, &mut |units| super::walk::fund_reference_origins(self, 0, units)).map_err(Walk::origin_failure)?.ok_or(ClockDomainRefusal::InvalidAdmittedSeed)?;
+                            super::walk::copied_population_choice(self, population)?
+                        }
+                    };
+                    origins
+                        .try_reserve_exact(1)
+                        .map_err(|_| super::walk::stop(super::EXHAUSTED))?;
+                    origins.push(population);
+                }
+                if let Some(construct) = construct {
+                    super::walk::prepare_native_values(self, construct, &mut |admission| {
+                        let result = admission.room(&mut found, 1);
+                        result.ok_or_else(|| {
+                            admission.stopped.take().unwrap_or_else(|| {
+                                crate::simulation::model::ModelKeyExpansionError::Expansion(
+                                    super::walk::stop(super::BROKEN),
+                                )
+                            })
+                        })
+                    })?;
+                }
                 found.push(reference);
             }
         }
@@ -353,6 +941,7 @@ fn collect_clock_references(
     )
 }
 
+#[implements("FR-1040-AC-13", "FR-226-AC-13")]
 fn collect_clock_references_using(
     value: &Value,
     references: &mut Vec<ClockPlaceReference>,
@@ -360,61 +949,13 @@ fn collect_clock_references_using(
     limit: u64,
     allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<(), ClockDomainRefusal> {
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        // Children are pushed in reverse, so the first child is visited next.
-        let first_child = pending.len();
-        match value {
-            Value::ClockReference(reference) => {
-                charge_seed(work, limit)?;
-                references.push(reference.clone());
-            }
-            Value::Reference(reference) if is_clock_type(reference.object_type()) => {
-                charge_seed(work, limit)?;
-                references.push(
-                    ClockPlaceReference::new(
-                        reference.universe().clone(),
-                        reference.object().as_str(),
-                        &mut *allocation,
-                    )
-                    .map_err(|failure| match failure {
-                        filament_exact::ClockPlaceReferenceError::Construction(_) => {
-                            ClockDomainRefusal::InvalidAdmittedSeed
-                        }
-                        failure => ClockDomainRefusal::NativeConstruction(failure),
-                    })?,
-                );
-            }
-            Value::Option(option) => pending.extend(option.payload()),
-            Value::Collection(collection) => pending.extend(collection.elements()),
-            Value::Composite(composite) => {
-                pending.extend(composite.slots().iter().filter_map(|slot| match slot {
-                    FieldValue::Present(value) => Some(value),
-                    FieldValue::Absent | FieldValue::Null => None,
-                }));
-            }
-            Value::Union(union) => pending.extend(union.payload()),
-            Value::Map(map) => pending.extend(map.entries().iter().map(|(_, value)| value)),
-            Value::Boolean(_)
-            | Value::Integer(_)
-            | Value::Rational(_)
-            | Value::Decimal(_)
-            | Value::Float(_)
-            | Value::Quantity(_)
-            | Value::Text(_)
-            | Value::String(_)
-            | Value::Bytes(_)
-            | Value::JsonObject(_)
-            | Value::Reference(_)
-            | Value::Uuid(_)
-            | Value::Timestamp(_)
-            | Value::Enum(_)
-            | Value::Population(_)
-            | Value::UnavailableSequenceOccurrence => {}
-        }
-        pending[first_child..].reverse();
-    }
-    Ok(())
+    construction::collect(
+        value,
+        references,
+        work,
+        limit,
+        &mut construction::Plain(allocation),
+    )?
 }
 
 fn charge_seed(work: &mut u128, limit: u64) -> Result<(), ClockDomainRefusal> {
@@ -431,60 +972,21 @@ fn selector_ranges(
     node: &NodeKey,
     selectors: Option<&ClockSelectorMaxima>,
 ) -> Result<Vec<(Decimal, u64)>, ClockDomainRefusal> {
-    let derived = selectors.and_then(|maxima| maxima.get(node));
-    let mut slot = 0_usize;
-    let mut ranges = Vec::new();
-    for (position, entry) in path.iter().enumerate() {
-        let PathEntry::Collection { shape, .. } = entry else {
-            continue;
-        };
-        let maximum = match derived.and_then(|maxima| maxima.get(slot)).copied() {
-            Some(maximum) => maximum,
-            None => match &shape.maximum {
-                Some(declared) => declared.as_str().parse::<u64>().map_err(|_| {
-                    ClockDomainRefusal::UnparseableMaximum {
-                        clock: node.clone(),
-                        maximum: declared.as_str().to_owned(),
-                    }
-                })?,
-                None => {
-                    return Err(ClockDomainRefusal::UnboundedSlot {
-                        clock: node.clone(),
-                        slot,
-                    });
-                }
-            },
-        };
-        slot += 1;
-        let position =
-            u64::try_from(position).map_err(|_| ClockDomainRefusal::UnparseableMaximum {
-                clock: node.clone(),
-                maximum: position.to_string(),
-            })?;
-        ranges.push((Decimal::from(position), maximum));
-    }
-    Ok(ranges)
+    construction::ranges(
+        path,
+        node,
+        selectors,
+        &mut construction::Plain(&mut fsl_foundation::native_allocation::NoQuotaReservation),
+    )?
 }
 
 /// Every selector tuple below the given maxima, the first slot most
 /// significant, ascending.
-fn product(ranges: &[(Decimal, u64)]) -> Vec<Vec<SlotIndex>> {
-    let mut tuples = vec![Vec::new()];
-    for (position, maximum) in ranges {
-        let mut next = Vec::new();
-        for prefix in &tuples {
-            for index in 0..*maximum {
-                let mut tuple: Vec<SlotIndex> = prefix.clone();
-                tuple.push(SlotIndex {
-                    path_position: position.clone(),
-                    index: Decimal::from(index),
-                });
-                next.push(tuple);
-            }
-        }
-        tuples = next;
-    }
-    tuples
+fn product(ranges: &[(Decimal, u64)]) -> Result<Vec<Vec<SlotIndex>>, ClockDomainRefusal> {
+    construction::product(
+        ranges,
+        &mut construction::Plain(&mut fsl_foundation::native_allocation::NoQuotaReservation),
+    )
 }
 #[cfg(test)]
 mod tests {
@@ -609,10 +1111,11 @@ mod tests {
 #[cfg(test)]
 mod walk_tests {
     use filament_exact::{ClockPlaceReference, FieldValue, Value};
+    use fsl_semantics::model::clock_reference::is_clock_type;
     use ix_trace_rs::trace;
 
     use super::super::frames::shapes::{self, on_small_stack, Rng};
-    use super::{charge_seed, collect_clock_references, is_clock_type, ClockDomainRefusal};
+    use super::{charge_seed, collect_clock_references, ClockDomainRefusal};
 
     /// The recursive body [`collect_clock_references`] replaced.
     fn recursive(

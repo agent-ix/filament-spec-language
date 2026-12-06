@@ -102,6 +102,9 @@ pub enum NativeRunResultError {
     /// The canonical encoder could not write the report.
     #[error("cannot encode clause-run result canonically: {0}")]
     Canonical(#[from] filament_canonical::Error),
+    /// A semantic-incomplete result has not reached its owner-funded field boundary.
+    #[error("semantic-incomplete projection has not been admitted by its owner: {0:?}")]
+    IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
 }
 
 /// A refused `native-run-result/2` read, with the failing wire member named.
@@ -504,11 +507,13 @@ impl ClauseRunRecord {
                     cause,
                     fields,
                     occurrence_index,
+                    value_path,
                 } => NativeRunOutcome::FamilyIncomplete {
                     code,
                     cause,
                     fields: fields.as_ref(),
                     occurrence_index: *occurrence_index,
+                    value_path: value_path.as_ref(),
                 },
             })
     }
@@ -575,6 +580,8 @@ pub enum NativeRunOutcome<'a> {
         fields: Option<&'a BTreeMap<String, String>>,
         /// The source occurrence index, when supplied by the cause.
         occurrence_index: Option<usize>,
+        /// Exact typed FR-207 source path in its canonical wire form.
+        value_path: Option<&'a serde_json::Value>,
     },
 }
 
@@ -711,6 +718,18 @@ fn kernel_causes(code: &str) -> Option<&'static [&'static str]> {
         | "ieee_rational_out_of_domain" => Some(&["outside-domain"]),
         _ => None,
     }
+}
+
+/// Reuse the native kernel diagnostic owner's closed cause rows.
+#[implements("FSpec-FR-331-AC-80")]
+pub(crate) fn kernel_diagnostic_pair(code: &str, cause: &str) -> bool {
+    kernel_causes(code).is_some_and(|causes| causes.contains(&cause))
+}
+
+/// Required catalog-owned kernel payload names, shared by both native readers.
+#[implements("FSpec-FR-331-AC-80")]
+pub(crate) fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
+    kernel_fields(code)
 }
 
 fn validate_refused_outcome(outcome: &Outcome) -> Result<(), NativeRunReadError> {
@@ -2607,8 +2626,10 @@ mod family_incomplete_call_wire_tests {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
-            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
             occurrence_index: Some(2),
+            value_path: None,
+            source: None,
         };
         let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(
             CallOutcome::FamilyIncomplete(cause),
@@ -2687,6 +2708,7 @@ impl Disposition {
         counterexample: Option<&crate::ClauseRunCounterexample>,
         selection: Option<&super::ClauseRunSelection>,
         refused_at: Option<u64>,
+        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Self::new(value.stage(), Category::of(value.category()), None);
         result.truth = value.truth();
@@ -3143,16 +3165,29 @@ impl Disposition {
                     result.outcome = Some(Outcome::metered(&incomplete.record));
                 }
                 CallOutcome::FamilyIncomplete(cause) => {
+                    let fields = cause
+                        .projected_fields()
+                        .map_err(NativeRunResultError::IncompleteProjection)?
+                        .map(|fields| {
+                            let owner = output_owner
+                                .as_deref_mut()
+                                .ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
+                            crate::projected_fields_json(fields, owner)
+                        })
+                        .transpose()
+                        .map_err(NativeRunResultError::Witness)?;
+                    let value_path = cause
+                        .source_value_path()
+                        .map(|path| {
+                            crate::runtime_value_path_json(path, output_owner.as_deref_mut())
+                        })
+                        .transpose()?;
                     result.outcome = Some(Outcome::FamilyIncomplete {
                         code: cause.code.clone(),
                         cause: cause.cause.clone(),
-                        fields: cause.fields.as_ref().map(|fields| {
-                            fields
-                                .iter()
-                                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                                .collect()
-                        }),
+                        fields,
                         occurrence_index: cause.occurrence_index,
+                        value_path,
                     });
                 }
                 CallOutcome::RelationshipIncomplete(_) => {
@@ -3185,7 +3220,8 @@ impl Disposition {
                 ));
             }
             ClauseDisposition::Temporal(verdict) => {
-                let (wire, outcome) = temporal::verdict_wire(verdict, counterexample)?;
+                let (wire, outcome) =
+                    temporal::verdict_wire(verdict, counterexample, output_owner.as_deref_mut())?;
                 // FR-267: an `Undefined` that is a violation does not hold.
                 if matches!(wire, temporal::TemporalWire::Undefined { .. }) {
                     result.truth = Some(false);
@@ -3495,7 +3531,7 @@ pub fn temporal_disposition_json(
                     )
                 }
                 _ => {
-                    let (wire, outcome) = temporal::verdict_wire(&verdict, None)?;
+                    let (wire, outcome) = temporal::verdict_wire(&verdict, None, None)?;
                     (
                         category,
                         basis,
@@ -3750,11 +3786,13 @@ pub fn same_clause_run_disposition(
             before.counterexample.as_ref(),
             selection,
             before.refused_at,
+            None,
         )? == Disposition::of(
             &after.disposition,
             after.counterexample.as_ref(),
             selection,
             after.refused_at,
+            None,
         )?)
 }
 
@@ -3784,7 +3822,21 @@ pub fn write_clause_run_result_for_with_extraction(
     extraction: Option<ExtractionRecord>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
     check_report(report, selection)?;
-    write_document(report, selection, extraction)
+    write_document(report, selection, extraction, None)
+}
+
+/// Write a clause result at its originating request's funded output boundary.
+///
+/// The caller supplies the request-scoped owner shared with field projection;
+/// this function charges canonical path and document bytes to that same owner.
+pub fn write_clause_run_result_for_with_admission(
+    report: &ClauseRunReport,
+    selection: Option<&super::ClauseRunSelection>,
+    extraction: Option<ExtractionRecord>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Vec<u8>, NativeRunResultError> {
+    check_report(report, selection)?;
+    write_document(report, selection, extraction, Some(output_owner))
 }
 
 /// The refusals every writer applies before it writes a clause run: a model
@@ -3849,6 +3901,7 @@ fn write_document(
     report: &ClauseRunReport,
     selection: Option<&super::ClauseRunSelection>,
     extraction: Option<ExtractionRecord>,
+    mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Vec<u8>, NativeRunResultError> {
     let witness = report.witness.as_ref().map(RecordWire::of).transpose()?;
     let ledger = report
@@ -3877,6 +3930,7 @@ fn write_document(
             report.counterexample.as_ref(),
             selection,
             report.refused_at,
+            output_owner.as_deref_mut(),
         )?,
         usage: Usage {
             admission: AdmissionUsage {
@@ -3949,11 +4003,22 @@ fn write_document(
         evidence_ledger: correction.map(|correction| correction.ledger.clone()),
     };
     let json = serde_json::to_vec(&document)?;
+    if let Some(owner) = output_owner.as_deref_mut() {
+        owner
+            .admit_output_bytes(json.len())
+            .map_err(crate::CauseCodecError::OutputAdmission)
+            .map_err(NativeRunResultError::Witness)?;
+    }
     let parsed = filament_canonical::read(&json, u64::MAX)?;
-    Ok(filament_canonical::to_vec(
-        &parsed.root(),
-        filament_canonical::Limits::new(u64::MAX),
-    )?)
+    let canonical =
+        filament_canonical::to_vec(&parsed.root(), filament_canonical::Limits::new(u64::MAX))?;
+    if let Some(owner) = output_owner.as_deref_mut() {
+        owner
+            .admit_output_bytes(canonical.len())
+            .map_err(crate::CauseCodecError::OutputAdmission)
+            .map_err(NativeRunResultError::Witness)?;
+    }
+    Ok(canonical)
 }
 
 /// FR-641-AC-8: the limits member of a run over `selection`: a `model`

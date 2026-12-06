@@ -142,7 +142,7 @@ pub enum SmtProofCertificate {
 }
 
 /// What an SMT proof check that rejects nothing returns (FR-314).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum SmtProofCheck {
     /// The original native query constructor failed physically.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),

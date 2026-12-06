@@ -11,17 +11,17 @@ use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, Se
 use ix_trace_rs::implements;
 
 use super::walk::{exhausted, rows_of, stop, Row, Walk};
-use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, BROKEN};
+use super::{
+    ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, SharedClauseOutcome,
+    BROKEN,
+};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::value::ClauseSetOutcome;
 
 /// How one clause evaluation decided.
-pub enum Verdict {
-    /// The evaluated clause returned Boolean true.
+pub(crate) enum Verdict {
     True,
-    /// The evaluated clause returned Boolean false.
     False,
-    /// The original non-Boolean, partial or incomplete outcome.
     Undecided(ClauseOutcome),
 }
 
@@ -29,43 +29,39 @@ pub enum Verdict {
 ///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only variant
 /// (FR-063), so the two real arms are tested in turn.
-#[implements("FR-090-AC-27")]
-pub fn verdict(
-    outcome: &FamilyOutcome<Value>,
+pub(crate) fn verdict(
+    outcome: FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
-    meter: &mut filament_exact::Meter,
 ) -> Verdict {
-    if let FamilyOutcome::Evaluated(kernel) = outcome {
-        return match kernel {
+    match outcome {
+        FamilyOutcome::Evaluated(kernel) => match kernel {
             Outcome::Completed(Value::Boolean(true)) => Verdict::True,
             Outcome::Completed(Value::Boolean(false)) => Verdict::False,
             Outcome::Completed(_) => Verdict::Undecided(ClauseOutcome::NotBoolean),
             Outcome::Undefined(undefined) => {
-                Verdict::Undecided(ClauseOutcome::KernelUndefined(undefined.clone()))
+                Verdict::Undecided(ClauseOutcome::KernelUndefined(undefined))
             }
-            Outcome::Refused(refusal) => {
-                Verdict::Undecided(ClauseOutcome::KernelRefused(refusal.clone()))
-            }
+            Outcome::Refused(refusal) => Verdict::Undecided(ClauseOutcome::KernelRefused(refusal)),
             Outcome::Incomplete(incomplete) => {
-                Verdict::Undecided(ClauseOutcome::Incomplete(incomplete.clone()))
+                Verdict::Undecided(ClauseOutcome::Incomplete(incomplete))
             }
-        };
-    }
-    if let FamilyOutcome::FamilyEvaluated(family) = outcome {
-        return Verdict::Undecided(match family {
+        },
+        FamilyOutcome::FamilyEvaluated(family) => Verdict::Undecided(match family {
             FamilyResult::Refused(cause) => ClauseOutcome::family_refusal(cause.as_ref(), location),
             FamilyResult::Undefined(cause) => {
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
             FamilyResult::Incomplete(cause) => {
-                ClauseOutcome::from_incomplete_cause(cause.as_ref(), meter, location.cloned())
+                ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
             }
-        });
+        }),
+        #[cfg(seam_probe)]
+        FamilyOutcome::__SeamProbe => Verdict::Undecided(ClauseOutcome::NotBoolean),
     }
-    Verdict::Undecided(ClauseOutcome::NotBoolean)
 }
 
 /// The observations of an invariant over one object of the state.
+#[implements("FR-226-AC-13")]
 pub(super) fn invariant_observations(
     walk: &Walk<'_, '_>,
     clause: &ClauseInfo,
@@ -74,7 +70,7 @@ pub(super) fn invariant_observations(
     AdmittedObservations {
         usage: AdmissionUsage::default(),
         clause: clause.identity.clone(),
-        current: Some(walk.observation.clone()),
+        current: Some(walk.observation.as_ref().clone()),
         pre: None,
         post: None,
         self_object: walk.rows[row].reference.clone(),
@@ -145,7 +141,7 @@ fn evaluate_invariants(
                 clause: clause.name.clone(),
                 self_object: reference.clone(),
                 anchor: walk.state.required_anchor()?.clone(),
-                evaluation,
+                evaluation: std::sync::Arc::new(evaluation),
             }),
         }
         Ok(())
@@ -223,9 +219,8 @@ fn visit_invariants(
                 )));
             }
             let verdict = verdict(
-                &evaluation.evaluation.outcome,
+                evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
-                &mut walk.meter(),
             );
             if let Verdict::Undecided(outcome) = &verdict {
                 if let Some(stop) = outcome.allocation_stop() {
@@ -267,7 +262,7 @@ pub(super) fn stopped_invariants(
                     clause: clause.name.clone(),
                     self_object: reference.clone(),
                     anchor: state.required_anchor()?.clone(),
-                    evaluation: ClauseOutcome::Stopped(cause),
+                    evaluation: std::sync::Arc::new(ClauseOutcome::Stopped(cause)),
                 });
             }
         }
@@ -310,7 +305,6 @@ fn bound_findings(
 
 /// The conjunction of a set of clauses of one kind (FR-120 "Contract
 /// clauses").
-#[derive(Clone)]
 pub(super) enum Conjunction {
     /// Every clause is `true`, or there are none.
     True,
@@ -318,16 +312,40 @@ pub(super) enum Conjunction {
     /// order (ascending name).
     False(String),
     /// No clause is `false` and these did not decide, in name order.
-    Undecided(Vec<(String, ClauseOutcome)>),
+    Undecided(std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>),
+    /// The original diagnostic result remains owned until the same complete
+    /// native conjunction reduction decides whether a later false dominates.
+    DiagnosticUndecided(
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+    ),
+}
+
+impl Conjunction {
+    /// Share the evaluated clause table across candidate frames. The typed
+    /// outcomes remain owned once; copied conjunctions clone only the `Arc`.
+    #[implements("FR-226-AC-16")]
+    pub(super) fn copy_ordinary(&self) -> Option<Self> {
+        match self {
+            Self::True => Some(Self::True),
+            Self::False(name) => Some(Self::False(name.clone())),
+            Self::Undecided(undecided) => Some(Self::Undecided(std::sync::Arc::clone(undecided))),
+            Self::DiagnosticUndecided(_) => None,
+        }
+    }
 }
 
 /// Read imported operation clauses after the ordinary unit clause group,
 /// retaining authored positions and each clause's operation-scoped origin.
-pub(super) fn operation_conjunction(
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(super) fn operation_conjunction<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
     walk: &Walk<'_, '_>,
     clauses: &[&fsl_semantics::source::CheckedOperationClause],
-    observations: &fsl_semantics::model::observation::OperationContractObservations,
-    mut combined: Conjunction,
+    observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
+    combined: Conjunction,
 ) -> Result<Conjunction, ExpansionStop> {
     use filament_semantic_value::location::OperationClauseKind;
 
@@ -338,26 +356,78 @@ pub(super) fn operation_conjunction(
             Err(stop(BROKEN))
         };
     };
+    let (mut combined, mut diagnostic_undecided) = match combined {
+        Conjunction::DiagnosticUndecided(original) => (Conjunction::True, Some(original)),
+        other => (other, None),
+    };
     for clause in clauses {
         let precondition = clause.kind() == OperationClauseKind::Requires;
-        if precondition && !matches!(combined, Conjunction::True) {
+        if precondition
+            && (!matches!(combined, Conjunction::True) || diagnostic_undecided.is_some())
+        {
             break;
         }
+        if walk.diagnostic_value_constructor.is_some() {
+            // Same authored operation order and requires short-circuit as
+            // below. A native non-Boolean/stop moves with its actual point;
+            // it is never reduced to a synthetic Boolean or scalar cause.
+            let evaluation = walk.operation_clause_diagnostic(package, clause, observations)?;
+            let points = walk.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
+            let selection = points.take_selection();
+            match &evaluation {
+                fsl_foundation::diagnostic::DiagnosticEvaluation::Completed {
+                    value: Value::Boolean(true),
+                    ..
+                } => {}
+                fsl_foundation::diagnostic::DiagnosticEvaluation::Completed {
+                    value: Value::Boolean(false),
+                    ..
+                } => {
+                    if !matches!(combined, Conjunction::False(_)) {
+                        let name = walk.prepare_native_values(&mut |values| {
+                            let name = values.formatted(format_args!(
+                                "{:?} {:?}",
+                                clause.operation(),
+                                clause.member()
+                            ));
+                            values.required(name)
+                        })?;
+                        combined = Conjunction::False(name);
+                    }
+                }
+                fsl_foundation::diagnostic::DiagnosticEvaluation::FamilyIncomplete { .. }
+                | fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+                    cause:
+                        fsl_foundation::budget::DiagnosticStop::KernelAccounting { .. }
+                        | fsl_foundation::budget::DiagnosticStop::Budget(_),
+                    ..
+                } => {
+                    walk.discard_diagnostic_selection();
+                    walk.hold_diagnostic_selection(selection);
+                    return Err(walk.stop_diagnostic_clause(evaluation));
+                }
+                _ => {
+                    // As on the ordinary path, later postcondition false
+                    // dominates an undecided postcondition. Keep the actual
+                    // first native result until the original group closes.
+                    if diagnostic_undecided.is_none() {
+                        walk.hold_diagnostic_selection(selection);
+                        diagnostic_undecided = Some(evaluation);
+                    }
+                }
+            }
+            continue;
+        }
         let evaluator_clause = clause.evaluator_view();
-        let mut meter = walk.meter();
         let evaluation = crate::value::evaluate_operation_contract(
             package,
             &evaluator_clause,
             observations,
-            &mut meter,
+            &mut walk.meter(),
         )
         .map_err(|_| stop(BROKEN))?;
         let name = || format!("{:?} {:?}", clause.operation(), clause.member());
-        match verdict(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        ) {
+        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::True => {}
             Verdict::False => {
                 if !matches!(combined, Conjunction::False(_)) {
@@ -374,13 +444,26 @@ pub(super) fn operation_conjunction(
                     return Err(stop);
                 }
                 match &mut combined {
-                    Conjunction::True => combined = Conjunction::Undecided(vec![(name(), outcome)]),
-                    Conjunction::Undecided(undecided) => undecided.push((name(), outcome)),
+                    Conjunction::True => {
+                        combined = Conjunction::Undecided(std::sync::Arc::new(vec![(
+                            name(),
+                            std::sync::Arc::new(outcome),
+                        )]))
+                    }
+                    Conjunction::Undecided(undecided) => std::sync::Arc::make_mut(undecided)
+                        .push((name(), std::sync::Arc::new(outcome))),
                     Conjunction::False(_) => {}
+                    Conjunction::DiagnosticUndecided(_) => return Err(stop(BROKEN)),
                 }
             }
         }
     }
+    if !matches!(combined, Conjunction::False(_)) {
+        if let Some(original) = diagnostic_undecided {
+            return Ok(Conjunction::DiagnosticUndecided(original));
+        }
+    }
+    walk.discard_diagnostic_selection();
     Ok(combined)
 }
 
@@ -395,19 +478,24 @@ pub(super) fn operation_conjunction(
 pub(super) fn conjunction(
     walk: &Walk<'_, '_>,
     clauses: &[&ClauseInfo],
-    observe: impl Fn(&ClauseInfo) -> AdmittedObservations,
+    observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations, ExpansionStop>,
 ) -> Result<Conjunction, ExpansionStop> {
+    if walk.diagnostic_value_constructor.is_some() {
+        return super::diagnostic_frames::clause_set::conjunction(walk, clauses, &observe);
+    }
     if clauses.is_empty() {
         return Ok(Conjunction::True);
     }
-    let observations: Vec<AdmittedObservations> =
-        clauses.iter().map(|info| observe(info)).collect();
+    let observations: Vec<AdmittedObservations> = clauses
+        .iter()
+        .map(|info| observe(info))
+        .collect::<Result<_, _>>()?;
     let set: Vec<_> = clauses
         .iter()
         .zip(&observations)
         .map(|(info, observations)| (info.qualified.clone(), observations))
         .collect();
-    let mut evaluation = walk
+    let evaluation = walk
         .system
         .evaluator()
         .evaluate_clause_set(&set, walk.system.types, &mut || {
@@ -422,50 +510,41 @@ pub(super) fn conjunction(
         ClauseSetOutcome::Incomplete => {
             let counter = evaluation
                 .results
-                .iter_mut()
-                .find_map(|entry| {
-                    match verdict(
-                        &entry.evaluation.evaluation.outcome,
-                        entry.evaluation.evaluation.location.as_ref(),
-                        &mut entry.meter,
-                    ) {
-                        Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                            Some(incomplete.limit_kind)
-                        }
-                        _ => None,
+                .iter()
+                .find_map(|entry| match &entry.evaluation.evaluation.outcome {
+                    FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
+                        Some(incomplete.limit_kind)
                     }
+                    _ => None,
                 })
                 .ok_or_else(|| stop(BROKEN))?;
             Err(exhausted(ExpansionLimit::EvaluationMeter(counter)))
         }
         ClauseSetOutcome::True => Ok(Conjunction::True),
         ClauseSetOutcome::False => {
-            for entry in &mut evaluation.results {
-                if matches!(
-                    verdict(
+            let entry = evaluation
+                .results
+                .iter()
+                .find(|entry| {
+                    matches!(
                         &entry.evaluation.evaluation.outcome,
-                        entry.evaluation.evaluation.location.as_ref(),
-                        &mut entry.meter
-                    ),
-                    Verdict::False
-                ) {
-                    let name = clauses
-                        .iter()
-                        .find(|info| info.qualified == entry.name)
-                        .map(|info| info.name.clone())
-                        .ok_or_else(|| stop(BROKEN))?;
-                    return Ok(Conjunction::False(name));
-                }
-            }
-            Err(stop(BROKEN))
+                        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
+                    )
+                })
+                .ok_or_else(|| stop(BROKEN))?;
+            let name = clauses
+                .iter()
+                .find(|info| info.qualified == entry.name)
+                .map(|info| info.name.clone())
+                .ok_or_else(|| stop(BROKEN))?;
+            Ok(Conjunction::False(name))
         }
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();
-            for entry in &mut evaluation.results {
+            for entry in evaluation.results {
                 if let Verdict::Undecided(outcome) = verdict(
-                    &entry.evaluation.evaluation.outcome,
+                    entry.evaluation.evaluation.outcome,
                     entry.evaluation.evaluation.location.as_ref(),
-                    &mut entry.meter,
                 ) {
                     if let Some(stop) = outcome.allocation_stop() {
                         return Err(stop);
@@ -475,10 +554,10 @@ pub(super) fn conjunction(
                         .find(|info| info.qualified == entry.name)
                         .map(|info| info.name.clone())
                         .ok_or_else(|| stop(BROKEN))?;
-                    undecided.push((name, outcome));
+                    undecided.push((name, std::sync::Arc::new(outcome)));
                 }
             }
-            Ok(Conjunction::Undecided(undecided))
+            Ok(Conjunction::Undecided(std::sync::Arc::new(undecided)))
         }
     }
 }

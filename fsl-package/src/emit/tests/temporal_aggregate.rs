@@ -519,15 +519,11 @@ fn a_duration_bound_of_another_time_dimension_than_the_clock_refuses() {
     let fsl_semantics::check::CheckCause::Temporal(cause) = &*refusal.cause else {
         panic!("a temporal refusal: {refusal:?}");
     };
-    assert_eq!(
-        **cause,
-        fsl_semantics::check::TemporalCause::AggregateWindowKindMismatch {
-            span: fsl_foundation::Span {
-                start,
-                end: start + 1
-            }
-        }
-    );
+    let fsl_semantics::check::TemporalCause::AggregateWindowKindMismatch { span } = &**cause else {
+        panic!("the unit mismatch is an aggregate window-kind cause: {cause:?}");
+    };
+    assert_eq!(span.start, start);
+    assert_eq!(span.end, start + 1);
 }
 
 /// The node id path of the one source-owned `scalar_type`/`unit` node of

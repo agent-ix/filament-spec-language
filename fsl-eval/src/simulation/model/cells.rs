@@ -46,18 +46,9 @@ impl ModelSimState {
     /// This state with `cell` holding `value`; an absent object is left
     /// absent, and `None` leaves the field absent.
     #[implements("FR-101-AC-2")]
+    #[implements("FR-226-AC-9")]
     pub(crate) fn set_cell(&mut self, cell: &Cell, value: Option<Value>) {
-        let Some(object) = self.state_mut().object_mut(&cell.population, &cell.key) else {
-            return;
-        };
-        match value {
-            Some(value) => {
-                object.fields.insert(cell.field.clone(), value);
-            }
-            None => {
-                object.fields.remove(&cell.field);
-            }
-        }
+        self.write_field(&cell.population, &cell.key, &cell.field, value);
     }
 }
 
@@ -114,7 +105,7 @@ impl ModelSystem<'_> {
         let name = self
             .fields
             .values()
-            .flatten()
+            .flat_map(|fields| fields.iter())
             .find(|declared| declared.key == *field)
             .map(|declared| declared.name.clone());
         Ok(name.map(|name| Cell {
@@ -123,5 +114,78 @@ impl ModelSystem<'_> {
             field: field.clone(),
             name,
         }))
+    }
+    /// The original field-cell lookup over caller-funded native rows. Its
+    /// present/absent identities come from their original declared populations;
+    /// no observation, state or runtime value is rebuilt to locate the cell.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn diagnostic_cell_of(
+        &self,
+        state: &ModelSimState,
+        location: &Location,
+        construct: &super::walk::DiagnosticValueConstructor<'_>,
+    ) -> Result<Option<Cell>, ExpansionStop> {
+        let Location::Field { object, field } = location else {
+            return Ok(None);
+        };
+        // This same-owner helper includes original absent-universe rows and
+        // keeps the original present-then-absent lookup order.
+        let mut rows = Some(super::walk::diagnostic_rows_with_absent(
+            self, state, construct,
+        )?);
+        super::walk::prepare_diagnostic_metadata(self, construct, &mut |values| {
+            let rows = rows.take().ok_or_else(|| {
+                super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
+            })?;
+            let mut selected = None;
+            for row in rows {
+                values
+                    .work(1)
+                    .ok_or_else(|| super::walk::row_failure(values))?;
+                if super::walk::row_references_equal(values, &row.reference, object)? {
+                    selected = Some(row);
+                    break;
+                }
+            }
+            let Some(row) = selected else {
+                return Ok(None);
+            };
+            for declared in self.fields.values().flat_map(|fields| fields.iter()) {
+                values
+                    .work(1)
+                    .ok_or_else(|| super::walk::row_failure(values))?;
+                // Use original DeclarationKey equality after admitting both
+                // actual UTF-8 component scans; no native identity is copied.
+                let bytes = declared
+                    .key
+                    .package
+                    .len()
+                    .checked_add(declared.key.node.len())
+                    .and_then(|n| n.checked_add(field.package.len()))
+                    .and_then(|n| n.checked_add(field.node.len()))
+                    .and_then(|n| n.checked_add(2))
+                    .ok_or(super::ModelKeyError::SizeOverflow)?;
+                values
+                    .work(u64::try_from(bytes).map_err(|_| super::ModelKeyError::SizeOverflow)?)
+                    .ok_or_else(|| super::walk::row_failure(values))?;
+                if declared.key != *field {
+                    continue;
+                }
+                values
+                    .storage(256)
+                    .ok_or_else(|| super::walk::row_failure(values))?;
+                let field = super::walk::row_declaration_copy(values, field)?;
+                let name = values
+                    .text(&declared.name)
+                    .ok_or_else(|| super::walk::row_failure(values))?;
+                return Ok(Some(Cell {
+                    population: row.population,
+                    key: row.key,
+                    field,
+                    name,
+                }));
+            }
+            Ok(None)
+        })
     }
 }

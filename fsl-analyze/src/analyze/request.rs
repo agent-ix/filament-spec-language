@@ -645,6 +645,8 @@ pub fn analyze(
 /// over its own checked package (FR-1044: a clause of a component of a
 /// composition) instead of the run's.
 #[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31", "FR-620-AC-17")]
+#[implements("FSpec-FR-520-AC-11")]
+#[implements("FSpec-FR-520-AC-12")]
 pub(crate) fn analyze_bound<'a>(
     analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
@@ -875,7 +877,14 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
     let execute = Box::new(|| {
-        let settled = super::analyze_items(engines, items, cancel, certification);
+        let settled = super::analyze_items_with_diagnostics(
+            engines,
+            items,
+            cancel,
+            certification,
+            limits.diagnostics,
+        )
+        .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
         let details = settled.iter().map(super::ItemDetail::of).collect();
         let protocol_conformance = settled
@@ -910,9 +919,18 @@ pub(crate) fn with_analyze_bound<'a, R>(
                     .map(|d| (record.request_index, d))
             })
             .collect();
+        let diagnostic_items = if limits.diagnostics.is_some() {
+            settled
+                .iter()
+                .map(super::AnalyzeRecord::diagnostic_context)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let (records, counterexamples) = super::split_records(settled, package);
         Ok(Staged::new(super::AnalyzeOutcome {
             records,
+            diagnostic_items,
             counterexamples,
             diagnostics,
             aggregate,
@@ -925,6 +943,14 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 dependencies: dependency_graphs,
                 unavailable_nodes,
             },
+            output_admission: std::cell::RefCell::new(
+                fsl_foundation::budget::OutputAdmission::new(
+                    fsl_foundation::budget::OutputAdmissionLimits {
+                        work_units: limits.accounting.work_units,
+                        output_bytes: limits.emit.output_bytes,
+                    },
+                ),
+            ),
         }))
     });
     Ok(visit(
@@ -1331,6 +1357,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-55")]
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-520-AC-11")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1996,7 +2023,8 @@ fn work<'a>(
         (expected, &negotiated.disposition)
     {
         if candidate.id().as_str() != expected {
-            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _| {
+            built.diagnostic_grant_required = false;
+            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _| {
                 super::EngineReport::Refused(super::Refusal::Unsupported(
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                 ))
@@ -2063,7 +2091,7 @@ pub(super) fn contract_checker_bound<'a>(
         return built;
     }
     if matches!(item.extent, ExtentClassification::Unbounded { .. }) {
-        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _| {
+        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _| {
             super::EngineReport::Refused(super::Refusal::RequiresBound)
         })));
     }
@@ -2349,7 +2377,7 @@ mod tests {
                         .get(candidate.id())
                         .expect("the contract checker is registered");
                     assert!(matches!(
-                        refuse(&filament_exact::Cancel::new(), engine, Some(&claim)),
+                        refuse(&filament_exact::Cancel::new(), engine, Some(&claim), None),
                         super::super::EngineReport::Refused(super::super::Refusal::RequiresBound)
                     ));
                 } else {

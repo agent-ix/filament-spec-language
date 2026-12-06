@@ -137,37 +137,17 @@ pub enum Truth {
 }
 
 /// A warning on an EN-1 terminal record's `warnings` (FSpec FR-331).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RecordWarning {
-    /// FR-226: a branch of a `parallel` resolved to `ra` has a `relaxed` or
-    /// non-atomic load followed by a store to another shared location, with
-    /// no acquire between them.
-    LoadBufferingShape {
-        /// The load's transition identity.
-        load: ModelTransition,
-        /// The store's transition identity.
-        store: ModelTransition,
-    },
-}
-
-impl RecordWarning {
-    /// The diagnostic code of a load-buffering warning.
-    pub const LOAD_BUFFERING_SHAPE: &'static str = "memory.load-buffering-shape";
-
-    /// This warning's diagnostic code.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::LoadBufferingShape { .. } => Self::LOAD_BUFFERING_SHAPE,
-        }
-    }
-}
+pub type RecordWarning = fsl_foundation::diagnostic::LoadBufferingWarning<ModelTransition>;
 
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a
 /// reproduced replay.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 #[non_exhaustive]
-pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition> {
+pub struct ModelCheckRecord<
+    T: SubjectTransition = ModelTransition,
+    D = crate::RecordedDiagnosticStream,
+> {
     /// Structured canonical refusal from the independent certificate checker.
     pub canonical_refusal: Option<fsl_eval::simulation::EncodingRefusal>,
     /// The terminal value.
@@ -199,6 +179,9 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition> {
     /// value, outside the counterexample, its replay identity and the
     /// obligation identity, and changing no verdict.
     pub warnings: Vec<RecordWarning>,
+    /// The independently owned diagnostic stream, when generated.
+    /// Absence establishes neither completion nor route applicability.
+    pub load_buffering_diagnostics: Option<D>,
     /// The native verdict-phase cancellation snapshot, before diagnostics.
     pub(crate) verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     /// The memory bound the run used and whether it was reached (ADR-025
@@ -216,6 +199,132 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition> {
     /// (FR-282), present exactly on a `proved` record whose certificate a
     /// core checker accepted.
     pub checker: Option<CertificateChecker>,
+}
+
+impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
+    /// Consume a settlement when only its terminal value remains relevant.
+    pub(crate) fn into_value(self) -> TerminalValue {
+        self.value
+    }
+
+    /// Move this diagnostic field into an already prepared terminal record.
+    /// Return this model record with the field absent, the target owning the
+    /// original field, and the target's previous field. All verdict and evidence
+    /// fields stay in their original holders. This move allocates nothing and
+    /// does not establish that the two supplied records describe the same run.
+    /// The caller prepares the terminal record through the ordinary settlement
+    /// route before diagnostic production can stop.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    #[must_use]
+    pub fn move_load_buffering_diagnostics_to_terminal<E>(
+        self,
+        terminal: crate::TerminalRecord<E>,
+    ) -> (ModelCheckRecord<T>, crate::TerminalRecord<D>, Option<E>) {
+        let mut diagnostic = None;
+        let model = match self.try_map_load_buffering_diagnostics(|original| {
+            diagnostic = original;
+            Ok::<_, (Option<D>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
+        }) {
+            Ok(model) => model,
+            Err((_, never)) => match never {},
+        };
+        let mut previous = None;
+        let terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
+            previous = original;
+            Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
+        }) {
+            Ok(terminal) => terminal,
+            Err((_, never)) => match never {},
+        };
+        (model, terminal, previous)
+    }
+
+    /// Convert the independently owned diagnostic field while moving all verdict
+    /// and evidence fields unchanged. On refusal, return this original holder
+    /// and the converter's original failure; no pair, point or cause is copied.
+    /// The converter retains its own admission policy. This transfer allocates
+    /// nothing and supplies no diagnostic completion or provenance authority.
+    ///
+    /// # Errors
+    /// The converter returns the original diagnostic field and failure by move.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native holder by move without allocating after a diagnostic denial"
+    )]
+    pub fn try_map_load_buffering_diagnostics<E, F>(
+        self,
+        convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
+    ) -> Result<ModelCheckRecord<T, E>, (Self, F)> {
+        let Self {
+            canonical_refusal,
+            value,
+            label,
+            basis,
+            execution,
+            truth,
+            method,
+            depth,
+            limits,
+            limit_reached,
+            counterexample,
+            hints,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            memory_bound,
+            instance_bound,
+            exploration,
+            checker,
+        } = self;
+        match convert(load_buffering_diagnostics) {
+            Ok(load_buffering_diagnostics) => Ok(ModelCheckRecord {
+                canonical_refusal,
+                value,
+                label,
+                basis,
+                execution,
+                truth,
+                method,
+                depth,
+                limits,
+                limit_reached,
+                counterexample,
+                hints,
+                warnings,
+                load_buffering_diagnostics,
+                verdict_cancellation,
+                memory_bound,
+                instance_bound,
+                exploration,
+                checker,
+            }),
+            Err((load_buffering_diagnostics, original)) => Err((
+                Self {
+                    canonical_refusal,
+                    value,
+                    label,
+                    basis,
+                    execution,
+                    truth,
+                    method,
+                    depth,
+                    limits,
+                    limit_reached,
+                    counterexample,
+                    hints,
+                    warnings,
+                    load_buffering_diagnostics,
+                    verdict_cancellation,
+                    memory_bound,
+                    instance_bound,
+                    exploration,
+                    checker,
+                },
+                original,
+            )),
+        }
+    }
 }
 
 /// A qualified-core certificate checker of an EN-1 proof (FR-282).
@@ -257,6 +366,29 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         self.verdict_cancellation
     }
 
+    /// Enforce genuine verdict-phase cancellation while moving its independent
+    /// diagnostics. This performs no replay, point projection or pair copy.
+    #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
+    pub fn into_cancelled_terminal(
+        self,
+        request_index: RequestIndex,
+        backend: BackendId,
+        source: filament_exact::CancelCause,
+    ) -> TerminalRecord {
+        let mut terminal = TerminalRecord::incomplete(
+            request_index,
+            backend,
+            IncompleteCause::Cancelled { source },
+        );
+        if let Some(snapshot) = self.verdict_cancellation {
+            terminal = terminal.with_verdict_cancellation(snapshot);
+        }
+        if let Some(stream) = self.load_buffering_diagnostics {
+            terminal = terminal.with_load_buffering_diagnostics(stream);
+        }
+        terminal
+    }
+
     /// This record as the FR-331 terminal record of the item at
     /// `request_index`, produced by `backend` (FR-280, FR-281). Its
     /// counterexample stays on this record: the terminal record carries the
@@ -268,25 +400,40 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     /// `refuted` value with no counterexample: the settlement keeps one only
     /// when replay reproduced it.
     #[implements("FR-226-AC-6")]
-    pub fn to_terminal(
-        &self,
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    pub fn into_terminal(
+        self,
         request_index: RequestIndex,
         backend: BackendId,
     ) -> Result<TerminalRecord, TerminalRecordRefusal> {
+        let Self {
+            value,
+            counterexample,
+            verdict_cancellation,
+            load_buffering_diagnostics,
+            warnings,
+            ..
+        } = self;
         let terminal = TerminalRecord::of_model_settlement(
             request_index,
             backend,
-            self.value.clone(),
-            self.counterexample.as_ref(),
+            value,
+            counterexample.as_ref(),
         )?;
-        let warnings = self
-            .warnings
-            .iter()
+        let terminal = match verdict_cancellation {
+            Some(snapshot) => terminal.with_verdict_cancellation(snapshot),
+            None => terminal,
+        };
+        if let Some(stream) = load_buffering_diagnostics {
+            return Ok(terminal.with_load_buffering_diagnostics(stream));
+        }
+        let warnings = warnings
+            .into_iter()
             .map(|warning| match warning {
                 RecordWarning::LoadBufferingShape { load, store } => {
                     crate::RecordedWarning::LoadBufferingShape {
-                        load: crate::shared_wire::TransitionIdentity::owned(load.clone()),
-                        store: crate::shared_wire::TransitionIdentity::owned(store.clone()),
+                        load: crate::shared_wire::TransitionIdentity::owned(load),
+                        store: crate::shared_wire::TransitionIdentity::owned(store),
                     }
                 }
             })
@@ -530,6 +677,7 @@ pub fn settle_model_check_over_stutter_closure(
 /// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-226-AC-13")]
 #[implements("FR-1048-AC-5")]
+#[implements("FR-226-AC-9")]
 pub fn settle_protocol_check(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
     limits: &ModelCheckLimits,
@@ -538,6 +686,38 @@ pub fn settle_protocol_check(
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
+    settle_protocol_check_using(outcome, limits, certificate, cancel, replay, true)
+}
+
+/// Settle the original semantic verdict before the actual native diagnostic
+/// producer consumes its retained protocol system. This shares the ordinary
+/// settlement core but does not reconstruct a second model to collect warnings.
+/// The caller must run the real producer and retain its Complete/Incomplete
+/// stream; an absent field here is pending production, not completion evidence.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub fn settle_protocol_verdict_before_diagnostics(
+    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    limits: &ModelCheckLimits,
+    certificate: &ProtocolCertificateRequest<'_>,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ProtocolTransition>,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
+    settle_protocol_check_using(outcome, limits, certificate, cancel, replay, false)
+}
+
+#[implements("FR-226-AC-13")]
+fn settle_protocol_check_using(
+    outcome: &ModelCheckOutcome<ProtocolTransition>,
+    limits: &ModelCheckLimits,
+    certificate: &ProtocolCertificateRequest<'_>,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ProtocolTransition>,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+    legacy_warnings: bool,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ExpansionStop> {
     let mut record = settle(
         outcome,
@@ -596,28 +776,30 @@ pub fn settle_protocol_check(
             value: ra.max_messages(),
         }),
     };
-    match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
-        &certificate.subject,
-    )) {
-        Ok(warnings) => record.warnings = warnings,
-        // FR-220, FR-126: the pre-check stopped on the budget the run's own
-        // construction stopped on, before any state was explored. It decided
-        // no shared location, so FR-226 has no shape to warn of, and the
-        // record is the run's `Stopped`.
-        Err(Some(_)) if matches!(outcome, ModelCheckOutcome::Stopped { .. }) => {}
-        Err(_) => {
-            // The pre-check could not classify a subject the run explored:
-            // an internal fault, so the item fails rather than settle
-            // without the warnings it owes.
-            let failed = Row::failed();
-            record.value = failed.value;
-            record.label = failed.label;
-            record.basis = failed.basis;
-            record.execution = failed.execution;
-            record.truth = failed.truth;
-            record.limit_reached = failed.limit_reached;
-            record.counterexample = None;
-            record.hints = Vec::new();
+    if legacy_warnings {
+        match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
+            &certificate.subject,
+        )) {
+            Ok(warnings) => record.warnings = warnings,
+            // FR-220, FR-126: the pre-check stopped on the budget the run's own
+            // construction stopped on, before any state was explored. It decided
+            // no shared location, so FR-226 has no shape to warn of, and the
+            // record is the run's `Stopped`.
+            Err(Some(_)) if matches!(outcome, ModelCheckOutcome::Stopped { .. }) => {}
+            Err(_) => {
+                // The pre-check could not classify a subject the run explored:
+                // an internal fault, so the item fails rather than settle
+                // without the warnings it owes.
+                let failed = Row::failed();
+                record.value = failed.value;
+                record.label = failed.label;
+                record.basis = failed.basis;
+                record.execution = failed.execution;
+                record.truth = failed.truth;
+                record.limit_reached = failed.limit_reached;
+                record.counterexample = None;
+                record.hints = Vec::new();
+            }
         }
     }
     record.memory_bound = bound.map(|bound| StatedMemoryBound {
@@ -738,6 +920,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
 
 #[implements("FR-159-AC-3", "FR-159-AC-4")]
 #[implements("FR-259-AC-7")]
+#[implements("FSpec-FR-331-AC-81")]
 fn settle<T: SubjectTransition>(
     outcome: &ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -919,6 +1102,7 @@ fn settle<T: SubjectTransition>(
         counterexample,
         hints,
         warnings: Vec::new(),
+        load_buffering_diagnostics: None,
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
@@ -1269,8 +1453,10 @@ mod family_incomplete_settlement_tests {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
-            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
             occurrence_index: Some(2),
+            value_path: None,
+            source: None,
         };
         let row = Row::of_check(
             Ok(TemporalCertificateCheck::FamilyIncomplete(cause.clone())),
@@ -1325,3 +1511,288 @@ mod family_incomplete_settlement_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod diagnostic_handoff_tests {
+    use super::*;
+    use filament_exact::{CancelCause, Charge, ChargePoint, Integer, ScalarLimits};
+    use fsl_foundation::budget::{
+        BudgetStop, DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream,
+        VerdictCancellation,
+    };
+    use ix_trace_rs::trace;
+
+    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[test]
+    fn native_model_terminal_handoff_keeps_stream_storage_and_verdict_phase() {
+        let outcome = ModelCheckOutcome::<ModelTransition>::BoundReached {
+            depth: 0,
+            stats: RunStats::default(),
+        };
+        let mut record = settle(
+            &outcome,
+            &ModelCheckLimits::default(),
+            |_| panic!("a bound-reached verdict has no certificate to check"),
+            |_| panic!("a bound-reached verdict has no counterexample to replay"),
+        );
+        let caller = Cancel::new();
+        let _counting = caller.count_charges();
+        let snapshot = VerdictCancellation::capture(&caller);
+        record.verdict_cancellation = Some(snapshot);
+        let limits = filament_canonical::Limits::new(1024);
+        let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
+            .expect("canonical native transition");
+        let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)
+            .expect("canonical native transition");
+        record.warnings.push(RecordWarning::LoadBufferingShape {
+            load: load.clone(),
+            store: store.clone(),
+        });
+        let pair_bytes = u64::try_from(
+            std::mem::size_of::<RecordWarning>() + load.retained_bytes() + store.retained_bytes(),
+        )
+        .expect("finite fixture payload");
+        let retained_bytes = crate::DiagnosticStreamReservation::retained_bytes() + pair_bytes;
+        let grant = DiagnosticGrant {
+            retained_bytes,
+            scalar_limits: ScalarLimits {
+                integer_bits: 0,
+                decimal_digits: 0,
+                scale_expansion: 0,
+                text_input_bytes: 0,
+                text_scalars: 0,
+                normalized_scalars: 0,
+                unit_edges: 0,
+                value_occurrences: 0,
+                work_units: 0,
+                result_units: 0,
+            },
+            max_candidates: 0,
+        };
+        let owner = grant.budget(&caller);
+        let reservation = crate::DiagnosticStreamReservation::new(&owner)
+            .expect("admit the shared envelope before diagnostic work");
+        owner
+            .retain(pair_bytes)
+            .expect("admit pair storage before retaining it");
+        let warnings = vec![RecordWarning::LoadBufferingShape { load, store }];
+        let pair_storage = warnings.as_ptr();
+        let stop = owner
+            .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
+            .expect_err("the actual diagnostic work grant denies its first charge");
+        assert!(matches!(&stop, BudgetStop::Accounting(denied)
+            if denied.limit == 0 && denied.consumed == 0));
+        let cause = DiagnosticCause::from_native(DiagnosticStop::Budget(stop), None, &grant)
+            .expect("preserve the actual native denial by move");
+        record.load_buffering_diagnostics =
+            Some(reservation.finish(DiagnosticWarningStream::Incomplete {
+                warnings,
+                cause,
+                usage: owner.usage(),
+            }));
+        owner.cancel(CancelCause::Deadline);
+        assert!(matches!(
+            owner.charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one())),
+            Err(BudgetStop::Cancelled(CancelCause::Deadline))
+        ));
+        let usage_before = owner.usage();
+        let terminal = record
+            .into_terminal(RequestIndex::new(7), BackendId::new("en-1"))
+            .expect("actual native record projects to its terminal record");
+        assert!(matches!(
+            terminal.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 0 })
+        ));
+        assert_eq!(terminal.verdict_cancellation(), Some(snapshot));
+        assert_eq!(
+            terminal
+                .verdict_cancellation()
+                .expect("phase authority")
+                .cause(),
+            None
+        );
+        assert_eq!(
+            terminal.warnings().count(),
+            0,
+            "stream pairs are not duplicated into legacy warnings"
+        );
+        let stream = terminal
+            .load_buffering_diagnostics()
+            .expect("original stream");
+        let DiagnosticWarningStream::Incomplete {
+            warnings,
+            cause,
+            usage,
+        } = stream.native()
+        else {
+            panic!("an incomplete prefix cannot become complete");
+        };
+        assert_eq!(
+            warnings.as_ptr(),
+            pair_storage,
+            "terminal projection does not clone the pair vector"
+        );
+        assert!(
+            matches!(cause.native_stop(), Some(DiagnosticStop::Budget(BudgetStop::Accounting(denied)))
+            if denied.limit == 0 && denied.consumed == 0)
+        );
+        assert_eq!(*usage, usage_before);
+        assert_eq!(
+            owner.usage(),
+            usage_before,
+            "projection consumes no new diagnostic allowance"
+        );
+        assert_eq!(usage.retained_bytes, retained_bytes);
+        assert_eq!(caller.tripped(), None);
+        assert_eq!(caller.charges(), 0);
+    }
+
+    #[trace("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
+    #[test]
+    fn native_model_terminal_handoff_moves_zero_grant_stream_on_genuine_cancellation() {
+        let caller = Cancel::new();
+        let limits = ScalarLimits {
+            integer_bits: 0,
+            decimal_digits: 0,
+            scale_expansion: 0,
+            text_input_bytes: 0,
+            text_scalars: 0,
+            normalized_scalars: 0,
+            unit_edges: 0,
+            value_occurrences: 0,
+            work_units: 0,
+            result_units: 0,
+        };
+        let grant = DiagnosticGrant {
+            retained_bytes: 0,
+            scalar_limits: limits,
+            max_candidates: 0,
+        };
+        let owner = grant.budget(&caller);
+        caller.cancel(CancelCause::Requested);
+        let mut verdict_meter = filament_exact::Meter::new(limits).with_cancel(caller.clone());
+        verdict_meter
+            .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
+            .expect_err("actual verdict work polls its cancelled caller");
+        let source = caller.tripped().expect("actual verdict cancellation");
+        let snapshot = VerdictCancellation::capture(&caller);
+        let outcome = ModelCheckOutcome::<ModelTransition>::Stopped {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+            stats: RunStats::default(),
+        };
+        let mut record = settle(
+            &outcome,
+            &ModelCheckLimits::default(),
+            |_| panic!("cancelled work has no proof"),
+            |_| panic!("cancelled work has no counterexample"),
+        );
+        record.verdict_cancellation = Some(snapshot);
+        let diagnostic_stop = owner
+            .retain(1)
+            .expect_err("diagnostics observe the actual request cancellation without polling it");
+        let cause =
+            DiagnosticCause::from_native(DiagnosticStop::Budget(diagnostic_stop), None, &grant)
+                .expect("move the original fixed native cause");
+        let usage = owner.usage();
+        record.load_buffering_diagnostics = Some(
+            crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
+                warnings: vec![],
+                cause,
+                usage,
+            })
+            .expect("zero-grant cancellation needs no shared allocation"),
+        );
+        let terminal =
+            record.into_cancelled_terminal(RequestIndex::new(4), BackendId::new("en-1"), source);
+        assert_eq!(terminal.verdict_cancellation(), Some(snapshot));
+        assert!(matches!(
+            terminal.value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            })
+        ));
+        let stream = terminal
+            .load_buffering_diagnostics()
+            .expect("cancellation cannot drop the stream");
+        let DiagnosticWarningStream::Incomplete {
+            warnings,
+            cause,
+            usage: actual,
+        } = stream.native()
+        else {
+            panic!("a denied diagnostic charge cannot become complete");
+        };
+        assert!(warnings.is_empty());
+        assert!(matches!(
+            cause.native_stop(),
+            Some(DiagnosticStop::Budget(BudgetStop::Cancelled(
+                CancelCause::Requested
+            )))
+        ));
+        assert_eq!(*actual, usage);
+        assert_eq!(owner.usage(), usage);
+        assert_eq!(usage.retained_bytes, 0);
+    }
+
+    #[trace("FR-226-AC-13", "FR-276-AC-4")]
+    #[test]
+    fn native_model_terminal_handoff_keeps_genuine_verdict_cancellation() {
+        let caller = Cancel::new();
+        caller.cancel(CancelCause::Requested);
+        let mut meter = filament_exact::Meter::new(ScalarLimits {
+            integer_bits: 0,
+            decimal_digits: 0,
+            scale_expansion: 0,
+            text_input_bytes: 0,
+            text_scalars: 0,
+            normalized_scalars: 0,
+            unit_edges: 0,
+            value_occurrences: 0,
+            work_units: 0,
+            result_units: 0,
+        })
+        .with_cancel(caller.clone());
+        meter
+            .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
+            .expect_err("the genuine verdict charge polls its cancelled caller");
+        let source = caller.tripped().expect("original verdict-phase denial");
+        let outcome = ModelCheckOutcome::<ModelTransition>::Stopped {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+            stats: RunStats::default(),
+        };
+        let mut record = settle(
+            &outcome,
+            &ModelCheckLimits::default(),
+            |_| panic!("cancelled work produced no proof"),
+            |_| panic!("cancelled work produced no counterexample"),
+        );
+        let snapshot = VerdictCancellation::capture(&caller);
+        record.verdict_cancellation = Some(snapshot);
+        let terminal = record
+            .into_terminal(RequestIndex::new(2), BackendId::new("en-1"))
+            .expect("cancelled native settlement projects unchanged");
+        assert!(matches!(
+            terminal.value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            })
+        ));
+        assert_eq!(terminal.verdict_cancellation(), Some(snapshot));
+        assert_eq!(
+            terminal
+                .verdict_cancellation()
+                .expect("actual snapshot")
+                .cause(),
+            Some(CancelCause::Requested)
+        );
+        assert!(
+            terminal.load_buffering_diagnostics().is_none(),
+            "the model-only settlement has no protocol diagnostic producer"
+        );
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_ownership_tests;

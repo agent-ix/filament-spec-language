@@ -51,13 +51,13 @@ pub fn serve_request(
     let meter = simulation.meter;
     match check_statistical(request, cancel) {
         Ok(outcome) => settle_statistical(
-            &outcome,
+            outcome,
             SubjectLimits {
                 expansion,
                 meter: &meter,
             },
         ),
-        Err(refusal) => settle_statistical_refusal(&refusal),
+        Err(refusal) => settle_statistical_refusal(refusal),
     }
 }
 

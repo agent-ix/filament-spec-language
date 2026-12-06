@@ -176,7 +176,7 @@ pub enum MemoryCause {
 }
 
 /// One EN-1 run's outcome (FR-126 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
     /// Every reachable product state was examined and none is bad (V-1),
     /// with a closure, component or SMT proof certificate that the core

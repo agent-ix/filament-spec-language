@@ -568,7 +568,7 @@ pub enum TimedSite {
 }
 
 /// Why a timed move or a successor relation could not be decided.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum TimedStop {
     /// The model state could not be expanded or observed.
     Expansion(ExpansionStop),
@@ -1837,7 +1837,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Ok(false);
         };
         let mut selected = None;
-        for declared in fields {
+        for declared in fields.iter() {
             visit(policy, 1)?;
             if declared.name == *first {
                 selected = stored.fields.get(&declared.key);
@@ -1982,6 +1982,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Every initial pure-clock count and the original one-past-max sentinel.
     #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    #[implements("FR-226-AC-9")]
     fn unbounded_counts_in_scope(
         &self,
         state: &ModelSimState,
@@ -2056,12 +2057,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         )?;
                         policy.admit(bytes)?;
                     }
-                    let Some(object) = next.state_mut().object_mut(population, key) else {
-                        continue;
-                    };
-                    object
-                        .fields
-                        .insert((*field).clone(), filament_exact::Value::Integer(count));
+                    next.write_field(
+                        population,
+                        key,
+                        field,
+                        Some(filament_exact::Value::Integer(count)),
+                    );
                 }
                 super::key_budget::reserve(policy, &mut level, 1)?;
                 level.push(next);
@@ -2952,6 +2953,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// As [`Self::guarded_steps`], except for an undefined finding.
     #[implements("FR-249-AC-8")]
+    #[implements("FR-226-AC-9")]
     pub fn guarded_expansion(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
         self.within_max_clocks(state)?;
         let Some(memo) = self.task_guarded.as_ref().filter(|_| {
@@ -2965,7 +2967,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let Some((key, _)) = self.system.optional_source_key(state) else {
             return self.compute_guarded_expansion(state, None, None);
         };
-        if let Some(found) = memo.find(key, state.anchor()) {
+        if let Some(found) = memo.find(key, state.anchor(), state) {
             let mut budget = self.system.budget();
             for _ in 0..found.candidates {
                 self.poll_source_cancel()?;
@@ -2976,7 +2978,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let candidates = std::cell::Cell::new(0);
         let steps = self.compute_guarded_expansion(state, Some(&candidates), None)?;
         if steps.undefined.is_none() && steps.refused.is_none() {
-            memo.retain(self.system, key, state.anchor(), &steps, candidates.get());
+            memo.retain(
+                self.system,
+                key,
+                state.anchor(),
+                state,
+                &steps,
+                candidates.get(),
+            );
         }
         Ok(steps)
     }
@@ -3029,11 +3038,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The actual candidate count attached to a retained source expansion.
     #[cfg(feature = "test-support")]
+    #[implements("FR-226-AC-9")]
     pub fn task_source_cached_candidates(&self, state: &ModelSimState) -> Option<u64> {
         let key = self.system.canonical_state_key_ref(state).ok()?;
         self.task_guarded
             .as_ref()?
-            .find(key, state.anchor())
+            .find(key, state.anchor(), state)
             .map(|entry| entry.candidates)
     }
 
@@ -3872,23 +3882,20 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Some(None);
         };
         fn read<'v>(
-            fields: &std::collections::BTreeMap<
-                filament_checked::key::DeclarationKey,
-                Vec<super::StateField>,
-            >,
+            system: &ModelSystem<'_>,
             stored: &'v fsl_semantics::model::state::StateObject,
             first: &str,
         ) -> Option<&'v filament_exact::Value> {
-            fields
-                .get(&stored.type_identity)?
+            system
+                .fields_of(&stored.type_identity)?
                 .iter()
                 .find(|declared| declared.name == first)
                 .and_then(|declared| stored.fields.get(&declared.key))
         }
         let typing = self.system.typing();
         let equal = super::encode::values_equal;
-        let mut post_value = read(&self.system.fields, after, first)?;
-        let mut pre_value = read(&self.system.fields, before, first);
+        let mut post_value = read(self.system, after, first)?;
+        let mut pre_value = read(self.system, before, first);
         let mut slots = place.slots.iter();
         let mut source = Vec::with_capacity(place.slots.len());
         for step in path.get(1..through)? {
@@ -4636,7 +4643,7 @@ impl TimedPosition {
 }
 
 /// Why a timed behaviour could not take a move.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum MoveRefusal {
     /// The delay is not admissible at the last position.
     Delay,

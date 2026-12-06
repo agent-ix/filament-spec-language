@@ -129,6 +129,39 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
 }
 
 #[test]
+#[trace("FSpec-FR-833-AC-20")]
+fn prove_outcome_reread_uses_the_caller_replay_input_bound() {
+    let (_case, path) = prepare_source_case();
+    let negotiate = &crate::negotiation::Fr290;
+    let baseline = command::prove(&path, negotiate, &Cancel::new())
+        .expect("the fixture settles without counterexample replay");
+    let bytes = baseline.outcome.to_bytes().expect("the outcome writes");
+    let exact = u64::try_from(bytes.len()).expect("the fixture length fits");
+    let run_at = |bound| {
+        let mut limits = CommandLimits::prove();
+        limits
+            .set(
+                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::ReplayInputBytes),
+                bound,
+            )
+            .expect("Prove accepts its replay input bound");
+        command::prove_with_limits(
+            &path,
+            RunLimits::default(),
+            &limits,
+            negotiate,
+            &Cancel::new(),
+        )
+    };
+    let admitted = run_at(exact).expect("the exact outcome length is admitted");
+    assert_eq!(
+        admitted.outcome.to_bytes().expect("the outcome writes"),
+        bytes
+    );
+    assert!(run_at(exact - 1).is_err());
+}
+
+#[test]
 #[trace("FSpec-FR-833-AC-15")]
 fn caller_certification_does_not_hide_an_invalid_request_member() {
     let (case, path) = prepare_source_case();

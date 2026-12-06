@@ -245,7 +245,7 @@ pub enum WalkStep {
 }
 
 /// Why a sample or a walk could not continue (FR-188 `SampleStop`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum SampleHalt {
     /// A drawn step broke the Markov condition.
     NotMarkov(Box<NotMarkov>),

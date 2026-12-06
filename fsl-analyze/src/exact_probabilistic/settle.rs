@@ -24,7 +24,7 @@ pub fn settle_product_refusal(
     let issue = match refusal {
         ProductRefusal::NotMarkovOutput(cause, output) => {
             return Ok(settle_exact_prob_build_issue(
-                &ExactProbBuildIssue::NotMarkov(cause),
+                ExactProbBuildIssue::NotMarkov(cause),
                 subject,
             )
             .map_err(ProductRefusal::PredicateRefused)?
@@ -107,7 +107,7 @@ pub fn settle_product_refusal(
             ExactProbBuildIssue::Cancelled(source)
         }
     };
-    settle_exact_prob_build_issue(&issue, subject).map_err(ProductRefusal::PredicateRefused)
+    settle_exact_prob_build_issue(issue, subject).map_err(ProductRefusal::PredicateRefused)
 }
 
 #[cfg(test)]

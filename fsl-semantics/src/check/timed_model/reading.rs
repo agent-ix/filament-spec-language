@@ -40,7 +40,7 @@ use crate::check::assemble::{ClockReadingDeclaration, ClockSlot};
 use crate::check::lowering::AdmittedModel;
 use crate::check::lowering::PlaceStep;
 use crate::check::model_spelling::ModelSpellings;
-use crate::check::refusal::{CheckCause, TemporalCause, TimedConstruct};
+use crate::check::refusal::{CheckCause, TemporalCause, TimeUnitCause, TimedConstruct};
 use filament_checked::key::DeclarationKey;
 
 /// The places a place expression can denote, each with the data literals
@@ -720,10 +720,45 @@ enum Argument {
     /// constant time quantity, or why it is none.
     Value {
         term: DataLiteral,
-        constant: Box<Result<Rational, TemporalCause>>,
+        constant: Box<Result<Rational, ConstantFailure>>,
         /// Its value, when it is an integer or Boolean constant.
         known: Option<Known>,
     },
+}
+
+/// The only temporal refusals retained with a data argument's constant
+/// result. Keeping this small, copyable failure record lets readers reuse the
+/// argument without cloning the complete diagnostic cause graph.
+#[derive(Clone)]
+enum ConstantFailure {
+    NotConstant(Span),
+    Negative(Span),
+    TimeQuantity(Box<TimeUnitCause>, Span),
+}
+
+impl ConstantFailure {
+    fn from_temporal(cause: TemporalCause) -> Self {
+        match &cause {
+            TemporalCause::ClockBoundNotConstant { span } => Self::NotConstant(*span),
+            TemporalCause::NegativeClockConstant { span } => Self::Negative(*span),
+            TemporalCause::TimeQuantity { cause, span } => {
+                Self::TimeQuantity(Box::new((**cause).clone()), *span)
+            }
+            _ => unreachable!("constant evaluation returns only constant failures"),
+        }
+    }
+
+    fn into_temporal(self) -> TemporalCause {
+        match self {
+            Self::NotConstant(span) => TemporalCause::ClockBoundNotConstant { span },
+            Self::Negative(span) => TemporalCause::NegativeClockConstant { span },
+            Self::TimeQuantity(cause, span) => TemporalCause::TimeQuantity { cause, span },
+        }
+    }
+}
+
+fn retained_constant(result: Result<Rational, TemporalCause>) -> Result<Rational, ConstantFailure> {
+    result.map_err(ConstantFailure::from_temporal)
 }
 
 impl Argument {
@@ -2098,7 +2133,7 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                             };
                             Argument::Value {
                                 term,
-                                constant: Box::new(constant),
+                                constant: Box::new(retained_constant(constant)),
                                 known,
                             }
                         }
@@ -2126,7 +2161,9 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                         } else {
                             Argument::Value {
                                 term: DataLiteral::Site(argument),
-                                constant: Box::new(self.located.constant(argument, self.clocks)),
+                                constant: Box::new(retained_constant(
+                                    self.located.constant(argument, self.clocks),
+                                )),
                                 known: self.site_known(argument, budget)?,
                             }
                         }
@@ -2344,7 +2381,10 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                 .parameter(self.declarations, id)
                 .and_then(|parameter| frame.environment.get(parameter.name))
             {
-                Some(Argument::Value { constant, .. }) => constant.as_ref().clone().map_err(timed),
+                Some(Argument::Value { constant, .. }) => match constant.as_ref() {
+                    Ok(value) => Ok(value.clone()),
+                    Err(failure) => Err(timed(failure.clone().into_temporal())),
+                },
                 _ => Err(timed(TemporalCause::ClockBoundNotConstant {
                     span: body.span(id),
                 })),
@@ -2415,9 +2455,9 @@ impl<'e, 'f, 'c> Expansion<'e, 'f, 'c> {
                         binder.name.clone(),
                         Argument::Value {
                             term: self.literal(frame, &value)?,
-                            constant: Box::new(Err(TemporalCause::ClockBoundNotConstant {
-                                span: body.span(arm.body),
-                            })),
+                            constant: Box::new(Err(ConstantFailure::NotConstant(
+                                body.span(arm.body),
+                            ))),
                             known: Some(value),
                         },
                     );
@@ -3656,9 +3696,9 @@ mod tests {
                             } else {
                                 Argument::Value {
                                     term: DataLiteral::Site(argument),
-                                    constant: Box::new(
+                                    constant: Box::new(retained_constant(
                                         self.located.constant(argument, self.clocks),
-                                    ),
+                                    )),
                                     known: self.site_known(argument, budget)?,
                                 }
                             }
@@ -3753,7 +3793,7 @@ mod tests {
                                 };
                                 Argument::Value {
                                     term,
-                                    constant: Box::new(constant),
+                                    constant: Box::new(retained_constant(constant)),
                                     known,
                                 }
                             }
@@ -4101,9 +4141,9 @@ mod tests {
                                 binder.name.clone(),
                                 Argument::Value {
                                     term: self.literal(frame, &value)?,
-                                    constant: Box::new(Err(TemporalCause::ClockBoundNotConstant {
-                                        span: body.span(arm.body),
-                                    })),
+                                    constant: Box::new(Err(ConstantFailure::NotConstant(
+                                        body.span(arm.body),
+                                    ))),
                                     known: Some(value),
                                 },
                             );
@@ -4593,14 +4633,14 @@ mod tests {
                 }
                 at
             });
-            assert_eq!(nested, Ok(Some(1)));
+            assert!(matches!(nested, Ok(Some(1))));
             // `nest(self.x)`: the body nests the calls.
             let body = places(&|tree, reads| {
                 let x = tree.self_field("x");
                 reads.push(x);
                 tree.call("nest", vec![x])
             });
-            assert_eq!(body, Ok(Some(1)));
+            assert!(matches!(body, Ok(Some(1))));
             // `deepif(self.x, 5)`: a condition that is no constant.
             let conditions = places(&|tree, reads| {
                 let x = tree.self_field("x");
@@ -4627,7 +4667,7 @@ mod tests {
                     expansion.predicate(root, budget).map(|read| read.is_some())
                 },
             );
-            assert_eq!(gated, Ok(true));
+            assert!(matches!(gated, Ok(true)));
         });
     }
 }

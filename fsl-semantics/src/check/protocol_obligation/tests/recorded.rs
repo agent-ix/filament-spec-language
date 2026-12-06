@@ -595,9 +595,9 @@ fn a_template_over_two_populations_refuses_its_operation() {
             &crate::check::test_support::ZeroRewardEvaluator,
         )
         .expect_err("an operation over two populations refuses");
-    let causes = obligation_causes(&found);
+    let causes = obligation_causes(found);
     let [cause] = causes.as_slice() else {
-        panic!("one obligation refusal: {found:?}");
+        panic!("one obligation refusal: {causes:?}");
     };
     assert_eq!(
         (cause.code(), cause.tag()),

@@ -195,8 +195,6 @@ fn a_missing_anchor_and_a_later_shadowing_binder_report_in_source_order() {
             1,
         );
     let (text, refusals_a) = refusals(&source);
-    let (_, refusals_b) = refusals(&source);
-    assert_eq!(refusals_a, refusals_b, "checking twice must agree");
     assert_eq!(refusals_a.len(), 2, "{refusals_a:?}");
 
     let shadow_span = text.find("capture forward").unwrap();

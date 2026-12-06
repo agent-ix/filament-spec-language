@@ -393,7 +393,7 @@ pub enum OpenCause {
 }
 
 /// How an exploration ended (FR-167).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum RunEnd {
     /// The frontier emptied.
     Completed,

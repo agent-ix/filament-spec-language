@@ -87,6 +87,7 @@ mod guarantee;
 mod induction;
 mod numeric_conversion;
 mod rust_syntax;
+mod type_environment_owner;
 pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
     CheckedBinding, CheckedFrameBinding, CheckedOperationContractReferences,
@@ -152,7 +153,9 @@ pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
 pub(crate) use lowering::record_node_key;
 pub use lowering::type_invariant_site;
-pub use lowering::{protocol_site, ProtocolSite, RelatedSide};
+pub use lowering::{protocol_site, write_protocol_site, ProtocolSite, RelatedSide};
+mod diagnostic_join;
+mod diagnostic_points;
 mod extension;
 mod hybrid;
 mod hybrid_locus;
@@ -160,7 +163,7 @@ mod hybrid_synthesis;
 mod hyper_clause;
 mod node_key;
 pub mod node_path;
-mod observation;
+pub(crate) mod observation;
 mod operation_body;
 mod operation_clause;
 mod probabilistic;
@@ -969,9 +972,10 @@ pub(crate) struct PendingDependencyReference {
 /// A [`FslCheckedGraph`]'s occurrences by location, each location's in
 /// [`FslCheckedGraph::occurrences`] order.
 type OccurrencesByLocation =
-    HashMap<Location, Vec<(filament_exact::NodeKey, filament_exact::Origin)>>;
+    BTreeMap<Location, Vec<(filament_exact::NodeKey, filament_exact::Origin)>>;
 
-/// `occurrences` by location.
+/// `occurrences` by canonical typed location, preserving each location's occurrence order.
+#[implements("FR-226-AC-13")]
 fn occurrences_by_location(occurrences: &family::OccurrenceMap<Location>) -> OccurrencesByLocation {
     let mut index = OccurrencesByLocation::new();
     for (key, origin, at) in occurrences.iter() {
@@ -1270,10 +1274,10 @@ pub struct FslCheckedGraph {
     protocol_order: Vec<String>,
     /// FR-383: protocol declarations refused by their own checks while
     /// independent declarations continued through checking.
-    protocol_refusals: Vec<ProtocolCheckRefusal>,
+    protocol_refusals: std::sync::Arc<Vec<ProtocolCheckRefusal>>,
     /// Unit-level state-clause refusals retained by the protocol continuation
     /// path so independent protocols can still be emitted.
-    unit_refusals: Vec<SemanticCheckRefusal>,
+    unit_refusals: std::sync::Arc<Vec<SemanticCheckRefusal>>,
     /// The source region of the first of `unit_refusals`, once a caller has
     /// resolved it ([`FslCheckedGraph::with_unit_refusals`]).
     unit_refusal_region: Option<SourceRegion>,
@@ -2795,21 +2799,25 @@ impl PackageDeclarations {
             false,
             &mut protocol_refusals,
         );
-        let flatten = |results: &[ProtocolCheckRefusal]| -> Vec<SemanticCheckRefusal> {
+        let flatten = |results: Vec<ProtocolCheckRefusal>| -> Vec<SemanticCheckRefusal> {
             results
-                .iter()
-                .flat_map(|result| result.refusals.iter().cloned())
+                .into_iter()
+                .flat_map(|result| result.refusals)
                 .collect()
         };
         match outcome {
             Ok(graph) if graph.protocol_refusals.is_empty() => Ok(graph),
-            Ok(graph) => Err(flatten(&graph.protocol_refusals)),
+            Ok(graph) => {
+                let protocol_refusals = std::sync::Arc::try_unwrap(graph.protocol_refusals)
+                    .unwrap_or_else(|_| unreachable!("fresh checked graph has one owner"));
+                Err(flatten(protocol_refusals))
+            }
             // The check stopped after the refinements, so the protocol
             // refusals lead the list, in the order they were found. A
             // cancelled check already carries them in its list.
             Err(refusals) if cancel.tripped().is_some() => Err(refusals),
             Err(refusals) => {
-                let mut all = flatten(&protocol_refusals);
+                let mut all = flatten(std::mem::take(&mut protocol_refusals));
                 all.extend(refusals);
                 Err(all)
             }
@@ -3262,9 +3270,9 @@ fn add_probabilistic_body_model_calls(
 
 fn with_deferred(
     mut found: Vec<SemanticCheckRefusal>,
-    deferred: &[SemanticCheckRefusal],
+    deferred: Vec<SemanticCheckRefusal>,
 ) -> Vec<SemanticCheckRefusal> {
-    found.extend_from_slice(deferred);
+    found.extend(deferred);
     found
 }
 
@@ -4733,14 +4741,14 @@ impl FslCheckedGraph {
 
     /// FR-383: typed refusals attributed to individual protocol declarations.
     pub fn protocol_refusals(&self) -> &[ProtocolCheckRefusal] {
-        &self.protocol_refusals
+        self.protocol_refusals.as_slice()
     }
 
     /// Unit-level state-clause refusals preserved by the protocol
     /// continuation check. Ordinary check operations still return these as
     /// primary refusals.
     pub fn unit_refusals(&self) -> &[SemanticCheckRefusal] {
-        &self.unit_refusals
+        self.unit_refusals.as_slice()
     }
 
     /// The source region of the first unit-level refusal, when the caller
@@ -4764,7 +4772,7 @@ impl FslCheckedGraph {
         region: Option<SourceRegion>,
     ) -> Self {
         if !refusals.is_empty() {
-            self.unit_refusals = refusals;
+            self.unit_refusals = std::sync::Arc::new(refusals);
             self.unit_refusal_region = region;
         }
         self
@@ -5889,16 +5897,15 @@ mod tests {
             fsl_forms::ClauseKind::Body,
         );
         let declared = ValueType::Enum(graph.scope.enums()[0].shape());
-        assert_eq!(
-            typer.check_declared_type(
+        assert!(typer
+            .check_declared_type(
                 &declared,
                 &filament_semantic_value::location::ExpressionLocation::at(
                     filament_semantic_value::location::ExpressionOwner::Expression,
                     &[1, 3]
                 )
-            ),
-            Ok(())
-        );
+            )
+            .is_ok());
 
         let nodes: Vec<&CheckedTypeNode> = graph.checked_type_nodes().collect();
         assert_eq!(nodes.len(), 1, "exactly the one declared enum");

@@ -53,6 +53,38 @@ fn insert_sorted(queue: &mut Vec<Entry>, entry: Entry) {
     queue.insert(at, entry);
 }
 
+/// The original capacity/overflow decision, shared by single and interval
+/// sends. The caller applies displacement and native queue ordering to the
+/// actual entry; no payload, sender, or delivery identity is reconstructed.
+#[implements("FR-206-AC-7", "FR-206-AC-12")]
+pub(super) fn send_admission(
+    channel: &Channel<'_>,
+    queued: usize,
+) -> Option<(SendOutcome, Option<usize>)> {
+    if queued < channel.capacity {
+        return Some((SendOutcome::Accepted, None));
+    }
+    match channel.overflow {
+        ChannelOverflow::Block => None,
+        ChannelOverflow::Reject => Some((SendOutcome::Rejected, None)),
+        ChannelOverflow::Loss(selector) => {
+            let displaced = match selector {
+                LossSelector::Head if queued != 0 => Some(0),
+                LossSelector::Tail => queued.checked_sub(1),
+                LossSelector::Head | LossSelector::New => None,
+            };
+            Some((
+                if displaced.is_some() {
+                    SendOutcome::Accepted
+                } else {
+                    SendOutcome::Lost
+                },
+                displaced,
+            ))
+        }
+    }
+}
+
 /// A deliverable entry with its choice identity.
 type Deliverable<'i> = (Delivery<'i>, Vec<u8>);
 
@@ -179,7 +211,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             }
         };
-        match super::value_outcome(outcome, &mut meter)? {
+        match super::value_outcome(outcome)? {
             Ok(value) => {
                 let enc = value_enc(&value, self.model.typing());
                 Ok(Ok(QueueKey {
@@ -197,6 +229,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-3: one step per payload of the channel's type that satisfies the
     /// constraint, unless its queue is at capacity under `block`.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-206-AC-7", "FR-206-AC-12")]
     pub(super) fn send(
         &self,
         state: &ProtocolState<M>,
@@ -378,40 +411,24 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let append = key.fifo.is_some() || channel.send_ordered;
             let fifo_key = key.fifo.as_ref().map(|fifo| fifo.bytes.clone());
             let mut displaced = None;
-            let outcome = if queue.len() < channel.capacity {
-                if append {
+            let Some((outcome, removed)) = send_admission(channel, queue.len()) else {
+                continue;
+            };
+            if let Some(at) = removed {
+                let removed = queue.remove(at);
+                let before = queue[..at.min(queue.len())]
+                    .iter()
+                    .filter(|queued| queued.bytes == removed.bytes)
+                    .count();
+                displaced = Some((removed, before));
+            }
+            if outcome == SendOutcome::Accepted {
+                if removed.is_some() || append {
                     queue.push(entry);
                 } else {
                     insert_sorted(&mut queue, entry);
                 }
-                SendOutcome::Accepted
-            } else {
-                match channel.overflow {
-                    ChannelOverflow::Block => continue,
-                    ChannelOverflow::Reject => SendOutcome::Rejected,
-                    ChannelOverflow::Loss(selector) => {
-                        // An empty queue at capacity 0 has no queued entry
-                        // to drop, so the arriving one is lost.
-                        let dropped = match selector {
-                            LossSelector::Head if !queue.is_empty() => Some(0),
-                            LossSelector::Tail => queue.len().checked_sub(1),
-                            LossSelector::Head | LossSelector::New => None,
-                        };
-                        if let Some(at) = dropped {
-                            let removed = queue.remove(at);
-                            let before = queue[..at.min(queue.len())]
-                                .iter()
-                                .filter(|queued| queued.bytes == removed.bytes)
-                                .count();
-                            displaced = Some((removed, before));
-                            queue.push(entry);
-                            SendOutcome::Accepted
-                        } else {
-                            SendOutcome::Lost
-                        }
-                    }
-                }
-            };
+            }
             let record = SendRecord::new(
                 channel.name.clone(),
                 value_enc(&payload, self.model.typing()),
@@ -483,6 +500,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Expand one interval count for a payload, preserving blocked work on
     /// the sending thread until a receive frees capacity.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-206-AC-7", "FR-206-AC-12")]
     fn send_interval_count(
         &self,
         state: &ProtocolState<M>,
@@ -534,53 +552,32 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 carried: self.memory.send(&state.memory, path),
             };
             let mut entry_displaced = None;
-            let outcome = if queue.len() < channel.capacity {
+            let Some((outcome, removed)) = send_admission(channel, queue.len()) else {
+                pending = count - index;
+                break;
+            };
+            if let Some(at) = removed {
+                let removed = queue.remove(at);
+                entry_displaced = Some(removed.enc.clone());
+                let before = queue[..at.min(queue.len())]
+                    .iter()
+                    .filter(|queued| queued.bytes == removed.bytes)
+                    .count();
+                if displaced.is_none() {
+                    displaced = Some((removed.clone(), before));
+                }
+                removals.push(self.program.text(removed.send)?.to_owned());
+            } else if outcome == SendOutcome::Lost {
+                removals.push(text.to_owned());
+            }
+            if outcome == SendOutcome::Accepted {
                 appended.push(entry.bytes.clone());
                 if append {
                     queue.push(entry);
                 } else {
                     insert_sorted(&mut queue, entry);
                 }
-                SendOutcome::Accepted
-            } else {
-                match channel.overflow {
-                    ChannelOverflow::Block => {
-                        pending = count - index;
-                        break;
-                    }
-                    ChannelOverflow::Reject => SendOutcome::Rejected,
-                    ChannelOverflow::Loss(selector) => {
-                        let dropped = match selector {
-                            LossSelector::Head if !queue.is_empty() => Some(0),
-                            LossSelector::Tail => queue.len().checked_sub(1),
-                            LossSelector::Head | LossSelector::New => None,
-                        };
-                        if let Some(at) = dropped {
-                            let removed = queue.remove(at);
-                            entry_displaced = Some(removed.enc.clone());
-                            let before = queue[..at.min(queue.len())]
-                                .iter()
-                                .filter(|queued| queued.bytes == removed.bytes)
-                                .count();
-                            if displaced.is_none() {
-                                displaced = Some((removed.clone(), before));
-                            }
-                            removals.push(self.program.text(removed.send)?.to_owned());
-                            let bytes = entry.bytes.clone();
-                            if append {
-                                queue.push(entry);
-                            } else {
-                                insert_sorted(&mut queue, entry);
-                            }
-                            appended.push(bytes);
-                            SendOutcome::Accepted
-                        } else {
-                            removals.push(text.to_owned());
-                            SendOutcome::Lost
-                        }
-                    }
-                }
-            };
+            }
             entries.push(outcome);
             entry_displacements.push(entry_displaced);
         }

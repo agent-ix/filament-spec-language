@@ -556,7 +556,7 @@ fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
 
     let wire: serde_json::Value = serde_json::from_str(
         &result
-            .to_function_json()
+            .to_function_json(None)
             .expect("the incomplete result serializes"),
     )
     .expect("the result is JSON");

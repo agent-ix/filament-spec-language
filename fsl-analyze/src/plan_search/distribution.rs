@@ -31,8 +31,8 @@ pub(crate) enum AdvanceError {
 }
 
 #[implements("FR-090-AC-27")]
-fn family_incomplete_error(outcome: &ClauseOutcome) -> Option<AdvanceError> {
-    outcome.map_family_incomplete(|cause| AdvanceError::FamilyIncomplete(cause.clone()))
+fn family_incomplete_error(outcome: ClauseOutcome) -> Option<AdvanceError> {
+    outcome.into_family_incomplete(AdvanceError::FamilyIncomplete)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -183,8 +183,9 @@ pub(crate) fn actions_at(
                     native_failure = Some(original);
                     Control::Stop
                 }
-                ClauseOutcome::FamilyIncomplete(_) => {
-                    family_incomplete = family_incomplete_error(&outcome);
+                ClauseOutcome::FamilyIncomplete(cause) => {
+                    family_incomplete =
+                        family_incomplete_error(ClauseOutcome::FamilyIncomplete(cause));
                     Control::Stop
                 }
                 ClauseOutcome::KernelRefused(_)
@@ -506,24 +507,35 @@ mod tests {
         let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
-            fields: Some(std::collections::BTreeMap::from([(
-                "source".to_owned(),
-                "fixture".to_owned(),
-            )])),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
             occurrence_index: Some(7),
+            value_path: None,
+            source: None,
         };
-        let outcome = fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause.clone());
-
-        assert_eq!(
-            super::super::family_incomplete_stop(&outcome),
-            Some(super::super::PlanStopCause::FamilySemanticIncomplete(
-                cause.clone()
-            )),
-            "plan search and certificate use the shared PlanStopCause adapter"
+        let outcome = fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause);
+        let stopped = super::super::family_incomplete_stop(outcome)
+            .expect("plan search retains family incomplete");
+        assert!(
+            matches!(
+                stopped,
+                super::super::PlanStopCause::FamilySemanticIncomplete(actual)
+                    if actual.code == "unavailable_observation" && actual.occurrence_index == Some(7)
+            ),
+            "plan search uses the shared PlanStopCause adapter"
         );
         assert!(matches!(
-            family_incomplete_error(&outcome),
-            Some(AdvanceError::FamilyIncomplete(actual)) if actual == cause
+            family_incomplete_error(fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(
+                fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                    code: "unavailable_observation".to_owned(),
+                    cause: "missing-required-valuation".to_owned(),
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                    occurrence_index: Some(7),
+                    value_path: None,
+                    source: None,
+                },
+            )),
+            Some(AdvanceError::FamilyIncomplete(actual))
+                if actual.code == "unavailable_observation" && actual.occurrence_index == Some(7)
         ));
     }
 

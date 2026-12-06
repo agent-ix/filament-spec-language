@@ -33,6 +33,13 @@ mod refusal_corpus;
 mod rules;
 mod source_contracts;
 
+fn take_protocol_refusals(
+    graph: FslCheckedGraph,
+) -> Vec<crate::check::refusal::ProtocolCheckRefusal> {
+    std::sync::Arc::try_unwrap(graph.protocol_refusals)
+        .unwrap_or_else(|_| panic!("fresh protocol fixture graph must have one refusal owner"))
+}
+
 /// S1, S2 and the assembler over `declarations`, against
 /// [`m_actor_model`]'s own `M::Actor::op`: FR-113's checker
 /// itself resolves protocol node references only, never a model type,
@@ -131,10 +138,10 @@ fn check_refusals(
     let (text, assembled) = assemble(declarations);
     let not_emission = |refusal: &SemanticCheckRefusal| {
         !matches!(
-                    refusal.cause.as_ref(),
-        CheckCause::ProtocolReference(cause)
-        if matches!(**cause, crate::check::refusal::ProtocolReferenceCause::NotEmitted { .. })
-                )
+            refusal.cause.as_ref(),
+            CheckCause::ProtocolReference(cause)
+                if matches!(**cause, crate::check::refusal::ProtocolReferenceCause::NotEmitted { .. })
+        )
     };
     let result = match assembled.check_with_protocol_results(
         CheckMode::Linked,
@@ -142,17 +149,15 @@ fn check_refusals(
         &crate::check::test_support::ZeroRewardEvaluator,
     ) {
         Ok(graph) => {
-            let refusals: Vec<SemanticCheckRefusal> = graph
-                .protocol_refusals()
-                .iter()
-                .flat_map(|result| result.refusals.iter().cloned())
-                .filter(not_emission)
-                .collect();
-            if refusals.is_empty() {
-                Ok(graph)
-            } else {
-                Err(refusals)
-            }
+            assert!(
+                graph
+                    .protocol_refusals()
+                    .iter()
+                    .flat_map(|result| &result.refusals)
+                    .all(|refusal| !not_emission(refusal)),
+                "successful check has no protocol refusal other than NotEmitted"
+            );
+            Ok(graph)
         }
         Err(refusals) => Err(refusals.into_iter().filter(not_emission).collect()),
     };
@@ -174,6 +179,13 @@ fn checks(declarations: &str) -> FslCheckedGraph {
     check_refusals(declarations)
         .1
         .unwrap_or_else(|refusals| panic!("{declarations}: {refusals:?}"))
+}
+
+/// The one owned refusal of `declarations`.
+fn only_cause(declarations: &str) -> SemanticCheckRefusal {
+    let (_, mut found) = refusals(declarations);
+    assert_eq!(found.len(), 1, "{declarations}: {found:?}");
+    found.pop().expect("one refusal")
 }
 
 /// S1, S2 and the assembler over `declarations` (against
@@ -203,13 +215,6 @@ fn assembly_errors(declarations: &str) -> Vec<crate::check::AssemblyError> {
 }
 
 /// The one refusal `declarations` checks to, expecting exactly one.
-fn only_cause(declarations: &str) -> (SemanticCheckRefusal, ProtocolAnchorCause) {
-    let (_, found) = refusals(declarations);
-    assert_eq!(found.len(), 1, "{declarations}: {found:?}");
-    let cause = protocol_causes(&found)[0].clone();
-    (found[0].clone(), cause)
-}
-
 fn protocol_causes(refusals: &[SemanticCheckRefusal]) -> Vec<&ProtocolAnchorCause> {
     refusals
         .iter()

@@ -9,6 +9,7 @@ use fsl_semantics::model::observation::AdmittedObservations;
 use std::collections::BTreeSet;
 
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use ix_trace_rs::implements;
 
 use super::{resolve_clause, CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
 use filament_eval::CallFailure;
@@ -92,31 +93,173 @@ impl ClauseHost for CheckedPackage {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Verdict {
-    True,
-    False,
-    Undecided,
-    Incomplete,
-}
-
-fn verdict(evaluation: &ClauseEvaluation) -> Verdict {
+fn verdict(evaluation: &ClauseEvaluation) -> ClauseSetOutcome {
     let outcome = &evaluation.evaluation.outcome;
     if matches!(
         outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ) {
-        Verdict::True
+        ClauseSetOutcome::True
     } else if matches!(
         outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
     ) {
-        Verdict::False
+        ClauseSetOutcome::False
     } else if matches!(outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(_))) {
-        Verdict::Incomplete
+        ClauseSetOutcome::Incomplete
     } else {
-        Verdict::Undecided
+        ClauseSetOutcome::Undecided
     }
+}
+
+#[implements("FR-262-AC-14", "FR-1040-AC-13")]
+pub(super) fn allocation_failed(evaluation: &ClauseEvaluation) -> bool {
+    matches!(
+        &evaluation.evaluation.outcome,
+        FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause))
+            if cause.catalog_code() == fsl_foundation::diagnostic::ALLOCATION_FAILED
+    )
+}
+/// Private clause-set execution and custody policy; the ordinary host stays unchanged.
+pub(crate) trait ClauseSetPolicy {
+    type Input;
+    type Evaluation;
+    type Entry;
+
+    fn entry(&self, name: QualifiedName, evaluation: Self::Evaluation) -> Self::Entry;
+    fn split_entry(&self, entry: Self::Entry) -> (QualifiedName, Self::Evaluation);
+    fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool;
+
+    fn verdict(&self, evaluation: &Self::Evaluation) -> ClauseSetOutcome;
+
+    /// The ordinary owner retains its existing allocations. A diagnostic host
+    /// admits its actual temporary slots before the same recipe grows them.
+    fn before_push<T>(&self, _values: &mut Vec<T>) -> Result<(), CallFailure> {
+        Ok(())
+    }
+
+    /// Reserve only physical capacity before the body. No result slot is
+    /// initialized until its actual native evaluation is ready to move.
+    fn prepare_result_capacity<T>(&self, _values: &mut Vec<T>) -> Result<(), CallFailure> {
+        Ok(())
+    }
+
+    /// Lend the actual ready evaluation to its owner while admitting its
+    /// destination slot. A diagnostic owner preserves an earlier native stop
+    /// if this later metadata operation refuses; ordinary hosts keep their
+    /// existing error policy.
+    fn before_result_push<T>(
+        &self,
+        values: &mut Vec<T>,
+        evaluation: Self::Evaluation,
+    ) -> Result<Self::Evaluation, CallFailure> {
+        self.before_push(values)?;
+        Ok(evaluation)
+    }
+
+    /// An already produced undecided result keeps its original owner while
+    /// later native row preparation runs. Ordinary hosts have no such loan.
+    fn with_prior_results<T>(
+        &self,
+        results: &mut Vec<Self::Entry>,
+        _index: usize,
+        run: &mut dyn FnMut(&mut Vec<Self::Entry>) -> Result<T, CallFailure>,
+    ) -> Result<T, CallFailure> {
+        run(results)
+    }
+
+    /// A diagnostic host may produce the actual owned result name before the
+    /// native body. The runner reserves only result/verdict CAPACITY before
+    /// evaluation when this returns Some. Ordinary hosts retain the existing
+    /// post-body clone and allocation order through the default None.
+    #[implements("FR-226-AC-13")]
+    fn prepare_name(&self, _name: &QualifiedName) -> Result<Option<QualifiedName>, CallFailure> {
+        Ok(None)
+    }
+
+    fn clone_name(&self, name: &QualifiedName) -> Result<QualifiedName, CallFailure> {
+        Ok(name.clone())
+    }
+
+    fn check_distinct(&self, clauses: &[(QualifiedName, &Self::Input)]) -> Result<(), CallFailure> {
+        let mut named = BTreeSet::new();
+        for (name, _) in clauses {
+            if !named.insert(name) {
+                return Err(InputRefusal::DuplicateClause(name.to_string()).into());
+            }
+        }
+        Ok(())
+    }
+
+    fn sort_group(&self, group: &mut [(&QualifiedName, &Self::Input)]) -> Result<(), CallFailure> {
+        group.sort_by(|left, right| left.0.cmp(right.0));
+        Ok(())
+    }
+
+    /// The observation the clause's reads take, refusing as
+    /// [`CheckedPackageEvaluation::evaluate_clause`] does.
+    fn clause_observation(
+        &self,
+        name: &QualifiedName,
+        observations: &Self::Input,
+    ) -> Result<Observation, CallFailure>;
+
+    /// Invoke the same clause under its owning meter policy. Ordinary hosts
+    /// materialize the supplied meter here; a diagnostic host lends its actual
+    /// request invocation inside its already funded native-frame callback.
+    fn clause_using(
+        &self,
+        name: &QualifiedName,
+        observations: &Self::Input,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
+        fresh_meter: &mut dyn FnMut() -> Meter,
+    ) -> Result<Self::Evaluation, CallFailure>;
+}
+
+struct Ordinary<'a, H: ?Sized>(&'a H);
+impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, H> {
+    type Input = AdmittedObservations;
+    type Evaluation = (ClauseEvaluation, Meter);
+    type Entry = ClauseSetEntry;
+    fn entry(&self, name: QualifiedName, (evaluation, meter): Self::Evaluation) -> Self::Entry {
+        ClauseSetEntry {
+            name,
+            evaluation,
+            meter,
+        }
+    }
+    fn split_entry(&self, entry: Self::Entry) -> (QualifiedName, Self::Evaluation) {
+        (entry.name, (entry.evaluation, entry.meter))
+    }
+    fn verdict(&self, evaluation: &Self::Evaluation) -> ClauseSetOutcome {
+        verdict(&evaluation.0)
+    }
+    fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
+        allocation_failed(&evaluation.0)
+    }
+    fn clause_observation(
+        &self,
+        name: &QualifiedName,
+        observations: &Self::Input,
+    ) -> Result<Observation, CallFailure> {
+        self.0.clause_observation(name, observations)
+    }
+    fn clause_using(
+        &self,
+        name: &QualifiedName,
+        observations: &Self::Input,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
+        fresh_meter: &mut dyn FnMut() -> Meter,
+    ) -> Result<Self::Evaluation, CallFailure> {
+        let mut meter = fresh_meter();
+        let evaluation = self.0.clause(name, observations, types, &mut meter)?;
+        Ok((evaluation, meter))
+    }
+}
+
+pub(crate) struct PolicyEvaluation<E> {
+    pub(crate) results: Vec<E>,
+    pub(crate) outcome: ClauseSetOutcome,
 }
 
 /// Evaluate `group` in order, each clause with a fresh meter; `false` when
@@ -124,33 +267,99 @@ fn verdict(evaluation: &ClauseEvaluation) -> Verdict {
 /// on the first clause that is not `Completed(true)` (FR-006's
 /// short-circuit, FSpec FR-151-AC-19). The clauses after the stop are
 /// neither evaluated nor charged.
-fn run_group<H: ClauseHost + ?Sized>(
+#[implements("FR-107-AC-18", "FR-226-AC-13")]
+fn run_group<H: ClauseSetPolicy + ?Sized>(
     package: &H,
-    group: &[(&QualifiedName, &AdmittedObservations)],
+    group: &[(&QualifiedName, &H::Input)],
     types: &filament_semantic_value::declaration::TypeEnvironment,
     fresh_meter: &mut dyn FnMut() -> Meter,
     short_circuit: bool,
-    results: &mut Vec<ClauseSetEntry>,
-    seen: &mut Vec<Verdict>,
+    results: &mut Vec<H::Entry>,
+    seen: &mut Vec<ClauseSetOutcome>,
 ) -> Result<bool, CallFailure> {
+    // These are positions/outcomes of the ORIGINAL parallel native vectors,
+    // not identities or admission receipts. No cause is cloned or reclassified.
+    let mut false_seen = seen.contains(&ClauseSetOutcome::False);
+    let mut prior = if false_seen {
+        None
+    } else {
+        seen.iter()
+            .position(|verdict| *verdict == ClauseSetOutcome::Undecided)
+    };
     for (name, observations) in group {
-        let mut meter = fresh_meter();
-        let evaluation = package.clause(name, observations, types, &mut meter)?;
-        let allocation_failed = matches!(
-            &evaluation.evaluation.outcome,
-            FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause))
-                if cause.catalog_code() == fsl_foundation::diagnostic::ALLOCATION_FAILED
-        );
-        let verdict = verdict(&evaluation);
-        results.push(ClauseSetEntry {
-            name: (*name).clone(),
-            evaluation,
-            meter,
-        });
-        seen.push(verdict);
+        let mut evaluate = |results: &mut Vec<H::Entry>| {
+            let prepared_name = match package.prepare_name(name)? {
+                Some(prepared_name) => {
+                    package.prepare_result_capacity(results)?;
+                    package.prepare_result_capacity(seen)?;
+                    Some(prepared_name)
+                }
+                None => None,
+            };
+            let evaluation = package.clause_using(name, observations, types, fresh_meter)?;
+            let verdict = package.verdict(&evaluation);
+            let allocation_failed = package.allocation_failed(&evaluation);
+            Ok((prepared_name, evaluation, verdict, allocation_failed))
+        };
+        let (prepared_name, evaluation, verdict, allocation_failed) = match prior {
+            Some(index) => package.with_prior_results(results, index, &mut evaluate)?,
+            None => evaluate(results)?,
+        };
+        let mut ready = Some((prepared_name, evaluation));
+        let mut store = |results: &mut Vec<H::Entry>| {
+            let (prepared_name, evaluation) = ready.take().expect("one original ready result");
+            match prepared_name {
+                Some(name) => {
+                    let evaluation = package.before_result_push(results, evaluation)?;
+                    results.push(package.entry(name, evaluation));
+                    // The result slot was actually initialized before the next
+                    // fallible admission. Temporarily move its ready value while
+                    // the same owner protects that native cause for `seen`.
+                    let (name, evaluation) =
+                        package.split_entry(results.pop().expect("just pushed"));
+                    let evaluation = package.before_result_push(seen, evaluation)?;
+                    results.push(package.entry(name, evaluation));
+                    seen.push(verdict);
+                }
+                None => {
+                    package.before_push(results)?;
+                    let name = package.clone_name(name)?;
+                    results.push(package.entry(name, evaluation));
+                    package.before_push(seen)?;
+                    seen.push(verdict);
+                }
+            }
+            Ok(())
+        };
+        // These actual native outcomes dominate an earlier undecided clause
+        // under the ORIGINAL conjunction policy. Other rows retain the first
+        // undecided owner during later ready-slot admission as well.
+        if verdict == ClauseSetOutcome::False
+            || verdict == ClauseSetOutcome::Incomplete
+            || prior.is_none()
+        {
+            store(results)?;
+        } else {
+            package.with_prior_results(
+                results,
+                prior.expect("actual earlier undecided row"),
+                &mut store,
+            )?;
+        }
+        match verdict {
+            ClauseSetOutcome::False => {
+                false_seen = true;
+                prior = None;
+            }
+            ClauseSetOutcome::Undecided if !false_seen && prior.is_none() => {
+                prior = Some(results.len() - 1);
+            }
+            ClauseSetOutcome::True | ClauseSetOutcome::Incomplete | ClauseSetOutcome::Undecided => {
+            }
+        }
         if allocation_failed
-            || verdict == Verdict::Incomplete
-            || (short_circuit && verdict != Verdict::True)
+            || verdict == ClauseSetOutcome::Incomplete
+            || (short_circuit && verdict != ClauseSetOutcome::True)
         {
             return Ok(false);
         }
@@ -159,12 +368,12 @@ fn run_group<H: ClauseHost + ?Sized>(
 }
 
 /// FR-107 "Clause sets": the set's outcome from its entries' verdicts.
-fn combine(verdicts: &[Verdict]) -> ClauseSetOutcome {
-    if verdicts.contains(&Verdict::Incomplete) {
+fn combine(verdicts: &[ClauseSetOutcome]) -> ClauseSetOutcome {
+    if verdicts.contains(&ClauseSetOutcome::Incomplete) {
         ClauseSetOutcome::Incomplete
-    } else if verdicts.contains(&Verdict::False) {
+    } else if verdicts.contains(&ClauseSetOutcome::False) {
         ClauseSetOutcome::False
-    } else if verdicts.contains(&Verdict::Undecided) {
+    } else if verdicts.contains(&ClauseSetOutcome::Undecided) {
         ClauseSetOutcome::Undecided
     } else {
         ClauseSetOutcome::True
@@ -196,21 +405,26 @@ pub(crate) fn evaluate_with_cancel<H: ClauseHost + ?Sized>(
     })
 }
 
-/// Evaluate the same canonical clause groups using fresh ordinary meters
-/// supplied by the owning run. Only their upstream work scope may be shared.
 pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
     types: &filament_semantic_value::declaration::TypeEnvironment,
     fresh_meter: &mut dyn FnMut() -> Meter,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
+    let PolicyEvaluation { results, outcome } =
+        evaluate_policy(&Ordinary(package), clauses, types, fresh_meter)?;
+    Ok(ClauseSetEvaluation { results, outcome })
+}
+
+#[implements("FR-107-AC-18", "FR-226-AC-13")]
+pub(crate) fn evaluate_policy<H: ClauseSetPolicy + ?Sized>(
+    package: &H,
+    clauses: &[(QualifiedName, &H::Input)],
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    fresh_meter: &mut dyn FnMut() -> Meter,
+) -> Result<PolicyEvaluation<H::Entry>, CallFailure> {
     // Refuse a bad set whole, before any clause is evaluated.
-    let mut named = BTreeSet::new();
-    for (name, _) in clauses {
-        if !named.insert(name) {
-            return Err(InputRefusal::DuplicateClause(name.to_string()).into());
-        }
-    }
+    package.check_distinct(clauses)?;
     let mut invariants = Vec::new();
     let mut preconditions = Vec::new();
     let mut postconditions = Vec::new();
@@ -220,15 +434,16 @@ pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
             Observation::Pre => &mut preconditions,
             Observation::Post => &mut postconditions,
         };
+        package.before_push(group)?;
         group.push((name, *observations));
     }
     for group in [&mut invariants, &mut preconditions, &mut postconditions] {
-        group.sort_by(|left, right| left.0.cmp(right.0));
+        package.sort_group(group)?;
     }
 
     let mut results = Vec::new();
     let mut seen = Vec::new();
-    let mut run = |group: &[(&QualifiedName, &AdmittedObservations)], short_circuit: bool| {
+    let mut run = |group: &[(&QualifiedName, &H::Input)], short_circuit: bool| {
         run_group(
             package,
             group,
@@ -247,20 +462,22 @@ pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
         run(&postconditions, false)?;
     }
     let outcome = combine(&seen);
-    Ok(ClauseSetEvaluation { results, outcome })
+    Ok(PolicyEvaluation { results, outcome })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{combine, ClauseSetOutcome, Verdict};
+    use super::{combine, ClauseSetOutcome};
+    use ix_trace_rs::trace;
 
     /// FR-107 "Clause sets": `outcome` is `Incomplete` over everything,
     /// `False` over `Undecided`, `Undecided` over `True`, and `True` for an
     /// empty set. The `Undecided` entries are given here directly
     /// (TC-1039 step 6's clause does not check).
+    #[trace("FR-107-AC-18")]
     #[test]
     fn the_outcome_combines_verdicts_by_precedence() {
-        use Verdict::{False, Incomplete, True, Undecided};
+        use ClauseSetOutcome::{False, Incomplete, True, Undecided};
         assert_eq!(combine(&[]), ClauseSetOutcome::True);
         assert_eq!(combine(&[True, True]), ClauseSetOutcome::True);
         assert_eq!(combine(&[True, Undecided]), ClauseSetOutcome::Undecided);
@@ -268,3 +485,6 @@ mod tests {
         assert_eq!(combine(&[False, Incomplete]), ClauseSetOutcome::Incomplete);
     }
 }
+
+#[cfg(test)]
+mod preparation_tests;

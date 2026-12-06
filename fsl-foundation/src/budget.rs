@@ -18,11 +18,16 @@ use filament_exact::{Cancel, CancelCause, Incomplete, Meter, ScalarLimits, WorkS
 use ix_trace_rs::implements;
 
 mod diagnostic;
+mod output;
 pub use diagnostic::{
-    DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticMeter,
-    DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream, RequestDiagnostics,
-    VerdictCancellation,
+    admit_effective_copy_work, admit_exact_type_copy, admit_integer_logical_storage,
+    admit_value_funding_request, admit_value_funding_request_using, diagnostic_configured_limit,
+    DiagnosticBudget, DiagnosticCause, DiagnosticContextUnavailable, DiagnosticGrant,
+    DiagnosticItemContext, DiagnosticMeasurement, DiagnosticMeter, DiagnosticPreparationBudget,
+    DiagnosticProjectionError, DiagnosticReadContext, DiagnosticStop, DiagnosticUsage,
+    DiagnosticWarningStream, DiagnosticWireError, RequestDiagnostics, VerdictCancellation,
 };
+pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 
 /// Why a [`Budget`] refused a charge.
 #[derive(Clone, Debug, Eq, PartialEq)]

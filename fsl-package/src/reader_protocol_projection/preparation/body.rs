@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! One native body-location pairing policy for ordinary and paid readers.
+
+use filament_contract_model::{
+    CheckedBodyLocationCursorError, CheckedBodyLocationOrigin, CheckedBodyLocationRead,
+    CheckedBodyLocations, CheckedBodyLocationsWithBudget, CheckedKeyOrdinal, CheckedNodeId,
+    CheckedOccurrence, CheckedPackageV2, CheckedTraversalBudget, CheckedTraversalCharge,
+};
+use fsl_semantics::check::wire_id::WireGraphPreparationError;
+use ix_trace_rs::implements;
+
+use super::super::{fault, BuildError, Location, NodeKind, Origin, ReaderProtocolProjection};
+use super::caller::{AdmissionStopped, ReaderProvision};
+use super::LocationAdmission;
+
+/// This adapter only translates the original traversal events. Work, logical
+/// initialized ownership and the actual allocator request remain distinct.
+pub(super) struct Traversal<'a>(pub(super) &'a dyn ReaderProvision);
+impl CheckedTraversalBudget for Traversal<'_> {
+    type Error = AdmissionStopped;
+    #[implements("FR-226-AC-13")]
+    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
+        match event {
+            CheckedTraversalCharge::Work { units, .. } => self
+                .0
+                .work(usize::try_from(units).map_err(|_| self.0.overflow())?),
+            CheckedTraversalCharge::Storage { footprint, .. } => self
+                .0
+                .storage(usize::try_from(footprint.owned_bytes).map_err(|_| self.0.overflow())?),
+            CheckedTraversalCharge::AllocationReservation { bytes, .. } => {
+                self.0.permit_allocation(bytes)
+            }
+        }
+    }
+}
+
+struct Admission<'a> {
+    caller: Option<&'a dyn ReaderProvision>,
+}
+impl Admission<'_> {
+    #[implements("FR-226-AC-13")]
+    fn wire(&self, original: WireGraphPreparationError) -> BuildError {
+        match self.caller {
+            Some(caller) => {
+                caller.fail(original.into());
+                BuildError::Preparation
+            }
+            None => BuildError::Fault(fault("body-location-coordinates-fit")),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn work(&self, units: usize) -> Result<(), BuildError> {
+        if let Some(caller) = self.caller {
+            caller.work(units).map_err(|_| BuildError::Preparation)?;
+        }
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), BuildError> {
+        self.work(1)?;
+        if let Some(caller) = self.caller {
+            caller
+                .storage(std::mem::size_of::<T>())
+                .map_err(|_| BuildError::Preparation)?;
+            caller
+                .allocation(values.try_reserve_exact(1))
+                .map_err(|_| BuildError::Preparation)?;
+        }
+        values.push(value);
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn same(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<bool, BuildError> {
+        self.work(1)?;
+        match self.caller {
+            Some(caller) => caller
+                .compare_ids(left, right)
+                .map(|order| order.is_eq())
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(left == right),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn text(&self, original: &str) -> Result<String, BuildError> {
+        self.work(original.len())?;
+        if let Some(caller) = self.caller {
+            caller
+                .storage(original.len())
+                .map_err(|_| BuildError::Preparation)?;
+            let mut copy = String::new();
+            caller
+                .allocation(copy.try_reserve_exact(original.len()))
+                .map_err(|_| BuildError::Preparation)?;
+            copy.push_str(original);
+            Ok(copy)
+        } else {
+            Ok(original.to_owned())
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, BuildError> {
+        match self.caller {
+            Some(caller) => caller
+                .copy_id(original)
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(original.clone()),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn location_copy(&self, original: &Location) -> Result<Location, BuildError> {
+        LocationAdmission {
+            caller: None,
+            provision: self.caller,
+        }
+        .copy(original)
+        .map_err(|original| self.wire(original))
+    }
+    #[implements("FR-226-AC-13")]
+    fn location(
+        &self,
+        origin: &CheckedBodyLocationOrigin,
+        path: &[CheckedKeyOrdinal],
+    ) -> Result<Location, BuildError> {
+        let CheckedBodyLocationOrigin::FunctionBody { name, index, .. } = origin;
+        let index = usize::try_from(*index).map_err(|_| fault("body-index-fits"))?;
+        let mut location = Location::root(Origin::Body {
+            function: self.text(name)?,
+            index,
+        });
+        for ordinal in path {
+            self.work(1)?;
+            let index = match ordinal {
+                CheckedKeyOrdinal::Safe(value) => usize::try_from(*value).ok(),
+                CheckedKeyOrdinal::BeyondSafe(text) => {
+                    self.work(text.len())?;
+                    text.parse::<usize>().ok()
+                }
+            }
+            .ok_or_else(|| fault("body-location-coordinates-fit"))?;
+            location = LocationAdmission {
+                caller: None,
+                provision: self.caller,
+            }
+            .child(&location, index)
+            .map_err(|original| self.wire(original))?;
+        }
+        Ok(location)
+    }
+}
+
+enum Cursor<'p, 'c> {
+    Existing(CheckedBodyLocations<'p>),
+    Caller(CheckedBodyLocationsWithBudget<'p, Traversal<'c>>),
+}
+impl<'p, 'c> Cursor<'p, 'c> {
+    #[implements("FR-226-AC-13")]
+    fn new(
+        package: &'p CheckedPackageV2,
+        function: &CheckedNodeId,
+        admission: &Admission<'c>,
+    ) -> Result<Self, BuildError> {
+        match admission.caller {
+            None => {
+                let work = super::super::body_location_allowance(package, function)
+                    .ok_or_else(|| fault("body-location-reconstruction-size-fits"))?;
+                package
+                    .body_locations(function, work)
+                    .map(Self::Existing)
+                    .map_err(|_| fault("admitted-body-locations-reconstruct").into())
+            }
+            Some(caller) => package
+                .body_locations_with_budget(function, Traversal(caller))
+                .map(Self::Caller)
+                .map_err(|original| cursor_error(caller, original)),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn next(
+        &mut self,
+        admission: &Admission<'_>,
+    ) -> Result<Option<CheckedBodyLocationRead<'_>>, BuildError> {
+        match self {
+            Self::Existing(cursor) => cursor
+                .next_location()
+                .map_err(|_| fault("admitted-body-locations-reconstruct").into()),
+            Self::Caller(cursor) => cursor.next_location().map_err(|original| {
+                cursor_error(
+                    admission
+                        .caller
+                        .expect("the paid cursor retains its caller"),
+                    original,
+                )
+            }),
+        }
+    }
+}
+
+#[implements("FR-226-AC-13")]
+fn cursor_error(
+    caller: &dyn ReaderProvision,
+    original: CheckedBodyLocationCursorError<AdmissionStopped>,
+) -> BuildError {
+    let original = match original {
+        CheckedBodyLocationCursorError::Budget(_) => return BuildError::Preparation,
+        CheckedBodyLocationCursorError::Read(original) => {
+            CheckedBodyLocationCursorError::Read(original)
+        }
+        CheckedBodyLocationCursorError::Allocation { requested, source } => {
+            CheckedBodyLocationCursorError::Allocation { requested, source }
+        }
+    };
+    caller.fail(WireGraphPreparationError::Body(original).into());
+    BuildError::Preparation
+}
+
+struct Captured {
+    application: CheckedNodeId,
+    location: Location,
+    occurrence: CheckedOccurrence,
+}
+
+/// The original function/body/application pairing, using the original lending
+/// reader in both modes. All captured rows of one function are reconstructed
+/// before its projected application nodes receive any location.
+#[implements("FR-226-AC-13")]
+pub(in crate::reader_protocol_projection) fn locate(
+    projection: &mut ReaderProtocolProjection,
+    package: &CheckedPackageV2,
+    caller: Option<&dyn ReaderProvision>,
+) -> Result<(), BuildError> {
+    let Some(data) = package.checked_term_data() else {
+        return Ok(());
+    };
+    let admission = Admission { caller };
+    // The original policy validates all captured origins, including a
+    // function this particular projection does not call. Keep that check
+    // independent of reachability while borrowing its original rows.
+    for (position, row) in data.body_locations.iter().enumerate() {
+        let CheckedBodyLocationOrigin::FunctionBody {
+            function,
+            name,
+            index,
+        } = &row.location.origin;
+        for previous in &data.body_locations[..position] {
+            let CheckedBodyLocationOrigin::FunctionBody {
+                function: owner,
+                name: before,
+                index: prior,
+            } = &previous.location.origin;
+            if admission.same(function, owner)? {
+                admission.work(name.len())?;
+                admission.work(before.len())?;
+                if name != before || index != prior {
+                    return Err(fault("function-body-origin-is-consistent").into());
+                }
+            }
+        }
+    }
+    let mut located = Vec::new();
+    let mut functions_with_rows = Vec::new();
+    for function_index in 0..projection.functions.len() {
+        let function = &projection.functions[function_index];
+        admission.work(1)?;
+        let mut root: Option<&CheckedBodyLocationOrigin> = None;
+        for row in &data.body_locations {
+            admission.work(1)?;
+            let CheckedBodyLocationOrigin::FunctionBody {
+                function: owner,
+                name,
+                index,
+            } = &row.location.origin;
+            if !admission.same(owner, &function.node)? {
+                continue;
+            }
+            if let Some(CheckedBodyLocationOrigin::FunctionBody {
+                name: previous,
+                index: before,
+                ..
+            }) = root
+            {
+                admission.work(previous.len())?;
+                admission.work(name.len())?;
+                if previous != name || before != index {
+                    return Err(fault("function-body-origin-is-consistent").into());
+                }
+            }
+            root = Some(&row.location.origin);
+        }
+        let Some(root) = root else {
+            continue;
+        };
+        admission.push(&mut functions_with_rows, function_index)?;
+        let body_root = admission.location(root, &[])?;
+        let mut cursor = Cursor::new(package, &function.node, &admission)?;
+        let mut captured = Vec::new();
+        while let Some(view) = cursor.next(&admission)? {
+            admission.work(1)?;
+            let location = admission.location(&view.row.location.origin, view.path)?;
+            let application = admission.copy_id(&view.row.application)?;
+            admission.push(
+                &mut captured,
+                Captured {
+                    application,
+                    location,
+                    occurrence: view.row.occurrence.clone(),
+                },
+            )?;
+        }
+        let mut seen = super::node_map::NodeMap::new(caller);
+        let order = super::super::walk_following_using(
+            &projection.nodes,
+            function.body,
+            |node| node.body_walk_node,
+            caller,
+        )?;
+        for position in order {
+            admission.work(1)?;
+            let Some(node) = projection.nodes.get(position) else {
+                continue;
+            };
+            for application in node.terms() {
+                let visit = seen
+                    .get(0, application, caller)
+                    .map_err(|_| BuildError::Preparation)?
+                    .copied()
+                    .unwrap_or(0_u64);
+                let id = admission.copy_id(application)?;
+                let next = visit
+                    .checked_add(1)
+                    .ok_or_else(|| admission.wire(WireGraphPreparationError::SizeOverflow))?;
+                seen.insert(0, id, next, caller)
+                    .map_err(|_| BuildError::Preparation)?;
+                let mut rank = 0;
+                let mut selected = None;
+                for row in &captured {
+                    if admission.same(&row.application, application)? {
+                        if rank == visit {
+                            selected = Some(row);
+                            break;
+                        }
+                        rank += 1;
+                    }
+                }
+                if match node.term.as_ref() {
+                    Some(term) => admission.same(term, application)?,
+                    None => false,
+                } {
+                    let row = selected
+                        .ok_or_else(|| fault("projected-body-term-has-captured-location"))?;
+                    let original_key = node
+                        .key
+                        .as_ref()
+                        .ok_or_else(|| fault("captured-body-application-has-admitted-key"))?;
+                    let key = match caller {
+                        Some(caller) => caller
+                            .copy_key(original_key)
+                            .map_err(|_| BuildError::Preparation)?,
+                        None => original_key.clone(),
+                    };
+                    let role = crate::checked_v2::role_spelling(&row.occurrence.role);
+                    let role = admission.text(role)?;
+                    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
+                        key,
+                        filament_exact::Origin::new(
+                            filament_exact::Role::new(role),
+                            row.occurrence.ordinal,
+                        ),
+                    );
+                    let location = admission.location_copy(&row.location)?;
+                    admission.push(&mut located, (position, location, occurrence))?;
+                }
+            }
+        }
+        // The function header receives its actual captured root only after
+        // successful reconstruction. It owns this freshly built String.
+        projection.functions[function_index].body_location = Some(body_root);
+    }
+    for (position, location, occurrence) in located {
+        if let Some(node) = projection.nodes.get_mut(position) {
+            node.location = Some(location);
+            node.occurrence = Some(occurrence);
+            node.captured_body = true;
+        }
+    }
+    for function in functions_with_rows {
+        let body = projection.functions[function].body;
+        let order = super::super::walk_following_using(
+            &projection.nodes,
+            body,
+            |node| node.body_walk_node,
+            caller,
+        )?;
+        for position in order.into_iter().rev() {
+            admission.work(1)?;
+            let Some(node) = projection.nodes.get(position) else {
+                continue;
+            };
+            if node.location.is_some()
+                || !matches!(&node.kind,NodeKind::Let {name,..} if crate::introduced_binders::is_ieee_operand(name))
+            {
+                continue;
+            }
+            let inherited = node
+                .children
+                .last()
+                .and_then(|child| projection.nodes.get(*child))
+                .and_then(|child| child.location.as_ref());
+            let inherited = inherited
+                .map(|location| admission.location_copy(location))
+                .transpose()?;
+            if let Some(node) = projection.nodes.get_mut(position) {
+                node.location = inherited;
+            }
+        }
+    }
+    Ok(())
+}

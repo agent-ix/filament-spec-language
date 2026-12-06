@@ -392,7 +392,7 @@ pub fn replay_frame(
             Verdict::from_category(replayed),
             replayed,
             value,
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             Vec::new(),
             charges,
         )),

@@ -2974,7 +2974,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         &Cancel::new(),
     )
     .expect("the original native producer samples the claim");
-    let write = |outcome: &StatisticalOutcome| {
+    let write = |outcome: StatisticalOutcome| {
         let subject = world.subject();
         let settled = settle_statistical(
             outcome,
@@ -2991,7 +2991,11 @@ fn an_item_notes_each_witness_its_verdict_omits() {
             .expect("the native measured item serializes");
         (category, wire)
     };
-    let (original_category, mut original) = write(&outcome);
+    let original_outcome = match &outcome {
+        StatisticalOutcome::Completed(verdict) => StatisticalOutcome::Completed(verdict.clone()),
+        _ => panic!("the original native run completed: {outcome:?}"),
+    };
+    let (original_category, mut original) = write(original_outcome);
     assert_eq!(original_category, Category::Violation);
     assert_eq!(original["result"], "measured", "{original}");
     assert_eq!(
@@ -3013,7 +3017,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
     ));
     let missing = ModelSystem::new(other.subject().simulation).expect("the other model");
     let missing_spelling = fsl_replay::SampledSpelling::new(&missing);
-    let StatisticalOutcome::Completed(verdict) = &mut outcome else {
+    let StatisticalOutcome::Completed(verdict) = outcome else {
         panic!("the original native run completed: {outcome:?}");
     };
     assert_eq!(verdict.witnesses.len(), 2);
@@ -3040,7 +3044,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         }));
         witness.wire = Some(Err(unspelled));
     }
-    let (omitted_category, mut omitted) = write(&outcome);
+    let (omitted_category, mut omitted) = write(StatisticalOutcome::Completed(verdict));
     assert_eq!(omitted_category, original_category);
     assert_eq!(omitted_category.exit_code(), original_category.exit_code());
     assert_eq!(omitted["result"], "measured", "{omitted}");

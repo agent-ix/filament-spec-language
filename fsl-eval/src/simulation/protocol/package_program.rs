@@ -143,7 +143,8 @@ pub(super) enum PackageLifetime {
 
 pub(super) struct PackageActivation {
     pub(super) binder: fsl_package::CheckedNodeId,
-    pub(super) record_type: filament_exact::ValueType,
+    pub(super) key: NodeKey,
+    pub(super) value_type: filament_exact::ValueType,
     pub(super) guard: Option<ProtocolSlot>,
 }
 
@@ -162,12 +163,13 @@ pub struct PackageAttemptContext {
 
 /// The package-native protocol program needed by selection and execution.
 pub struct PackageProtocolProgram<'a> {
+    /// The admitted Each trigger and its optional guard.
+    pub(super) activation: Option<PackageActivation>,
     pub(super) related: BTreeMap<ProtocolNodeId, Vec<PackageRelated<'a>>>,
     /// The protocol's intended terminal states, read from its admitted obligation.
     pub(super) terminal: PackageTerminal,
     /// Origin captures in authored initialization order.
     pub(super) captures: Vec<PackageCapture>,
-    pub(super) activation: Option<PackageActivation>,
     pub(super) templates: Vec<super::program::Template<'a>>,
     /// Channels and their admitted queue premises.
     pub(super) channels: Vec<PackageChannel>,
@@ -439,6 +441,7 @@ impl<'a> PackageProtocolProgram<'a> {
         "FR-940-AC-6"
     )]
     #[implements("FR-205-AC-1")]
+    #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-940-AC-6")]
     fn from_form(
         input: &ModelCheckInput<'a>,
         form: ProtocolExecutionView<'a>,
@@ -791,7 +794,7 @@ impl<'a> PackageProtocolProgram<'a> {
                 _ => None,
             };
             let from = match &control.body {
-                ControlBody::Receive { of, .. } => Some(
+                ControlBody::Receive { of, .. } | ControlBody::Effect { attempt: of, .. } => Some(
                     id_by_node
                         .get(*of)
                         .copied()
@@ -989,10 +992,15 @@ impl<'a> PackageProtocolProgram<'a> {
                     None,
                     Vec::new(),
                 ),
-                ControlBody::Event { role, binder, .. } => (
+                ControlBody::Event { binder, .. } | ControlBody::Commit { binder, .. } => (
                     Vec::new(),
                     Vec::new(),
-                    Some((*role).clone()),
+                    match &control.body {
+                        ControlBody::Event { role, .. } | ControlBody::Commit { role, .. } => {
+                            role.map(Clone::clone)
+                        }
+                        _ => None,
+                    },
                     Some((*binder).clone()),
                     None,
                     None,
@@ -1096,8 +1104,19 @@ impl<'a> PackageProtocolProgram<'a> {
                         | ControlBody::Check { .. }
                         | ControlBody::Send { .. }
                         | ControlBody::Receive { .. }
-                        | ControlBody::Effect { .. }
-                        | ControlBody::Event { .. }
+                )
+                || matches!(
+                    &control.body,
+                    ControlBody::Effect {
+                        constraint: Some(_),
+                        ..
+                    } | ControlBody::Event {
+                        constraint: Some(_),
+                        ..
+                    } | ControlBody::Commit {
+                        constraint: Some(_),
+                        ..
+                    }
                 ) {
                 Some(
                     input
@@ -1130,6 +1149,17 @@ impl<'a> PackageProtocolProgram<'a> {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let role = match &control.body {
+                ControlBody::Effect { attempt, .. } => {
+                    let attempt = form
+                        .controls
+                        .iter()
+                        .find(|candidate| &candidate.node.node_id == *attempt)
+                        .ok_or(PackageProgramRefusal::UnknownControl)?;
+                    let ControlBody::Attempt { role, .. } = &attempt.body else {
+                        return Err(PackageProgramRefusal::UnknownControl);
+                    };
+                    Some((*role).clone())
+                }
                 ControlBody::Send { channel, .. } | ControlBody::Receive { channel, .. } => {
                     let channel = form
                         .channels
@@ -1321,7 +1351,7 @@ impl<'a> PackageProtocolProgram<'a> {
         let activation = protocol_view::clause_activation_trigger(admitted, &clause.node_id)
             .map_err(|_| PackageProgramRefusal::MissingIdentity(clause.node_id.clone()))?
             .map(|binder| {
-                let record_type = input
+                let value_type = input
                     .evaluator
                     .package_protocol_activation_record_type(&binder)
                     .map_err(|failure| PackageProgramRefusal::ParameterType {
@@ -1340,9 +1370,14 @@ impl<'a> PackageProtocolProgram<'a> {
                             })
                     })
                     .transpose()?;
+                let key = input
+                    .evaluator
+                    .package_node_key(&binder)
+                    .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))?;
                 Ok::<_, PackageProgramRefusal>(PackageActivation {
                     binder,
-                    record_type,
+                    key,
+                    value_type,
                     guard,
                 })
             })

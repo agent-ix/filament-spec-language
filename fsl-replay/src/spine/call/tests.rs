@@ -3107,10 +3107,11 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
         parameter: parameter.to_owned(),
         value,
     };
-    let document_of = |result: &Result<CallOutcome, Box<RunRefusal>>,
+    let document_of = |result: &mut Result<CallOutcome, Box<RunRefusal>>,
                        expected: &filament_exact::ObjectReference| {
         let document: serde_json::Value = serde_json::from_slice(
-            &OutcomeDocument::from_run(result)
+            &OutcomeDocument::from_run(result, None)
+                .expect("non-semantic run outcome serializes")
                 .to_bytes()
                 .expect("encodes"),
         )
@@ -3125,7 +3126,7 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
         );
     };
 
-    let looked_up = invoke(
+    let mut looked_up = invoke(
         "query",
         vec![
             argument("p", Value::Population(population)),
@@ -3136,10 +3137,10 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
         &looked_up,
         Ok(CallOutcome::Completed(CallValue::Reference(got))) if *got == present
     ));
-    document_of(&looked_up, &present);
+    document_of(&mut looked_up, &present);
 
     assert_ne!(present, other);
-    let returned = invoke(
+    let mut returned = invoke(
         "second",
         vec![
             argument("a", Value::Reference(present)),
@@ -3150,7 +3151,7 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
         &returned,
         Ok(CallOutcome::Completed(CallValue::Reference(got))) if *got == other
     ));
-    document_of(&returned, &other);
+    document_of(&mut returned, &other);
 }
 
 /// The lookup driver model with a unit alias `Delay` of `ms` bounded `max` `3`

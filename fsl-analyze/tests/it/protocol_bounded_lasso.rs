@@ -809,6 +809,21 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
         );
     }
 
+    let delivery_reads = BTreeSet::from(["Echo::ch".to_owned()]);
+    let visible_keys: BTreeSet<_> = [&s1, s2, s3]
+        .into_iter()
+        .map(|state| {
+            system
+                .cycle_key_with_reads(state, &message_reads, &delivery_reads)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        visible_keys.len(),
+        3,
+        "reading delivery identity preserves both surviving-copy and next-bound differences"
+    );
+
     let message_read_system = system.with_cycle_read_sets(message_reads, no_delivery_reads);
     let explored = fsl_analyze::model_check::retain(
         &message_read_system,

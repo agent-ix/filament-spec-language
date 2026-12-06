@@ -64,7 +64,7 @@ pub enum IndeterminateReason {
 }
 
 /// The settlement of a clause on a timestamped trace (FR-501 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum WindowVerdict {
     /// `Completed(true)`.
     Holds,
@@ -181,7 +181,7 @@ pub struct ResultIdentity(pub String);
 /// The report of an evaluation that is not a refusal (FR-501 "Result
 /// report"): the verdict and, as separate fields no one of which determines
 /// another, its basis, decision support, premises and identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct WindowEvaluation {
     /// The verdict.
     pub verdict: WindowVerdict,
@@ -198,4 +198,26 @@ pub struct WindowEvaluation {
     pub identity: ResultIdentity,
     /// The `temporal.visit` charges the evaluation made.
     pub visits: u64,
+}
+
+/// The result of advancing a carried window. A terminal report is shared from
+/// the state on later reads, so its typed causes remain available without
+/// cloning them.
+#[derive(Debug)]
+pub enum WindowEvaluationView {
+    /// The report produced by this advancement.
+    Owned(WindowEvaluation),
+    /// A terminal report retained by the carried state.
+    Shared(std::sync::Arc<WindowEvaluation>),
+}
+
+impl std::ops::Deref for WindowEvaluationView {
+    type Target = WindowEvaluation;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(evaluation) => evaluation,
+            Self::Shared(evaluation) => evaluation,
+        }
+    }
 }

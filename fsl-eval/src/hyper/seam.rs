@@ -65,7 +65,7 @@ pub trait HyperLetters {
 }
 
 /// What a `match` block's universal conjuncts say of one joint step.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum MatchReading {
     /// Every conjunct holds: the joint step is matched.
     Holds,

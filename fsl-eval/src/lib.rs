@@ -337,7 +337,6 @@ pub(crate) mod test_native_clock;
 pub(crate) mod test_native_clock_model;
 
 #[cfg(test)]
-#[cfg(not(feature = "allocation-counter-tests"))]
 #[global_allocator]
 static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
     fsv_failing_allocator::FailingAllocator;

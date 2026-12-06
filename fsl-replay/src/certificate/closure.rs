@@ -175,7 +175,7 @@ pub struct CertificateRejection {
 }
 
 /// What a temporal certificate checker returns (FR-338 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum TemporalCertificateCheck {
     /// Every required check completed and passed.
     Accepted,

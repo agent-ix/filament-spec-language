@@ -21,6 +21,8 @@
 //! itself a `{term: "reference", target}` leaf keyed by
 //! `filament.structural-node/v1`.
 
+use ix_trace_rs::implements;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, Identifier, Integer, NodeKey, ValueType};
@@ -32,7 +34,6 @@ use filament_semantic_value::protocol::{
     ChannelCapacity, ChannelDelivery, ChannelOverflow, LossSelector, ProtocolNodeKind,
 };
 use fsl_forms::{ActivationForm, ProtocolDeclarationForm};
-use ix_trace_rs::implements;
 
 mod controls;
 
@@ -152,53 +153,96 @@ impl RelatedSide {
 
 /// The `Origin::TypeDeclaration` name of `site` of protocol `protocol`.
 /// Spaced, so it names no declared type.
+#[implements("FR-226-AC-13")]
 pub fn protocol_site(protocol: &str, site: ProtocolSite<'_>) -> String {
+    let mut output = String::new();
+    write_protocol_site(&mut output, protocol, site)
+        .expect("String's writer does not refuse formatting");
+    output
+}
+
+/// Write the original protocol-site vocabulary to a caller's writer. A paid
+/// preparation supplies an admitted fallible String writer; ordinary lowering
+/// uses the same registry through its existing String-returning entry.
+///
+/// # Errors
+/// The unchanged writer error. A caller with a typed cause retains that cause
+/// before returning this standard formatting unwind marker.
+#[implements("FR-226-AC-13")]
+pub fn write_protocol_site(
+    output: &mut impl core::fmt::Write,
+    protocol: &str,
+    site: ProtocolSite<'_>,
+) -> core::fmt::Result {
     match site {
-        ProtocolSite::Declaration => declaration_origin(protocol),
-        ProtocolSite::Finish(name) => format!("protocol {protocol} finish {name}"),
-        ProtocolSite::Compensation(name) => format!("protocol {protocol} compensate {name}"),
+        ProtocolSite::Declaration => write!(output, "protocol {protocol}"),
+        ProtocolSite::Finish(name) => write!(output, "protocol {protocol} finish {name}"),
+        ProtocolSite::Compensation(name) => write!(output, "protocol {protocol} compensate {name}"),
         ProtocolSite::CompensationBody(name, stage, index) => {
-            format!("protocol {protocol} compensate {name} {stage} {index}")
+            write!(
+                output,
+                "protocol {protocol} compensate {name} {stage} {index}"
+            )
         }
-        ProtocolSite::Role(role) => format!("protocol {protocol} role {role}"),
-        ProtocolSite::RoleUntil(role) => format!("protocol {protocol} role {role} until"),
-        ProtocolSite::Channel(channel) => format!("protocol {protocol} channel {channel}"),
-        ProtocolSite::ChannelKey(channel) => format!("protocol {protocol} channel {channel} key"),
-        ProtocolSite::Terminal => format!("protocol {protocol} terminal"),
-        ProtocolSite::TerminalBody => format!("protocol {protocol} terminal body"),
-        ProtocolSite::FinishBody(name) => format!("protocol {protocol} finish {name} body"),
-        ProtocolSite::ActivationGuard => format!("protocol {protocol} activation guard"),
-        ProtocolSite::Capture(name) => format!("protocol {protocol} capture {name}"),
+        ProtocolSite::Role(role) => write!(output, "protocol {protocol} role {role}"),
+        ProtocolSite::RoleUntil(role) => write!(output, "protocol {protocol} role {role} until"),
+        ProtocolSite::Channel(channel) => write!(output, "protocol {protocol} channel {channel}"),
+        ProtocolSite::ChannelKey(channel) => {
+            write!(output, "protocol {protocol} channel {channel} key")
+        }
+        ProtocolSite::Terminal => write!(output, "protocol {protocol} terminal"),
+        ProtocolSite::TerminalBody => write!(output, "protocol {protocol} terminal body"),
+        ProtocolSite::FinishBody(name) => write!(output, "protocol {protocol} finish {name} body"),
+        ProtocolSite::ActivationGuard => write!(output, "protocol {protocol} activation guard"),
+        ProtocolSite::Capture(name) => write!(output, "protocol {protocol} capture {name}"),
         ProtocolSite::CaptureInitializer(name) => {
-            format!("protocol {protocol} capture {name} initializer")
+            write!(output, "protocol {protocol} capture {name} initializer")
         }
-        ProtocolSite::Control(path) => format!("protocol {protocol} run {}", path.join(" ")),
+        ProtocolSite::Control(path) => write!(output, "protocol {protocol} run {}", SitePath(path)),
         ProtocolSite::ControlBody(path) => {
-            format!("protocol {protocol} run {} body", path.join(" "))
+            write!(output, "protocol {protocol} run {} body", SitePath(path))
         }
-        ProtocolSite::Related(path, span) => format!(
+        ProtocolSite::Related(path, span) => write!(
+            output,
             "protocol {protocol} run {} related {} {}",
-            path.join(" "),
+            SitePath(path),
             span.start,
             span.end
         ),
-        ProtocolSite::Decision(path, span) => format!(
+        ProtocolSite::Decision(path, span) => write!(
+            output,
             "protocol {protocol} run {} decision {}..{}",
-            path.join(" "),
+            SitePath(path),
             span.start,
             span.end
         ),
         ProtocolSite::CaseGuard(path, label) => {
-            format!(
+            write!(
+                output,
                 "protocol {protocol} run {} case {label} guard",
-                path.join(" ")
+                SitePath(path)
             )
         }
-        ProtocolSite::RelatedEnd(path, position, side) => format!(
+        ProtocolSite::RelatedEnd(path, position, side) => write!(
+            output,
             "protocol {protocol} run {} related {position} {}",
-            path.join(" "),
+            SitePath(path),
             side.word()
         ),
+    }
+}
+
+struct SitePath<'a>(&'a [String]);
+impl core::fmt::Display for SitePath<'_> {
+    #[implements("FR-226-AC-13")]
+    fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for (index, part) in self.0.iter().enumerate() {
+            if index != 0 {
+                output.write_str(" ")?;
+            }
+            output.write_str(part)?;
+        }
+        Ok(())
     }
 }
 
@@ -2571,7 +2615,10 @@ mod requirement_key_tests {
             refusal.cause.code(),
             fsl_foundation::Code::MissingDeclaration
         );
-        assert_eq!(*refusal.cause, CheckCause::MissingName("Due".to_owned()));
+        assert!(matches!(
+            refusal.cause.as_ref(),
+            CheckCause::MissingName(name) if name == "Due"
+        ));
     }
 
     /// A required clause whose own lowering refused leaves the protocol

@@ -52,6 +52,7 @@ impl ModelSystem<'_> {
     /// with its refusal's code, or `runtime_invariant`/
     /// `established-invariant-broken` for a kernel refusal, a non-Boolean
     /// value, an unknown clause or a call failure.
+    #[implements("FR-158-AC-1")]
     pub fn constraint_value(
         &self,
         state: &ModelSimState,
@@ -82,9 +83,8 @@ impl ModelSystem<'_> {
                 .evaluate_clause(&clause.qualified, &observations, self.types, &mut meter)
                 .map_err(|_| stop(BROKEN))?;
             match verdict(
-                &evaluation.evaluation.outcome,
+                evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
-                &mut meter,
             ) {
                 Verdict::True => {}
                 Verdict::False => boundary = true,

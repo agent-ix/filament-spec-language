@@ -20,6 +20,7 @@
 //!   capture, so a capture no term reads has no type in the package.
 
 use ix_trace_rs::implements;
+
 use std::collections::BTreeMap;
 
 use crate::reader_protocol_projection::{integer_range_type, rational_range_type};
@@ -119,6 +120,9 @@ const SHAPE: InternalFault = InternalFault::new("I2", "admitted-hybrid-shape");
 /// expect, or the fault they name.
 fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridReadError {
     match error {
+        crate::reader_protocol_projection::TypeError::Preparation => {
+            unreachable!("ordinary hybrid conversion has no preparation owner")
+        }
         crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
         crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
     }
@@ -403,90 +407,56 @@ fn is_text(text: &str, expected: &str) -> bool {
 /// A named FR-390 fault where the admitted node is not a float-rounding
 /// domain, binds no catalogued `rounding` mode, or has a semantic type other
 /// than `Float32` or `Float64`.
+#[implements("FR-226-AC-13")]
 pub(crate) fn float_rounding_type(
     package: &CheckedPackageV2,
     id: &CheckedNodeId,
 ) -> Result<ValueType, InternalFault> {
-    let fault = |invariant| InternalFault::new("FR-390", invariant);
-    let node = package
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|node| &node.node_id == id)
-        .ok_or_else(|| fault("reader-float-rounding-node-is-admitted"))?;
-    if !matches!(
-        package.node_kind(id),
-        Some(CheckedNodeKind::BoundedDomain(
-            BoundedDomainForm::FloatRounding
-        ))
-    ) {
-        return Err(fault(
-            "reader-float-rounding-node-is-a-float-rounding-domain",
-        ));
+    match float_rounding_type_using(package, id, None) {
+        Ok(value) => Ok(value),
+        Err(crate::reader_protocol_projection::TypeError::Fault(original)) => Err(original),
+        Err(_) => unreachable!(
+            "ordinary scalar type reading has no caller admission or unsupported branch"
+        ),
     }
-    let rounding = package
-        .term(id)
-        .and_then(|body| bound(body, "rounding").ok())
-        .and_then(|mode| text(mode).ok())
-        .ok_or_else(|| fault("reader-float-rounding-binds-a-rounding-mode"))?;
-    let rounding = RoundingMode::from_code(rounding)
-        .ok_or_else(|| fault("reader-float-rounding-mode-is-catalogued"))?;
-    let width = match package.node_kind(&node.semantic_type) {
-        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Float32)) => IeeeWidth::Binary32,
-        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Float64)) => IeeeWidth::Binary64,
-        _ => return Err(fault("reader-float-rounding-type-is-a-float")),
-    };
-    Ok(ValueType::Float(FloatType::new(width, rounding)))
 }
 
-/// The exact Decimal type declared by an admitted `decimal_range` node.
-///
-/// # Errors
-///
-/// A named fault when an admitted range has a missing or invalid member.
+/// Original scalar-domain policy with the actual reader caller attached.
+#[implements("FR-226-AC-13")]
+pub(crate) fn float_rounding_type_using(
+    package: &CheckedPackageV2,
+    id: &CheckedNodeId,
+    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
+) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
+    scalar::float_rounding_type(package, id, caller)
+}
+
+/// The exact Decimal type declared by an admitted decimal-range node.
+#[implements("FR-226-AC-13")]
 pub(crate) fn decimal_range_type(
     package: &CheckedPackageV2,
     id: &CheckedNodeId,
 ) -> Result<ValueType, InternalFault> {
-    let fault = |invariant| InternalFault::new("FR-390", invariant);
-    if !matches!(
-        package.node_kind(id),
-        Some(CheckedNodeKind::BoundedDomain(
-            BoundedDomainForm::DecimalRange
-        ))
-    ) {
-        return Err(fault("reader-decimal-type-is-a-decimal-range"));
+    match decimal_range_type_using(package, id, None) {
+        Ok(value) => Ok(value),
+        Err(crate::reader_protocol_projection::TypeError::Fault(original)) => Err(original),
+        Err(_) => unreachable!(
+            "ordinary scalar type reading has no caller admission or unsupported branch"
+        ),
     }
-    let body = package
-        .term(id)
-        .ok_or_else(|| fault("reader-decimal-range-node-is-admitted"))?;
-    let member = |name| {
-        bound(body, name)
-            .and_then(text)
-            .map_err(|_| fault("reader-decimal-range-has-typed-members"))
-    };
-    let integer = |name| {
-        member(name)?
-            .parse::<Integer>()
-            .map_err(|_| fault("reader-decimal-range-coefficient-is-an-integer"))
-    };
-    let scale = |name| {
-        member(name)?
-            .parse::<u64>()
-            .map_err(|_| fault("reader-decimal-range-scale-is-a-nonnegative-integer"))
-    };
-    let rounding = RoundingMode::from_code(member("rounding")?)
-        .ok_or_else(|| fault("reader-decimal-range-rounding-is-catalogued"))?;
-    DecimalType::new(
-        integer("coefficient_min")?,
-        integer("coefficient_max")?,
-        scale("scale_min")?,
-        scale("scale_max")?,
-        rounding,
-    )
-    .map(ValueType::Decimal)
-    .map_err(|_| fault("reader-decimal-range-bounds-are-valid"))
 }
+
+/// Original Decimal-domain policy with the actual reader caller attached.
+#[implements("FR-226-AC-13")]
+pub(crate) fn decimal_range_type_using(
+    package: &CheckedPackageV2,
+    id: &CheckedNodeId,
+    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
+) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
+    scalar::decimal_range_type(package, id, caller)
+}
+
+mod scalar;
 
 // ---------------------------------------------------------- body navigation
 
@@ -499,13 +469,37 @@ fn members(term: &CheckedTerm) -> Result<&[CheckedTerm], HybridReadError> {
 }
 
 /// The value bound to `name` in the aggregate `term`.
+#[implements("FR-226-AC-13")]
 fn bound<'t>(term: &'t CheckedTerm, name: &str) -> Result<&'t CheckedTerm, HybridReadError> {
-    shape(members(term)?.iter().find_map(|member| match member {
-        CheckedTerm::Binding {
+    match bound_using(term, name, &mut |_| Ok::<(), core::convert::Infallible>(())) {
+        Ok(found) => shape(found),
+        Err(never) => match never {},
+    }
+}
+
+#[implements("FR-226-AC-13")]
+fn bound_using<'t, E>(
+    term: &'t CheckedTerm,
+    name: &str,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<Option<&'t CheckedTerm>, E> {
+    let CheckedTerm::Aggregate { members, .. } = term else {
+        return Ok(None);
+    };
+    for member in members {
+        before(1)?;
+        if let CheckedTerm::Binding {
             name: bound, value, ..
-        } if is_text(bound, name) => Some(&**value),
-        _ => None,
-    }))
+        } = member
+        {
+            before(bound.as_ref().len())?;
+            before(name.len())?;
+            if is_text(bound, name) {
+                return Ok(Some(value));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Whether the aggregate `term` binds `name`.

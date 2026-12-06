@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Conservative storage admission for optional task-source expansion reuse.
 
+mod origins;
+pub(super) use origins::origin_custody;
+
 use std::alloc::Layout;
 use std::mem::size_of;
 use std::sync::{atomic::AtomicUsize, Arc};
@@ -18,12 +21,20 @@ pub(super) fn vector<T>(values: &Vec<T>) -> usize {
     size_of::<Vec<T>>().saturating_add(values.capacity().saturating_mul(size_of::<T>()))
 }
 
+#[implements("FR-277-AC-1")]
 pub(super) fn map<K, V>(len: usize) -> usize {
     // Charge a complete branching node per entry, including unused slots,
     // pointers and allocator overhead, rather than just live key/value pairs.
-    size_of::<std::collections::BTreeMap<K, V>>().saturating_add(
-        len.saturating_mul(size_of::<(K, V)>().saturating_mul(16).saturating_add(256)),
-    )
+    size_of::<std::collections::BTreeMap<K, V>>()
+        .saturating_add(map_entries(len, size_of::<(K, V)>()))
+}
+
+/// The original conservative branching-node recipe, shared with the actual
+/// entry layouts supplied by the native origin owner. Inline map headers
+/// remain in their actual parent/Arc layout, never inferred from H LEN bytes.
+#[implements("FR-277-AC-1")]
+fn map_entries(len: usize, entry_bytes: usize) -> usize {
+    len.saturating_mul(entry_bytes.saturating_mul(16).saturating_add(256))
 }
 
 pub(super) fn declaration(key: &DeclarationKey) -> usize {

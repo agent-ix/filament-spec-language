@@ -5,9 +5,9 @@
 //! unavailable table separately from a complete empty one.
 
 use super::*;
-use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause};
 use fsl_eval::simulation::model::PackageModelInput;
+use fsl_eval::value::ValueInvariantEvaluationFailure;
 use fsl_package::{
     BarePackage, BareSupply, BareTypeInvariantFailure, EmitLimits, NativeJoinBudget, V2ReadLimits,
 };
@@ -130,11 +130,16 @@ fn package_selection(documents: &Documents, bare: &BarePackage<'_>) -> ValueInva
     .0
 }
 
-fn source_walk(documents: &Documents, mut meter: Meter) -> Result<Walk, CallFailure> {
+fn source_walk(
+    documents: &Documents,
+    mut meter: Meter,
+) -> Result<Walk, ValueInvariantEvaluationFailure> {
     let observations = source_selection(documents);
-    let evaluation = documents
-        .package
-        .evaluate_value_invariant_selection(&observations, &mut meter)?;
+    let evaluation = documents.package.evaluate_value_invariant_selection(
+        &observations,
+        &mut meter,
+        &mut invariant_output_owner(),
+    )?;
     Ok((
         rows(&evaluation),
         crate::support::admitted_charge_points(&meter),
@@ -145,7 +150,7 @@ fn package_walk(
     documents: &Documents,
     bare: &BarePackage<'_>,
     mut meter: Meter,
-) -> Result<Walk, CallFailure> {
+) -> Result<Walk, ValueInvariantEvaluationFailure> {
     let observations = package_selection(documents, bare);
     // The unfunded trait entry refuses; the walk pays the caller's own ledger.
     let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
@@ -156,9 +161,15 @@ fn package_walk(
         &mut meter,
         &mut ledger,
         &Cancel::new(),
+        &mut invariant_output_owner(),
     )
     .map_err(|failure| match failure {
-        fsl_eval::value::BareValueInvariantFailure::Call(failure) => failure,
+        fsl_eval::value::BareValueInvariantFailure::Call(failure) => {
+            ValueInvariantEvaluationFailure::Call(failure)
+        }
+        fsl_eval::value::BareValueInvariantFailure::PathComparison(failure) => {
+            ValueInvariantEvaluationFailure::PathComparison(failure)
+        }
         fsl_eval::value::BareValueInvariantFailure::TypeInvariantsUnavailable => {
             panic!("the fixture package carries an invariant table")
         }

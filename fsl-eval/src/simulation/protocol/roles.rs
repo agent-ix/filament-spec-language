@@ -36,6 +36,28 @@ use crate::simulation::model::encode::value_enc;
 use crate::simulation::model::{ModelFinding, ModelSimState, Verdict};
 use crate::simulation::subject::Cut;
 
+/// The least unused original runtime ordinal, with admission before lookup.
+///
+/// # Errors
+/// The original lookup admission failure or exhausted ordinal space.
+#[implements("FR-1048-AC-5", "FR-226-AC-11", "FR-226-AC-13")]
+pub(super) fn free_instance_ordinal_using<E: From<ProtocolRefusal>>(
+    mut occupied: impl FnMut(u64) -> Result<bool, E>,
+) -> Result<u64, E> {
+    for candidate in 0..=u64::MAX {
+        if !occupied(candidate)? {
+            return Ok(candidate);
+        }
+    }
+    Err(ProtocolRefusal::fault("an-instance-ordinal-is-free").into())
+}
+
+/// The original AE-4 live-instance bound, including unrepresentable counts.
+#[implements("FR-1048-AC-5", "FR-226-AC-11")]
+pub(super) fn live_instance_bound_reached(live: usize, maximum: u64) -> bool {
+    u64::try_from(live).map_or(true, |live| live >= maximum)
+}
+
 /// A protocol instance started, or the finding of a guard that stopped it.
 pub(super) enum Started {
     /// The instance, its root thread settled from the start of `run`.
@@ -110,9 +132,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             filament_exact::Outcome::Completed(value),
                         ) => Decided::Value(value),
                         outcome => match crate::simulation::model::verdict(
-                            &outcome,
+                            outcome,
                             evaluation.location.as_ref(),
-                            &mut meter,
                         ) {
                             Verdict::Undecided(outcome) => {
                                 if let Some(stop) = outcome.allocation_stop() {
@@ -239,12 +260,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Whether a `spawn` of the replicated role `index` is enabled in
     /// `instance` (ST-14): fewer than the role's `max` instances are live,
     /// and some object of its population has not been spawned.
+    #[implements("FR-1048-AC-5", "FR-226-AC-11")]
     pub(super) fn spawn_possible(&self, instance: &Instance, index: usize) -> bool {
         let Some(role) = self.program.replicated.get(index) else {
             return false;
         };
-        let known = instance.roles.get(&index);
-        u64::try_from(instance.live_of(index).count()).is_ok_and(|live| live < role.max)
+        let known = instance.lifecycle.roles.get(&index);
+        instance.lifecycle.below_role_max(index, role.max)
             && self
                 .universes
                 .get(index)
@@ -281,7 +303,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         gathered: &mut Gathered<M>,
     ) -> Result<(), ExpansionStop> {
         for (index, role) in self.program.replicated.iter().enumerate() {
-            let known = instance.roles.get(&index);
+            let known = instance.lifecycle.roles.get(&index);
             if self.spawn_possible(instance, index) {
                 for object in self.universes.get(index).into_iter().flatten() {
                     if known.is_some_and(|known| known.contains_key(object)) {
@@ -289,6 +311,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     }
                     let mut next = state.clone();
                     Self::instance_mut(&mut next, ordinal)?
+                        .lifecycle
                         .roles
                         .entry(index)
                         .or_default()
@@ -316,13 +339,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
                 frame.push(Some(Value::Reference(object.clone())));
-                let mut meter = self.model.fresh_meter();
-                let evaluation =
-                    self.evaluate_expression(predicate, frame, &state.model, &mut meter)?;
+                let evaluation = self.evaluate_expression(predicate, frame, &state.model)?;
                 match crate::simulation::model::verdict(
-                    &evaluation.outcome,
+                    evaluation.outcome,
                     evaluation.location.as_ref(),
-                    &mut meter,
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,
@@ -333,6 +353,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
                 let mut next = state.clone();
                 Self::instance_mut(&mut next, ordinal)?
+                    .lifecycle
                     .roles
                     .entry(index)
                     .or_default()
@@ -376,28 +397,81 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         || owned.iter().any(|template| {
                             self.program.reaches_any(thread.rest, &[template.effect])
                         }))
-            }) || instance.registrations.iter().any(|(key, registration)| {
-                matches!(registration.status, Status::Registered | Status::Activated)
-                    && self
-                        .program
-                        .template(key.template)
-                        .is_ok_and(|template| template.role == Some(index))
-            });
+            }) || instance.lifecycle.registrations.iter().any(
+                |(key, registration)| {
+                    matches!(registration.status, Status::Registered | Status::Activated)
+                        && self
+                            .program
+                            .template(key.template)
+                            .is_ok_and(|template| template.role == Some(index))
+                },
+            );
             if reachable {
                 continue;
             }
-            for status in instance.roles.entry(index).or_default().values_mut() {
-                *status = RoleStatus::Retired;
-            }
+            instance.lifecycle.retire_role(index);
         }
     }
 
     /// ADR-027 AE-2: the smallest ordinal no live instance of `state` holds,
     /// the ordinal an `activate` step starts its instance with.
+    #[implements("FR-1048-AC-5", "FR-226-AC-11")]
     pub(super) fn free_instance_ordinal(state: &ProtocolState<M>) -> Result<u64, ProtocolRefusal> {
-        (0u64..)
-            .find(|candidate| !state.instances.contains_key(candidate))
-            .ok_or_else(|| ProtocolRefusal::fault("an-instance-ordinal-is-free"))
+        free_instance_ordinal_using(|candidate| Ok(state.instances.contains_key(&candidate)))
+    }
+
+    /// Evaluate the actual source guard or admitted package guard slot with
+    /// its original trigger and over binders and the model's evaluation meter.
+    #[implements("FR-1048-AC-5")]
+    fn evaluate_activation_guard(
+        &self,
+        guard: &super::program::ActivationGuard<'_>,
+        record: &Value,
+        state: &ProtocolState<M>,
+    ) -> Result<filament_eval::Evaluation, ExpansionStop> {
+        let mut meter = self.model.fresh_meter();
+        match guard {
+            super::program::ActivationGuard::Source(body) => {
+                let observation = self.model.observation_of(&state.model)?;
+                self.evaluator
+                    .evaluate_protocol_slot(
+                        body,
+                        vec![Some(record.clone()), Some(state.over.clone())],
+                        &observation.environment,
+                        &mut meter,
+                    )
+                    .map_err(|_| super::broken())
+            }
+            super::program::ActivationGuard::Package(slot) => {
+                let package = self.package_program.as_ref().ok_or_else(super::broken)?;
+                let observation = self.package_observation(&state.model)?;
+                let mut frame = vec![None; self.program.slots.len()];
+                let over = frame.get_mut(0).ok_or_else(super::broken)?;
+                *over = Some(state.over.clone());
+                let trigger = self
+                    .program
+                    .activation_slot
+                    .and_then(|index| frame.get_mut(index))
+                    .ok_or_else(super::broken)?;
+                *trigger = Some(record.clone());
+                let binders = self.package_binder_values(frame, &observation, slot)?;
+                let supply = package
+                    .supply_for_slot(slot, binders, Some(&observation))
+                    .map_err(|_| super::broken())?;
+                match self
+                    .evaluator
+                    .evaluate_package_protocol_slot(slot, &supply, &mut meter)
+                    .map_err(|_| super::broken())?
+                {
+                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
+                        Ok(evaluation)
+                    }
+                    crate::value::ProtocolSlotEvaluation::Unavailable { .. } => {
+                        Err(super::broken())
+                    }
+                }
+            }
+        }
     }
 
     /// ST-13: the `activate` steps of `state`, one per record of the trigger
@@ -414,8 +488,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let Some(activation) = &self.program.activation else {
             return Ok(false);
         };
-        let at_bound = u64::try_from(state.instances.len())
-            .map_or(true, |live| live >= self.max_live_instances);
+        let at_bound = live_instance_bound_reached(state.instances.len(), self.max_live_instances);
         let ordinal = Self::free_instance_ordinal(state)?;
         let records = self
             .model
@@ -424,14 +497,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut enabled = false;
         for record in records {
             if let Some(guard) = &activation.guard {
-                let frame = vec![Some(record.clone()), Some(state.over.clone())];
-                let mut meter = self.model.fresh_meter();
-                let evaluation =
-                    self.evaluate_expression(guard, frame, &state.model, &mut meter)?;
+                let evaluation = self.evaluate_activation_guard(guard, &record, state)?;
                 match crate::simulation::model::verdict(
-                    &evaluation.outcome,
+                    evaluation.outcome,
                     evaluation.location.as_ref(),
-                    &mut meter,
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,

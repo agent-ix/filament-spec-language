@@ -312,7 +312,7 @@ pub enum StreamStop {
 /// The outcome a read that stopped fixes for every longer prefix.
 #[derive(Clone, Debug)]
 enum Ended {
-    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    FamilyIncomplete(std::sync::Arc<crate::semantic_incomplete::SemanticIncomplete>),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
     Encoding(crate::simulation::EncodingRefusal),
@@ -516,13 +516,13 @@ impl ClauseStream {
             Err(Stop::NativeConstruction(outcome)) => Err(StreamStop::NativeConstruction(outcome)),
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(Stop::FamilyIncomplete(cause)) => {
-                self.ended = Some(Ended::FamilyIncomplete(cause));
+                self.ended = Some(Ended::FamilyIncomplete(std::sync::Arc::new(cause)));
                 self.len = self.len.saturating_add(1);
                 Ok(())
             }
             Err(stop) => {
                 self.ended = Some(match stop {
-                    Stop::FamilyIncomplete(cause) => Ended::FamilyIncomplete(cause),
+                    Stop::FamilyIncomplete(cause) => Ended::FamilyIncomplete(std::sync::Arc::new(cause)),
                     Stop::NativeConstruction(outcome) => {
                         return Err(StreamStop::NativeConstruction(outcome))
                     }
@@ -889,10 +889,19 @@ impl ClauseStream {
     /// # Errors
     ///
     /// The refusal the batch run gives over the same trace.
-    pub fn outcome(&self, meter: &mut Meter) -> Result<TemporalOutcome, TemporalRefusal> {
+    pub fn outcome(
+        &mut self,
+        meter: &mut Meter,
+    ) -> Result<super::outcome::TemporalOutcomeView, TemporalRefusal> {
+        if let Some(Ended::FamilyIncomplete(cause)) = self.ended.as_ref() {
+            return Ok(super::outcome::TemporalOutcomeView::FamilyIncomplete(std::sync::Arc::clone(cause)));
+        }
         match self.reading_outcome(meter) {
-            Ok(outcome) => outcome,
-            Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
+            Ok(Ok(outcome)) => Ok(super::outcome::TemporalOutcomeView::Owned(outcome)),
+            Ok(Err(refusal)) => Err(refusal),
+            Err(Stop::Incomplete(incomplete)) => Ok(super::outcome::TemporalOutcomeView::Owned(
+                TemporalOutcome::Incomplete(incomplete),
+            )),
             Err(other) => Err(refusal(other)),
         }
     }
@@ -912,8 +921,10 @@ impl ClauseStream {
         }
         match &self.ended {
             None => {}
-            Some(Ended::FamilyIncomplete(cause)) => {
-                return Ok(Ok(TemporalOutcome::FamilyIncomplete(cause.clone())))
+            Some(Ended::FamilyIncomplete(_)) => {
+                return Err(Stop::Fault(fault(
+                    "terminal-family-incomplete-outcome-not-consumed",
+                )))
             }
             Some(Ended::WindowLimit(limit)) => {
                 return Ok(Ok(TemporalOutcome::WindowLimitReached(*limit)))

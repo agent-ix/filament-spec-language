@@ -39,8 +39,9 @@ use super::{AnalyzeItem, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::{
     check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
-    check_protocol_retaining_with_accounting, manifest as en1, HyperRefusal, LivenessRefusal,
-    ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
+    check_protocol_finalizing, check_protocol_finalizing_with_accounting, manifest as en1,
+    HyperRefusal, LivenessRefusal, ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
+    ProtocolFinalizer,
 };
 use crate::statistical::{
     check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
@@ -120,10 +121,9 @@ pub struct ModelItem<'a> {
     pub engines: EngineBounds,
 }
 
-/// The replay of an EN-1 counterexample with the invoking caller's original
-/// cancellation handle (FR-128).
-pub type CounterexampleReplayFn<'a> = dyn FnOnce(&TemporalCounterexample, &Cancel) -> Result<ModelTraceReplayResult, ReplayRefusal>
-    + 'a;
+/// The replay of an EN-1 counterexample (FR-128).
+pub type CounterexampleReplayFn<'a> =
+    dyn FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal> + 'a;
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 and settles it
 /// by `settle_model_check` (FR-127). It is `Supported(EN-1)` until the
@@ -211,7 +211,6 @@ pub(super) fn settle_model_item(
 }
 
 #[implements("FR-940-AC-61")]
-#[implements("FR-128-AC-20")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FR-621-AC-40")]
@@ -269,9 +268,8 @@ fn settle_model_item_inner(
     let report = (|| match checked {
         Ok((outcome, system)) => {
             let allocation = super::document::effect_decision::ReplayAllocation::default();
-            let replay =
-                |payload: &TemporalCounterexample| allocation.capture(replay(payload, cancel));
-            let mut record = if stutter_closure {
+            let replay = |payload: &TemporalCounterexample| allocation.capture(replay(payload));
+            let record = if stutter_closure {
                 fsl_replay::settle_model_check_over_stutter_closure(
                     &outcome,
                     &limits,
@@ -316,7 +314,7 @@ fn settle_model_item_inner(
             });
             let output = match (system.as_ref(), record.counterexample.as_ref()) {
                 (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
-                    let wire = match temporal_wire_of(system, found, over.as_ref(), claim) {
+                    let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                         Ok(wire) => wire,
                         Err(error) => {
                             return EngineReport::Refused(counterexample_wire_refusal(error))
@@ -386,11 +384,13 @@ pub fn protocol_item<'a>(
 }
 
 /// [`protocol_item`] with no check of what `item` runs.
+#[implements("FSpec-FR-520-AC-11")]
 pub(super) fn run_protocol_item(
     index: RequestIndex,
     family: Option<DeclarationFamily>,
     item: ProtocolItem<'_>,
 ) -> AnalyzeItem<'_> {
+    let diagnostics = super::diagnostics::uses_ra(&item.request.subject.memory);
     AnalyzeItem::new(
         index,
         Capability::TemporalSatisfaction,
@@ -401,11 +401,13 @@ pub(super) fn run_protocol_item(
             settle_protocol_item(
                 index,
                 item,
+                None,
                 &fsl_route::reductions::Reductions::default(),
                 cancel,
             )
         },
     )
+    .with_diagnostic_grant_requirement(diagnostics)
 }
 
 /// Run `item` on EN-1 over its protocol subject and settle it (FR-215,
@@ -414,12 +416,80 @@ pub(super) fn run_protocol_item(
 #[implements("FR-1048-AC-5")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-259-AC-7")]
+#[implements("FR-226-AC-9")]
 pub(super) fn settle_protocol_item(
     index: RequestIndex,
     item: ProtocolItem<'_>,
+    constraint: Option<&str>,
     reductions: &fsl_route::reductions::Reductions,
     cancel: &Cancel,
 ) -> EngineReport {
+    let spill = item.request.spill_memory_ceiling_bytes;
+    let constraint_node = constraint.or(item.request.constraint).and_then(|name| {
+        item.request
+            .subject
+            .model
+            .simulation
+            .input
+            .constraint_node(name)
+    });
+    let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+        index,
+        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+    );
+    let (request, retained, finish) = protocol_settlement_parts(item, cancel, true);
+    let mut finalizer = ProtocolSettlement {
+        finish: Some(finish),
+    };
+    let report = check_protocol_finalizing_with_accounting(
+        request,
+        constraint,
+        reductions,
+        cancel,
+        &retained,
+        &mut finalizer,
+        Some(&mut accounting),
+    );
+    if let EngineReport::Protocol(record, _) = &report {
+        super::accounting::update(&mut accounting, |core| {
+            super::accounting::model_parameters(core, record)?;
+            if let Some(constraint) = &constraint_node {
+                core.set_constraint(fsl_semantics::check::wire_id::structural_id(constraint))?;
+            }
+            if let Some(bytes) = spill {
+                core.set_spill_memory_ceiling(bytes)?;
+            }
+            Ok(())
+        });
+    }
+    report.with_accounting(accounting)
+}
+
+/// One original protocol main-record recipe, with the old collector enabled
+/// only for its unchanged legacy wrapper. The native owner uses the existing
+/// pre-diagnostic sibling before any independently owned H work.
+#[allow(
+    clippy::type_complexity,
+    reason = "Return the original request, budget and one-shot main settlement without an extra owning envelope"
+)]
+#[implements("FR-159-AC-2", "FR-159-AC-3", "FR-226-AC-9", "FR-226-AC-13")]
+fn protocol_settlement_parts<'a, 'scope>(
+    item: ProtocolItem<'a>,
+    cancel: &'scope Cancel,
+    legacy_diagnostics: bool,
+) -> (
+    ProtocolCheckRequest<'a>,
+    fsl_foundation::budget::Budget,
+    impl FnOnce(
+            Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+            Option<ObjectReference>,
+        ) -> EngineReport
+        + 'scope
+        + use<'a, 'scope>,
+)
+where
+    'a: 'scope,
+{
     let ProtocolItem {
         request,
         certificate,
@@ -428,14 +498,6 @@ pub(super) fn settle_protocol_item(
     } = item;
     let retained = engines.item_budget(request.subject.model.simulation.meter, cancel);
     let limits = request.limits;
-    let spill = request.spill_memory_ceiling_bytes;
-    let constraint = request
-        .constraint
-        .and_then(|name| request.subject.model.simulation.input.constraint_node(name));
-    let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
-        index,
-        fsl_replay::outcome::accounting::AccountingSettlement::Result,
-    );
     let protocol = request.subject.protocol.clone();
     let input = &request.subject.model.simulation.input;
     let on_each = input
@@ -455,68 +517,286 @@ pub(super) fn settle_protocol_item(
         .iter()
         .map(|binding| (binding.name.clone(), binding.value))
         .collect();
-    let over = request.subject.over.clone();
-    let simulation = request.subject.model.simulation.clone();
-    let report = (|| {
-        match check_protocol_retaining_with_accounting(
-            request,
-            reductions,
-            cancel,
-            &retained,
-            &mut accounting,
-        ) {
-            Ok(outcome) => {
-                let allocation = super::document::effect_decision::ReplayAllocation::default();
-                let mut record = match fsl_replay::settle_protocol_check(
+    let finish = move |result: Result<
+        fsl_replay::ModelCheckOutcome<ProtocolTransition>,
+        ModelCheckRefusal,
+    >,
+                       native_over: Option<ObjectReference>| match result {
+        Ok(outcome) => {
+            let allocation = super::document::effect_decision::ReplayAllocation::default();
+            let record = if legacy_diagnostics {
+                fsl_replay::settle_protocol_check(
                     &outcome,
                     &limits,
                     &certificate,
                     cancel,
                     |payload| allocation.capture(replay(payload)),
-                ) {
-                    Ok(record) => record,
-                    Err(stop) => return EngineReport::Refused(native_construction(stop)),
-                };
-                super::accounting::update(&mut accounting, |core| {
-                    super::accounting::model_parameters(core, &record)?;
-                    if let Some(constraint) = &constraint {
-                        core.set_constraint(fsl_semantics::check::wire_id::structural_id(
-                            constraint,
-                        ))?;
-                    }
-                    if let Some(bytes) = spill {
-                        core.set_spill_memory_ceiling(bytes)?;
-                    }
-                    Ok(())
-                });
-                if let Some(report) = allocation.report() {
-                    return report;
-                }
-                if let Some(error) = record.canonical_refusal.take() {
-                    return EngineReport::Refused(Refusal::Identity(error));
-                }
-                // The model system is rebuilt only for a counterexample.
-                let subject = record
-                    .counterexample
-                    .as_ref()
-                    .and_then(|_| {
-                        fsl_eval::simulation::protocol::over_reference(simulation, &protocol, &over)
-                    })
-                    .map(|over| {
-                        Box::new(fsl_replay::ProtocolWire {
-                            protocol,
-                            over,
-                            roles,
-                            capacities,
-                            max_live_instances: on_each.then_some(max_live_instances),
-                        })
-                    });
-                EngineReport::Protocol(Box::new(record), subject)
+                )
+            } else {
+                fsl_replay::settle_protocol_verdict_before_diagnostics(
+                    &outcome,
+                    &limits,
+                    &certificate,
+                    cancel,
+                    |payload| allocation.capture(replay(payload)),
+                )
+            };
+            if let Some(report) = allocation.report() {
+                return report;
             }
-            Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
+            let mut record = match record {
+                Ok(record) => record,
+                Err(stop) => return EngineReport::Refused(native_construction(stop)),
+            };
+            if let Some(error) = record.canonical_refusal.take() {
+                return EngineReport::Refused(Refusal::Identity(error));
+            }
+            let subject = record.counterexample.as_ref().and(native_over).map(|over| {
+                Box::new(fsl_replay::ProtocolWire {
+                    protocol,
+                    over,
+                    roles,
+                    capacities,
+                    max_live_instances: on_each.then_some(max_live_instances),
+                })
+            });
+            EngineReport::Protocol(Box::new(record), subject)
         }
-    })();
-    report.with_accounting(accounting)
+        Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
+    };
+    (request, retained, finish)
+}
+
+/// Move settlement inside the native system's lifetime. The callback consumes
+/// the semantic result once; the system remains owned until settlement ends.
+struct ProtocolSettlement<F> {
+    finish: Option<F>,
+}
+
+impl<F> ProtocolFinalizer for ProtocolSettlement<F>
+where
+    F: FnOnce(
+        Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        Option<ObjectReference>,
+    ) -> EngineReport,
+{
+    type Output = EngineReport;
+
+    #[implements("FR-226-AC-13")]
+    fn unprepared(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+    ) -> Self::Output {
+        // Before successful construction, the native result is a refusal,
+        // memory finding or typed stop, each of which carries no trace subject.
+        self.finish.take().expect("protocol settlement runs once")(result, None)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn model_prepared(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        model: ModelSystem<'_>,
+    ) -> Self::Output {
+        let output = self.unprepared(result);
+        drop(model);
+        output
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn prepared<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        system: fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    ) -> Self::Output {
+        let over = system.selected_over_reference();
+        let output = self.finish.take().expect("protocol settlement runs once")(result, over);
+        drop(system);
+        output
+    }
+}
+
+/// Run the original protocol checker/settler while retaining its independent
+/// native diagnostic in the SAME generic terminal holder. The projected batch
+/// API stays unchanged; this consuming boundary exposes no raw Serialize/Clone.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use = "retain the actual native diagnostic, original main record and consuming output token"]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub fn settle_protocol_item_retaining_native(
+    item: ProtocolItem<'_>,
+    constraint: Option<&str>,
+    reductions: &fsl_route::reductions::Reductions,
+    cancel: &Cancel,
+    context: (
+        RequestIndex,
+        Capability,
+        &super::Engine,
+        Option<OccurrenceKey>,
+    ),
+    diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+) -> super::diagnostics::NativeProtocolRecord {
+    let applicable = super::diagnostics::uses_ra(&item.request.subject.memory);
+    let session = item
+        .request
+        .subject
+        .model
+        .simulation
+        .input
+        .native_protocol_session_policy();
+    let (request, retained, finish) = protocol_settlement_parts(item, cancel, false);
+    let (index, kind, engine, claim) = context;
+    let mut finalizer = NativeProtocolSettlement {
+        finish: Some(finish),
+        backend: Some(engine.id().clone()),
+        index,
+        kind,
+        engine,
+        claim,
+        cancel,
+        diagnostics,
+        identity,
+        session,
+        applicable,
+    };
+    check_protocol_finalizing(
+        request,
+        constraint,
+        reductions,
+        cancel,
+        &retained,
+        &mut finalizer,
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
+struct NativeProtocolSettlement<'run, 'owner, F> {
+    finish: Option<F>,
+    backend: Option<fsl_foundation::BackendId>,
+    index: RequestIndex,
+    kind: Capability,
+    engine: &'run super::Engine,
+    claim: Option<OccurrenceKey>,
+    cancel: &'run Cancel,
+    diagnostics: &'run fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'owner>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    session: filament_eval::SessionLimits,
+    applicable: bool,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<F> NativeProtocolSettlement<'_, '_, F>
+where
+    F: FnOnce(
+        Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        Option<ObjectReference>,
+    ) -> EngineReport,
+{
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn main_record(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        over: Option<ObjectReference>,
+    ) -> super::AnalyzeRecord {
+        let report = self
+            .finish
+            .take()
+            .expect("native protocol main settlement runs once")(result, over);
+        super::settle_finished_report(
+            self.index,
+            self.kind,
+            self.engine,
+            report,
+            self.cancel,
+            self.claim.take(),
+            self.applicable,
+            self.backend
+                .take()
+                .expect("native main backend moves once before H"),
+        )
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<F> ProtocolFinalizer for NativeProtocolSettlement<'_, '_, F>
+where
+    F: FnOnce(
+        Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        Option<ObjectReference>,
+    ) -> EngineReport,
+{
+    type Output = super::diagnostics::NativeProtocolRecord;
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn retains_diagnostic_preparation(&self) -> bool {
+        true
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn unprepared(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+    ) -> Self::Output {
+        let record = self.main_record(result, None);
+        super::diagnostics::consume_unprepared_protocol(
+            record,
+            self.session,
+            self.identity,
+            self.diagnostics,
+            self.applicable,
+        )
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn model_prepared(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        model: ModelSystem<'_>,
+    ) -> Self::Output {
+        let record = self.main_record(result, None);
+        super::diagnostics::consume_model_prepared_protocol(
+            record,
+            model,
+            self.identity,
+            self.diagnostics,
+            self.applicable,
+        )
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn construction_prepared(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        preparation: fsl_eval::simulation::protocol::ProtocolPreparation<'_>,
+        max_live_instances: u64,
+    ) -> Self::Output {
+        let record = self.main_record(result, None);
+        super::diagnostics::consume_protocol_preparation(
+            record,
+            preparation,
+            max_live_instances,
+            self.identity,
+            self.diagnostics,
+            self.applicable,
+        )
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn prepared<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        system: fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    ) -> Self::Output {
+        let over = system.selected_over_reference();
+        let record = self.main_record(result, over);
+        super::diagnostics::consume_protocol_system(
+            record,
+            system,
+            self.identity,
+            self.diagnostics,
+            self.applicable,
+        )
+    }
 }
 
 /// The `probabilistic-satisfaction` item that runs `request` on EN-4 and
@@ -541,8 +821,13 @@ pub fn statistical_item<'a>(
             let sampling_method = request.method;
             match check_statistical_with_references(request, cancel) {
                 Ok((outcome, transition)) => {
+                    let provenance = match &outcome {
+                        StatisticalOutcome::Completed(verdict) => verdict.provenance.clone(),
+                        StatisticalOutcome::Stopped { provenance, .. }
+                        | StatisticalOutcome::Unsupported { provenance, .. } => provenance.clone(),
+                    };
                     let settled = settle_statistical(
-                        &outcome,
+                        outcome,
                         SubjectLimits {
                             expansion,
                             meter: &meter,
@@ -560,11 +845,6 @@ pub fn statistical_item<'a>(
                         if settlement
                             == fsl_replay::outcome::accounting::AccountingSettlement::Result
                         {
-                            let provenance = match &outcome {
-                                StatisticalOutcome::Completed(verdict) => &verdict.provenance,
-                                StatisticalOutcome::Stopped { provenance, .. }
-                                | StatisticalOutcome::Unsupported { provenance, .. } => provenance,
-                            };
                             accounting.set_sampling(provenance.seed, None)?;
                             accounting.set_limit("max_samples", sampling_limits.max_samples)?;
                             accounting.set_limit("max_draws", sampling_limits.max_draws)?;
@@ -702,41 +982,9 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
     )
 }
 
-/// The wire of a retained counterexample. A terminal-stutter loop that no step
-/// precedes repeats the behaviour's initial state, which the engine kept only
-/// as an index, so it is read from the same system.
-fn temporal_wire_of(
-    system: &ModelSystem<'_>,
-    found: &fsl_replay::TemporalCounterexample,
-    over: Option<&ObjectReference>,
-    claim: Option<&OccurrenceKey>,
-) -> Result<serde_json::Value, fsl_replay::CounterexampleWireError> {
-    use fsl_eval::simulation::TransitionSystem;
-    let initial = found
-        .prefix
-        .is_empty()
-        .then_some(found.lasso.as_ref())
-        .flatten()
-        .filter(|lasso| lasso.terminal_stutter)
-        .and_then(|_| {
-            let (_, identity) = system.input().reference_budget()?;
-            let state = system
-                .try_initial()
-                .ok()?
-                .into_iter()
-                .nth(found.initial_state)?;
-            system.encoded_state_key(&state, identity).ok()
-        });
-    match initial {
-        Some(initial) => fsl_replay::temporal_wire_from_initial(found, over, claim, &initial),
-        None => fsl_replay::temporal_wire(found, over, claim),
-    }
-}
-
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
 /// FR-245's certificate check and the replay of a counterexample.
 #[implements("FR-940-AC-61")]
-#[implements("FR-237-AC-17")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-621-AC-40")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
@@ -781,7 +1029,7 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                         cancel,
                     )
                 },
-                |payload| allocation.capture(replay(payload, cancel)),
+                |payload| allocation.capture(replay(payload)),
             ) {
                 Ok(record) => record,
                 Err(refusal) => return EngineReport::Refused(zone_refusal(&refusal)),
@@ -797,8 +1045,7 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                 .and_then(|(instance, clause)| bound_over(subject.system(), clause, instance));
             let output = match record.counterexample.as_ref() {
                 Some(found) if subject.system().input().reference_budget().is_some() => {
-                    let wire = match temporal_wire_of(subject.system(), found, over.as_ref(), claim)
-                    {
+                    let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                         Ok(wire) => wire,
                         Err(error) => {
                             return EngineReport::Refused(counterexample_wire_refusal(error))
@@ -1013,13 +1260,12 @@ fn join_terminals<'p>(
 /// recompiled package it replayed over declares other terminal states than
 /// `expected` (FR-411 "Deadlock-freedom verdict join"), so a refutation
 /// found under one declaration never settles the item under another.
-#[implements("FR-128-AC-20")]
 pub(super) fn joined_replay<'a>(
     replay: Box<CounterexampleReplayFn<'a>>,
     expected: TerminalKeys,
 ) -> Box<CounterexampleReplayFn<'a>> {
-    Box::new(move |payload, cancel| {
-        let replayed = replay(payload, cancel)?;
+    Box::new(move |payload| {
+        let replayed = replay(payload)?;
         match expected.mismatch(&replayed.terminals) {
             None => Ok(replayed),
             Some(mismatch) => Err(ReplayRefusal::ModelTrace(Box::new(
@@ -1461,9 +1707,6 @@ pub(super) fn zone_refusal(refusal: &ZoneCheckRefusal) -> Refusal {
         | ZoneCheckRefusal::CarriedClocks
         | ZoneCheckRefusal::HiddenCandidateClockBlocks
         | ZoneCheckRefusal::TimedAbstractLivenessTickSource => Refusal::Unsupported(NOT_YET),
-        ZoneCheckRefusal::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(source)) => {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
-        }
         // A request defect: an obligation that is not the item's.
         ZoneCheckRefusal::ObligationMismatch => Refusal::Failed(INVALID_VALUE),
         // Engine defects, and refusals whose types name no catalog code:
@@ -1535,17 +1778,9 @@ pub(crate) fn instance_stop(
         NoClaimInstances::NoInstance => {
             InstanceStop::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
         }
-        NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(bound))
-            if !bound.capacities.is_empty() =>
-        {
-            InstanceStop::Refused(Refusal::UnboundProtocolCapacity(bound.capacities))
-        }
-        NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
-            InstanceStop::Refused(Refusal::RequiresBound)
-        }
-        NoClaimInstances::NotSimulated(NotSimulated::UnboundCapacity(capacities)) => {
-            InstanceStop::Refused(Refusal::UnboundProtocolCapacity(capacities))
-        }
+        NoClaimInstances::NotSimulated(
+            NotSimulated::RequiresBound(_) | NotSimulated::UnboundCapacity(_),
+        ) => InstanceStop::Refused(Refusal::RequiresBound),
         NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) => {
             InstanceStop::Refused(conflicting_identity(&conflict))
         }
@@ -1582,6 +1817,43 @@ pub(crate) fn admission(failure: &AdmissionFailure) -> Refusal {
         }
         AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
     }
+}
+
+/// Preserve the native snapshot refusal as an item-level diagnostic while
+/// retaining the existing terminal refusal and its FR-272 detail.
+#[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+pub(crate) fn selected_snapshot_admission(
+    failure: &AdmissionFailure,
+    document: &fsl_semantics::model::observation::DocumentRef,
+    path: Option<&str>,
+) -> Refusal {
+    let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = failure else {
+        return admission(failure);
+    };
+    if record.fields.get("document") != Some(&document.identity) {
+        return admission(failure);
+    }
+    let detail = record
+        .fields
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), serde_json::json!(value)))
+        .collect();
+    let decline = DeclineCode::Fsl(
+        fsl_foundation::diagnostic::Code::from_code(record.catalog.code())
+            .unwrap_or(fsl_foundation::diagnostic::Code::RuntimeInvariant),
+    );
+    Refusal::DeclinedWithAdmissionDiagnostic(
+        ProofRefusalCause::InvalidInput,
+        decline,
+        record.catalog,
+        Box::new(detail),
+        fsl_replay::OutcomeDiagnostic::from_snapshot_admission(
+            record,
+            document,
+            path,
+            failure.to_string(),
+        ),
+    )
 }
 
 /// Preserve a package parameter's projection refusal and admitted locus.
@@ -1651,8 +1923,26 @@ pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
-#[implements("FSpec-FR-785-AC-2")]
 fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
+    use filament_semantic_value::model_transition::TransitionCause;
+    use filament_semantic_value::semantic_node::IdentityRefusal;
+    use fsl_eval::simulation::{model::ModelKeyError, EncodingRefusal};
+    use fsl_replay::IncompleteCause;
+    use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as OriginError;
+
+    let identity_limit = |bound, required| {
+        Refusal::Identity(EncodingRefusal::Limit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                bound,
+                u128::from(required),
+            ),
+        ))
+    };
+    let allocation = |requested| Refusal::Allocation {
+        requested,
+        location: None,
+    };
     match refusal {
         ModelCheckRefusal::RefinementSubject(refusal) => refinement_owner_refusal(refusal),
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => {
@@ -1665,9 +1955,7 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             requested: *requested,
             location: None,
         },
-        ModelCheckRefusal::KeyConstruction(
-            fsl_eval::simulation::model::ModelKeyError::Encoding(error),
-        )
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Encoding(error))
         | ModelCheckRefusal::Encoding(error)
         | ModelCheckRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error))
         | ModelCheckRefusal::Item(ItemRefusal::Translation(
@@ -1675,16 +1963,47 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
                 fsl_eval::automaton::KeyRefusal::Canonical(error),
             ),
         )) => Refusal::Identity(error.clone()),
-        ModelCheckRefusal::KeyConstruction(
-            fsl_eval::simulation::model::ModelKeyError::Cancelled(source),
-        ) => Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source }),
-        ModelCheckRefusal::KeyConstruction(
-            fsl_eval::simulation::model::ModelKeyError::Denied
-            | fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-        ) => Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted),
-        ModelCheckRefusal::KeyConstruction(
-            fsl_eval::simulation::model::ModelKeyError::Unsupported(_),
-        ) => Refusal::Failed(INVALID_VALUE),
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Cancelled(source)) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+        }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Denied | ModelKeyError::SizeOverflow) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+        }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Unsupported(_)) => {
+            Refusal::Failed(INVALID_VALUE)
+        }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Origins(error)) => match error {
+            OriginError::Denied | OriginError::SizeOverflow => {
+                Refusal::Incomplete(IncompleteCause::ResourceExhausted)
+            }
+            OriginError::Allocation { requested } => allocation(*requested),
+            OriginError::Unavailable { .. } => {
+                Refusal::Incomplete(IncompleteCause::UnresolvedDynamics)
+            }
+            OriginError::InvalidPrefix { .. } => Refusal::Failed(BROKEN),
+        },
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::Transition(error)) => match error.cause()
+        {
+            TransitionCause::NotCanonicalJson => Refusal::Failed(CatalogCode::new(
+                "invalid_model_transition",
+                "noncanonical-text",
+            )),
+            TransitionCause::NullReceiver => Refusal::Failed(CatalogCode::new(
+                "invalid_model_transition",
+                "null-receiver",
+            )),
+            TransitionCause::InputBytes { bound, required } => identity_limit(*bound, *required),
+            TransitionCause::Allocation { requested } => allocation(*requested),
+        },
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::TransitionIdentity(error)) => match error
+        {
+            IdentityRefusal::NonCanonical => Refusal::Failed(CatalogCode::new(
+                "invalid_model_transition",
+                "noncanonical-identity",
+            )),
+            IdentityRefusal::InputBytes { bound, required } => identity_limit(*bound, *required),
+            IdentityRefusal::Allocation { requested } => allocation(*requested),
+        },
         ModelCheckRefusal::Admission(failure) => {
             if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
                 failure.as_ref()
@@ -1695,19 +2014,15 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             }
             admission(failure)
         }
-        ModelCheckRefusal::RequiresBound(bound) if !bound.capacities.is_empty() => {
-            Refusal::UnboundProtocolCapacity(bound.capacities.clone())
-        }
-        ModelCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
-        ModelCheckRefusal::UnboundCapacity(capacities) => {
-            Refusal::UnboundProtocolCapacity(capacities.clone())
+        ModelCheckRefusal::RequiresBound(_) | ModelCheckRefusal::UnboundCapacity(_) => {
+            Refusal::RequiresBound
         }
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
         ModelCheckRefusal::Fault(fault) => Refusal::Failed(fault.catalog_code()),
-        ModelCheckRefusal::FamilyIncomplete(cause) => Refusal::Incomplete(
-            fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause.clone()),
-        ),
+        ModelCheckRefusal::FamilyIncomplete(cause) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::FamilySemanticIncomplete(cause))
+        }
         ModelCheckRefusal::SpillStorage(error) => {
             Refusal::SpillStorage(fsl_replay::SpillStorageFailure {
                 store: error.store,
@@ -1748,7 +2063,6 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
         // that refusal, an undefined hyper constraint and missing form data;
         // they do not claim those settlements are required by FR-281.
         ModelCheckRefusal::CaptureRead { .. }
-        | ModelCheckRefusal::StepReadInstanceScope { .. }
         | ModelCheckRefusal::FormNotDecided { form: None }
         | ModelCheckRefusal::Hyper(
             HyperRefusal::ConstraintUndefined { .. } | HyperRefusal::FormNotDecided { form: None },
@@ -1764,23 +2078,6 @@ fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
             HyperRefusal::FormNotDecided { .. } | HyperRefusal::NotSingleExistential { .. },
         ) => Refusal::Failed(BROKEN),
         // Clauses and operations the engine cannot read: unsupported forms.
-        ModelCheckRefusal::Translation(fsl_eval::automaton::AutomatonError::Cancelled(source))
-        | ModelCheckRefusal::Item(ItemRefusal::Automaton(
-            fsl_eval::automaton::AutomatonError::Cancelled(source),
-        )) => Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source }),
-        ModelCheckRefusal::Translation(fsl_eval::automaton::AutomatonError::Work {
-            limit_kind,
-            limit,
-        })
-        | ModelCheckRefusal::Item(ItemRefusal::Automaton(
-            fsl_eval::automaton::AutomatonError::Work { limit_kind, limit },
-        )) => Refusal::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                counter: *limit_kind,
-            },
-            value: *limit,
-            required: None,
-        }),
         ModelCheckRefusal::Translation(_) | ModelCheckRefusal::Footprint(_) => {
             Refusal::Unsupported(EXPRESSION_FORM)
         }
@@ -2120,13 +2417,13 @@ mod tests {
             Refusal::ReferenceOutput(cause) => Some(cause.catalog_code().to_string()),
             Refusal::Declined(_, _, code)
             | Refusal::DeclinedWithDetail(_, _, code, _)
+            | Refusal::DeclinedWithAdmissionDiagnostic(_, _, code, _, _)
             | Refusal::DeclinedWithOutcomeDiagnostic(_, _, code, _)
             | Refusal::Unsupported(code)
             | Refusal::UnsupportedWithDetail(code, _)
             | Refusal::FailedWithDetail(code, _)
             | Refusal::Failed(code) => Some(code.to_string()),
             Refusal::RequiresBound
-            | Refusal::UnboundProtocolCapacity(_)
             | Refusal::OperationContractRequiresBound { .. }
             | Refusal::RequiresFiniteHyperBound { .. }
             | Refusal::NotStatistical
@@ -2173,6 +2470,61 @@ mod tests {
             diagnostic.to_string(),
             "unavailable_observation/missing-required-artifact"
         );
+    }
+
+    /// The existing item diagnostic retains the selected snapshot identity,
+    /// the admission's population-relative pointer and its original message.
+    #[trace("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3", "FR-663-AC-5")]
+    #[test]
+    fn selected_snapshot_admission_keeps_its_document_locus() {
+        let document = fsl_semantics::model::observation::DocumentRef {
+            authority: "test-authority".into(),
+            identity: "snapshot-1".into(),
+        };
+        let mut admission = record(Code::InvalidRuntimeInput, "invalid-value");
+        admission.fields = BTreeMap::from([
+            ("document", document.identity.clone()),
+            ("population", "workers".into()),
+            ("object", "worker-1".into()),
+            ("member", "enabled".into()),
+            ("path", "/populations/0/objects/0/fields/enabled".into()),
+        ]);
+        let failure = AdmissionFailure::Refused(Box::new(admission));
+
+        let Refusal::DeclinedWithAdmissionDiagnostic(_, _, _, detail, diagnostic) =
+            selected_snapshot_admission(&failure, &document, None)
+        else {
+            panic!("selected document refusal retains its item diagnostic");
+        };
+        let wire = serde_json::to_value(diagnostic).expect("diagnostic serializes");
+        assert_eq!(wire["code"], "invalid_runtime_input");
+        assert_eq!(wire["cause"], "invalid-value");
+        assert_eq!(wire["message"], failure.to_string());
+        assert_eq!(wire["locus"]["kind"], "document");
+        assert_eq!(wire["locus"]["document"]["authority"], "test-authority");
+        assert_eq!(wire["locus"]["document"]["identity"], "snapshot-1");
+        assert_eq!(wire["locus"]["path"], serde_json::Value::Null);
+        assert_eq!(
+            wire["locus"]["pointer"],
+            "/populations/0/objects/0/fields/enabled"
+        );
+        assert_eq!(
+            wire["locus"]["object"],
+            json!({"population": "workers", "key": "worker-1"})
+        );
+        assert_eq!(wire["locus"]["member"], "enabled");
+        assert_eq!(
+            detail["path"],
+            json!("/populations/0/objects/0/fields/enabled")
+        );
+
+        let Refusal::DeclinedWithAdmissionDiagnostic(_, _, _, _, diagnostic) =
+            selected_snapshot_admission(&failure, &document, Some("/caller/snapshot.json"))
+        else {
+            panic!("selected document refusal retains its item diagnostic");
+        };
+        let wire = serde_json::to_value(diagnostic).expect("diagnostic serializes");
+        assert_eq!(wire["locus"]["path"], "/caller/snapshot.json");
     }
 
     /// FR-1000-AC-4/10: subject-binding admission fields reach the outcome's
@@ -2262,49 +2614,6 @@ mod tests {
             )),
             BROKEN
         );
-    }
-
-    /// QSL-4271 FND-007: a translation the caller cancelled settles as the
-    /// cancelled `incomplete` of FR-127-AC-4, naming the handle's source, not as
-    /// an unsupported form or an internal fault. No owning AC: FR-127-AC-4
-    /// states the whole run's settlement, and this asserts only the mapping step.
-    #[test]
-    fn a_cancelled_translation_settles_as_incomplete_cancelled() {
-        let cancelled =
-            fsl_eval::automaton::AutomatonError::Cancelled(filament_exact::CancelCause::Requested);
-        for refusal in [
-            model_refusal(ModelCheckRefusal::Translation(cancelled)),
-            model_refusal(ModelCheckRefusal::Item(ItemRefusal::Automaton(cancelled))),
-        ] {
-            assert!(matches!(
-                refusal,
-                Refusal::Incomplete(IncompleteCause::Cancelled {
-                    source: filament_exact::CancelCause::Requested
-                })
-            ));
-        }
-    }
-
-    /// QSL-4271 FND-007: a translation the work limit stopped settles as the
-    /// `LimitReached` of the evaluation meter (FR-127-AC-4 names `work_units`
-    /// for a meter run), carrying the counter's bound. No owning AC (see above).
-    #[test]
-    fn a_work_stopped_translation_settles_as_the_evaluation_meter_limit() {
-        let work = fsl_eval::automaton::AutomatonError::Work {
-            limit_kind: filament_exact::LimitKind::WorkUnits,
-            limit: 7,
-        };
-        match model_refusal(ModelCheckRefusal::Translation(work)) {
-            Refusal::Incomplete(IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter },
-                value,
-                ..
-            }) => {
-                assert_eq!(counter, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(value, 7);
-            }
-            _ => panic!("not the evaluation-meter limit"),
-        }
     }
 
     /// FR-281's table: only a refusal whose own code is `unsupported_*` is
@@ -2436,7 +2745,7 @@ mod tests {
             EngineReport::Statistical(record, _) => {
                 assert_eq!(
                     *record,
-                    settle_statistical_refusal(&refusal).expect("a terminal record")
+                    settle_statistical_refusal(refusal).expect("a terminal record")
                 );
                 *record
             }

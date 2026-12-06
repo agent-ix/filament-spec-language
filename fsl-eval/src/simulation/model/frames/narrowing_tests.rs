@@ -237,7 +237,25 @@ fn narrowing_keeps_the_exploration() {
         explore_model(&world.system(), 10_000, Limits::default(), || false).expect("bounded")
     };
     let solved = explore(&narrowed);
-    assert_eq!(solved, explore(&enumerated));
+    let full = explore(&enumerated);
+    assert_eq!(solved.outcome, full.outcome);
+    assert_eq!(solved.findings.len(), full.findings.len());
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        },
+    );
+    for (actual, expected) in solved.findings.iter().zip(&full.findings) {
+        assert_eq!(actual.state, expected.state);
+        assert_eq!(actual.depth, expected.depth);
+        assert!(crate::simulation::model::model_findings_equal_with_funding(
+            &actual.findings,
+            &expected.findings,
+            &mut owner
+        )
+        .expect("the finite finding comparison admits"));
+    }
     let Outcome::Exhaustive(stats) = &solved.outcome else {
         panic!("the exploration completes: {:?}", solved.outcome);
     };
@@ -513,7 +531,24 @@ fn assert_increment_exploration(solved: World, general: World) {
     };
     let fast = explore(&solved);
     let full = explore(&general);
-    assert_eq!(fast, full);
+    assert_eq!(fast.outcome, full.outcome);
+    assert_eq!(fast.findings.len(), full.findings.len());
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        },
+    );
+    for (actual, expected) in fast.findings.iter().zip(&full.findings) {
+        assert_eq!(actual.state, expected.state);
+        assert_eq!(actual.depth, expected.depth);
+        assert!(crate::simulation::model::model_findings_equal_with_funding(
+            &actual.findings,
+            &expected.findings,
+            &mut owner
+        )
+        .expect("the finite finding comparison admits"));
+    }
     let Outcome::Exhaustive(stats) = fast.outcome else {
         panic!("the bounded increment family must finish")
     };

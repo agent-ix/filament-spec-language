@@ -20,7 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use super::walk::{
-    rows_of, sorted_contract_findings, stop, walk_of, Applied, CandidateCount, Row, Walk,
+    diagnostic_walk_with_observation, rows_of, sorted_contract_findings_at, stop, walk_of, Applied,
+    CandidateCount, Row, Walk,
 };
 use super::{contracts, frames, Application, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::ExpansionStop;
@@ -185,11 +186,12 @@ impl<'a> ModelSystem<'a> {
     ///
     /// `runtime_invariant`/`established-invariant-broken` when the state
     /// cannot be observed.
+    #[implements("FR-226-AC-13")]
     pub(crate) fn observation_of(
         &self,
         state: &ModelSimState,
     ) -> Result<Observation, ExpansionStop> {
-        Ok(walk_of(self, state, None)?.observation)
+        Ok(walk_of(self, state, None)?.observation.into_owned())
     }
 
     /// FR-120 "Invariants": the invariant findings of `state`.
@@ -284,16 +286,80 @@ impl<'a> ModelSystem<'a> {
         budget: &mut CandidateCount,
     ) -> Result<Recommendations, ExpansionStop> {
         let walk = walk_of(self, observed, None)?;
+        let mut applications = Vec::new();
+        let findings =
+            self.recommend_walk(&walk, operation, select, budget, Some(&mut applications))?;
+        Ok(Recommendations {
+            applications,
+            findings,
+        })
+    }
+
+    /// Visit each original call whose selected preconditions hold, borrowing
+    /// the supplied observation and the actual diagnostic constructor owner.
+    /// Recommendation acceptance never evaluates a result or postcondition.
+    ///
+    /// # Errors
+    /// Returns the first original expansion, construction or visitor stop;
+    /// undecided preconditions retain their native ordered findings.
+    pub(crate) fn visit_diagnostic_recommendations(
+        &self,
+        observed: &ModelSimState,
+        observation: &Observation,
+        invocation: (
+            filament_semantic_value::identity_limits::IdentityLimits,
+            &crate::value::PreparedDiagnosticPoints<'_>,
+        ),
+        package_clauses: Option<super::walk::DiagnosticPackageClauses<'_>>,
+        operation: &OperationRef<'_>,
+        select: &dyn Fn(NodeKey) -> bool,
+        budget: &mut CandidateCount,
+        construct: &super::walk::DiagnosticOriginConstructor<'_>,
+        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
+        receiver_origin: &super::walk::DiagnosticReceiverOrigin<'_>,
+        clause_stop: &super::walk::DiagnosticClauseStop<'_>,
+        clause_storage: &super::walk::DiagnosticClauseStorage<'_>,
+        visitor: &super::walk::DiagnosticRecommendationVisitor<'_>,
+    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+        let (identity, points) = invocation;
+        let mut walk = diagnostic_walk_with_observation(
+            self,
+            observed,
+            Cow::Borrowed(observation),
+            None,
+            construct_value,
+        )?;
+        walk.diagnostic_identity = Some(identity);
+        walk.diagnostic_origin_constructor = Some(construct);
+        walk.diagnostic_receiver_origin = Some(receiver_origin);
+        walk.diagnostic_clause_stop = Some(clause_stop);
+        walk.diagnostic_clause_storage = Some(clause_storage);
+        walk.diagnostic_package_clauses = package_clauses;
+        walk.diagnostic_points = Some(points);
+        walk.diagnostic_recommendation_visitor = Some(visitor);
+        self.recommend_walk(&walk, operation, select, budget, None)
+    }
+
+    /// The original native receiver/argument/precondition loop, shared with
+    /// the ordinary owning recommendation interface. Its empty successor
+    /// output slot is never populated by either recommendations-only branch.
+    fn recommend_walk(
+        &self,
+        walk: &Walk<'_, '_>,
+        operation: &OperationRef<'_>,
+        select: &dyn Fn(NodeKey) -> bool,
+        budget: &mut CandidateCount,
+        mut recommendations: Option<&mut Vec<RecommendedApplication>>,
+    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
         let mut contract = Vec::new();
         let mut successors = Vec::new();
-        let mut applications = Vec::new();
         for row in &walk.rows {
             let Some(application) = self.application_at(row, operation) else {
                 continue;
             };
             let clauses = walk.selected(row, application, select);
             frames::apply(
-                &walk,
+                walk,
                 row,
                 application,
                 &clauses,
@@ -301,7 +367,7 @@ impl<'a> ModelSystem<'a> {
                 frames::Outputs {
                     contract: &mut contract,
                     successors: &mut successors,
-                    recommendations: Some(&mut applications),
+                    recommendations: recommendations.as_deref_mut(),
                     enabled: None,
                     enabled_transitions: None,
                     selected_transitions: None,
@@ -309,10 +375,7 @@ impl<'a> ModelSystem<'a> {
                 },
             )?;
         }
-        Ok(Recommendations {
-            applications,
-            findings: sorted_contract_findings(contract),
-        })
+        sorted_contract_findings_at(walk, contract)
     }
 
     /// As [`Self::apply_operation`], checking only candidate identities in
@@ -330,9 +393,181 @@ impl<'a> ModelSystem<'a> {
         self.apply_walk(&walk, operation, select, selected_transitions, budget, None)
     }
 
+    /// Visit every satisfying result/post-state alternative through the ordinary
+    /// native selected-contract walk, before allocating a retained successor.
+    /// The caller supplies its actual diagnostic-converted system, candidate
+    /// count and borrowed-outcome visitor; no ordinary attempt memo is read.
+    ///
+    /// # Errors
+    /// Returns the original native expansion or visitor stop. Undecided
+    /// selected contracts retain their original findings in clause order.
+    #[implements("FR-226-AC-7", "FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn visit_diagnostic_operation(
+        &self,
+        observed: &ModelSimState,
+        observation: &Observation,
+        invocation: (
+            filament_semantic_value::identity_limits::IdentityLimits,
+            &crate::value::PreparedDiagnosticPoints<'_>,
+        ),
+        package_clauses: Option<super::walk::DiagnosticPackageClauses<'_>>,
+        operation: &OperationRef<'_>,
+        select: &dyn Fn(NodeKey) -> bool,
+        budget: &mut CandidateCount,
+        construct: &super::walk::DiagnosticOriginConstructor<'_>,
+        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
+        receiver_origin: &super::walk::DiagnosticReceiverOrigin<'_>,
+        clause_stop: &super::walk::DiagnosticClauseStop<'_>,
+        clause_storage: &super::walk::DiagnosticClauseStorage<'_>,
+        visitor: &super::walk::DiagnosticOutcomeVisitor<'_>,
+    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+        let (identity, points) = invocation;
+        let mut walk = diagnostic_walk_with_observation(
+            self,
+            observed,
+            Cow::Borrowed(observation),
+            None,
+            construct_value,
+        )?;
+        walk.result_policy = super::walk::ResultPolicy::AllResults;
+        walk.diagnostic_outcome_visitor = Some(visitor);
+        walk.diagnostic_origin_constructor = Some(construct);
+        walk.diagnostic_receiver_origin = Some(receiver_origin);
+        walk.diagnostic_clause_stop = Some(clause_stop);
+        walk.diagnostic_clause_storage = Some(clause_storage);
+        walk.diagnostic_package_clauses = package_clauses;
+        walk.diagnostic_points = Some(points);
+        walk.diagnostic_identity = Some(identity);
+        self.apply_walk(&walk, operation, select, None, budget, None)
+            .map(|applications| applications.findings)
+    }
+
+    /// Visit the original native choices of one supplied value type, with
+    /// the same row, clock and observation authority as selected contracts.
+    /// Values remain borrowed during the callback and are not accumulated.
+    ///
+    /// # Errors
+    /// Returns the first original candidate, construction or visitor stop.
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(crate) fn visit_diagnostic_values(
+        &self,
+        observed: &ModelSimState,
+        observation: &Observation,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        value_type: &filament_exact::ValueType,
+        candidates: &mut CandidateCount,
+        construct_origins: &super::walk::DiagnosticOriginConstructor<'_>,
+        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
+        visitor: &dyn Fn(
+            Value,
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+            &mut CandidateCount,
+        ) -> Result<(), ExpansionStop>,
+    ) -> Result<(), ExpansionStop> {
+        let mut walk = diagnostic_walk_with_observation(
+            self,
+            observed,
+            Cow::Borrowed(observation),
+            None,
+            construct_value,
+        )?;
+        walk.diagnostic_origin_constructor = Some(construct_origins);
+        walk.diagnostic_identity = Some(identity);
+        let (objects, populations) = walk.diagnostic_reference_choices()?;
+        let domain = walk
+            .attributed_value_domain(value_type, &objects, &populations)?
+            .ok_or_else(|| stop(BROKEN))?;
+        for index in 0..walk.diagnostic_domain_len(&domain)? {
+            candidates.charge()?;
+            let (value, origins) = walk
+                .chosen_origins(&domain, index)?
+                .ok_or_else(|| stop(BROKEN))?;
+            visitor(value, origins, candidates)?;
+        }
+        Ok(())
+    }
+
+    /// Visit the ORIGINAL stored protocol OVER domain without rebuilding its
+    /// reference choices from the supplied observation. The ordinary producer
+    /// already admitted this domain and its exact finite cardinality.
+    ///
+    /// # Errors
+    /// Preserves the original candidate, native constructor/origin or visitor
+    /// stop. A stored cardinality/index disagreement is the native invariant.
+    #[implements("FR-882-AC-3", "FR-226-AC-9", "FR-226-AC-13")]
+    pub(in crate::simulation) fn visit_diagnostic_over_values(
+        &self,
+        domain: &super::BoundedDomain,
+        candidates: &mut CandidateCount,
+        construct_origins: &super::walk::DiagnosticOriginConstructor<'_>,
+        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
+        visitor: &dyn Fn(
+            Value,
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        ) -> Result<(), ExpansionStop>,
+    ) -> Result<(), ExpansionStop> {
+        self.visit_diagnostic_over_values_with_counter(
+            domain,
+            candidates,
+            construct_origins,
+            construct_value,
+            &|value, origins, _counter| visitor(value, origins),
+        )
+    }
+
+    /// Visit that SAME original stored OVER loop, temporarily lending the
+    /// actual unique candidate counter to its real native consumer. The loan
+    /// follows nth/whole construction; no counter is copied, reset or deferred.
+    ///
+    /// # Errors
+    /// The original chooser, counter, constructor/origin or native visitor stop.
+    #[implements("FR-226-AC-13")]
+    pub(in crate::simulation) fn visit_diagnostic_over_values_with_counter(
+        &self,
+        domain: &super::BoundedDomain,
+        candidates: &mut CandidateCount,
+        construct_origins: &super::walk::DiagnosticOriginConstructor<'_>,
+        construct_value: &super::walk::DiagnosticValueConstructor<'_>,
+        visitor: &dyn Fn(
+            Value,
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+            &mut CandidateCount,
+        ) -> Result<(), ExpansionStop>,
+    ) -> Result<(), ExpansionStop> {
+        let accounting = self
+            .diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| stop(BROKEN))?;
+        let record = |cause| {
+            if let Err(original) = self.remember_diagnostic_stop(cause) {
+                let mut first = accounting.stopped.lock().expect("diagnostic stop lock");
+                if first.is_none() {
+                    *first = Some(original);
+                }
+            }
+        };
+        let fund = |bytes, work| super::walk::fund_reference_origins(self, bytes, work);
+        for index in 0..domain.cardinality {
+            candidates.charge()?;
+            let (value, origins) = domain
+                .domain
+                .nth_with_origins(
+                    index,
+                    &fund,
+                    construct_value,
+                    &record,
+                    &Walk::origin_failure,
+                )?
+                .ok_or_else(|| stop(BROKEN))?;
+            visitor(value, construct_origins(origins)?, candidates)?;
+        }
+        Ok(())
+    }
+
     /// [`Self::apply_operation_matching`] over the walk `walk`, recording in
     /// `charged`, when given, the candidates each enabled argument vector
     /// charged beyond its own count, by transition identity.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn apply_walk(
         &self,
         walk: &Walk<'_, '_>,
@@ -368,7 +603,7 @@ impl<'a> ModelSystem<'a> {
         }
         Ok(Applications {
             successors,
-            findings: sorted_contract_findings(contract),
+            findings: sorted_contract_findings_at(walk, contract)?,
         })
     }
 
@@ -656,6 +891,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// As [`walk_of`].
+    #[implements("FR-226-AC-13")]
     fn walk_observed<'s>(
         &'s self,
         observed: &'s Observed<'_>,
@@ -663,11 +899,23 @@ impl<'a> ModelSystem<'a> {
         match self.remembered_observation(observed) {
             Some(observation) => Ok(Walk {
                 result_policy: super::walk::ResultPolicy::FirstResult,
+                diagnostic_outcome_visitor: None,
+                diagnostic_recommendation_visitor: None,
+                diagnostic_origin_constructor: None,
+                diagnostic_value_constructor: None,
+                diagnostic_receiver_origin: None,
+                diagnostic_clause_stop: None,
+                diagnostic_clause_storage: None,
+                diagnostic_points: None,
+                diagnostic_selection: std::cell::RefCell::new(None),
+                diagnostic_package_clauses: None,
+                diagnostic_stop: None,
+                diagnostic_identity: None,
                 key_policy: None,
                 cancel: None,
                 system: self,
                 state: observed.state(),
-                observation: Observation::clone(observation),
+                observation: Cow::Borrowed(observation.as_ref()),
                 rows: rows_of(self, observed.state().state())?,
                 selected_cache: RefCell::new(BTreeMap::new()),
                 enforcement: None,
@@ -767,6 +1015,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// As [`Self::apply_operation_matching`].
+    #[implements("FR-226-AC-13")]
     pub(crate) fn apply_attempt(
         &self,
         attempt: &str,
@@ -811,7 +1060,7 @@ impl<'a> ModelSystem<'a> {
             budget,
             Some(&mut by_transition),
         );
-        self.keep_observation(observed, walk.observation);
+        self.keep_observation(observed, walk.observation.into_owned());
         let applications = Arc::new(applications?);
         self.remember(
             &observed.identity,
@@ -828,6 +1077,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// As [`Self::apply_operation_matching`].
+    #[implements("FR-226-AC-13")]
     pub(crate) fn enabled_attempt(
         &self,
         attempt: &str,
@@ -847,7 +1097,7 @@ impl<'a> ModelSystem<'a> {
         let before = budget.used();
         let walk = self.walk_observed(observed)?;
         let enabled = self.enabled_walk(&walk, operation, select, selected_transitions, budget);
-        self.keep_observation(observed, walk.observation);
+        self.keep_observation(observed, walk.observation.into_owned());
         let enabled = enabled?;
         self.remember(
             &observed.identity,
@@ -1039,6 +1289,258 @@ mod tests {
         assert_eq!(
             stopped.err().map(|stop| stop.limit),
             Some(Some(ExpansionLimit::MaxCandidates))
+        );
+    }
+
+    /// The original first-O result is moved into its model owner exactly at
+    /// the first actual walk. Equal state contents do not borrow that authority;
+    /// native applications/candidate counts remain the same on both paths.
+    #[trace("FR-226-AC-13", "FR-220-AC-11")]
+    #[test]
+    fn the_retained_precheck_state_lends_its_original_observation_to_native_walks() {
+        use super::super::walk::walk_of;
+        let world = World::new(&cells());
+        let system = world.system();
+        assert!(system.precheck_native_observation.get().is_none());
+        let first = system
+            .precheck_observation()
+            .expect("original first native state")
+            .expect("fixture has a first state");
+        assert!(
+            system.precheck_native_observation.get().is_none(),
+            "merely pulling the state creates no extra observation"
+        );
+        let retained = walk_of(&system, first, None).expect("original first walk");
+        assert!(matches!(&retained.observation, Cow::Borrowed(_)));
+        let original = retained.observation.as_ref();
+        let repeated = walk_of(&system, first, None).expect("next original classifier walk");
+        assert!(std::ptr::eq(original, repeated.observation.as_ref()));
+        let equal_state = (*first).clone();
+        let ordinary = walk_of(&system, &equal_state, None).expect("equal independent state");
+        assert!(matches!(&ordinary.observation, Cow::Owned(_)));
+        assert!(!std::ptr::eq(original, ordinary.observation.as_ref()));
+        let [row] = <[_; 1]>::try_from(rows_of(&system, first.state()).expect("native rows"))
+            .unwrap_or_else(|_| panic!("one native Cell"));
+        let operation = OperationRef {
+            declaring: row.type_id().clone(),
+            name: "set",
+            receiver: row.type_id().clone(),
+        };
+        let mut retained_count = CandidateCount::new(u64::MAX);
+        let retained_results = system
+            .apply_operation_matching(first, &operation, &|_| true, None, &mut retained_count)
+            .expect("retained-O applications");
+        let mut ordinary_count = CandidateCount::new(u64::MAX);
+        let ordinary_results = system
+            .apply_operation_matching(
+                &equal_state,
+                &operation,
+                &|_| true,
+                None,
+                &mut ordinary_count,
+            )
+            .expect("ordinary applications");
+        assert_eq!(view(&retained_results), view(&ordinary_results));
+        assert_eq!(retained_count.used(), ordinary_count.used());
+        assert_eq!(retained_results.successors.len(), 4);
+        assert!(std::ptr::eq(
+            original,
+            system
+                .native_precheck_observation(first)
+                .expect("same owner")
+                .as_ref()
+                .expect("same original native observation")
+        ));
+    }
+
+    /// Package H uses the exact first native O, without re-admitting it as a
+    /// protocol snapshot. Equal objects and another admitted model do not
+    /// inherit this authority; rejection precedes all diagnostic execution.
+    #[trace("FR-226-AC-13", "FR-226-AC-16", "FR-533-AC-5")]
+    #[test]
+    fn package_native_history_frame_requires_its_original_state_and_observation() {
+        use super::super::PackageModelInput;
+        use filament_exact::{Cancel, Value};
+        use fsl_foundation::budget::DiagnosticBudget;
+        use fsl_foundation::diagnostic::{
+            DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame,
+        };
+        use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+        use fsl_semantics::model::accounting::ModelNormalizationLimits;
+        use fsl_semantics::model::object_environment::ReferenceOrigins;
+        let mut model = cells();
+        model.body.push_str(
+            "protocol Frames using p over (c: M::Cell) on origin {\n\
+             capture saved: Boolean = true;\n\
+             role Observer on M::Cell;\n\
+             run sequence Main { check Ready using v { true }; }\n\
+             finish End as (finished: Boolean) { true };\n}\n",
+        );
+        let world = World::with_profiles(&model, &[("p", "filament.protocol.finite-global/v1")]);
+        let read = fsl_package::read_evaluation_package(
+            &world.package,
+            fsl_semantics::library::LibraryName::new(world.package.graph().package_name())
+                .expect("library name"),
+            world.packages(),
+            V2ReadLimits::fixture(),
+            EmitLimits::fixture(),
+        )
+        .expect("strict package emission");
+        let identities = read
+            .emission()
+            .identity_rows(
+                read.admitted(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("original emitted identity rows");
+        let equality = read
+            .emission()
+            .equality_witness(
+                read.admitted(),
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("original emitted equality witness");
+        let bare = BarePackage::new(read.admitted())
+            .with_supply(
+                BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("authentic strict package owner");
+        let input =
+            PackageModelInput::of(&bare, world.packages(), ModelNormalizationLimits::default())
+                .expect("actual package input");
+        let system = world
+            .admit_input(input.input(), 1_000_000)
+            .expect("package native model");
+        let state = system
+            .precheck_observation()
+            .expect("original first state")
+            .expect("fixture has a first state");
+        let observation = system
+            .native_precheck_observation(state)
+            .expect("same first state")
+            .as_ref()
+            .expect("original native O");
+        let (original_world, _) = system
+            .precheck_package_context((state, observation))
+            .expect("same authenticated original model context");
+        assert!(std::ptr::eq(original_world, input.refinement_world()));
+        let keys = world
+            .package
+            .graph()
+            .protocol_node_keys("Frames")
+            .expect("native protocol keys");
+        let slot = bare
+            .select_protocol_slot(&fsl_package::ProtocolSlotDescriptor::new(
+                keys.clause.as_ref().expect("original clause key").clone(),
+                "captures".to_owned(),
+                Some(0),
+            ))
+            .expect("native selected capture");
+        // Preparation is fixture setup, not evidence of paid cache admission.
+        let projection = bare
+            .project_protocol_slot(&slot)
+            .expect("original reader projection");
+        let global_slots = slot
+            .sources()
+            .iter()
+            .map(|source| source.index() + 1)
+            .max()
+            .unwrap_or(0);
+        let frame = || ProtocolFrame {
+            frame: (0..global_slots).map(|_| None).collect(),
+            reference_origins: (0..global_slots)
+                .map(|_| ReferenceOrigins::default())
+                .collect(),
+            unavailable: Default::default(),
+            binder_slots: slot
+                .sources()
+                .iter()
+                .map(|source| (source.index(), source.binder().clone()))
+                .collect(),
+        };
+        let invocation = (
+            filament_eval::SessionLimits {
+                live_occurrences: 4096,
+                held: 0,
+            },
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        let cancel = Cancel::new();
+        let owner = DiagnosticBudget::new(1_000_000, system.meter(), &cancel);
+        let evaluated = system
+            .evaluate_precheck_package_frame_diagnostic(
+                (state, observation),
+                (&slot, &projection),
+                frame(),
+                invocation,
+                &owner,
+            )
+            .expect("same owner runs the original reader Machine");
+        assert!(matches!(
+            evaluated,
+            DiagnosticEvaluation::Completed {
+                value: Value::Boolean(true),
+                ..
+            }
+        ));
+        assert!(std::ptr::eq(
+            observation,
+            system
+                .precheck_native_observation
+                .get()
+                .expect("retained original O")
+                .as_ref()
+                .expect("same admission")
+        ));
+        let equal_state = (*state).clone();
+        let equal_observation = observation.clone();
+        let foreign = world
+            .admit_input(input.input(), 1_000_000)
+            .expect("another genuine model");
+        let foreign_state = foreign
+            .precheck_observation()
+            .expect("other first state")
+            .expect("fixture has a first state");
+        let foreign_observation = foreign
+            .native_precheck_observation(foreign_state)
+            .expect("other state owner")
+            .as_ref()
+            .expect("other original O");
+        let untouched = world
+            .admit_input(input.input(), 1_000_000)
+            .expect("another owner whose first-O has never been synthesized");
+        assert!(untouched.precheck_native_observation.get().is_none());
+        let before = owner.usage();
+        for (receiver, current) in [
+            (&system, (&equal_state, observation)),
+            (&system, (state, &equal_observation)),
+            (&system, (foreign_state, foreign_observation)),
+            (&foreign, (state, observation)),
+            (&untouched, (state, observation)),
+        ] {
+            assert!(matches!(
+                receiver.evaluate_precheck_package_frame_diagnostic(
+                    current,
+                    (&slot, &projection),
+                    frame(),
+                    invocation,
+                    &owner,
+                ),
+                Err(DiagnosticFrameError::Fault(_))
+            ));
+            assert_eq!(
+                owner.usage(),
+                before,
+                "foreign authority is rejected before evaluation"
+            );
+        }
+        assert!(
+            untouched.precheck_native_observation.get().is_none(),
+            "rejecting a foreign O never synthesizes another native observation"
         );
     }
 }

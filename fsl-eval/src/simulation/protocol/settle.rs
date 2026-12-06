@@ -11,6 +11,8 @@
 //! evaluator does not decide ends the settling with its finding instead of
 //! a rest point, and the step that caused it is not taken.
 
+use std::ops::ControlFlow;
+
 use fsl_semantics::source::{CheckedBody, ControlStep, ProtocolNodeId};
 use ix_trace_rs::implements;
 
@@ -204,6 +206,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `cursor` until a rest point, with the `repeat` counters it enters,
     /// advances and leaves written to `instance`. `model` is the state the
     /// guards are evaluated at; they read no model state (FO-2).
+    #[implements("FR-206-AC-1", "FR-206-AC-5")]
     pub(super) fn settle(
         &self,
         instance: &mut Instance,
@@ -394,51 +397,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         instance.counters.remove(&(node, path.clone()));
                         instance.loop_variants.remove(&(node, path.clone()));
                     }
-                    let Some(parent) = self.program.parent(node)? else {
-                        return Ok(Settled::Rest(Rest::Finish));
-                    };
-                    let holder = self.program.control(parent)?;
-                    match holder.step {
-                        ControlStep::Sequence => {
-                            let position = holder
-                                .children
-                                .iter()
-                                .position(|child| *child == node)
-                                .ok_or_else(|| ProtocolRefusal::fault("a-child-of-its-parent"))?;
-                            match holder.children.get(position.saturating_add(1)) {
-                                Some(next) => Cursor::Enter(*next),
-                                None => Cursor::Exit(parent),
-                            }
-                        }
-                        ControlStep::Branch => return Ok(Settled::Rest(Rest::End)),
-                        ControlStep::Case | ControlStep::Choice => Cursor::Exit(parent),
-                        ControlStep::Repeat => {
-                            if self.program.repeat(parent)?.body == node {
-                                Cursor::Guard(parent)
-                            } else {
-                                Cursor::Exit(parent)
-                            }
-                        }
-                        ControlStep::Await => {
-                            let awaited = self.program.awaited(parent)?;
-                            if awaited.event == node {
-                                Cursor::Enter(awaited.then)
-                            } else {
-                                Cursor::Exit(parent)
-                            }
-                        }
-                        ControlStep::Parallel
-                        | ControlStep::Attempt
-                        | ControlStep::Check
-                        | ControlStep::Send
-                        | ControlStep::Receive
-                        | ControlStep::Event
-                        | ControlStep::Fence
-                        | ControlStep::Finish
-                        | ControlStep::CompensateTemplate
-                        | ControlStep::Unstepped(_) => {
-                            return Err(ProtocolRefusal::fault("a-parent-holds-controls").into());
-                        }
+                    match self.program.continue_after(node)? {
+                        ControlFlow::Break(rest) => return Ok(Settled::Rest(rest)),
+                        ControlFlow::Continue(cursor) => cursor,
                     }
                 }
             };

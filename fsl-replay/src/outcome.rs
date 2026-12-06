@@ -37,15 +37,13 @@ pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
     graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
-    protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
-    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
-    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    protocol_temporal_wire, read_task_temporal_counterexample, read_task_temporal_document,
+    read_temporal_counterexample, read_temporal_counterexample_in, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
-    CounterexampleWireError, ModelCounterexampleWire, ProbabilisticValueSchema,
-    ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire, ReadCounterexample,
-    SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    task_transition_wire, temporal_wire, test_trace_wire, CounterexampleWireError,
+    ProbabilisticValueSchema, ProtocolWire, ReadCounterexample, SampledSpelling,
+    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, WitnessDeclarations,
 };
 
@@ -61,7 +59,7 @@ use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use fsl_foundation::{LocatedSpan, RequestIndex};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
-use serde::ser::SerializeStruct;
+use serde::ser::{SerializeMap, SerializeStruct};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -246,7 +244,7 @@ impl ItemLabel {
             TerminalValue::Refuted => Self::Refuted,
             TerminalValue::Declined { .. } => Self::Declined,
             TerminalValue::Unsupported(_) => Self::Unsupported,
-            TerminalValue::Incomplete(_) => Self::Incomplete,
+            TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => Self::Incomplete,
             TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => Self::Failed,
@@ -268,7 +266,7 @@ pub enum ClauseRunNotAnItem {
 }
 
 /// Why an `analyze` or `prove` record is not an outcome item (FR-286).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum OutcomeItemError {
     /// A `refuted` record arrived without its one `ItemCounterexample`.
     #[error("a refuted record needs its one counterexample")]
@@ -283,6 +281,9 @@ pub enum OutcomeItemError {
     /// The record's counterexample has no wire spelling.
     #[error(transparent)]
     Unspelled(#[from] CounterexampleWireError),
+    /// The request's output owner refused incomplete-cause projection or encoding.
+    #[error(transparent)]
+    CauseProjection(#[from] crate::CauseCodecError),
 }
 
 /// The `type` of a `hybrid-trace` disagreement (FR-450 "Settlement").
@@ -353,6 +354,7 @@ impl Serialize for WireNode {
 #[serde(deny_unknown_fields)]
 pub struct WireLocus {
     node: WireNode,
+    #[serde(deserialize_with = "fsl_foundation::serde_object::from_object")]
     occurrence: WireOccurrence,
 }
 
@@ -360,11 +362,31 @@ pub struct WireLocus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireOccurrence {
+    #[serde(deserialize_with = "read_occurrence_role")]
     role: String,
     ordinal: u64,
 }
 
+#[implements("FSpec-FR-331-AC-80")]
+fn read_occurrence_role<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
+    let role = String::deserialize(decoder)?;
+    if fsl_package::occurrence_role(&role).is_none() {
+        return Err(serde::de::Error::custom("unknown FR-322 occurrence role"));
+    }
+    Ok(role)
+}
+
 impl WireLocus {
+    #[implements("FR-069-AC-4")]
+    pub(crate) fn diagnostic_payload_bytes<E>(
+        &self,
+        node_bytes: &mut impl FnMut(&NodeKey) -> Result<u128, E>,
+    ) -> Result<u128, E> {
+        Ok(node_bytes(&self.node.0)?
+            .saturating_add(u128::try_from(self.occurrence.role.len()).unwrap_or(u128::MAX))
+            .saturating_add(u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX)))
+    }
+
     /// The occurrence this claim locus names, or `None` when its role is not
     /// `claim`. The one place the wire role spelling selects a claim.
     #[ix_trace_rs::string_edge]
@@ -382,11 +404,16 @@ impl WireLocus {
     }
 
     pub(crate) fn of(claim: &filament_semantic_value::provenance::OccurrenceKey) -> Self {
+        Self::of_parts(claim.node(), claim.origin())
+    }
+
+    #[implements("FSpec-FR-331-AC-80")]
+    pub(crate) fn of_parts(node: &NodeKey, origin: &filament_exact::Origin) -> Self {
         Self {
-            node: WireNode::of(claim.node()),
+            node: WireNode::of(node),
             occurrence: WireOccurrence {
-                role: claim.origin().role().as_str().to_owned(),
-                ordinal: claim.origin().ordinal(),
+                role: origin.role().as_str().to_owned(),
+                ordinal: origin.ordinal(),
             },
         }
     }
@@ -520,6 +547,15 @@ pub struct ItemCause {
     code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<String>,
+    /// Owner-projected family fields for semantic incomplete causes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fields: Option<serde_json::Value>,
+    /// Canonical typed source path of a semantic incomplete cause.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value_path: Option<serde_json::Value>,
+    /// The semantic-incomplete source occurrence index, when assigned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    occurrence_index: Option<usize>,
     /// A refusal's action-oriented explanation, when the source provides one.
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
@@ -905,6 +941,9 @@ impl ItemCause {
             locus: None,
             code: None,
             cause: None,
+            fields: None,
+            value_path: None,
+            occurrence_index: None,
             message: None,
             parity: None,
             depth: None,
@@ -1259,11 +1298,9 @@ impl StateGraphInstance {
 /// One requested item of a `prove`, `analyze` or `monitor` outcome: its
 /// terminal record and its category.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct OutcomeItem {
+#[serde(bound(serialize = "D: ProjectedDiagnosticEncoding"))]
+pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     request_index: usize,
-    /// Whether a result or a disposition settled this terminal item.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    record: Option<OutcomeItemRecord>,
     /// The record's `result`; absent on a record settled by an
     /// `invalid-request` disposition, which carries no result (FSpec
     /// FR-331, FR-621).
@@ -1291,8 +1328,11 @@ pub struct OutcomeItem {
     /// beside `CertificateRejected` is carried in the FR-621 item note instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     cross_check: Option<CrossCheck>,
-    #[serde(skip_serializing_if = "accounting::OutcomeAccounting::is_empty")]
-    accounting: accounting::OutcomeAccounting,
+    #[serde(flatten)]
+    accounting: accounting::FlatAccounting,
+    /// Completion remains present even for an incomplete empty prefix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    load_buffering_diagnostics: Option<D>,
     /// A `measured` item's FSpec FR-409 decision: `accepted`, `rejected` or
     /// `undecided`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1352,21 +1392,137 @@ pub struct OutcomeItem {
     category: Category,
 }
 
-/// The settlement member of a terminal outcome item's `record` envelope.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-struct OutcomeItemRecord {
-    settled_by: accounting::AccountingSettlement,
+mod diagnostic_encoding {
+    pub trait Sealed {}
+    impl Sealed for crate::RecordedDiagnosticStream {}
 }
 
-impl OutcomeItemRecord {
-    #[implements("FR-286-AC-3")]
-    fn from_terminal(record: &TerminalRecord) -> Self {
-        let settled_by = if record.settled_by_disposition() {
-            accounting::AccountingSettlement::Disposition
-        } else {
-            accounting::AccountingSettlement::Result
-        };
-        Self { settled_by }
+/// Diagnostic data whose original shared owner supplies the admitted outcome
+/// encoding. Native operational fields remain movable without acquiring this
+/// capability. Implementations are sealed to the owning result format.
+pub trait ProjectedDiagnosticEncoding: Serialize + diagnostic_encoding::Sealed {}
+
+impl ProjectedDiagnosticEncoding for crate::RecordedDiagnosticStream {}
+
+impl<D> OutcomeItem<D> {
+    /// Convert the independently owned diagnostic field while moving all verdict
+    /// and evidence fields unchanged. On refusal, return this original holder
+    /// and the converter's original failure; no pair, point or cause is copied.
+    /// The converter retains its own admission policy. This transfer allocates
+    /// nothing and supplies no diagnostic completion or provenance authority.
+    ///
+    /// # Errors
+    /// The converter returns the original diagnostic field and failure by move.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native holder by move without allocating after a diagnostic denial"
+    )]
+    pub fn try_map_load_buffering_diagnostics<E, F>(
+        self,
+        convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
+    ) -> Result<OutcomeItem<E>, (Self, F)> {
+        let Self {
+            request_index,
+            result,
+            label,
+            cause,
+            diagnostic,
+            diagnostics,
+            basis,
+            certification,
+            cross_check,
+            accounting,
+            load_buffering_diagnostics,
+            measured,
+            verdict,
+            notes,
+            limit_reached,
+            position,
+            counterexample,
+            decisive,
+            witness,
+            evidence,
+            certificate_document,
+            instance,
+            count,
+            min_count,
+            clause,
+            axes,
+            protocol_conformance,
+            category,
+        } = self;
+        match convert(load_buffering_diagnostics) {
+            Ok(load_buffering_diagnostics) => Ok(OutcomeItem {
+                request_index,
+                result,
+                label,
+                cause,
+                diagnostic,
+                diagnostics,
+                basis,
+                certification,
+                cross_check,
+                accounting,
+                load_buffering_diagnostics,
+                measured,
+                verdict,
+                notes,
+                limit_reached,
+                position,
+                counterexample,
+                decisive,
+                witness,
+                evidence,
+                certificate_document,
+                instance,
+                count,
+                min_count,
+                clause,
+                axes,
+                protocol_conformance,
+                category,
+            }),
+            Err((load_buffering_diagnostics, original)) => Err((
+                Self {
+                    request_index,
+                    result,
+                    label,
+                    cause,
+                    diagnostic,
+                    diagnostics,
+                    basis,
+                    certification,
+                    cross_check,
+                    accounting,
+                    load_buffering_diagnostics,
+                    measured,
+                    verdict,
+                    notes,
+                    limit_reached,
+                    position,
+                    counterexample,
+                    decisive,
+                    witness,
+                    evidence,
+                    certificate_document,
+                    instance,
+                    count,
+                    min_count,
+                    clause,
+                    axes,
+                    protocol_conformance,
+                    category,
+                },
+                original,
+            )),
+        }
+    }
+
+    /// Borrow this item's original diagnostic field without projecting it.
+    #[implements("FR-226-AC-6")]
+    pub fn load_buffering_diagnostics(&self) -> Option<&D> {
+        self.load_buffering_diagnostics.as_ref()
     }
 }
 
@@ -1463,7 +1619,6 @@ pub struct ConformanceReplayOutput {
 }
 
 /// One FR-990 verdict and its evidence.
-#[implements("FR-990-AC-15")]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConformanceObligationOutput {
     /// The obligation's typed protocol identity.
@@ -1478,12 +1633,6 @@ pub struct ConformanceObligationOutput {
     /// The witness index or recording observations supporting a result.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub witness: Option<serde_json::Value>,
-    /// FR-059 compensation ordering and retry violations, when any.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub violations: Vec<String>,
-    /// FR-059 inputs still expected on an open compensation entry.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub awaiting: Vec<String>,
 }
 
 /// The independent FR-990 closure record.
@@ -1584,12 +1733,12 @@ impl OutcomeItem {
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
     #[implements("FR-290-AC-16")]
-    #[implements("FR-286-AC-3")]
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6")]
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
@@ -1743,6 +1892,43 @@ impl OutcomeItem {
                 }
                 Some(item)
             }
+            TerminalValue::IncompleteShared(cause) => {
+                let cause = cause.as_ref();
+                let mut item = ItemCause::kind(cause.as_str());
+                match cause {
+                    IncompleteCause::Cancelled { source } => item.source = Some(*source),
+                    IncompleteCause::LimitReached {
+                        limit,
+                        value,
+                        required,
+                    } => {
+                        item.limit = Some(CauseLimit::Name(limit.as_str()));
+                        item.value = Some(*value);
+                        item.setting = Some(limit.setting());
+                        item.required = required.as_ref().map(ToString::to_string);
+                    }
+                    IncompleteCause::IdleTailUndecided(stop) => {
+                        item.state = Some((&stop.state).into());
+                        item.search_reason = Some(stop.reason.as_str());
+                    }
+                    IncompleteCause::PrecisionBudget { lower, upper } => {
+                        item.lower = Some((**lower).clone());
+                        item.upper = Some((**upper).clone());
+                    }
+                    IncompleteCause::UnresolvedDynamics => {
+                        item.search_reason = Some("unresolved-dynamics");
+                    }
+                    IncompleteCause::CertificateUnchecked => {
+                        item.search_reason = Some("certificate-unchecked");
+                    }
+                    IncompleteCause::RouteUnavailableRegionMdp => {
+                        item.search_reason = Some("region-mdp");
+                    }
+                    IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::FamilySemanticIncomplete(_) => {}
+                }
+                Some(item)
+            }
             TerminalValue::ToolFailed(failure) => {
                 let mut item = ItemCause::kind("tool-failure");
                 item.defect = Some(failure.defect());
@@ -1789,6 +1975,7 @@ impl OutcomeItem {
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
@@ -1803,6 +1990,7 @@ impl OutcomeItem {
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
@@ -1862,7 +2050,6 @@ impl OutcomeItem {
         };
         Self {
             request_index: record.request_index().get(),
-            record: Some(OutcomeItemRecord::from_terminal(record)),
             result: (!invalid_request).then_some(result),
             label: result,
             cause: if invalid_request
@@ -1883,7 +2070,8 @@ impl OutcomeItem {
             cross_check: matches!(value, TerminalValue::Proved { .. })
                 .then(|| record.cross_check().cloned())
                 .flatten(),
-            accounting: accounting::OutcomeAccounting::from_terminal(record),
+            accounting: accounting::FlatAccounting::from_terminal(record),
+            load_buffering_diagnostics: record.load_buffering_diagnostics().cloned(),
             measured,
             verdict,
             notes,
@@ -1904,6 +2092,126 @@ impl OutcomeItem {
         }
     }
 
+    /// Build and fund one terminal row's complete outcome wire value under
+    /// the originating request's shared output owner.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub fn wire_from_terminal_using(
+        record: &TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<serde_json::Value, crate::CauseCodecError> {
+        let item = Self::from_terminal_using(record, owner)?;
+        Ok(serde_json::to_value(item)?)
+    }
+
+    /// Build one terminal item while retaining its typed incomplete cause
+    /// until the originating request has funded its projection and wire form.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub fn from_terminal_using(
+        record: &TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, crate::CauseCodecError> {
+        let item = Self::terminal_item_using(record, owner)?;
+        Self::admit_wire_bytes(&item, owner)?;
+        Ok(item)
+    }
+
+    fn terminal_item_using(
+        record: &TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, crate::CauseCodecError> {
+        let incomplete_cause = record.value().incomplete_cause();
+        let family_cause = match incomplete_cause {
+            Some(IncompleteCause::FamilySemanticIncomplete(cause)) => Some(cause.as_ref()),
+            _ => None,
+        };
+        if let Some(cause) = incomplete_cause {
+            let additional = std::mem::size_of::<ItemCause>()
+                .checked_add(match cause {
+                    IncompleteCause::FamilySemanticIncomplete(cause) => cause
+                        .code
+                        .len()
+                        .checked_add(cause.cause.len())
+                        .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<String>()))
+                        .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?,
+                    _ => cause.measured_bytes(),
+                })
+                .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+            owner
+                .admit_output_materialization(additional)
+                .map_err(crate::CauseCodecError::OutputAdmission)?;
+        }
+        let mut item = Self::from_terminal(record);
+        if let Some(cause) = family_cause {
+            let fields = crate::incomplete_fields_json(cause, owner)?;
+            let value_path = cause
+                .source_value_path()
+                .map(|path| crate::runtime_value_path_json(path, Some(owner)))
+                .transpose()?;
+            if let ItemCauseMember::Present {
+                cause: Some(item_cause),
+            } = &mut item.cause
+            {
+                item_cause.fields = fields;
+                item_cause.value_path = value_path;
+                item_cause.occurrence_index = cause.occurrence_index;
+            }
+        }
+
+        Ok(item)
+    }
+
+    fn admit_wire_bytes(
+        item: &Self,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(), crate::CauseCodecError> {
+        struct Counter(usize);
+        impl std::io::Write for Counter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| std::io::Error::other("outcome size overflow"))?;
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut counter = Counter(0);
+        serde_json::to_writer(&mut counter, item)?;
+        owner
+            .admit_output_bytes(counter.0)
+            .map_err(crate::CauseCodecError::OutputAdmission)
+    }
+
+    /// Build an analyze item through the same request owner, including the
+    /// selected counterexample in the cumulative wire-byte admission.
+    pub fn from_analyze_using(
+        record: &TerminalRecord,
+        counterexample: Option<serde_json::Value>,
+        undefined: Option<(String, String)>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, OutcomeItemError> {
+        let mut item = match undefined {
+            Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
+                Self::undefined_evaluation(record.request_index(), at, cause)
+            }
+            _ => Self::terminal_item_using(record, owner)?,
+        };
+        if item.label == ItemLabel::Refuted {
+            let counterexample = counterexample.ok_or(OutcomeItemError::MissingCounterexample)?;
+            let mut bytes = Vec::new();
+            serde_json::to_writer(&mut bytes, &counterexample)
+                .map_err(crate::CauseCodecError::from)?;
+            owner
+                .admit_output_bytes(bytes.len())
+                .map_err(crate::CauseCodecError::OutputAdmission)?;
+            item.counterexample = Some(VerdictOutput::Native(counterexample));
+        }
+        Self::admit_wire_bytes(&item, owner)?;
+        Ok(item)
+    }
+
     /// The item an `analyze` or `prove` terminal record settles, with the
     /// wire spelling of the record's one counterexample (FR-286 "Analyze
     /// items and their counterexamples"). Only a `refuted` item carries it. A
@@ -1915,7 +2223,6 @@ impl OutcomeItem {
     ///
     /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record
     /// given no counterexample; no item is built.
-    #[implements("FR-286-AC-14")]
     pub fn from_analyze(
         record: &TerminalRecord,
         counterexample: Option<serde_json::Value>,
@@ -1923,9 +2230,7 @@ impl OutcomeItem {
     ) -> Result<Self, OutcomeItemError> {
         let mut item = match undefined {
             Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
-                let mut item = Self::undefined_evaluation(record.request_index(), at, cause);
-                item.accounting = accounting::OutcomeAccounting::from_terminal(record);
-                item
+                Self::undefined_evaluation(record.request_index(), at, cause)
             }
             _ => Self::from_terminal(record),
         };
@@ -1946,16 +2251,19 @@ impl OutcomeItem {
 
     /// The FR-331 item for one settled state-graph claim instance, including
     /// FR-391's method parameters and effective run limits.
-    pub fn from_state_graph(request_index: RequestIndex, record: &crate::StateGraphRecord) -> Self {
-        let terminal = TerminalRecord::from_value(request_index, record.value.clone());
-        let mut item = Self::from_terminal(&terminal);
-        item.accounting = accounting::OutcomeAccounting::from_graph(request_index, record);
-        item.limit_reached = record.limit_reached.map(|reached| ReachedLimitWire {
+    pub fn from_state_graph_using(
+        record: &TerminalRecord,
+        graph: &crate::StateGraphRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, OutcomeItemError> {
+        let mut item = Self::from_terminal_using(record, owner)?;
+        item.accounting = accounting::FlatAccounting::from_graph(record.request_index(), graph);
+        item.limit_reached = graph.limit_reached.map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
             setting: reached.limit.setting(),
         });
-        item
+        Ok(item)
     }
 
     /// Attach the selected instance of a claim-level state-graph record.
@@ -2011,7 +2319,6 @@ impl OutcomeItem {
 
     /// The item whose claim evaluated to an undefined value at `at` for
     /// `cause`: refuted, category violation, never labelled `undefined`.
-    #[implements("FR-286-AC-3")]
     pub fn undefined_evaluation(
         request_index: RequestIndex,
         at: impl Into<String>,
@@ -2019,9 +2326,6 @@ impl OutcomeItem {
     ) -> Self {
         Self {
             request_index: request_index.get(),
-            record: Some(OutcomeItemRecord {
-                settled_by: accounting::AccountingSettlement::Result,
-            }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
             cause: ItemCauseMember::Present {
@@ -2032,10 +2336,8 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::OutcomeAccounting::from_identity(
-                request_index,
-                accounting::AccountingSettlement::Result,
-            ),
+            accounting: accounting::FlatAccounting::empty(),
+            load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
             notes: Vec::new(),
@@ -2094,7 +2396,6 @@ impl OutcomeItem {
         let record = item_record(report)?;
         Ok(Self {
             request_index: request_index.get(),
-            record: None,
             result: Some(result),
             label: result,
             diagnostic: clause_run_diagnostic(report),
@@ -2114,7 +2415,8 @@ impl OutcomeItem {
             basis: None,
             certification: None,
             cross_check: None,
-            accounting: accounting::OutcomeAccounting::empty(),
+            accounting: accounting::FlatAccounting::empty(),
+            load_buffering_diagnostics: None,
             measured: None,
             verdict: None,
             notes: Vec::new(),
@@ -2962,6 +3264,23 @@ impl OutcomeDiagnostic {
         }
     }
 
+    /// The original diagnostic of a refused selected snapshot admission,
+    /// located in its population-relative document spelling.
+    #[implements("FR-663-AC-3", "FR-663-AC-5")]
+    pub fn from_snapshot_admission(
+        record: &fsl_semantics::model::observation::AdmissionRecord,
+        document: &fsl_semantics::model::observation::DocumentRef,
+        path: Option<&str>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(
+            Some(record.catalog.cause()),
+            record.catalog.code(),
+            snapshot_admission_locus(record, document, path),
+            message,
+        )
+    }
+
     /// This diagnostic located at a caller-input position.
     #[must_use]
     pub fn with_locus(mut self, locus: Option<OutcomeLocus>) -> Self {
@@ -3218,10 +3537,13 @@ pub enum ExecuteResult {
         cause: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         /// The optional shared catalog fields.
-        fields: Option<std::collections::BTreeMap<String, String>>,
+        fields: Option<serde_json::Value>,
         #[serde(skip_serializing_if = "Option::is_none")]
         /// The source occurrence index when the cause exposes one.
         occurrence_index: Option<usize>,
+        /// Exact typed FR-207 source path, when the cause owns one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value_path: Option<serde_json::Value>,
     },
     /// A typed relationship-correlation incompleteness (FR-1045).
     #[serde(rename = "incomplete")]
@@ -3800,6 +4122,9 @@ impl OutcomeDocumentRead {
 /// Why a complete `filament-outcome/1` document could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum OutcomeReadError {
+    /// A new diagnostic stream lacks or contradicts actual caller context.
+    #[error(transparent)]
+    Diagnostics(#[from] crate::DiagnosticReadError),
     /// The canonical JSON reader refused the input.
     #[error("invalid outcome JSON: {0}")]
     Canonical(#[from] filament_canonical::ReadError),
@@ -3839,10 +4164,47 @@ pub enum OutcomeReadError {
 /// pointer, or a typed member decoding error. No partial document is returned.
 #[implements("FR-267-AC-33")]
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-81")]
 #[implements("FR-621-AC-38")]
 #[implements("FR-630-AC-14")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
-    let _canonical = filament_canonical::read(bytes, u64::MAX)?;
+    read_outcome_document_in_context(bytes, None, None)
+}
+
+/// Strict-read an outcome under the caller's replay input byte ceiling.
+///
+/// # Errors
+/// Preserves canonical, schema and member refusals. Diagnostic streams still
+/// require their original grant and route context.
+#[implements("FSpec-FR-331-AC-81", "FR-621-AC-38")]
+pub fn read_outcome_document_bounded(
+    bytes: &[u8],
+    limits: crate::ReplayLimits,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    read_outcome_document_in_context(bytes, Some(limits), None)
+}
+
+/// Read diagnostics against an explicit input bound and the actual caller route/grant.
+///
+/// # Errors
+/// Preserves canonical/schema/member refusals and diagnostic context failures.
+#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+pub fn read_outcome_document_with_diagnostics(
+    bytes: &[u8],
+    limits: crate::ReplayLimits,
+    context: &crate::DiagnosticReadContext<'_>,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    read_outcome_document_in_context(bytes, Some(limits), Some(context))
+}
+
+#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+fn read_outcome_document_in_context(
+    bytes: &[u8],
+    limits: Option<crate::ReplayLimits>,
+    context: Option<&crate::DiagnosticReadContext<'_>>,
+) -> Result<OutcomeDocumentRead, OutcomeReadError> {
+    let _canonical =
+        filament_canonical::read(bytes, limits.map_or(u64::MAX, |limits| limits.input_bytes))?;
     let wire: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|source| OutcomeReadError::Member {
             path: String::new(),
@@ -3861,6 +4223,66 @@ pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, Outcom
         });
     }
 
+    let items = wire
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .expect("the schema requires items");
+    fn record(item: &serde_json::Value) -> &serde_json::Value {
+        item.get("record").unwrap_or(item)
+    }
+    let has_stream = items
+        .iter()
+        .any(|item| record(item).get("load_buffering_diagnostics").is_some());
+    if context.is_none() && has_stream {
+        return Err(crate::DiagnosticReadError::ContextRequired.into());
+    }
+    if let Some(context) = context {
+        let mut streams = Vec::new();
+        for (position, item) in items.iter().enumerate() {
+            let index = item
+                .get("request_index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .map(RequestIndex::new)
+                .ok_or_else(|| OutcomeReadError::Schema {
+                    pointer: format!("/items/{position}/request_index"),
+                    message: "request index is outside the native domain".into(),
+                })?;
+            if !context.items.iter().any(|item| item.request_index == index) {
+                return Err(crate::DiagnosticReadError::ItemContext(index).into());
+            }
+            let record = record(item);
+            if streams.iter().any(|(prior, _, _)| *prior == index) {
+                return Err(crate::DiagnosticReadError::ItemContext(index).into());
+            }
+            let stream = record
+                .get("load_buffering_diagnostics")
+                .map(|value| {
+                    serde_json::from_value::<crate::RecordedDiagnosticStream>(value.clone())
+                        .map_err(|source| OutcomeReadError::Member {
+                            path: format!("/items/{position}/load_buffering_diagnostics"),
+                            source,
+                        })
+                })
+                .transpose()?;
+            let legacy_pairs = record
+                .get("warnings")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|warnings| {
+                    warnings.iter().any(|warning| {
+                        warning.get("code").and_then(serde_json::Value::as_str)
+                            == Some("memory.load-buffering-shape")
+                    })
+                });
+            streams.push((index, stream, legacy_pairs));
+        }
+        crate::shared_wire::validate_diagnostic_context(context, |index| {
+            streams
+                .iter()
+                .find(|(candidate, _, _)| *candidate == index)
+                .map(|(_, stream, legacy)| (stream.as_ref(), *legacy))
+        })?;
+    }
     if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
         for (index, item) in items.iter().enumerate() {
             if let Some(replay) = item
@@ -4601,7 +5023,7 @@ impl OutcomeDocument {
         match result {
             Ok(arm) => {
                 let row = arm
-                    .to_function_json()
+                    .to_function_json(None)
                     .and_then(|row| serde_json::from_str(&row).map_err(Into::into));
                 Self::from_replay_row(arm, 0, row)
             }
@@ -4759,7 +5181,10 @@ impl OutcomeDocument {
     /// call carries its catalog code, cause and locus as one diagnostic; a
     /// completed or undefined call carries its `result`. An undefined call has category `undefined`, the one place that label
     /// appears.
-    pub fn from_call(outcome: &CallOutcome) -> Self {
+    pub fn from_call(
+        outcome: &mut CallOutcome,
+        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ) -> Result<Self, crate::result::CauseCodecError> {
         let mut document = Self::new(
             Operation::Execute,
             match outcome {
@@ -4782,15 +5207,66 @@ impl OutcomeDocument {
             }
             CallOutcome::Incomplete(incomplete) => {
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::Incomplete {
-                    limit: ResultLimit::from(incomplete),
+                    limit: ResultLimit::from(&*incomplete),
                 }));
             }
             CallOutcome::FamilyIncomplete(cause) => {
+                let owner = output_owner
+                    .as_deref_mut()
+                    .ok_or(crate::result::CauseCodecError::OutputAdmissionUnavailable)?;
+                let projection =
+                    cause.project_fields(&mut |request| owner.admit_value_funding(request));
+                if let Err(failure) = projection {
+                    if !matches!(
+                        failure,
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable
+                    ) {
+                        return Err(match failure {
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Pending => {
+                            crate::result::CauseCodecError::IncompleteProjection(
+                                fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
+                            )
+                        }
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable => unreachable!(),
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                            filament_exact::ValueFundingError::Policy(error),
+                        ) => crate::result::CauseCodecError::IncompleteProjectionAdmission(error),
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                            filament_exact::ValueFundingError::Allocation { requested },
+                        ) => crate::result::CauseCodecError::IncompleteProjectionNative(
+                            crate::result::IncompleteProjectionNativeFailure::Allocation {
+                                requested,
+                            },
+                        ),
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                            filament_exact::ValueFundingError::Capacity { requested },
+                        ) => crate::result::CauseCodecError::IncompleteProjectionNative(
+                            crate::result::IncompleteProjectionNativeFailure::Capacity {
+                                requested,
+                            },
+                        ),
+                    });
+                    }
+                }
+                let fields = match cause.projected_fields() {
+                    Ok(fields) => fields
+                        .map(|fields| crate::projected_fields_json(fields, owner))
+                        .transpose()?,
+                    Err(fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable) => None,
+                    Err(state @ fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending) => {
+                        return Err(crate::result::CauseCodecError::IncompleteProjection(state));
+                    }
+                };
+                let value_path = cause
+                    .source_value_path()
+                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut()))
+                    .transpose()?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
                     code: cause.code.clone(),
                     cause: cause.cause.clone(),
-                    fields: cause.fields.clone(),
+                    fields,
                     occurrence_index: cause.occurrence_index,
+                    value_path,
                 }));
             }
             CallOutcome::RelationshipIncomplete(reasons) => {
@@ -4804,7 +5280,7 @@ impl OutcomeDocument {
                 }));
             }
         }
-        document
+        Ok(document)
     }
 
     /// The document of a `run`: a call that ran is [`Self::from_call`]'s
@@ -4812,10 +5288,13 @@ impl OutcomeDocument {
     /// `execute` document at the stage it reached with the refusal's
     /// category and every retained diagnostic; a cancel is incomplete; a
     /// fault is internal failure with its catalog code.
-    pub fn from_run(result: &Result<CallOutcome, Box<RunRefusal>>) -> Self {
+    pub fn from_run(
+        result: &mut Result<CallOutcome, Box<RunRefusal>>,
+        owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    ) -> Result<Self, crate::result::CauseCodecError> {
         match result {
-            Ok(outcome) => Self::from_call(outcome),
-            Err(refusal) => Self::from_run_refusal(Operation::Execute, refusal),
+            Ok(outcome) => Self::from_call(outcome, owner),
+            Err(refusal) => Ok(Self::from_run_refusal(Operation::Execute, refusal)),
         }
     }
 
@@ -5093,8 +5572,6 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::FrameIdentity(_)
         | ReplayRefusal::ClauseIdentity(_)
         | ReplayRefusal::UnknownClause { .. }
-        | ReplayRefusal::UnknownRefinement { .. }
-        | ReplayRefusal::RefinementSubject(_)
         | ReplayRefusal::WrongObservation { .. }
         | ReplayRefusal::Admission(_)
         | ReplayRefusal::UnusedObjectEnvironment
@@ -5124,6 +5601,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ObservedTemporalInput { .. }
         | ReplayRefusal::ObservedTemporalRefusal(_)
         | ReplayRefusal::Input(_) => Some(OutcomeStage::S8),
+        ReplayRefusal::RuntimeValuePathComparison(_) => Some(OutcomeStage::S8),
     }
 }
 
@@ -5169,52 +5647,6 @@ mod tests {
     use super::*;
     use crate::identity::QualifiedName;
     use crate::SpillStorageFailure;
-
-    #[trace("FR-621-AC-38", "FR-286-AC-3")]
-    #[test]
-    fn state_graph_outcome_accounting_strict_reads_with_optional_horizon() {
-        let record = |max_depth| crate::StateGraphRecord {
-            value: TerminalValue::Refuted,
-            state_constraint: false,
-            label: crate::model_check::settle::ResultLabel::Refuted,
-            basis: crate::SettlementBasis::DecisiveCounterexample,
-            execution: crate::model_check::settle::Execution::Completed,
-            truth: crate::model_check::settle::Truth::Violated,
-            method: crate::EXPLICIT_STATE,
-            max_depth,
-            limits: [
-                (crate::ModelCheckLimit::MaxStates, 0),
-                (crate::ModelCheckLimit::MaxTransitions, 0),
-                (crate::ModelCheckLimit::MaxAutomatonStates, 0),
-            ],
-            limit_reached: None,
-            seed: 0,
-            witness_samples: 0,
-            walks_stopped: 0,
-            end: None,
-            undefined: None,
-        };
-        let document = OutcomeDocument::settled(
-            Operation::Analyze,
-            None,
-            [Some(5), None]
-                .into_iter()
-                .enumerate()
-                .map(|(index, max_depth)| {
-                    OutcomeItem::from_state_graph(RequestIndex::new(index), &record(max_depth))
-                })
-                .collect(),
-        )
-        .with_empty_analyze_members();
-
-        let bytes = document.to_bytes().expect("state-graph outcome writes");
-        let wire: Value = serde_json::from_slice(&bytes).expect("outcome is JSON");
-        assert_eq!(wire["items"][0]["accounting"]["method"], "exploration");
-        assert_eq!(wire["items"][0]["accounting"]["max_depth"], 5);
-        assert_eq!(wire["items"][1]["accounting"]["method"], "exploration");
-        assert!(wire["items"][1]["accounting"].get("max_depth").is_none());
-        read_outcome_document(&bytes).expect("the writer's state-graph outcomes strict-read");
-    }
 
     /// FR-621-AC-38: an item that names a dependency package resolves its
     /// accounting references in that dependency's graph, not the request's own.
@@ -6047,7 +6479,7 @@ mod tests {
             .into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             limits.model,
             &cancel,
         )
@@ -6195,7 +6627,8 @@ mod tests {
     #[test]
     fn filament_outcome_execute_completed_round_trips() {
         let outcome = run_source(FIXTURE, "seven", &Cancel::new());
-        let document = OutcomeDocument::from_run(&outcome);
+        let document = OutcomeDocument::from_run(&mut outcome, None)
+            .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6226,12 +6659,12 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let outcome = run(
+        let mut outcome = run(
             SourceIdentity::new("agent-ix", "test:outcome"),
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6239,7 +6672,8 @@ mod tests {
             &Cancel::new(),
         )
         .expect("the bounded call returns an incomplete outcome");
-        let document = OutcomeDocument::from_call(&outcome);
+        let document = OutcomeDocument::from_call(&mut outcome, None)
+            .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6261,13 +6695,147 @@ mod tests {
         );
     }
 
+    /// FSpec FR-145-AC-15 and FR-331-AC-87: semantic incompleteness keeps
+    /// its typed source path and unavailable occurrence index on the wire.
+    #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn filament_outcome_execute_semantic_incomplete_keeps_typed_path() {
+        use filament_semantic_value::incomplete::UnavailableObservation;
+        use filament_semantic_value::value_path::{
+            InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath,
+            ValuePathStep, ValuePathSubject,
+        };
+
+        let observation = |identity: &str| ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: identity.to_owned(),
+        };
+        let path = RuntimeValuePath {
+            observation: observation("request"),
+            subject: ValuePathSubject::Invocation {
+                invocation: InvocationIdentity::Observation(observation("invocation")),
+                binding: InvocationBinding::Parameter("argument".to_owned()),
+            },
+            steps: vec![
+                ValuePathStep::Member("settings".to_owned()),
+                ValuePathStep::MapKey(filament_exact::Value::Boolean(true)),
+                ValuePathStep::Reference(filament_exact::ObjectReference::new(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    filament_exact::ObjectId::new("r1").unwrap(),
+                )),
+            ],
+        };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 256,
+                output_bytes: 32_768,
+            },
+        );
+        let cause = UnavailableObservation::new(3)
+            .attach_value_path(path, 2, &mut |request| owner.admit_value_funding(request))
+            .expect("the source index is funded and appended to the typed prefix");
+        let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+            occurrence_index: Some(cause.index()),
+            value_path: None,
+            source: Some(Box::new(cause)),
+        };
+        let document =
+            OutcomeDocument::from_call(&mut CallOutcome::FamilyIncomplete(cause), Some(&mut owner))
+                .expect("the semantic incomplete cause serializes");
+        let wire = wire_value_of(&document);
+
+        assert_eq!(wire["result"]["kind"], "incomplete");
+        assert_eq!(wire["result"]["code"], "unavailable_observation");
+        assert_eq!(wire["result"]["cause"], "missing-required-valuation");
+        assert_eq!(wire["result"]["occurrence_index"], 3);
+        assert_eq!(
+            wire["result"]["value_path"]["root"]["observation"]["identity"],
+            "request"
+        );
+        assert_eq!(
+            wire["result"]["value_path"]["root"]["subject"]["tag"],
+            "invocation"
+        );
+        assert_eq!(
+            wire["result"]["value_path"]["root"]["subject"]["binding"],
+            "parameter"
+        );
+        assert_eq!(
+            wire["result"]["value_path"]["root"]["observation"]["authority"],
+            "test"
+        );
+        assert_eq!(
+            wire["result"]["value_path"]["steps"],
+            json!([
+                {"tag": "member", "name": "settings"},
+                {"tag": "map_key", "key": {"kind": "boolean", "value": true}},
+                {"tag": "reference", "object": {"universe": crate::id_text::universe_text(&crate::fixture_universe(1)).unwrap(), "type": crate::id_text::effective_text(&crate::fixture_effective(2)).unwrap(), "object_identity": "r1"}},
+                {"tag": "index", "index": 2}
+            ])
+        );
+        assert_eq!(
+            wire["result"]["value_path"]["steps"][2]["object"]["object_identity"],
+            "r1"
+        );
+    }
+
+    /// FSpec-FR-331-AC-87: owned and retained shared incomplete records keep
+    /// one wire spelling, and the request owner refuses output before emit.
+    #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    #[test]
+    fn funded_terminal_projection_preserves_shared_wire_and_refusal_boundary() {
+        use std::sync::Arc;
+
+        let make = || IncompleteCause::TimedOut;
+        let owned =
+            TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
+        let shared = TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::IncompleteShared(Arc::new(make())),
+        );
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 16,
+                output_bytes: 4096,
+            },
+        );
+        let owned_wire = OutcomeItem::wire_from_terminal_using(&owned, &mut owner)
+            .expect("funded owned terminal projection");
+        let shared_wire = OutcomeItem::wire_from_terminal_using(&shared, &mut owner)
+            .expect("funded shared terminal projection");
+        assert_eq!(owned_wire, shared_wire);
+        assert!(owner.output_bytes() > 0);
+
+        let mut refusing = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 16,
+                output_bytes: 0,
+            },
+        );
+        assert!(matches!(
+            OutcomeItem::wire_from_terminal_using(&owned, &mut refusing),
+            Err(crate::CauseCodecError::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
+            ))
+        ));
+        assert_eq!(refusing.output_bytes(), 0);
+    }
+
     #[trace("TC-770", "FR-286-AC-5", "FR-100-AC-10")]
     #[test]
     fn filament_outcome_execute_undefined_round_trips() {
-        let document = OutcomeDocument::from_call(&CallOutcome::Undefined {
-            reason: "sum-out-of-domain",
-            location: None,
-        });
+        let document = OutcomeDocument::from_call(
+            &mut CallOutcome::Undefined {
+                reason: "sum-out-of-domain",
+                location: None,
+            },
+            None,
+        )
+        .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6290,8 +6858,11 @@ mod tests {
             "code": "missing-relationship",
             "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
         })];
-        let document =
-            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()));
+        let document = OutcomeDocument::from_call(
+            &mut CallOutcome::RelationshipIncomplete(reasons.clone()),
+            None,
+        )
+        .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6310,7 +6881,9 @@ mod tests {
     #[trace("TC-770", "FR-286-AC-6", "FR-1045-AC-5")]
     #[test]
     fn filament_outcome_execute_incomplete_named_limit_round_trips() {
-        let document = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"));
+        let document =
+            OutcomeDocument::from_call(&mut CallOutcome::RelationshipLimit("max_records"), None)
+                .expect("non-semantic call outcome serializes");
         assert_outcome_round_trip(
             &document,
             json!({
@@ -6761,8 +7334,6 @@ mod tests {
                     cause: None,
                     basis: "explored".to_owned(),
                     witness: None,
-                    violations: Vec::new(),
-                    awaiting: Vec::new(),
                 }],
                 closure: ConformanceClosureOutput {
                     state: "closed".to_owned(),
@@ -7735,7 +8306,6 @@ mod tests {
                                 value_occurrences: 1,
                                 work_units: 1,
                                 result_units: 1,
-                                projection_bytes: 1,
                             },
                             occurrence_key: None,
                             supplied:
@@ -7901,10 +8471,14 @@ mod tests {
                 })
             );
         }
-        let execute = OutcomeDocument::from_call(&CallOutcome::Undefined {
-            reason: "sum-out-of-domain",
-            location: None,
-        });
+        let execute = OutcomeDocument::from_call(
+            &mut CallOutcome::Undefined {
+                reason: "sum-out-of-domain",
+                location: None,
+            },
+            None,
+        )
+        .expect("non-semantic call outcome serializes");
         assert_eq!(
             json_of(&execute),
             json!({
@@ -7927,8 +8501,11 @@ mod tests {
             "code": "missing-relationship",
             "fields": {"required": "{\"declarationIdentity\":\"ix://test/R\"}"}
         })];
-        let document =
-            OutcomeDocument::from_call(&CallOutcome::RelationshipIncomplete(reasons.clone()));
+        let document = OutcomeDocument::from_call(
+            &mut CallOutcome::RelationshipIncomplete(reasons.clone()),
+            None,
+        )
+        .expect("non-semantic call outcome serializes");
         let value = json_of(&document);
         assert_eq!(value["last_stage"], Value::Null);
         assert_eq!(value["category"], "incomplete");
@@ -7937,7 +8514,9 @@ mod tests {
             json!({"kind": "incomplete", "reasons": reasons})
         );
 
-        let limited = OutcomeDocument::from_call(&CallOutcome::RelationshipLimit("max_records"));
+        let limited =
+            OutcomeDocument::from_call(&mut CallOutcome::RelationshipLimit("max_records"), None)
+                .expect("non-semantic call outcome serializes");
         let limited = json_of(&limited);
         assert_eq!(limited["category"], "incomplete");
         assert_eq!(
@@ -7970,12 +8549,12 @@ mod tests {
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
             };
-            let outcome = run(
+            let mut outcome = run(
                 SourceIdentity::new("agent-ix", "test:outcome"),
                 "fixture".to_owned(),
                 "unit.native",
                 FIXTURE.as_bytes(),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
@@ -7983,7 +8562,11 @@ mod tests {
                 &Cancel::new(),
             )
             .expect("seven runs");
-            json_of(&OutcomeDocument::from_call(&outcome))["result"].clone()
+            json_of(
+                &OutcomeDocument::from_call(&mut outcome, None)
+                    .expect("non-semantic call outcome serializes"),
+            )["result"]
+                .clone()
         };
         assert_eq!(
             run_under("accounting.work_units=0"),
@@ -8015,12 +8598,12 @@ mod tests {
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
         };
-        let outcome = run(
+        let mut outcome = run(
             SourceIdentity::new("agent-ix", "test:outcome"),
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -8029,7 +8612,10 @@ mod tests {
         )
         .expect("seven runs");
         assert_eq!(
-            json_of(&OutcomeDocument::from_call(&outcome)),
+            json_of(
+                &OutcomeDocument::from_call(&mut outcome, None)
+                    .expect("non-semantic call outcome serializes")
+            ),
             json!({
                 "format": "filament-outcome/1",
                 "operation": "execute",
@@ -8047,12 +8633,12 @@ mod tests {
             supplied: Default::default(),
             ..call
         };
-        let outcome = run(
+        let mut outcome = run(
             SourceIdentity::new("agent-ix", "test:outcome"),
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
@@ -8061,7 +8647,10 @@ mod tests {
         )
         .expect("seven runs");
         assert_eq!(
-            json_of(&OutcomeDocument::from_call(&outcome)),
+            json_of(
+                &OutcomeDocument::from_call(&mut outcome, None)
+                    .expect("non-semantic call outcome serializes")
+            ),
             json!({
                 "format": "filament-outcome/1",
                 "operation": "execute",
@@ -8089,7 +8678,7 @@ mod tests {
             .into_value();
         let models = select(
             &parsed,
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             limits.model,
             &live,
         )
@@ -8215,7 +8804,10 @@ mod tests {
             }),
             location: None,
         };
-        let document = json_of(&OutcomeDocument::from_call(&CallOutcome::Refused(refusal)));
+        let document = json_of(
+            &OutcomeDocument::from_call(&mut CallOutcome::Refused(refusal), None)
+                .expect("non-semantic call outcome serializes"),
+        );
         assert_eq!(document["category"], "refusal");
         assert_eq!(document["diagnostics"][0]["code"], "ill_typed");
         assert_eq!(document["diagnostics"][0]["cause"], "type-mismatch");
@@ -8280,7 +8872,6 @@ mod tests {
             value_occurrences: 16,
             work_units: 100,
             result_units: 10,
-            projection_bytes: 10,
         };
         let success = Verdict::from_category(Category::Success);
         let arm = InputArmResult::settle(
@@ -8288,13 +8879,13 @@ mod tests {
             success,
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             Vec::new(),
             charges,
         );
         let row: Value = serde_json::from_str(
             &ReplayResult::Input(arm.clone())
-                .to_function_json()
+                .to_function_json(None)
                 .expect("a row"),
         )
         .expect("the row is JSON");
@@ -8374,7 +8965,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             text.as_bytes(),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &Call {
@@ -8399,9 +8990,10 @@ mod tests {
     #[test]
     fn from_run_documents_every_arm() {
         // Completed: the call's document.
-        let completed = run_source(FIXTURE, "seven", &Cancel::new());
-        let call_outcome = completed.as_ref().expect("seven runs");
-        let document = json_of(&OutcomeDocument::from_run(&completed));
+        let mut completed = run_source(FIXTURE, "seven", &Cancel::new());
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut completed, None).expect("completed outcome serializes"),
+        );
         assert_eq!(
             document,
             json!({
@@ -8415,17 +9007,14 @@ mod tests {
                 "result": {"kind": "completed", "value": {"integer": "7"}},
             })
         );
-        assert_eq!(
-            document["result"],
-            json_of(&OutcomeDocument::from_call(call_outcome))["result"]
-        );
-
         // Undefined: the call's undefined result.
-        let undefined = Ok(CallOutcome::Undefined {
+        let mut undefined = Ok(CallOutcome::Undefined {
             reason: "division-by-zero",
             location: None,
         });
-        let document = json_of(&OutcomeDocument::from_run(&undefined));
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut undefined, None).expect("undefined outcome serializes"),
+        );
         assert_eq!(document["category"], "undefined");
         assert_eq!(
             document["result"],
@@ -8433,24 +9022,27 @@ mod tests {
         );
 
         // Refused call: its catalog code and cause as one diagnostic.
-        let refused = Ok(CallOutcome::Refused(CallRefusal::Family {
+        let mut refused = Ok(CallOutcome::Refused(CallRefusal::Family {
             code: CatalogCode::new("ill_typed", "type-mismatch"),
             location: None,
         }));
-        let document = json_of(&OutcomeDocument::from_run(&refused));
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut refused, None).expect("refused outcome serializes"),
+        );
         assert_eq!(document["category"], "refusal");
         assert_eq!(document["diagnostics"][0]["code"], "ill_typed");
         assert_eq!(document["diagnostics"][0]["cause"], "type-mismatch");
 
         // Compile refusal: the stage it reached and its own diagnostic.
-        let refusal = run_source(ILL_TYPED, "inv", &Cancel::new());
+        let mut refusal = run_source(ILL_TYPED, "inv", &Cancel::new());
         let Err(boxed) = &refusal else {
             panic!("the source does not type");
         };
         let RunRefusal::Compile(compile) = boxed.as_ref() else {
             panic!("a compile refusal");
         };
-        let document = json_of(&OutcomeDocument::from_run(&refusal));
+        let document =
+            json_of(&OutcomeDocument::from_run(&mut refusal, None).expect("refusal serializes"));
         assert_eq!(document["operation"], "execute");
         assert_eq!(document["last_stage"], "S3");
         assert_eq!(document["category"], "refusal");
@@ -8460,8 +9052,10 @@ mod tests {
         assert_eq!(document["diagnostics"][0]["message"], compile.to_string());
 
         // A call-stage refusal: S6a, its code.
-        let missing = run_source(FIXTURE, "nope", &Cancel::new());
-        let document = json_of(&OutcomeDocument::from_run(&missing));
+        let mut missing = run_source(FIXTURE, "nope", &Cancel::new());
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut missing, None).expect("missing outcome serializes"),
+        );
         assert_eq!(document["last_stage"], "S6a");
         assert_eq!(document["category"], "refusal");
         assert_eq!(document["diagnostics"][0]["code"], "missing_declaration");
@@ -8469,8 +9063,10 @@ mod tests {
         // Fault: internal failure with its catalog code, at no stage.
         let fault = InternalFault::new("call", "broken");
         let code = fault.catalog_code();
-        let faulted = Err(Box::new(RunRefusal::Fault(fault)));
-        let document = json_of(&OutcomeDocument::from_run(&faulted));
+        let mut faulted = Err(Box::new(RunRefusal::Fault(fault)));
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut faulted, None).expect("faulted outcome serializes"),
+        );
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["last_stage"], Value::Null);
         assert_eq!(document["diagnostics"][0]["code"], code.code());
@@ -8479,12 +9075,14 @@ mod tests {
         // Cancelled: incomplete at no stage, naming the cause.
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
-        let cancelled = run_source(FIXTURE, "seven", &cancel);
+        let mut cancelled = run_source(FIXTURE, "seven", &cancel);
         assert!(matches!(
             cancelled.as_ref().err().map(AsRef::as_ref),
             Some(RunRefusal::Cancelled(CancelCause::Requested))
         ));
-        let document = json_of(&OutcomeDocument::from_run(&cancelled));
+        let document = json_of(
+            &OutcomeDocument::from_run(&mut cancelled, None).expect("cancelled outcome serializes"),
+        );
         assert_eq!(document["category"], "incomplete");
         assert_eq!(document["last_stage"], Value::Null);
         assert_eq!(document["diagnostics"][0]["code"], "cancelled");

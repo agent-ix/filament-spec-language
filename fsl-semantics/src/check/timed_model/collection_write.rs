@@ -568,6 +568,21 @@ mod tests {
     /// 512 KiB stack long before it.
     const DEEP: usize = 100_000;
 
+    fn assert_written_result_eq(
+        old: Result<Written, TemporalCause>,
+        new: Result<Written, TemporalCause>,
+        label: &str,
+    ) {
+        match (old, new) {
+            (Ok(old), Ok(new)) => assert_eq!(old, new, "{label}"),
+            (
+                Err(TemporalCause::ClockWrite { span: old }),
+                Err(TemporalCause::ClockWrite { span: new }),
+            ) => assert_eq!(old, new, "{label}"),
+            (old, new) => panic!("{label}: recursive/new write outcomes differ: {old:?} / {new:?}"),
+        }
+    }
+
     fn field(name: &str, pre: bool) -> Written {
         Written::Field {
             field: name.to_owned(),
@@ -987,7 +1002,9 @@ mod tests {
                     (result, cut.literals, cut.removed)
                 },
             );
-            assert_eq!(old, new, "{name}");
+            assert_written_result_eq(old.0, new.0, name);
+            assert_eq!(old.1, new.1, "{name}: literal cut");
+            assert_eq!(old.2, new.2, "{name}: removed cut");
         }
     }
 

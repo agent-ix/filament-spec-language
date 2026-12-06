@@ -114,7 +114,7 @@ pub enum MissEvidence {
 }
 
 /// EN-7's result for a claim (FR-247).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ClosedFormOutcome {
     /// The claim holds.
     Schedulable(ClosedFormEvidence),

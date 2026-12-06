@@ -56,7 +56,7 @@ pub enum RecordedReading {
 }
 
 /// Why the claim could not be read on a recomputed sample.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub enum WitnessReadStop {
     /// The sampler stopped.
     Sample(Box<SampleStop>),
@@ -553,8 +553,10 @@ mod tests {
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
                     code: "unavailable_observation".to_owned(),
                     cause: "missing-required-valuation".to_owned(),
-                    fields: None,
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
                     occurrence_index: Some(2),
+                    value_path: None,
+                    source: None,
                 },
             ))
             .catalog_code(),

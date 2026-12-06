@@ -12,6 +12,7 @@ use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, ValueTypeRef,
 };
@@ -23,6 +24,34 @@ use ix_trace_rs::implements;
 
 use super::BarePackage;
 use crate::AdmittedProtocolObservation;
+
+#[cfg(test)]
+mod prepared_tests;
+
+/// One native model prepared by this exact bare-package owner from its
+/// authenticated original world. Its model and clock authority are retained
+/// intact for all observations within the model's current native run.
+#[derive(Debug)]
+pub struct PreparedProtocolModel {
+    owner: std::sync::Arc<()>,
+    model: fsl_semantics::model::state::StateModel,
+    clock_declarations: ClockDeclarationTable,
+}
+
+impl PreparedProtocolModel {
+    /// Borrow the original prepared model without admitting or normalizing it.
+    #[implements("FR-533-AC-5")]
+    pub fn model(&self) -> &fsl_semantics::model::state::StateModel {
+        &self.model
+    }
+
+    /// Borrow the original table used to prepare this model's native views.
+    /// This performs no package read, table reconstruction or reference clone.
+    #[implements("FR-226-AC-9", "FR-533-AC-5")]
+    pub fn clock_declarations(&self) -> &ClockDeclarationTable {
+        &self.clock_declarations
+    }
+}
 
 fn refused(catalog: CatalogCode, fields: BTreeMap<&'static str, String>) -> AdmissionRecord {
     AdmissionRecord {
@@ -97,6 +126,175 @@ impl BarePackage<'_> {
             )))
         })
     }
+    /// Prepare the native model once, before execution, using the original
+    /// authenticated world retained by the package's model input. In particular,
+    /// this preserves any dense-model data already restored to that world.
+    ///
+    /// `selected` is the model input's actual selection, including its source
+    /// definitions and clock places. Clock declaration authority is always read
+    /// from this package rather than accepted from the supplied selection.
+    ///
+    /// # Errors
+    /// Returns the native model admission failure, or refuses a world or model
+    /// selection belonging to another package owner.
+    #[implements("FR-533-AC-5", "FR-533-AC-6", "FR-106-AC-72", "FR-226-AC-9")]
+    pub fn prepare_protocol_model(
+        &self,
+        original_world: &crate::BareWorld,
+        selected: fsl_semantics::model::observation::ModelSelections<'_>,
+        packages: &ModelPackageInput,
+        model_limits: ModelNormalizationLimits,
+    ) -> Result<PreparedProtocolModel, AdmissionFailure> {
+        self.prepare_protocol_model_using(original_world, selected, |selected, table| {
+            fsl_semantics::model::state::StateModel::new(
+                selected.with_clock_declaration_table(table),
+                original_world.types(),
+                packages,
+                model_limits,
+            )
+        })
+    }
+
+    /// Prepare this exact world's model over the original already-normalized
+    /// owners, preserving their native limits, counters and shared fields.
+    ///
+    /// # Errors
+    /// The same owner/selection refusals as the ordinary sibling and the
+    /// original retained-model selection or normalization failure.
+    pub fn prepare_protocol_model_with_normalized_models(
+        &self,
+        original_world: &crate::BareWorld,
+        selected: fsl_semantics::model::observation::ModelSelections<'_>,
+        owners: &std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>,
+    ) -> Result<PreparedProtocolModel, AdmissionFailure> {
+        self.prepare_protocol_model_using(original_world, selected, |selected, table| {
+            fsl_semantics::model::state::StateModel::from_prepared_models(
+                selected.with_clock_declaration_table(table),
+                original_world.types(),
+                owners,
+            )
+        })
+    }
+
+    /// Prepare over this exact immutable world and the original normalized
+    /// model owners. Both broader owners keep their actual fields in place.
+    ///
+    /// # Errors
+    /// The original owner/selection and normalized-model admission failures.
+    #[implements("FR-226-AC-13", "FR-533-AC-6", "FR-940-AC-61")]
+    pub fn prepare_protocol_model_with_retained_normalized_models(
+        &self,
+        original_world: &std::sync::Arc<crate::BareWorld>,
+        selected: fsl_semantics::model::observation::ModelSelections<'_>,
+        owners: &std::sync::Arc<Vec<fsl_semantics::model::intake::NormalizedModel>>,
+    ) -> Result<PreparedProtocolModel, AdmissionFailure> {
+        self.prepare_protocol_model_using(original_world, selected, |selected, table| {
+            fsl_semantics::model::state::StateModel::from_prepared_models_with_type_environment_owner(
+                selected.with_clock_declaration_table(table),
+                original_world.clone(),
+                owners,
+            )
+        })
+    }
+
+    #[implements("FR-226-AC-13", "FR-533-AC-6", "FR-940-AC-61")]
+    fn prepare_protocol_model_using(
+        &self,
+        original_world: &crate::BareWorld,
+        selected: fsl_semantics::model::observation::ModelSelections<'_>,
+        build: impl FnOnce(
+            fsl_semantics::model::observation::ModelSelections<'_>,
+            &ClockDeclarationTable,
+        ) -> Result<fsl_semantics::model::state::StateModel, AdmissionFailure>,
+    ) -> Result<PreparedProtocolModel, AdmissionFailure> {
+        if !original_world.belongs_to(self) {
+            return Err(AdmissionFailure::Refused(Box::new(refused(
+                CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
+                BTreeMap::new(),
+            ))));
+        }
+        self.witness().map_err(|failure| {
+            let reason = match failure {
+                crate::BareSelectionFailure::Identity(refusal) => {
+                    crate::reader_protocol_projection::UnsupportedReason::from(refusal).name()
+                }
+                _ => "missing-type-representation".to_owned(),
+            };
+            AdmissionFailure::Refused(Box::new(refused(
+                CatalogCode::new("unknown_required_feature", "unsupported-feature"),
+                BTreeMap::from([
+                    ("package", self.package().name().to_owned()),
+                    ("reason", reason),
+                ]),
+            )))
+        })?;
+        let admitted = self.model_selections();
+        let sources = self.source_units().map_err(|_| {
+            AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "FR-533",
+                "prepared-world-retains-authenticated-source-unit-identities",
+            ))
+        })?;
+        if selected.selections().iter().any(|model| {
+            !admitted.contains(model)
+                && !sources
+                    .iter()
+                    .any(|source| source.identity == model.identity)
+        }) {
+            return Err(AdmissionFailure::Refused(Box::new(refused(
+                CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
+                BTreeMap::new(),
+            ))));
+        }
+        let table = self.clock_declaration_table()?;
+        let model = build(selected, &table)?;
+        Ok(PreparedProtocolModel {
+            owner: self.owner(),
+            model,
+            clock_declarations: table,
+        })
+    }
+
+    /// Observe the same native model through its original bare-package owner.
+    /// The model, types, normalization owners and clock authority are reused;
+    /// no model admission, native identity join or fresh allowance occurs here.
+    ///
+    /// # Preconditions
+    /// `state` was produced or admitted within this prepared model's current
+    /// run. As with `StateModel::protocol_observation`, raw transport values and
+    /// handcrafted Clock references must instead use document admission.
+    #[implements("FR-533-AC-5", "FR-533-AC-6", "FR-226-AC-9")]
+    pub fn admit_prepared_protocol_state(
+        &self,
+        prepared: &PreparedProtocolModel,
+        model: &DomainPackageRef,
+        state: &fsl_semantics::model::state::ModelState,
+        identity: DocumentRef,
+    ) -> ObservationAdmission<AdmittedProtocolObservation<'static>> {
+        if !std::sync::Arc::ptr_eq(&prepared.owner, &self.owner())
+            || !prepared.model.selects_model(model)
+        {
+            return ObservationAdmission::Refused(refused(
+                CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
+                BTreeMap::new(),
+            ));
+        }
+        match prepared.model.protocol_observation(state, identity.clone()) {
+            Ok(observation) => {
+                ObservationAdmission::Admitted(AdmittedProtocolObservation::admitted_by_bare(
+                    self.owner(),
+                    model.clone(),
+                    identity,
+                    observation,
+                    fsl_semantics::model::observation::AdmissionUsage::default(),
+                ))
+            }
+            Err(AdmissionFailure::Refused(record)) => ObservationAdmission::Refused(*record),
+            Err(AdmissionFailure::Incomplete(record)) => ObservationAdmission::Incomplete(*record),
+            Err(AdmissionFailure::Fault(fault)) => ObservationAdmission::Fault(fault),
+        }
+    }
+
     /// Admit a simulated current state against this package's selected models
     /// and type environment. The resulting authority belongs to this exact
     /// bare package, as an admitted snapshot's authority does.

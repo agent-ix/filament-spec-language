@@ -322,7 +322,7 @@ pub struct AnalyzeInput {
     pub source: FormalSource,
     /// The caller-selected identity for function-target replay, when the
     /// selected items can produce one (FSL FR-620).
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// FSpec FR-822's run-wide protocol observation boundary.
     boundary: Option<String>,
     /// Request-wide independent diagnostic grants.
@@ -469,30 +469,7 @@ fn package_composition_cause(
     }
 }
 
-/// FR-850, FR-940: analyze a `package` request over the `BarePackage` of
-/// its admitted package, read through `AnalysisView`, never compiling
-/// source, with the caller's `negotiate` under `cancel` and its deadline.
-/// Each item reads the admitted package form its engine family supports.
-#[implements("FR-620-AC-18")]
-fn run_package(
-    selection: PackageSelection,
-    negotiate: &dyn Negotiate,
-    providers: Vec<Engine>,
-    options: &ProviderOptions,
-    cancel: &Cancel,
-    operation: fsl_replay::Operation,
-) -> Result<RunResult> {
-    run_package_with(
-        selection,
-        negotiate,
-        providers,
-        options,
-        cancel,
-        operation,
-        |execution| execution.execute().map_err(|error| error.cause),
-    )?
-}
-
+/// Execute an admitted package through its existing bare analysis view.
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19")]
 #[implements("FR-964-AC-5")]
@@ -1778,6 +1755,12 @@ impl<'a> AnalyzeExecution<'a> {
         self.into_parts().1.execute()
     }
 
+    #[implements("FSpec-FR-833-AC-2", "FSpec-FR-331-AC-81")]
+    fn settle_prove(self) -> Result<(SettledRun, crate::Sources)> {
+        let (_, settled) = self.admitted.execute()?;
+        Ok((settled, self.sources))
+    }
+
     /// The caller's original cancellation handle.
     #[implements("FR-620-AC-21")]
     pub fn cancel(&self) -> &Cancel {
@@ -1837,10 +1820,10 @@ impl<'a> AnalyzeExecution<'a> {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "The shared legacy command arguments include the operation identity needed by the Prove sibling route."
+    reason = "The Prove entry forwards the command limits and original provider and cancellation inputs."
 )]
 #[implements("FSpec-FR-833-AC-2")]
-pub(super) fn run_with_operation(
+pub(super) fn run_prove(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
@@ -1848,28 +1831,25 @@ pub(super) fn run_with_operation(
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
-    operation: fsl_replay::Operation,
     certification_override: Option<fsl_replay::CertificationPolicy>,
-) -> std::result::Result<RunResult, Box<RunError>> {
-    let (entry, family) = if operation == fsl_replay::Operation::Prove {
-        (
-            super::limits::LimitedOperation::Prove,
-            super::request_shape::Family::Prove,
-        )
-    } else {
-        (
-            super::limits::LimitedOperation::Analyze,
-            super::request_shape::Family::Analyze,
-        )
-    };
-    caller.require(entry).map_err(|mismatch| {
-        Box::new(RunError {
-            cause: invalid("limits", mismatch.to_string()),
-            sources: crate::Sources::default(),
-        })
-    })?;
+) -> std::result::Result<(SettledRun, crate::Sources), Box<RunError>> {
+    caller
+        .require(super::limits::LimitedOperation::Prove)
+        .map_err(|mismatch| {
+            Box::new(RunError {
+                cause: invalid("limits", mismatch.to_string()),
+                sources: crate::Sources::default(),
+            })
+        })?;
+    let operation = fsl_replay::Operation::Prove;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
-        let (input, mut intake) = match read(directory, bytes, limits, caller, family)? {
+        let (input, mut intake) = match read(
+            directory,
+            bytes,
+            limits,
+            caller,
+            super::request_shape::Family::Prove,
+        )? {
             Readout::Source(mut input, intake) => {
                 input.certification_override = apply_certification_override(
                     certification_override,
@@ -1882,10 +1862,18 @@ pub(super) fn run_with_operation(
                     certification_override,
                     selection.certification_override,
                 );
-                return run_package(*selection, negotiate, providers, options, cancel, operation);
+                return run_package_with(
+                    *selection,
+                    negotiate,
+                    providers,
+                    options,
+                    cancel,
+                    operation,
+                    |execution| execution.settle_prove(),
+                )?;
             }
         };
-        let mut result = run_input(
+        let (settled, _) = run_input_with(
             &mut intake,
             input,
             caller,
@@ -1894,9 +1882,10 @@ pub(super) fn run_with_operation(
             options,
             cancel,
             operation,
-        )?;
-        result.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
-        Ok(result)
+            |execution| execution.settle_prove(),
+        )??;
+        let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
+        Ok((settled, sources))
     })
 }
 
@@ -2017,34 +2006,6 @@ mod engine_selection_tests {
 #[implements("FR-620-AC-18")]
 #[allow(
     clippy::too_many_arguments,
-    reason = "The source-intake arguments directly compose the existing command and scoped execution boundary."
-)]
-fn run_input(
-    intake: &mut super::Intake<'_>,
-    input: AnalyzeInput,
-    caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
-    providers: Vec<Engine>,
-    options: &ProviderOptions,
-    cancel: &Cancel,
-    operation: fsl_replay::Operation,
-) -> Result<RunResult> {
-    run_input_with(
-        intake,
-        input,
-        caller,
-        negotiate,
-        providers,
-        options,
-        cancel,
-        operation,
-        |execution| execution.execute().map_err(|error| error.cause),
-    )?
-}
-
-#[implements("FR-620-AC-18")]
-#[allow(
-    clippy::too_many_arguments,
     reason = "The existing source-intake arguments plus a scoped visitor retain the original stack-owned native context."
 )]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
@@ -2153,7 +2114,7 @@ pub(super) struct RoutedItems {
     /// Which proofs settle `proved` (FR-1052).
     pub certification: Option<CertificationPolicy>,
     /// The caller-selected function invocation identity, when required.
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -3146,7 +3107,7 @@ struct RunMembers {
     documents: DocumentProvision,
     subject: SubjectSelection,
     limits: AnalyzeLimits,
-    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
 }
 
 /// Read `request`'s [`RunMembers`] through `intake`, refusing a malformed

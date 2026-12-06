@@ -520,7 +520,7 @@ fn settle_closed(
                             Ok(true) => all,
                             other => other,
                         };
-                        if all != Ok(true) {
+                        if !matches!(all, Ok(true)) {
                             break;
                         }
                     }

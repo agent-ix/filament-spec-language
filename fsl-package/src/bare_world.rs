@@ -42,12 +42,26 @@ pub enum BareStateObjectFailure {
 /// The declarations a bytes-only protocol-slot evaluation runs against.
 #[derive(Clone, Debug)]
 pub struct BareWorld {
-    types: TypeEnvironment,
+    owner: std::sync::Arc<()>,
+    types: std::sync::Arc<TypeEnvironment>,
     source_enums: SourceEnumCatalog,
     ieee_profile: bool,
 }
 
+impl filament_semantic_value::relationship_extent::TypeEnvironmentOwner for BareWorld {
+    #[implements("FR-226-AC-9", "FR-533-AC-5")]
+    fn type_environment(&self) -> &TypeEnvironment {
+        &self.types
+    }
+}
+
 impl BareWorld {
+    /// Whether this world retains the actual original package owner.
+    #[implements("FR-533-AC-6", "FR-226-AC-9")]
+    pub fn belongs_to(&self, package: &BarePackage<'_>) -> bool {
+        std::sync::Arc::ptr_eq(&self.owner, package.owner_ref())
+    }
+
     /// Add one declaration recovered from an admitted model selection while
     /// preserving the package's existing composites and unit table.
     #[implements("FR-106-AC-72")]
@@ -63,9 +77,11 @@ impl BareWorld {
             .cloned()
             .collect();
         objects.push(declaration);
-        self.types = TypeEnvironment::new(self.types.composites().cloned(), objects)
-            .map_err(|_| ())?
-            .with_units(self.types.units().clone());
+        self.types = std::sync::Arc::new(
+            TypeEnvironment::new(self.types.composites().cloned(), objects)
+                .map_err(|_| ())?
+                .with_units(self.types.units().clone()),
+        );
         Ok(self)
     }
 
@@ -78,7 +94,7 @@ impl BareWorld {
         sources: &[fsl_semantics::check::ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
     ) -> Result<(), fsl_semantics::check::AssemblyRefusal> {
-        self.types = model.read_dense_data_types(sources, units)?.clone();
+        self.types = std::sync::Arc::new(model.read_dense_data_types(sources, units)?.clone());
         Ok(())
     }
 
@@ -116,10 +132,12 @@ impl BareWorld {
                 }
             }
         }
-        self.types = model
-            .read_state_object_types(units, cancel)
-            .map_err(BareStateObjectFailure::Types)?
-            .clone();
+        self.types = std::sync::Arc::new(
+            model
+                .read_state_object_types(units, cancel)
+                .map_err(BareStateObjectFailure::Types)?
+                .clone(),
+        );
         Ok(())
     }
 
@@ -674,7 +692,8 @@ impl BarePackage<'_> {
         .with_units(units);
         let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();
         let world = BareWorld {
-            types,
+            owner: self.owner(),
+            types: std::sync::Arc::new(types),
             source_enums: self
                 .source_enums
                 .as_ref()

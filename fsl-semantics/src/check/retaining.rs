@@ -2155,10 +2155,6 @@ pub(super) fn stage_refinements_and_protocols(
             check_one_refinement!(index, refinement, &[], false);
         }
     }
-    let deferred: Vec<SemanticCheckRefusal> = protocol_refinements
-        .iter()
-        .flat_map(|(_, pending)| pending.refusals().iter().cloned())
-        .collect();
     // A protocol subject's own refusals are reported with the unit's
     // other refusals, whichever stage stops the unit before its clause is
     // checked (FR-136-AC-8).
@@ -2173,10 +2169,6 @@ pub(super) fn stage_refinements_and_protocols(
                 check_one_refinement!(index, refinement, &[], true);
             }
         }
-        let prechecked_deferred: Vec<SemanticCheckRefusal> = protocol_refinements
-            .iter()
-            .flat_map(|(_, pending)| pending.refusals().iter().cloned())
-            .collect();
         if continue_state_clause_refusals
             && refusals
                 .iter()
@@ -2191,7 +2183,11 @@ pub(super) fn stage_refinements_and_protocols(
             state_clause_forms.clear();
             typed_clauses.clear();
         } else {
-            return Err(with_deferred(refusals, &prechecked_deferred));
+            let deferred = std::mem::take(&mut protocol_refinements)
+                .into_iter()
+                .flat_map(|(_, pending)| pending.into_refusals())
+                .collect();
+            return Err(with_deferred(refusals, deferred));
         }
     }
     // FR-220: the model's views, for the symbolic footprints the access
@@ -2219,15 +2215,23 @@ pub(super) fn stage_refinements_and_protocols(
         ) {
             Ok(()) => {}
             Err(model_conformance::StageDenial::Pending(failure)) => {
+                let deferred = std::mem::take(&mut protocol_refinements)
+                    .into_iter()
+                    .flat_map(|(_, pending)| pending.into_refusals())
+                    .collect();
                 return Err(with_deferred(
                     vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(pending_refusal(failure)),
                     }],
-                    &deferred,
+                    deferred,
                 ));
             }
             Err(model_conformance::StageDenial::MissingModel(identity)) => {
+                let deferred = std::mem::take(&mut protocol_refinements)
+                    .into_iter()
+                    .flat_map(|(_, pending)| pending.into_refusals())
+                    .collect();
                 return Err(with_deferred(
                     vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
@@ -2235,19 +2239,27 @@ pub(super) fn stage_refinements_and_protocols(
                             KeyFault::MissingAdmittedModel(identity),
                         ))),
                     }],
-                    &deferred,
+                    deferred,
                 ));
             }
             Err(model_conformance::StageDenial::Incomplete(incomplete)) => {
+                let deferred = std::mem::take(&mut protocol_refinements)
+                    .into_iter()
+                    .flat_map(|(_, pending)| pending.into_refusals())
+                    .collect();
                 return Err(with_deferred(
                     vec![SemanticCheckRefusal {
                         location: root(Origin::Expression),
                         cause: Box::new(CheckCause::ModelIncomplete(incomplete)),
                     }],
-                    &deferred,
+                    deferred,
                 ));
             }
             Err(model_conformance::StageDenial::Refused(failures)) => {
+                let deferred = std::mem::take(&mut protocol_refinements)
+                    .into_iter()
+                    .flat_map(|(_, pending)| pending.into_refusals())
+                    .collect();
                 return Err(with_deferred(
                     failures
                         .into_iter()
@@ -2256,7 +2268,7 @@ pub(super) fn stage_refinements_and_protocols(
                             cause: Box::new(CheckCause::ModelConformance(Box::new(failure))),
                         })
                         .collect(),
-                    &deferred,
+                    deferred,
                 ));
             }
         }
@@ -2266,12 +2278,16 @@ pub(super) fn stage_refinements_and_protocols(
     // before dispatch linking or sealing.
     if let Some(pending) = pending_types.take().map(std::cell::RefCell::into_inner) {
         if let Err(failure) = pending.complete() {
+            let deferred = std::mem::take(&mut protocol_refinements)
+                .into_iter()
+                .flat_map(|(_, pending)| pending.into_refusals())
+                .collect();
             return Err(with_deferred(
                 vec![SemanticCheckRefusal {
                     location: root(Origin::Expression),
                     cause: Box::new(type_admission(failure)),
                 }],
-                &deferred,
+                deferred,
             ));
         }
     }
@@ -2618,11 +2634,15 @@ pub(super) fn stage_refinements_and_protocols(
         if cancel.tripped().is_some() {
             let mut cancelled = refusals;
             cancelled.extend(
-                protocol_check_refusals
-                    .iter()
-                    .flat_map(|result| result.refusals.iter().cloned()),
+                std::mem::take(protocol_check_refusals)
+                    .into_iter()
+                    .flat_map(|result| result.refusals),
             );
-            return Err(with_deferred(cancelled, &deferred));
+            let deferred = std::mem::take(&mut protocol_refinements)
+                .into_iter()
+                .flat_map(|(_, pending)| pending.into_refusals())
+                .collect();
+            return Err(with_deferred(cancelled, deferred));
         }
     }
     // A predicate join naming a protocol that was refused above is a
@@ -3571,14 +3591,14 @@ pub(super) fn stage_lower_in_order(
         register_protocol_sites(protocol, checked, &mut type_spans, &mut site_spans);
     }
     let protocol_inputs =
-        protocol_reference::inputs(&self_protocols, &protocol_places, &checked_protocols);
-    let protocol_list: &[lowering::ProtocolInput<'_>] = match &protocol_inputs {
-        Ok(inputs) => inputs,
-        Err(refusal) => {
-            refusals.push(refusal.clone());
-            &[]
-        }
-    };
+        match protocol_reference::inputs(&self_protocols, &protocol_places, &checked_protocols) {
+            Ok(inputs) => Some(inputs),
+            Err(refusal) => {
+                refusals.push(refusal);
+                None
+            }
+        };
+    let protocol_list: &[lowering::ProtocolInput<'_>] = protocol_inputs.as_deref().unwrap_or(&[]);
     lowering.begin_protocols(
         self_protocols
             .iter()
@@ -6756,8 +6776,8 @@ pub(super) fn stage_assemble_graph(
             .iter()
             .map(|protocol| protocol.name.name.clone())
             .collect(),
-        protocol_refusals: std::mem::take(protocol_check_refusals),
-        unit_refusals,
+        protocol_refusals: std::sync::Arc::new(std::mem::take(protocol_check_refusals)),
+        unit_refusals: std::sync::Arc::new(unit_refusals),
         unit_refusal_region: None,
         protocol_node_keys: lowered_protocol_members
             .into_iter()

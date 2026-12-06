@@ -148,7 +148,7 @@ fn json_of(document: &OutcomeDocument) -> Json {
 fn all_three(text: &str, dependencies: &DependencyInput) -> [(Json, u8); 3] {
     let checked = check(text, dependencies, &Cancel::new());
     let emitted = package(&checked);
-    let executed = execute_p(text, dependencies).expect("p runs");
+    let mut executed = execute_p(text, dependencies).expect("p runs");
     assert!(is_true(&executed), "p completes true");
     let bytes = emitted
         .as_ref()
@@ -160,7 +160,8 @@ fn all_three(text: &str, dependencies: &DependencyInput) -> [(Json, u8); 3] {
     let documents = [
         OutcomeDocument::from_check(&checked),
         OutcomeDocument::from_package(&emitted),
-        OutcomeDocument::from_call(&executed),
+        OutcomeDocument::from_call(&mut executed, None)
+            .expect("non-semantic call outcome serializes"),
     ];
     documents.map(|document| (json_of(&document), document.category().exit_code()))
 }
@@ -193,11 +194,15 @@ fn each_outcome_serializes_to_one_stable_document() {
     let no_libraries = dependencies(false);
     let checked = check(&text, &no_libraries, &Cancel::new());
     let emitted = package(&checked);
-    let executed = execute_p(&text, &no_libraries).expect("p runs");
+    let mut executed = execute_p(&text, &no_libraries).expect("p runs");
     let documents = [
         (OutcomeDocument::from_check(&checked), "check"),
         (OutcomeDocument::from_package(&emitted), "package"),
-        (OutcomeDocument::from_call(&executed), "execute"),
+        (
+            OutcomeDocument::from_call(&mut executed, None)
+                .expect("non-semantic call outcome serializes"),
+            "execute",
+        ),
     ];
     for (document, operation) in documents {
         let first = document.to_bytes().expect("encodes");

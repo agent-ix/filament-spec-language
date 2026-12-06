@@ -19,14 +19,15 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::CheckedStateClause;
 use fsl_semantics::library::LibraryName;
-use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationForm, OutOfRange,
     PostStateRange, Provisions,
 };
 use ix_trace_rs::implements;
 
-use super::{check_envelope_target, consumed, recompile, wrong_target, ReplayRefusal};
+use super::{
+    check_envelope_target, consumed, domain_packages, recompile, wrong_target, ReplayRefusal,
+};
 use crate::bounds::ReplayLimits;
 use crate::identity::DefinitionSourceRef;
 use crate::request::{ReplayRequest, ReplayRequestWire};
@@ -47,6 +48,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_eval::value::{
     CheckedPackageEvaluation, QualifiedName, Separation, SeparationStep, WitnessClaim,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::source::Source;
 use fsl_semantics::model::observation::AdmittedObservations;
 use fsl_semantics::CheckedGraph;
@@ -106,6 +108,7 @@ pub(crate) struct PreparedStateClause {
     pub(crate) sources: Vec<Source>,
     pub(crate) selection: ClauseSelection,
     pub(crate) check: ClauseCheck,
+    pub(crate) output_admission: OutputAdmission,
 }
 
 impl StateClauseReplayResult {
@@ -184,7 +187,6 @@ impl StateClauseReplayResult {
 #[implements("FR-122-AC-1")]
 pub fn replay_state_clause(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
@@ -195,7 +197,8 @@ pub fn replay_state_clause(
         sources,
         selection,
         check,
-    } = prepare_state_clause(wire, packages, envelope, replay_limits)?;
+        mut output_admission,
+    } = prepare_state_clause(wire, envelope, replay_limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let ClauseCheck {
@@ -333,6 +336,7 @@ pub fn replay_state_clause(
             report.witness.as_ref(),
             &sources,
             &mut meter,
+            &mut output_admission,
         )? {
             Some(check) => check,
             // An exhausted meter during the separation check settles
@@ -361,7 +365,7 @@ pub fn replay_state_clause(
             Verdict::from_category(replayed),
             replayed,
             value,
-            &witness,
+            witness,
             Vec::new(),
             charges,
         )),
@@ -384,7 +388,6 @@ pub fn replay_state_clause(
 /// evaluation used by both replay and FR-269's public witness derivation.
 pub(crate) fn prepare_state_clause(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
 ) -> Result<PreparedStateClause, ReplayRefusal> {
@@ -405,7 +408,11 @@ pub(crate) fn prepare_state_clause(
         request.accounting_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, packages, &limits)?;
+    let output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: request.accounting_limits().work_units,
+        output_bytes: limits.spine.package.emit().output_bytes,
+    });
+    let compiled = recompile(&request, &limits)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().graph();
@@ -459,7 +466,7 @@ pub(crate) fn prepare_state_clause(
                 "checked-clause-source-is-in-package-reference",
             ))
         })?;
-    let packages = packages;
+    let packages = domain_packages(&request)?;
     // FR-106 reads every document only from the byte provision, by its
     // identity labels.
     let documents = request.byte_provision().snapshots();
@@ -497,6 +504,7 @@ pub(crate) fn prepare_state_clause(
         sources,
         selection,
         check,
+        output_admission,
     })
 }
 
@@ -548,6 +556,7 @@ fn compare_witness(
     derived: Option<&SeparatingWitnessRecord>,
     sources: &[Source],
     meter: &mut Meter,
+    output_admission: &mut OutputAdmission,
 ) -> Result<Option<WitnessCheck>, ReplayRefusal> {
     match (given, derived) {
         (None, None) => Ok(Some(WitnessCheck::Agrees(None))),
@@ -559,10 +568,17 @@ fn compare_witness(
                 derived_record,
                 sources,
                 meter,
+                output_admission,
             )?;
-            Ok(settle_separation(outcome, given, derived_record))
+            settle_separation(outcome, given, derived_record, output_admission)
         }
-        (Some(given_record), Some(derived_record)) if given_record == derived_record => {
+        (Some(given_record), Some(derived_record))
+            if separating_records_equal_with_funding(
+                given_record,
+                derived_record,
+                output_admission,
+            )? =>
+        {
             let outcome = separate(
                 package,
                 clause,
@@ -570,15 +586,53 @@ fn compare_witness(
                 derived_record,
                 sources,
                 meter,
+                output_admission,
             )?;
-            Ok(settle_separation(outcome, given, derived_record))
+            settle_separation(outcome, given, derived_record, output_admission)
         }
         _ => Ok(Some(WitnessCheck::Disagrees {
-            given: given.cloned().map(Box::new),
-            derived: derived.cloned().map(Box::new),
+            given: given
+                .map(|record| clone_witness_with_funding(record, output_admission))
+                .transpose()?
+                .map(Box::new),
+            derived: derived
+                .map(|record| clone_witness_with_funding(record, output_admission))
+                .transpose()?
+                .map(Box::new),
             failure: WitnessFailure::Mismatch,
         })),
     }
+}
+
+fn separating_records_equal_with_funding(
+    left: &SeparatingWitnessRecord,
+    right: &SeparatingWitnessRecord,
+    owner: &mut OutputAdmission,
+) -> Result<bool, ReplayRefusal> {
+    let operands_equal = match (&left.operands, &right.operands) {
+        (Some(left), Some(right)) => {
+            crate::result::same_element(&left[0], &right[0])
+                && crate::result::same_element(&left[1], &right[1])
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    if left.quantifier != right.quantifier
+        || left.deciding_comparison != right.deciding_comparison
+        || !operands_equal
+        || left.decision_path != right.decision_path
+        || left.deciding_element != right.deciding_element
+        || left.index != right.index
+        || left.trace_position != right.trace_position
+    {
+        return Ok(false);
+    }
+    fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+        &left.value_path,
+        &right.value_path,
+        owner,
+    )
+    .map_err(ReplayRefusal::RuntimeValuePathComparison)
 }
 
 /// FR-269: the witness check of a matching `record` whose separation check
@@ -589,16 +643,61 @@ pub(crate) fn settle_separation(
     outcome: SeparationOutcome,
     given: Option<&SeparatingWitnessRecord>,
     record: &SeparatingWitnessRecord,
-) -> Option<WitnessCheck> {
+    output_admission: &mut OutputAdmission,
+) -> Result<Option<WitnessCheck>, ReplayRefusal> {
     match outcome {
-        SeparationOutcome::Holds => Some(WitnessCheck::Agrees(Some(Box::new(record.clone())))),
-        SeparationOutcome::Failed(step, reason) => Some(WitnessCheck::Disagrees {
-            given: given.cloned().map(Box::new),
-            derived: Some(Box::new(record.clone())),
+        SeparationOutcome::Holds => Ok(Some(WitnessCheck::Agrees(Some(Box::new(
+            clone_witness_with_funding(record, output_admission)?,
+        ))))),
+        SeparationOutcome::Failed(step, reason) => Ok(Some(WitnessCheck::Disagrees {
+            given: given
+                .map(|record| clone_witness_with_funding(record, output_admission))
+                .transpose()?
+                .map(Box::new),
+            derived: Some(Box::new(clone_witness_with_funding(
+                record,
+                output_admission,
+            )?)),
             failure: WitnessFailure::Separation { step, reason },
-        }),
-        SeparationOutcome::Exhausted => None,
+        })),
+        SeparationOutcome::Exhausted => Ok(None),
     }
+}
+
+fn clone_witness_with_funding(
+    record: &SeparatingWitnessRecord,
+    output_admission: &mut OutputAdmission,
+) -> Result<SeparatingWitnessRecord, ReplayRefusal> {
+    let path_step_bytes = record
+        .value_path
+        .steps
+        .len()
+        .saturating_mul(std::mem::size_of::<
+            filament_semantic_value::value_path::ValuePathStep,
+        >());
+    let decision_path_bytes = record.decision_path.as_ref().map_or(0, |path| {
+        path.len()
+            .saturating_mul(std::mem::size_of::<OccurrenceKey>())
+    });
+    let operand_bytes = record.operands.as_ref().map_or(0, |operands| {
+        crate::result::value_bytes(&operands[0])
+            .saturating_add(crate::result::value_bytes(&operands[1]))
+    });
+    let requested = std::mem::size_of::<SeparatingWitnessRecord>()
+        .saturating_add(record.measured_bytes())
+        .saturating_add(path_step_bytes)
+        .saturating_add(decision_path_bytes)
+        .saturating_add(operand_bytes);
+    output_admission
+        .admit_output_materialization(requested)
+        .map_err(|failure| {
+            ReplayRefusal::RuntimeValuePathComparison(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
+                    failure,
+                ),
+            )
+        })?;
+    Ok(record.clone())
 }
 
 /// FR-268's separation check, settled: it holds, it fails at a step for a
@@ -626,10 +725,18 @@ pub(crate) fn separate(
     record: &SeparatingWitnessRecord,
     sources: &[Source],
     meter: &mut Meter,
+    output_admission: &mut OutputAdmission,
 ) -> Result<SeparationOutcome, ReplayRefusal> {
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
     if record.deciding_comparison.is_some() {
-        return separate_comparison(package, clause, observations, record, meter);
+        return separate_comparison(
+            package,
+            clause,
+            observations,
+            record,
+            meter,
+            output_admission,
+        );
     }
     // A state clause's record always carries its index (ADR-031 SW-5);
     // a record without one names no element to check.
@@ -694,12 +801,10 @@ pub(crate) fn separate(
         Separation::Holds => Ok(SeparationOutcome::Holds),
         Separation::Unmet(step) => Ok(SeparationOutcome::Failed(step, SeparationReason::Unmet)),
         Separation::Stopped(step, evaluation) => {
-            stopped_reason(*evaluation, package.graph(), sources, meter).map(
-                |reason| match reason {
-                    Some(reason) => SeparationOutcome::Failed(step, reason),
-                    None => SeparationOutcome::Exhausted,
-                },
-            )
+            stopped_reason(*evaluation, package.graph(), sources).map(|reason| match reason {
+                Some(reason) => SeparationOutcome::Failed(step, reason),
+                None => SeparationOutcome::Exhausted,
+            })
         }
     }
 }
@@ -713,6 +818,7 @@ fn separate_comparison(
     observations: &AdmittedObservations,
     record: &SeparatingWitnessRecord,
     meter: &mut Meter,
+    output_admission: &mut OutputAdmission,
 ) -> Result<SeparationOutcome, ReplayRefusal> {
     let failed = |step| SeparationOutcome::Failed(step, SeparationReason::Unmet);
     if record.quantifier.is_some()
@@ -754,7 +860,15 @@ fn separate_comparison(
     };
     if record.deciding_comparison != expected.deciding_comparison
         || record.decision_path != expected.decision_path
-        || record.value_path != expected.value_path
+    {
+        return Ok(failed(SeparationStep::Quantifier));
+    }
+    if !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+        &record.value_path,
+        &expected.value_path,
+        output_admission,
+    )
+    .map_err(ReplayRefusal::RuntimeValuePathComparison)?
     {
         return Ok(failed(SeparationStep::Quantifier));
     }
@@ -781,12 +895,11 @@ pub(crate) fn stopped_reason(
     evaluation: filament_eval::Evaluation,
     graph: &CheckedGraph,
     sources: &[Source],
-    meter: &mut Meter,
 ) -> Result<Option<SeparationReason>, ReplayRefusal> {
     let fault = |invariant| ReplayRefusal::Fault(InternalFault::new("replay", invariant));
     let location = evaluation.location.clone();
     let outcome =
-        convert_outcome(evaluation, graph, sources, meter).map_err(|refusal| match *refusal {
+        convert_outcome(evaluation, graph, sources).map_err(|refusal| match *refusal {
             crate::spine::RunRefusal::Fault(fault) => ReplayRefusal::Fault(fault),
             _ => fault("separation-evaluation-maps-to-an-outcome"),
         })?;

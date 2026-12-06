@@ -24,10 +24,9 @@ pub(super) fn located_refusals(declarations: &str) -> Vec<(SemanticCheckRefusal,
         CheckingLimits::default(),
         &crate::check::test_support::ZeroRewardEvaluator,
     ) {
-        Ok(graph) => graph
-            .protocol_refusals()
-            .iter()
-            .flat_map(|result| result.refusals.iter().cloned())
+        Ok(graph) => super::take_protocol_refusals(graph)
+            .into_iter()
+            .flat_map(|result| result.refusals)
             .collect(),
         Err(refusals) => refusals,
     };

@@ -380,7 +380,15 @@ fn statistical_gate_precedence_precedes_claim_reduction_and_sampling() {
             },
             &Cancel::new(),
         );
-        assert_eq!(refusal, Err(expected));
+        assert!(matches!(
+            (&refusal, &expected),
+            (Err(StatisticalRefusal::EveryScheduler), StatisticalRefusal::EveryScheduler)
+                | (Err(StatisticalRefusal::ExactOnlyForm), StatisticalRefusal::ExactOnlyForm)
+                | (
+                    Err(StatisticalRefusal::MissingConfidence),
+                    StatisticalRefusal::MissingConfidence
+                )
+        ));
     }
 
     let passed_gate = check_statistical(
@@ -456,7 +464,7 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
             StatisticalRequestRefusal::MissingConfidence,
         ),
     ] {
-        let settled = settle_statistical_refusal(&refusal).expect("request refusal settles");
+        let settled = settle_statistical_refusal(refusal).expect("request refusal settles");
         assert_eq!(
             settled.value,
             TerminalValue::Unsupported(UnavailabilityCause::StatisticalRequest(cause))
@@ -4338,30 +4346,39 @@ fn statistical_evidence_is_refused_for_a_claim_only_exact_evidence_decides() {
             "{name}"
         );
     }
-    assert_eq!(
+    assert!(matches!(
         verdict("FairTerminates"),
         Err(StatisticalRefusal::EveryScheduler)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         verdict("Terminates"),
         Err(StatisticalRefusal::EveryScheduler)
-    );
-    assert_eq!(verdict("Anywhere"), Err(StatisticalRefusal::EveryScheduler));
+    ));
+    assert!(matches!(
+        verdict("Anywhere"),
+        Err(StatisticalRefusal::EveryScheduler)
+    ));
     // A form only EN-5 decides is refused whatever its scheduler and
     // confidence say.
-    assert_eq!(verdict("Reached"), Err(StatisticalRefusal::ExactOnlyForm));
-    assert_eq!(verdict("Unless"), Err(StatisticalRefusal::ExactOnlyForm));
-    assert_eq!(
+    assert!(matches!(
+        verdict("Reached"),
+        Err(StatisticalRefusal::ExactOnlyForm)
+    ));
+    assert!(matches!(
+        verdict("Unless"),
+        Err(StatisticalRefusal::ExactOnlyForm)
+    ));
+    assert!(matches!(
         verdict("Unseeded"),
         Err(StatisticalRefusal::MissingConfidence)
-    );
+    ));
     assert_eq!(verdict("Seeded"), Ok(()));
 
     let link = World::new(&prob_world::link(COST));
-    assert_eq!(
+    assert!(matches!(
         require_statistical(link.claim("Cost")),
         Err(StatisticalRefusal::ExactOnlyForm)
-    );
+    ));
 }
 
 const ACTIVATED_AT_TERMINAL: &str = "probabilistic Late using ev on M over (m: M::Msg) under Even \

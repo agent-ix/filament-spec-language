@@ -404,17 +404,15 @@ type Refused<'t> = (
 fn refused(text: &str) -> Vec<Refused<'_>> {
     let refusals = check(text).map(|_| ()).expect_err("the protocol refuses");
     refusals
-        .iter()
+        .into_iter()
         .map(|refusal| {
-            let CheckCause::ProtocolAnchor(cause) = refusal.cause.as_ref() else {
+            let code = refusal.cause.code().as_str();
+            let tag = refusal.cause.cause();
+            let CheckCause::ProtocolAnchor(cause) = *refusal.cause else {
                 panic!("a protocol cause, got {refusal:?}");
             };
             let span = cause.span();
-            (
-                (**cause).clone(),
-                (refusal.cause.code().as_str(), refusal.cause.cause()),
-                &text[span.start..span.end],
-            )
+            (cause.into_inner(), (code, tag), &text[span.start..span.end])
         })
         .collect()
 }
@@ -535,14 +533,11 @@ fn a_related_clause_types_each_end_by_its_relationship() {
     let text = pipeline(members, "related by Absent (sent.peer, view)");
     let [(cause, pair, at)] = refused(&text).try_into().expect("one refusal");
     assert_eq!(pair, ("missing_declaration", Some("missing-name")));
-    assert_eq!(
+    assert!(matches!(
         cause,
-        ProtocolAnchorCause::MissingRelated {
-            node: "Got".to_owned(),
-            name: "Absent".to_owned(),
-            span: cause.span(),
-        }
-    );
+        ProtocolAnchorCause::MissingRelated { node, name, .. }
+            if node == "Got" && name == "Absent"
+    ));
     assert_eq!(at, "Absent");
 
     let text = pipeline(members, "related by Pipe (view, sent.peer)");
@@ -554,16 +549,20 @@ fn a_related_clause_types_each_end_by_its_relationship() {
     assert_eq!(found.len(), 2, "{found:?}");
     for ((cause, pair, at), (end, wanted, got, written)) in found.iter().zip(expected) {
         assert_eq!(*pair, ("ill_typed", Some("type-mismatch")));
-        assert_eq!(
-            *cause,
-            ProtocolAnchorCause::RelatedEnd {
-                relationship: "Pipe".to_owned(),
-                end,
-                expected: Box::new(wanted.clone()),
-                actual: Box::new(got.clone()),
-                span: cause.span(),
-            }
-        );
+        let ProtocolAnchorCause::RelatedEnd {
+            relationship,
+            end: found_end,
+            expected,
+            actual,
+            ..
+        } = cause
+        else {
+            panic!("a related-end refusal, got {cause:?}");
+        };
+        assert_eq!(relationship, "Pipe");
+        assert_eq!(*found_end, end);
+        assert_eq!(expected.as_ref(), wanted);
+        assert_eq!(actual.as_ref(), got);
         assert_eq!(*at, written);
     }
 

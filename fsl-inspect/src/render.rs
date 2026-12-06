@@ -3476,23 +3476,33 @@ mod tests {
     fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
         use fsl_replay::spine::{CallIncomplete, CallOutcome, CallValue};
 
-        let completed = OutcomeDocument::from_call(&CallOutcome::Completed(CallValue::Written(
-            serde_json::json!({"integer": "7"}),
-        )));
-        let undefined = OutcomeDocument::from_call(&CallOutcome::Undefined {
-            reason: "sum-out-of-domain",
-            location: None,
-        });
-        let incomplete = OutcomeDocument::from_call(&CallOutcome::Incomplete(CallIncomplete {
-            record: filament_exact::Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 0,
-                consumed: 0,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: filament_exact::ChargePoint::FunctionCall,
+        let completed = OutcomeDocument::from_call(
+            &mut CallOutcome::Completed(CallValue::Written(serde_json::json!({"integer": "7"}))),
+            None,
+        )
+        .expect("non-semantic outcome serializes");
+        let undefined = OutcomeDocument::from_call(
+            &mut CallOutcome::Undefined {
+                reason: "sum-out-of-domain",
+                location: None,
             },
-            location: None,
-        }));
+            None,
+        )
+        .expect("non-semantic outcome serializes");
+        let incomplete = OutcomeDocument::from_call(
+            &mut CallOutcome::Incomplete(CallIncomplete {
+                record: filament_exact::Incomplete {
+                    limit_kind: filament_exact::LimitKind::WorkUnits,
+                    limit: 0,
+                    consumed: 0,
+                    next_charge: filament_exact::Integer::from(1_u64),
+                    charge_point: filament_exact::ChargePoint::FunctionCall,
+                },
+                location: None,
+            }),
+            None,
+        )
+        .expect("non-semantic outcome serializes");
         let render =
             |document: &OutcomeDocument| text_of(document, &RenderSources::from_sources([]));
 

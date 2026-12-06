@@ -15,10 +15,12 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
-use fsl_eval::value::{
-    CheckedPackageEvaluation, InvocationBinding, ObservationIdentity, QualifiedName,
-    RuntimeValuePath, ValueInvariantEvaluation, ValueInvariantOutcome, ValuePathStep,
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
     ValuePathSubject,
+};
+use fsl_eval::value::{
+    CheckedPackageEvaluation, QualifiedName, ValueInvariantEvaluation, ValueInvariantOutcome,
 };
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
@@ -47,6 +49,13 @@ fn key(node: &str) -> DeclarationKey {
         package: PACKAGE.to_owned(),
         node: id(node),
     }
+}
+
+fn invariant_output_owner() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    })
 }
 
 fn view_of(document: &Value) -> EffectiveView {
@@ -883,7 +892,7 @@ fn parameter_path(observation: &str, invocation: &str, name: &str) -> RuntimeVal
     RuntimeValuePath {
         observation: identity_of(observation),
         subject: ValuePathSubject::Invocation {
-            invocation: identity_of(invocation),
+            invocation: InvocationIdentity::Observation(identity_of(invocation)),
             binding: InvocationBinding::Parameter(name.to_owned()),
         },
         steps: Vec::new(),
@@ -915,7 +924,11 @@ fn evaluate(
 ) -> ValueInvariantEvaluation {
     documents
         .package
-        .evaluate_value_invariants(observations, &mut unlimited())
+        .evaluate_value_invariants(
+            observations,
+            &mut unlimited(),
+            &mut invariant_output_owner(),
+        )
         .expect("the evaluation completes")
 }
 
@@ -999,7 +1012,7 @@ fn run(
     let mut meter = unlimited();
     let evaluation = documents
         .package
-        .evaluate_value_invariants(observations, &mut meter)
+        .evaluate_value_invariants(observations, &mut meter, &mut invariant_output_owner())
         .expect("the evaluation completes");
     (
         rows(&evaluation),
@@ -1359,6 +1372,7 @@ fn one_budget_is_shared_and_a_denied_charge_stops_the_evaluation() {
         .evaluate_value_invariants(
             &observations,
             &mut denying(ChargePoint::OrderingOperands, 2),
+            &mut invariant_output_owner(),
         )
         .expect("the evaluation returns");
     assert_eq!(
@@ -1392,6 +1406,7 @@ fn one_budget_is_shared_and_a_denied_charge_stops_the_evaluation() {
         .evaluate_value_invariants(
             &observations,
             &mut denying(ChargePoint::OrderingResultRetain, 1),
+            &mut invariant_output_owner(),
         )
         .expect("the evaluation returns");
     assert!(third.results.is_empty());
@@ -1587,7 +1602,7 @@ fn a_state_machine_invariant_is_evaluated_over_each_side_of_the_invocation() {
     let receiver = |label: &str| RuntimeValuePath {
         observation: identity_of(label),
         subject: ValuePathSubject::Invocation {
-            invocation: identity_of("i1"),
+            invocation: InvocationIdentity::Observation(identity_of("i1")),
             binding: InvocationBinding::Receiver,
         },
         steps: Vec::new(),
@@ -1777,7 +1792,7 @@ fn a_context_selection_locates_the_machine_at_the_receiver_binding() {
     let receiver = |label: &str| RuntimeValuePath {
         observation: identity_of(label),
         subject: ValuePathSubject::Invocation {
-            invocation: identity_of("i1"),
+            invocation: InvocationIdentity::Observation(identity_of("i1")),
             binding: InvocationBinding::Receiver,
         },
         steps: Vec::new(),

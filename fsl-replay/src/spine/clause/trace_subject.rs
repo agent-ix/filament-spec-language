@@ -24,26 +24,6 @@ use fsl_semantics::check::{
     UnaryTemporal,
 };
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
-use ix_trace_rs::implements;
-
-#[implements("FR-090-AC-27")]
-fn snapshot_letter(
-    cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
-    meter: &mut Meter,
-) -> LetterStop {
-    match fsl_eval::semantic_incomplete::snapshot(cause, meter) {
-        Ok(snapshot) => LetterStop::FamilyIncomplete(snapshot),
-        Err(fsl_eval::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
-            LetterStop::Incomplete(incomplete)
-        }
-        Err(fsl_eval::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
-            LetterStop::NativeConstruction(fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                requested,
-                location: None,
-            })
-        }
-    }
-}
 
 use super::{
     front_end, ClauseDisposition, ClauseRunRefusal, ClauseRunReport, ClauseRunSource,
@@ -56,7 +36,7 @@ pub struct TraceSubjectClauseRequest {
     /// The package manifest's top-level name.
     pub package_name: String,
     /// FR-056 package input.
-    pub packages: fsl_semantics::model::intake::ModelPackageInput,
+    pub packages: fsl_semantics::model::intake::PackageInput,
     /// FR-099 dependency input.
     pub dependencies: super::DependencyInput,
     /// The selected temporal clause.
@@ -204,7 +184,7 @@ pub struct PackageTraceSubjectRequest<'a> {
     /// The unit's and each library's source the package was checked from.
     pub sources: &'a [fsl_foundation::source::Source],
     /// FR-056's package input.
-    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+    pub packages: &'a fsl_semantics::model::intake::PackageInput,
     /// The limits the domain packages are re-normalized under.
     pub model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// The selected temporal clause.
@@ -504,13 +484,8 @@ pub(super) fn run_subject_observing(
             &BTreeMap::new(),
             usage,
         );
-        report.disposition = super::temporal::refused_disposition(
-            evaluation,
-            package.graph(),
-            run.sources,
-            &mut meter,
-        );
-        report.usage = ClauseRunUsage::from_meter(&meter, Default::default());
+        report.disposition =
+            super::temporal::refused_disposition(evaluation, package.graph(), run.sources);
         report.basis = super::undecided_basis(&report.disposition);
         report.refused_at = Some(at.index());
         return report;
@@ -584,7 +559,7 @@ pub(crate) fn subject_report(
         report.decisive = Some(crate::TemporalDecisive::aggregate(
             occurrence,
             position,
-            fsl_eval::value::ObservationIdentity {
+            filament_semantic_value::value_path::ObservationIdentity {
                 authority: "trace-subject".to_owned(),
                 identity: position.to_string(),
             },
@@ -1150,9 +1125,9 @@ impl TraceSubjectLetters<'_> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-                Err(snapshot_letter(cause.as_ref(), meter))
-            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+                LetterStop::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause)),
+            ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(
@@ -1456,9 +1431,9 @@ impl SubjectWindowSource<'_> {
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
             }
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-                Err(snapshot_letter(cause.as_ref(), meter))
-            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+                LetterStop::FamilyIncomplete(fsl_eval::semantic_incomplete::snapshot(cause)),
+            ),
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
             #[cfg(seam_probe_eval_downstream)]
@@ -1521,59 +1496,9 @@ impl WindowSource for SubjectWindowSource<'_> {
 mod tests {
     use super::super::tests::receiver_frames::fixture as model_fixture;
     use super::*;
-    use filament_exact::{FieldValue, LimitKind, ScalarLimits};
-    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
-    use filament_semantic_value::catalog::CatalogCode;
-    use filament_semantic_value::incomplete::IncompleteCoded;
+    use filament_exact::FieldValue;
     use fsl_foundation::SourceIdentity;
-    use fsl_semantics::model::intake::ModelPackageInput;
-    use ix_trace_rs::trace;
-
-    #[derive(Debug)]
-    struct FieldCause;
-
-    impl IncompleteCoded for FieldCause {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("incomplete_population", "missing-required-artifact")
-        }
-
-        fn project_incomplete_fields(
-            &self,
-            output: &mut FieldFormatter<'_>,
-        ) -> Result<Option<()>, ProjectionFailure> {
-            output.text("member", "sender")?;
-            Ok(Some(()))
-        }
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn trace_subject_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(crate::test_support::scalar_limits());
-        let LetterStop::FamilyIncomplete(snapshot) = snapshot_letter(&FieldCause, &mut meter)
-        else {
-            panic!("funded trace-subject projection preserves fields");
-        };
-        assert_eq!(
-            snapshot.fields,
-            Some([("member".to_owned(), "sender".to_owned())].into())
-        );
-        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn trace_subject_projection_exhaustion_stays_typed() {
-        let mut meter = Meter::new(ScalarLimits {
-            projection_bytes: 0,
-            ..crate::test_support::scalar_limits()
-        });
-        let LetterStop::Incomplete(incomplete) = snapshot_letter(&FieldCause, &mut meter) else {
-            panic!("trace-subject projection exhaustion remains typed");
-        };
-        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
-        assert_eq!(incomplete.limit, 0);
-    }
+    use fsl_semantics::model::intake::PackageInput;
 
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1652,7 +1577,7 @@ mod tests {
         )
         .expect("source parses")
         .into_value();
-        let packages = ModelPackageInput::default();
+        let packages = PackageInput::default();
         let models = front_end::select(&parsed, &packages, limits.model, &cancel)
             .expect("no models selected")
             .into_value();
@@ -1681,11 +1606,11 @@ mod tests {
         (composite("Counter"), composite("Other"))
     }
 
-    fn model_subject() -> (String, ModelPackageInput, ValueType) {
+    fn model_subject() -> (String, PackageInput, ValueType) {
         let parser_context = fsl_cst::ParserContext::new();
         let document = serde_json::to_vec(&model_fixture::document(&[], &[]))
             .expect("model fixture serializes");
-        let packages = fsl_model_intake::package_input([document.as_slice()])
+        let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
             .expect("model fixture is admitted");
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -1748,7 +1673,7 @@ mod tests {
                 SOURCE
             }),
             package_name: "fixture".to_owned(),
-            packages: ModelPackageInput::default(),
+            packages: PackageInput::default(),
             dependencies: super::super::super::DependencyInput::default(),
             name: name.to_owned(),
             subject,

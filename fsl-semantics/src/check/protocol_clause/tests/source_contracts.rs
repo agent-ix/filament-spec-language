@@ -298,10 +298,9 @@ fn replicated_role_selects_the_declared_population_and_rejects_an_absent_one() {
         );
         if missing {
             let found = match result {
-                Ok(graph) => graph
-                    .protocol_refusals()
-                    .iter()
-                    .flat_map(|result| result.refusals.iter().cloned())
+                Ok(graph) => super::take_protocol_refusals(graph)
+                    .into_iter()
+                    .flat_map(|result| result.refusals)
                     .collect(),
                 Err(found) => found,
             };

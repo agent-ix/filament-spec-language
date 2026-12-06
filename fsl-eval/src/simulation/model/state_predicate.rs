@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Meter, ObjectReference};
+use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::model::object_environment::PlacePresences;
@@ -26,7 +26,7 @@ use crate::temporal::UndefinedCause;
 use crate::value::evaluate_state_predicate_with_reference_bindings;
 
 /// How a state-graph predicate read at one state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum PredicateReading {
     /// The predicate holds.
     True,
@@ -42,7 +42,7 @@ pub enum PredicateReading {
     },
     /// The evaluation was refused, with none undefined: the predicate's
     /// truth at the state is not known.
-    Refused(ClauseOutcome),
+    Refused(std::sync::Arc<ClauseOutcome>),
 }
 
 impl ModelSystem<'_> {
@@ -57,6 +57,7 @@ impl ModelSystem<'_> {
     /// meter when an evaluation exhausts it;
     /// `runtime_invariant`/`established-invariant-broken` when the state
     /// cannot be observed or the evaluator faults.
+    #[implements("FR-226-AC-13")]
     pub fn state_predicates<P: StatePredicate>(
         &self,
         state: &ModelSimState,
@@ -159,6 +160,7 @@ impl ModelSystem<'_> {
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
         let mut walk = walk_of(self, state, None)?;
         walk.observation
+            .to_mut()
             .environment
             .set_place_presence(PlacePresences::default());
         let mut readings = Vec::with_capacity(predicates.len());
@@ -218,7 +220,7 @@ impl ModelSystem<'_> {
                 (None, None) => return Err(stop(BROKEN)),
             }
             .map_err(|_| stop(BROKEN))?;
-            readings.push(reading_of(evaluation, &mut meter)?);
+            readings.push(reading_of(evaluation)?);
         }
         Ok(readings)
     }
@@ -267,6 +269,7 @@ impl ModelSystem<'_> {
     }
 
     #[implements("FR-940-AC-39", "FR-204-AC-45")]
+    #[implements("FR-226-AC-13")]
     fn state_predicates_with_impl<P: StatePredicate>(
         &self,
         state: &ModelSimState,
@@ -283,7 +286,10 @@ impl ModelSystem<'_> {
         // Observation and row construction have their own admission owner;
         // local predicate-buffer admission does not account that interval.
         let mut walk = walk_of(self, state, None)?;
-        walk.observation.environment.set_place_presence(presence);
+        walk.observation
+            .to_mut()
+            .environment
+            .set_place_presence(presence);
         walk.key_policy = policy;
         for (predicate, over, further) in predicates {
             if let Some(policy) = policy {
@@ -362,7 +368,7 @@ impl ModelSystem<'_> {
                     )
                     .map_err(|_| stop(BROKEN))?
             };
-            readings.push(reading_of(evaluation, &mut meter)?);
+            readings.push(reading_of(evaluation)?);
         }
         Ok(readings)
     }
@@ -374,12 +380,9 @@ impl ModelSystem<'_> {
 /// # Errors
 ///
 /// `resource_exhausted` naming the evaluation meter when it was exhausted.
-fn reading_of(
-    evaluation: filament_eval::Evaluation,
-    meter: &mut Meter,
-) -> Result<PredicateReading, ExpansionStop> {
+fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionStop> {
     Ok(
-        match verdict(&evaluation.outcome, evaluation.location.as_ref(), meter) {
+        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::True => PredicateReading::True,
             Verdict::False => PredicateReading::False,
             Verdict::Undecided(outcome) => {
@@ -396,7 +399,7 @@ fn reading_of(
                         incomplete.limit_kind,
                     )));
                 } else {
-                    PredicateReading::Refused(outcome)
+                    PredicateReading::Refused(std::sync::Arc::new(outcome))
                 }
             }
         },

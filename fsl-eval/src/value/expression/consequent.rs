@@ -372,7 +372,6 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[trace("FR-107-AC-23", "FR-109-AC-17")]
-    #[cfg(feature = "allocation-counter-tests")]
     #[test]
     fn observation_identity_and_source_copies_allocate_only_after_byte_admission() {
         let node = NodeKey::new(
@@ -386,21 +385,18 @@ mod tests {
         let region = SourceRegionRef::new(&source, 3, 19).unwrap();
         let role_bytes = origin.role().as_str().len() as u64;
         let source_bytes = (source.authority().len() + source.identity().len()) as u64;
-        let _ = allocation_counter::measure(|| {});
+        let _ = crate::test_support::count_allocations(|| {});
         for bytes in [0, role_bytes - 1] {
             let mut observation = ConsequentObservation::new(ConsequentObservationLimits {
                 retained_bytes: bytes,
                 work_units: 0,
             });
             let mut result = None;
-            let allocations = allocation_counter::measure(|| {
+            let allocations = crate::test_support::count_allocations(|| {
                 result = Some(observation.copy_occurrence((&node, &origin)))
             });
             assert_eq!(result.unwrap(), Err(ConsequentObservationRefusal::Limit));
-            assert_eq!(
-                allocations.count_total, 0,
-                "a denied role must not be cloned first"
-            );
+            assert_eq!(allocations, 0, "a denied role must not be cloned first");
             assert_eq!(observation.bytes, 0);
         }
         for bytes in [0, source_bytes - 1] {
@@ -409,11 +405,12 @@ mod tests {
                 work_units: 0,
             });
             let mut result = None;
-            let allocations =
-                allocation_counter::measure(|| result = Some(observation.copy_region(region)));
+            let allocations = crate::test_support::count_allocations(|| {
+                result = Some(observation.copy_region(region))
+            });
             assert_eq!(result.unwrap(), Err(ConsequentObservationRefusal::Limit));
             assert_eq!(
-                allocations.count_total, 0,
+                allocations, 0,
                 "both labels must be admitted before either copy"
             );
             assert_eq!(observation.bytes, 0);
@@ -423,17 +420,18 @@ mod tests {
             work_units: 0,
         });
         let mut occurrence = None;
-        let allocations = allocation_counter::measure(|| {
+        let allocations = crate::test_support::count_allocations(|| {
             occurrence = Some(observation.copy_occurrence((&node, &origin)))
         });
-        assert_eq!(allocations.count_total, 1);
+        assert_eq!(allocations, 1);
         let occurrence = occurrence.unwrap().unwrap();
         assert_eq!(occurrence.node(), &node);
         assert_eq!(occurrence.origin(), &origin);
         let mut copied = None;
-        let allocations =
-            allocation_counter::measure(|| copied = Some(observation.copy_region(region)));
-        assert_eq!(allocations.count_total, 2);
+        let allocations = crate::test_support::count_allocations(|| {
+            copied = Some(observation.copy_region(region))
+        });
+        assert_eq!(allocations, 2);
         let copied = copied.unwrap().unwrap();
         assert_eq!(copied.source(), &source);
         assert_eq!((copied.start(), copied.end()), (3, 19));

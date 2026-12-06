@@ -659,11 +659,6 @@ impl ProtocolRefinement<'_> {
             .any(|refusal| matches!(refusal.cause.unwrapped(), CheckCause::ResourceExhausted(_)))
     }
 
-    /// The refusals found so far.
-    pub(crate) fn refusals(&self) -> &[SemanticCheckRefusal] {
-        &self.refusals
-    }
-
     /// The refusals found so far, by value.
     pub(crate) fn into_refusals(self) -> Vec<SemanticCheckRefusal> {
         self.refusals

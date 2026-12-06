@@ -572,6 +572,7 @@ fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
             "missing-member",
             format!("the step `{step}` consumes `{member}`"),
         ),
+        PlanRefusal::OutputAdmission(failure) => RunCause::PlanOutputAdmission(failure),
         refusal @ PlanRefusal::Initial(_) => {
             // FSpec FR-824: the snapshot admission's own refusal, at `/initial`.
             let catalog = filament_semantic_value::catalog::CatalogCoded::catalog_code(&refusal);
@@ -677,5 +678,32 @@ mod tests {
                 format!("`Safe` names a {form}, not a verification plan")
             );
         }
+    }
+
+    /// FSpec FR-331-AC-87: a real plan output-owner refusal remains typed at
+    /// the command boundary and retains the resource-exhausted code.
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn plan_output_admission_refusal_keeps_its_typed_owner_failure() {
+        let cause = super::plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
+            fsl_analyze::plan::PlanRefusal::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                    limit: 5,
+                    consumed: 4,
+                    requested: 2,
+                },
+            ),
+        ));
+        assert_eq!(cause.code(), Code::ResourceExhausted);
+        assert!(matches!(
+            cause,
+            RunCause::PlanOutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                    limit: 5,
+                    consumed: 4,
+                    requested: 2,
+                }
+            )
+        ));
     }
 }

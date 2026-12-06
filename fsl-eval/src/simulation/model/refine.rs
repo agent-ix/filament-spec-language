@@ -32,7 +32,7 @@ use crate::simulation::subject::InitialStateRefusal;
 use crate::temporal::UndefinedCause;
 
 /// What one row evaluation gave (ADR-020 RE-4, RE-5).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum RowReading {
     /// The row completed with this value.
     Value(Value),
@@ -85,6 +85,194 @@ impl ModelSystem<'_> {
     /// The most candidates one expansion may generate.
     pub fn max_candidates(&self) -> u64 {
         self.limits.max_candidates
+    }
+
+    /// Borrow the first state actually generated for the protocol precheck.
+    /// Ownership remains in this admitted ModelSystem until it is dropped or
+    /// moved into the separate diagnostic phase. No native state, observation
+    /// or reference provenance is reconstructed by subsequent consumers.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn precheck_observation(&self) -> Result<Option<&ModelSimState>, ExpansionStop> {
+        if let Some(first) = self.precheck_observation.get() {
+            return Ok(first.as_ref());
+        }
+        let _generation = self
+            .precheck_generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(first) = self.precheck_observation.get() {
+            return Ok(first.as_ref());
+        }
+        let first = self.generated_initial().next().transpose()?;
+        Ok(self.precheck_observation.get_or_init(|| first).as_ref())
+    }
+
+    /// Complete this ORIGINAL first-state cache through its same native
+    /// first-pull producer. A refusal returns its typed stop without publishing
+    /// exhaustion; a successful None is genuine producer exhaustion only.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn prepare_precheck_state_with_constructor(
+        &mut self,
+        construct: &super::walk::DiagnosticValueConstructor<'_>,
+    ) -> Result<(), ExpansionStop> {
+        if self.precheck_observation.get().is_some() {
+            return Ok(());
+        }
+        let first = self.first_initial_with_constructor(construct)?;
+        self.precheck_observation = std::sync::OnceLock::from(first);
+        Ok(())
+    }
+
+    /// Observe this actual original state with only its admitted producer
+    /// custody. A raw/restored/mutably exposed state has no such custody and
+    /// follows the original observer unchanged; equal state keys confer none.
+    #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn observation_of_state(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<fsl_semantics::model::observation::Observation, AdmissionFailure> {
+        match state.origin_custody() {
+            Some((indices, writes)) => self.model.observation_with_origins(
+                state.state(),
+                state_document(),
+                indices,
+                writes.map(AsRef::as_ref),
+            ),
+            None => self.model.observation(state.state(), state_document()),
+        }
+    }
+
+    /// Only the exact retained precheck-state object may lend this prepared
+    /// O. Equal keys do not transfer its authority. The first ordinary walker
+    /// moves the original native result here; later consumers neither rebuild
+    /// its model nor clone its environment. Failed synthesis stays typed.
+    #[implements("FR-226-AC-13")]
+    pub(super) fn native_precheck_observation(
+        &self,
+        state: &ModelSimState,
+    ) -> Option<&Result<fsl_semantics::model::observation::Observation, AdmissionFailure>> {
+        let original = self.precheck_observation.get()?.as_ref()?;
+        if !std::ptr::eq(original, state) {
+            return None;
+        }
+        Some(
+            self.precheck_native_observation
+                .get_or_init(|| self.observation_of_state(original)),
+        )
+    }
+
+    /// Complete only the original retained first-state observation during
+    /// the by-move diagnostic continuation of this successfully built system.
+    /// Existing O is reused; a failed ordinary initialization moves its exact
+    /// native failure into the caller instead of cloning or resynthesizing it.
+    /// An exhausted original state iterator needs no observation.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn prepare_native_precheck_observation_with_budget(
+        &mut self,
+        budget: &mut dyn super::DiagnosticValueAdmission,
+    ) -> Result<(), fsl_semantics::model::observation::ObservationPreparationError> {
+        use fsl_semantics::model::observation::ObservationPreparationError;
+        if self
+            .precheck_native_observation
+            .get()
+            .is_some_and(Result::is_err)
+        {
+            let Some(Err(original)) = self.precheck_native_observation.take() else {
+                return Err(ObservationPreparationError::Native(
+                    AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                        "diagnostic-observation",
+                        "the-exclusive-native-failure-remains-in-its-original-cache",
+                    )),
+                ));
+            };
+            return Err(ObservationPreparationError::Native(original));
+        }
+        if self.precheck_native_observation.get().is_some() {
+            return Ok(());
+        }
+        let Some(first) = self.precheck_observation.get() else {
+            return Err(ObservationPreparationError::Native(
+                AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "diagnostic-observation",
+                    "the-original-protocol-first-state-was-prepared",
+                )),
+            ));
+        };
+        let Some(first) = first.as_ref() else {
+            return Ok(());
+        };
+        // The same original text owner admits this native document label.
+        // Its actual field/index payloads were registered by setup before
+        // this missing-O continuation can share their outgoing handles.
+        let identity = super::state_document_using(|text| {
+            fsl_semantics::model::observation::copy_preparation_text(text, budget)
+        })?;
+        let (mut observation, facts) =
+            self.model
+                .prepared_observation_with_budget(first.state(), identity, budget)?;
+        if let Some((indices, writes)) = first.origin_custody() {
+            let rows = self.model.origin_shadow_rows_with_budget(
+                first.state(),
+                indices,
+                writes.map(AsRef::as_ref),
+                budget,
+            )?;
+            observation.environment = budget
+                .construct_origin_delta(indices, rows)
+                .map_err(|_| ObservationPreparationError::Denied)?
+                .install(observation.environment);
+        }
+        // Exclusive access plus the checked empty slot prevents a competing
+        // initializer. Move the original product; no environment/value clone.
+        self.precheck_native_facts = std::sync::OnceLock::from(facts);
+        self.precheck_native_observation = std::sync::OnceLock::from(Ok(observation));
+        Ok(())
+    }
+
+    /// Borrow the original first-state cache without initializing any native
+    /// generator. Outer None is genuinely unprepared, not an exhausted state
+    /// producer or an empty diagnostic relation. No observation is created.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn prepared_precheck_state(&self) -> Option<Option<&ModelSimState>> {
+        self.precheck_observation.get().map(Option::as_ref)
+    }
+
+    /// Borrow only the original products already prepared by this system.
+    /// Outer None means preparation has not produced the required context;
+    /// Ok(None) means its original first-state generation exhausted empty.
+    /// A failed native O retains its original admission record by borrow.
+    /// This getter performs no initialization, generation, synthesis or copy.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn prepared_precheck_context(
+        &self,
+    ) -> Option<
+        Result<
+            Option<(
+                &ModelSimState,
+                &fsl_semantics::model::observation::Observation,
+            )>,
+            &AdmissionFailure,
+        >,
+    > {
+        let Some(state) = self.precheck_observation.get()?.as_ref() else {
+            return Some(Ok(None));
+        };
+        Some(match self.precheck_native_observation.get()? {
+            Ok(observation) => Ok(Some((state, observation))),
+            Err(original) => Err(original),
+        })
+    }
+
+    /// Borrow the exact facts owner paired with the retained native O.
+    /// Paid construction moves this product before publishing O; ordinary O
+    /// retains its original lower facts. Absence and native error stay typed.
+    pub(crate) fn prepared_precheck_observation_facts(
+        &self,
+    ) -> Option<Result<&fsl_semantics::model::observation::ModelFacts, &AdmissionFailure>> {
+        match self.precheck_native_facts.get() {
+            Some(facts) => Some(Ok(facts)),
+            None => self.model.prepared_observation_facts(),
+        }
     }
 
     /// The initial states, in the order the system was given them.
@@ -170,6 +358,8 @@ impl ModelSystem<'_> {
     /// Admit model initial-state recipes without materializing a generated
     /// `ModelSimState` delivered past the distinct-root budget.
     #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37")]
+    #[implements("FR-226-AC-9")]
     pub(crate) fn generated_initial_for_check<'s>(
         &'s self,
         max_states: usize,
@@ -375,15 +565,15 @@ impl ModelSystem<'_> {
                 }
                 admitted.insert(key.clone());
             }
-            let mut state = base.state().clone();
+            let mut generated = base.clone_without_effect();
             for (factor, value) in plan.factors.iter().zip(values) {
-                if let Some(object) = state.object_mut(&factor.population, &factor.object) {
-                    object
-                        .fields
-                        .insert(self.initial_stages[factor.stage].field.clone(), value);
-                }
+                generated.write_field(
+                    &factor.population,
+                    &factor.object,
+                    &self.initial_stages[factor.stage].field,
+                    Some(value),
+                );
             }
-            let generated = base.without_effect(state);
             if cfg!(debug_assertions) {
                 let comparison = match symmetry.filter(|group| !group.is_trivial()) {
                     Some(group) => self
@@ -531,16 +721,16 @@ impl ModelSystem<'_> {
         observed: &StateObservation,
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        let mut meter = Meter::new(self.meter);
         let evaluation = self
             .evaluator()
-            .evaluate_refinement_row(row, &observed.0.environment, bindings, &mut meter)
+            .evaluate_refinement_row(
+                row,
+                &observed.0.environment,
+                bindings,
+                &mut Meter::new(self.meter),
+            )
             .map_err(|_| stop(BROKEN))?;
-        reading(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        )
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Read an admitted package mapping expression against this system's
@@ -555,20 +745,15 @@ impl ModelSystem<'_> {
         observed: &StateObservation,
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        let mut meter = Meter::new(self.meter);
         let evaluation = crate::value::evaluate_bare_refinement_row(
             world,
             expression,
             observed.environment(),
             bindings,
-            &mut meter,
+            &mut Meter::new(self.meter),
         )
         .map_err(|_| stop(BROKEN))?;
-        reading(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        )
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// The synthesized observation of `state`, built once for every row read
@@ -620,21 +805,16 @@ impl ModelSystem<'_> {
         (pre, post): (&StateObservation, &StateObservation),
         bindings: Vec<Value>,
     ) -> Result<RowReading, ExpansionStop> {
-        let mut meter = Meter::new(self.meter);
         let evaluation = self
             .evaluator()
             .evaluate_history_update(
                 row,
                 (&pre.0.environment, &post.0.environment),
                 bindings,
-                &mut meter,
+                &mut Meter::new(self.meter),
             )
             .map_err(|_| stop(BROKEN))?;
-        reading(
-            &evaluation.outcome,
-            evaluation.location.as_ref(),
-            &mut meter,
-        )
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-181's typed canonical bytes of `value`, which key a history value
@@ -735,7 +915,7 @@ impl ModelSystem<'_> {
     /// The fields of the object type `type_key`, in its effective attribute
     /// order; `None` when this system's model does not declare the type.
     pub fn fields_of(&self, type_key: &DeclarationKey) -> Option<&[StateField]> {
-        self.fields.get(type_key).map(Vec::as_slice)
+        self.fields.get(type_key).map(|fields| fields.as_slice())
     }
 
     /// The declaration key of the type of `reference`, when this system's
@@ -749,28 +929,24 @@ impl ModelSystem<'_> {
 ///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only
 /// variant (FR-063), so the two real arms are tested in turn.
-#[implements("FR-090-AC-27")]
 fn reading(
-    outcome: &FamilyOutcome<Value>,
+    outcome: FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
-    meter: &mut Meter,
 ) -> Result<RowReading, ExpansionStop> {
-    if let FamilyOutcome::Evaluated(kernel) = outcome {
-        return Ok(match kernel {
-            Outcome::Completed(value) => RowReading::Value(value.clone()),
+    match outcome {
+        FamilyOutcome::Evaluated(kernel) => Ok(match kernel {
+            Outcome::Completed(value) => RowReading::Value(value),
             Outcome::Undefined(undefined) => {
-                RowReading::Undefined(UndefinedCause::Kernel(undefined.clone()))
+                RowReading::Undefined(UndefinedCause::Kernel(undefined))
             }
             Outcome::Refused(refusal) => {
-                RowReading::Undetermined(ClauseOutcome::KernelRefused(refusal.clone()))
+                RowReading::Undetermined(ClauseOutcome::KernelRefused(refusal))
             }
             Outcome::Incomplete(incomplete) => {
-                RowReading::Undetermined(ClauseOutcome::Incomplete(incomplete.clone()))
+                RowReading::Undetermined(ClauseOutcome::Incomplete(incomplete))
             }
-        });
-    }
-    if let FamilyOutcome::FamilyEvaluated(family) = outcome {
-        return Ok(match family {
+        }),
+        FamilyOutcome::FamilyEvaluated(family) => Ok(match family {
             FamilyResult::Refused(cause) => {
                 RowReading::Undetermined(ClauseOutcome::family_refusal(cause.as_ref(), location))
             }
@@ -778,23 +954,12 @@ fn reading(
                 RowReading::Undefined(UndefinedCause::Family(cause.undefined_record()))
             }
             FamilyResult::Incomplete(cause) => RowReading::Undetermined(
-                match crate::semantic_incomplete::snapshot(cause.as_ref(), meter) {
-                    Ok(snapshot) => ClauseOutcome::FamilyIncomplete(snapshot),
-                    Err(crate::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
-                        ClauseOutcome::Incomplete(incomplete)
-                    }
-                    Err(crate::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
-                        ClauseOutcome::Allocation {
-                            requested,
-                            location: location.cloned(),
-                        }
-                    }
-                },
+                ClauseOutcome::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause)),
             ),
-        });
+        }),
+        #[cfg(seam_probe)]
+        FamilyOutcome::__SeamProbe => Err(stop(BROKEN)),
     }
-    // The probe-only variant is never built by a real evaluation.
-    Err(stop(BROKEN))
 }
 
 impl<'a> ModelSystem<'a> {
@@ -809,6 +974,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// As [`Self::new`] for an initial record with no reference.
     #[implements("FR-125-AC-9", "FR-125-AC-23")]
+    #[implements("FR-226-AC-13")]
     pub fn with_initial_states(
         mut self,
         states: impl IntoIterator<
@@ -831,6 +997,9 @@ impl<'a> ModelSystem<'a> {
         }
         self.initial_stages.clear();
         self.initial_all = std::sync::OnceLock::new();
+        self.precheck_observation = std::sync::OnceLock::new();
+        self.precheck_native_observation = std::sync::OnceLock::new();
+        self.precheck_native_facts = std::sync::OnceLock::new();
         Ok(self)
     }
 }
@@ -941,66 +1110,5 @@ impl ModelSystem<'_> {
             }
         }
         Ok(completed)
-    }
-}
-
-#[cfg(test)]
-mod projection_tests {
-    use super::*;
-    use filament_exact::{LimitKind, ScalarLimits};
-    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
-    use filament_semantic_value::catalog::CatalogCode;
-    use filament_semantic_value::incomplete::IncompleteCoded;
-    use ix_trace_rs::trace;
-
-    #[derive(Debug)]
-    struct FieldCause;
-
-    impl IncompleteCoded for FieldCause {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("incomplete_population", "missing-required-artifact")
-        }
-
-        fn project_incomplete_fields(
-            &self,
-            output: &mut FieldFormatter<'_>,
-        ) -> Result<Option<()>, ProjectionFailure> {
-            output.text("member", "sender")?;
-            Ok(Some(()))
-        }
-    }
-
-    fn incomplete_outcome() -> FamilyOutcome<Value> {
-        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(FieldCause)))
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn refinement_row_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(crate::test_support::scalar_limits());
-        let result = reading(&incomplete_outcome(), None, &mut meter).expect("row is read");
-        let RowReading::Undetermined(ClauseOutcome::FamilyIncomplete(snapshot)) = result else {
-            panic!("funded refinement projection preserves its fields");
-        };
-        assert_eq!(
-            snapshot.fields,
-            Some([("member".to_owned(), "sender".to_owned())].into())
-        );
-        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn refinement_row_projection_exhaustion_stays_typed() {
-        let mut meter = Meter::new(ScalarLimits {
-            projection_bytes: 0,
-            ..crate::test_support::scalar_limits()
-        });
-        let result = reading(&incomplete_outcome(), None, &mut meter).expect("row is read");
-        let RowReading::Undetermined(ClauseOutcome::Incomplete(incomplete)) = result else {
-            panic!("projection exhaustion remains typed through refinement");
-        };
-        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
-        assert_eq!(incomplete.limit, 0);
     }
 }

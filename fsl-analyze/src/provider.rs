@@ -52,6 +52,8 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
+    /// One request-scoped output owner shared by repeated document projections.
+    output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
 }
 
 impl ProviderResults {
@@ -62,7 +64,13 @@ impl ProviderResults {
     ///
     /// As [`crate::analyze::analyze_document`].
     pub fn document(&self) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
-        crate::analyze::analyze_document(&self.records, &self.counterexamples).map(|document| {
+        let mut output_admission = self.output_admission.borrow_mut();
+        crate::analyze::analyze_document(
+            &self.records,
+            &self.counterexamples,
+            &mut output_admission,
+        )
+        .map(|document| {
             document.with_diagnostics(self.diagnostics.iter().map(|(_, d)| d.clone()).collect())
         })
     }
@@ -74,6 +82,7 @@ impl ProviderResults {
     clippy::too_many_arguments,
     reason = "the public boundary takes the checked subject, its items, the engines and the caller's limits, cancellation and certification policy"
 )]
+#[implements("FSpec-FR-520-AC-11")]
 pub fn run(
     package: &CheckedPackage,
     binding: &SubjectBinding<'_>,
@@ -105,6 +114,14 @@ pub fn run(
                 records: outcome.records,
                 counterexamples: outcome.counterexamples,
                 diagnostics: outcome.diagnostics,
+                output_admission: std::cell::RefCell::new(
+                    fsl_foundation::budget::OutputAdmission::new(
+                        fsl_foundation::budget::OutputAdmissionLimits {
+                            work_units: limits.accounting.work_units,
+                            output_bytes: limits.emit.output_bytes,
+                        },
+                    ),
+                ),
             }
         }
         Err(failure) => {
@@ -112,6 +129,10 @@ pub fn run(
                 StageFailure::Refused(AnalyzeRefusal::EffectDecision(refusal)) => (
                     Some(ProofRefusalCause::InvalidInput),
                     CatalogCode::new("invalid_runtime_input", refusal.cause().as_str()),
+                ),
+                StageFailure::Refused(AnalyzeRefusal::DiagnosticGrantRequired { .. }) => (
+                    Some(ProofRefusalCause::InvalidInput),
+                    CatalogCode::new("invalid_runtime_input", "missing-member"),
                 ),
                 StageFailure::Refused(AnalyzeRefusal::Provision(refusal)) => (
                     Some(ProofRefusalCause::IncompleteInput),
@@ -161,6 +182,14 @@ pub fn run(
                 records,
                 counterexamples: Vec::new(),
                 diagnostics: Vec::new(),
+                output_admission: std::cell::RefCell::new(
+                    fsl_foundation::budget::OutputAdmission::new(
+                        fsl_foundation::budget::OutputAdmissionLimits {
+                            work_units: limits.accounting.work_units,
+                            output_bytes: limits.emit.output_bytes,
+                        },
+                    ),
+                ),
             }
         }
     }
@@ -2057,14 +2086,8 @@ fn settle_plugin_terminal(
             (record, Some(diagnostic))
         }
         fsl_replay::TerminalValue::Failed => {
-            let diagnostic = diagnostic.ok_or_else(|| {
-                Refusal::Failed(
-                    InternalFault::new("external-provider", "failure-diagnostic-missing")
-                        .catalog_code(),
-                )
-            })?;
             let record = TerminalRecord::failed(index, backend);
-            (record, Some(diagnostic))
+            (record, diagnostic)
         }
         fsl_replay::TerminalValue::Unsupported(cause) => (
             TerminalRecord::unsupported(index, backend, cause),
@@ -2076,6 +2099,10 @@ fn settle_plugin_terminal(
         ),
         fsl_replay::TerminalValue::Incomplete(cause) => (
             TerminalRecord::incomplete(index, backend, cause),
+            diagnostic,
+        ),
+        fsl_replay::TerminalValue::IncompleteShared(cause) => (
+            TerminalRecord::incomplete_shared(index, backend, cause),
             diagnostic,
         ),
         _ => {

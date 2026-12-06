@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-120: [`ModelSimState`] and the memo of its canonical key. The fields are
-//! private to this module, so the one way to write a state's populations,
-//! `ModelSimState::state_mut`, is the one that drops the memo.
+//! private to this module. Original typed writes preserve untouched origin
+//! custody; arbitrary `state_mut` access drops that custody and the memo.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod preparation;
+
+use filament_checked::key::DeclarationKey;
+use filament_exact::Value;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_semantics::model::object_environment::{
+    ObjectEnvironment, ReferenceOriginIndices, ReferenceOriginWrites,
+};
 use fsl_semantics::model::observation::SelectedAnchor;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
@@ -19,6 +26,10 @@ use crate::simulation::StateKey;
 pub struct ModelSimState {
     state: ModelState,
     provenance: ModelStateProvenance,
+    /// Original admitted indices. These are custody metadata, never key data.
+    origin_indices: Option<ReferenceOriginIndices>,
+    /// Exact native writes shadow only their own prior evidence.
+    origin_writes: Option<Arc<ReferenceOriginWrites>>,
     /// The canonical key of `state`, shared with the clones that hold the same
     /// `state`.
     canonical_key: Arc<KeyMemo>,
@@ -40,10 +51,13 @@ impl std::fmt::Debug for ModelSimState {
 }
 
 impl ModelSimState {
+    #[implements("FR-226-AC-9")]
     fn new(state: ModelState, provenance: ModelStateProvenance) -> Self {
         Self {
             state,
             provenance,
+            origin_indices: None,
+            origin_writes: None,
             canonical_key: Arc::default(),
         }
     }
@@ -65,6 +79,123 @@ impl ModelSimState {
                 effect: None,
             },
         )
+    }
+
+    /// The original admission is the only source of initial custody. No
+    /// arbitrary ModelState constructor can attach indices by equal contents.
+    #[implements("FR-226-AC-9")]
+    pub(super) fn anchored_admitted(
+        state: ModelState,
+        anchor: SelectedAnchor,
+        environment: ObjectEnvironment,
+    ) -> Self {
+        let mut admitted = Self::anchored(state, anchor);
+        admitted.origin_indices = Some(environment.into_reference_origin_indices());
+        admitted
+    }
+
+    /// Borrow original backing and the exact native negative-write root.
+    /// Registration through the shared origin/value ledgers is a separate
+    /// required setup step before any diagnostic outgoing clone.
+    #[implements("FR-226-AC-9")]
+    pub(crate) fn origin_custody(
+        &self,
+    ) -> Option<(&ReferenceOriginIndices, Option<&Arc<ReferenceOriginWrites>>)> {
+        self.origin_indices
+            .as_ref()
+            .map(|indices| (indices, self.origin_writes.as_ref()))
+    }
+
+    /// Clone the exact unchanged original state while removing only effect
+    /// metadata. This is not an authentication path for a supplied new state.
+    #[implements("FR-226-AC-9")]
+    pub(super) fn clone_without_effect(&self) -> Self {
+        let mut cloned = self.without_effect(self.state.clone());
+        cloned.origin_indices = self.origin_indices.clone();
+        cloned.origin_writes = self.origin_writes.clone();
+        cloned
+    }
+
+    /// Write exactly one native field under the original COW owner. Even an
+    /// equal-valued replacement or removal shadows the original field's P;
+    /// unchanged fields retain their actual original index, without searching
+    /// references or comparing completed Values.
+    #[implements("FR-226-AC-9")]
+    pub(super) fn write_field(
+        &mut self,
+        population: &DeclarationKey,
+        object: &str,
+        field: &DeclarationKey,
+        value: Option<Value>,
+    ) -> Option<()> {
+        // Preserve the old state_mut key-memo reset even for an absent object.
+        self.choose_field(population, object, field, || Some(value))
+    }
+
+    /// Original staged selection: detach/reset before running native nth,
+    /// and do not evaluate the chooser at all for an absent holder.
+    #[implements("FR-226-AC-9")]
+    pub(super) fn choose_field(
+        &mut self,
+        population: &DeclarationKey,
+        object: &str,
+        field: &DeclarationKey,
+        choose: impl FnOnce() -> Option<Option<Value>>,
+    ) -> Option<()> {
+        match self.choose_field_using(
+            population,
+            object,
+            field,
+            &mut preparation::PlainChoice,
+            || Ok(choose()),
+        ) {
+            Ok(written) => written,
+            Err(never) => match never {},
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn choose_field_using<C: preparation::Choice>(
+        &mut self,
+        population: &DeclarationKey,
+        object: &str,
+        field: &DeclarationKey,
+        admission: &mut C,
+        choose: impl FnOnce() -> Result<Option<Option<Value>>, C::Error>,
+    ) -> Result<Option<()>, C::Error> {
+        admission.reset(self)?;
+        let Some(row) = admission.object_mut(&mut self.state, population, object)? else {
+            return Ok(None);
+        };
+        let Some(value) = choose()? else {
+            return Ok(None);
+        };
+        admission.prepare_write(row, field, value.is_some())?;
+        match value {
+            Some(value) => {
+                row.fields.insert(field.clone(), value);
+            }
+            None => {
+                row.fields.remove(field);
+            }
+        }
+        admission.shadow(self, population, object, field)?;
+        Ok(Some(()))
+    }
+
+    #[implements("FR-226-AC-9")]
+    fn shadow_field(&mut self, population: &DeclarationKey, object: &str, field: &DeclarationKey) {
+        if self.origin_indices.is_none() {
+            return;
+        }
+        preparation::shadow_plain(&mut self.origin_writes, population, object, field);
+    }
+
+    /// Reset only the memo for an original typed operation that performs no
+    /// field write. This does not authorize arbitrary mutable state access.
+    #[implements("FR-101-AC-2")]
+    pub(super) fn reset_key_memo(&mut self) {
+        self.canonical_key = Arc::default();
     }
 
     /// `state` as restored from its canonical key.
@@ -93,6 +224,21 @@ impl ModelSimState {
         Self::new(state, provenance)
     }
 
+    /// An ORIGINAL native application supplies its actual post-field origin
+    /// product. Ordinary state constructors and semantic key lookup cannot.
+    #[implements("FR-226-AC-9")]
+    pub(super) fn reached_with_origins(
+        &self,
+        state: ModelState,
+        anchor: SelectedAnchor,
+        effect: StepEffect,
+        indices: ReferenceOriginIndices,
+    ) -> Self {
+        let mut next = self.reached(state, anchor, effect);
+        next.origin_indices = Some(indices);
+        next
+    }
+
     pub(super) fn without_effect(&self, state: ModelState) -> Self {
         let provenance = match &self.provenance {
             ModelStateProvenance::Anchored { anchor, .. } => ModelStateProvenance::Anchored {
@@ -108,7 +254,10 @@ impl ModelSimState {
 
     /// The population state, to write. The key memoized for the state before
     /// the write, and shared with its clones, is not this state's.
+    #[implements("FR-226-AC-9")]
     pub(super) fn state_mut(&mut self) -> &mut ModelState {
+        self.origin_indices = None;
+        self.origin_writes = None;
         self.canonical_key = Arc::default();
         &mut self.state
     }
@@ -169,9 +318,14 @@ impl ModelSimState {
 
     /// Current storage, including room for the canonical key's control blocks.
     /// The task memo must populate missing keys before its final admission.
+    #[implements("FR-277-AC-1")]
     pub(super) fn retained_bytes(&self) -> Option<usize> {
         let bytes = std::mem::size_of::<Self>()
             .saturating_add(super::retained::model(&self.state))
+            .saturating_add(match self.origin_custody() {
+                Some((indices, writes)) => super::retained::origin_custody(indices, writes)?,
+                None => 0,
+            })
             .saturating_add(self.anchor().map_or(0, |anchor| anchor.name.capacity()))
             .saturating_add(self.reached_by().map_or(0, super::retained::effect))
             .saturating_add(std::mem::size_of::<KeyMemo>())

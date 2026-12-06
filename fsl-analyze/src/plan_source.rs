@@ -46,22 +46,6 @@ use crate::plan_search::{
     RuleStop, StepTotal,
 };
 
-#[implements("FR-090-AC-27")]
-fn plan_incomplete_stop(
-    cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
-    meter: &mut filament_exact::Meter,
-) -> RuleStop {
-    match fsl_eval::semantic_incomplete::snapshot(cause, meter) {
-        Ok(snapshot) => RuleStop::FamilyIncomplete(snapshot),
-        Err(fsl_eval::semantic_incomplete::SnapshotFailure::Incomplete(incomplete)) => {
-            RuleStop::MeterIncomplete(incomplete)
-        }
-        Err(fsl_eval::semantic_incomplete::SnapshotFailure::Allocation { requested }) => {
-            RuleStop::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(requested))
-        }
-    }
-}
-
 /// Why a checked synthesis cannot be judged as a plan.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PlanSourceError {
@@ -974,13 +958,12 @@ impl<'a> SourcePlan<'a> {
 
     fn evaluate_node(&mut self, node: CheckedNode<'_>, plan: Value) -> Result<Evaluated, RuleStop> {
         self.poll_cancellation()?;
-        let mut meter = self.system.evaluation_meter();
         let evaluation = fsl_eval::value::evaluate_plan_node(
             self.package,
             self.plan.scope(),
             node,
             vec![Some(plan)],
-            &mut meter,
+            &mut self.system.evaluation_meter(),
         );
         match evaluation {
             Ok(evaluation) => match evaluation.outcome {
@@ -1004,7 +987,9 @@ impl<'a> SourcePlan<'a> {
                 ) => Ok(Evaluated::Undefined),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Incomplete(cause),
-                ) => Err(plan_incomplete_stop(cause.as_ref(), &mut meter)),
+                ) => Err(RuleStop::FamilyIncomplete(
+                    fsl_eval::semantic_incomplete::snapshot(cause),
+                )),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Refused(_),
                 ) => {
@@ -2166,62 +2151,5 @@ impl PlanRules for SourcePlan<'_> {
     fn begin_replay(&mut self) {
         self.policy_letters = Vec::new();
         self.system.begin_plan_replay(self.limits);
-    }
-}
-
-#[cfg(test)]
-mod projection_tests {
-    use super::*;
-    use filament_exact::{LimitKind, Meter, ScalarLimits};
-    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
-    use filament_semantic_value::catalog::CatalogCode;
-    use filament_semantic_value::incomplete::IncompleteCoded;
-    use ix_trace_rs::trace;
-
-    #[derive(Debug)]
-    struct FieldCause;
-
-    impl IncompleteCoded for FieldCause {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("incomplete_population", "missing-required-artifact")
-        }
-
-        fn project_incomplete_fields(
-            &self,
-            output: &mut FieldFormatter<'_>,
-        ) -> Result<Option<()>, ProjectionFailure> {
-            output.text("member", "sender")?;
-            Ok(Some(()))
-        }
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn plan_source_snapshot_preserves_funded_fields() {
-        let mut meter = Meter::new(crate::test_support::scalar_limits());
-        let RuleStop::FamilyIncomplete(snapshot) = plan_incomplete_stop(&FieldCause, &mut meter)
-        else {
-            panic!("funded plan projection preserves the incomplete fields");
-        };
-        assert_eq!(
-            snapshot.fields,
-            Some([("member".to_owned(), "sender".to_owned())].into())
-        );
-        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
-    }
-
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    #[test]
-    fn plan_source_projection_exhaustion_stays_typed() {
-        let mut meter = Meter::new(ScalarLimits {
-            projection_bytes: 0,
-            ..crate::test_support::scalar_limits()
-        });
-        let RuleStop::MeterIncomplete(incomplete) = plan_incomplete_stop(&FieldCause, &mut meter)
-        else {
-            panic!("projection exhaustion remains a typed plan meter incomplete");
-        };
-        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
-        assert_eq!(incomplete.limit, 0);
     }
 }

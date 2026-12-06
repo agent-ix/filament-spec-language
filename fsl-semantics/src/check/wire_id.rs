@@ -17,6 +17,8 @@
 //! Every walk uses an explicit stack, so the depth of an operand chain never
 //! consumes the call stack.
 
+use ix_trace_rs::implements;
+
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeList};
 use std::collections::{BTreeMap, HashMap, TryReserveError};
 use std::convert::Infallible;
@@ -29,8 +31,13 @@ use filament_contract_model::{
 };
 use filament_exact::{Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use ix_trace_rs::implements;
 use serde::Deserialize;
+
+mod preparation;
+pub use preparation::{
+    admit_node_key_comparisons_with, compare_node_ids_with, try_clone_node_id_with,
+    visit_node_references_with, WireGraphPreparationError,
+};
 
 /// Why a node id could not be converted.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -418,6 +425,10 @@ trait KeyProvision {
     ) -> Result<NodeKey, Self::Error>;
 }
 
+trait KeyWork: KeyProvision {
+    fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error>;
+}
+
 struct UnmeteredKey;
 
 impl KeyProvision for UnmeteredKey {
@@ -442,6 +453,13 @@ impl KeyProvision for UnmeteredKey {
         ordinal: u64,
     ) -> Result<NodeKey, Self::Error> {
         Ok(NodeKey::new(package, path, ordinal)?)
+    }
+}
+
+impl KeyWork for UnmeteredKey {
+    #[implements("FR-226-AC-13")]
+    fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error> {
+        Ok(Arc::clone(value))
     }
 }
 
@@ -520,6 +538,14 @@ impl KeyProvision for MeteredKey<'_> {
                 Self::Error::Wire(WireIdError::Key(error))
             }
         })
+    }
+}
+
+impl KeyWork for MeteredKey<'_> {
+    #[implements("FR-226-AC-13")]
+    fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error> {
+        self.storage(1)?;
+        Ok(Arc::clone(value))
     }
 }
 
@@ -745,6 +771,9 @@ pub enum WireGraphError {
     /// The original invocation stop handle was observed.
     #[error("identity projection cancelled: {0:?}")]
     Cancelled(CancelCause),
+    /// Original caller-funded key traversal could not be completed.
+    #[error(transparent)]
+    Preparation(#[from] WireGraphPreparationError),
     /// A structural identity exceeded the invocation's identity byte bound.
     #[error(transparent)]
     IdentityLimit(filament_canonical::LimitExceeded),
@@ -788,6 +817,12 @@ pub enum WireGraphError {
 /// whatever it holds (ADR-030 D-1), and a flat node id does not.
 fn id_of_value(value: &serde_json::Value) -> Result<CheckedNodeId, WireGraphError> {
     CheckedNodeId::deserialize(value).map_err(WireGraphError::NodeIdRead)
+}
+
+/// The index segments `id` holds anywhere in its path, in path order.
+#[implements("FR-226-AC-13")]
+fn index_segments(id: &CheckedNodeId) -> Vec<u64> {
+    preparation::index_segments_unmetered(id)
 }
 
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -1387,8 +1422,120 @@ pub struct WireGraph {
     /// Each node's id with its operands resolved, in graph order.
     resolved: Vec<Arc<CheckedNodeId>>,
     index: HashMap<NodeKey, u64>,
-    slots: BTreeMap<CheckedNodeId, Option<usize>>,
+    slots: SlotIndex,
     rows: Vec<Vec<CheckedOperandEntry>>,
+}
+
+/// One original slot-disambiguation index. The ordinary route keeps its
+/// existing tree. The caller-funded route keeps admitted native IDs in input
+/// order and compares them only through the original SDK's budgeted machine.
+#[derive(Clone)]
+enum SlotIndex {
+    Ordinary(BTreeMap<CheckedNodeId, Option<usize>>),
+    Caller(Vec<(CheckedNodeId, Option<usize>)>),
+}
+
+impl Default for SlotIndex {
+    #[implements("FR-226-AC-13")]
+    fn default() -> Self {
+        Self::Ordinary(BTreeMap::new())
+    }
+}
+
+impl SlotIndex {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn get_accounted(
+        &self,
+        id: &CheckedNodeId,
+        provision: &mut AccountedGraph<'_>,
+    ) -> Result<Option<usize>, WireGraphError> {
+        match self {
+            Self::Ordinary(slots) => Ok(slots.get(id).copied().flatten()),
+            Self::Caller(slots) => {
+                for (candidate, position) in slots {
+                    provision.work()?;
+                    let mut comparison = AccountedComparison {
+                        owner: provision,
+                        failure: None,
+                    };
+                    let compared = compare_node_ids_with(candidate, id, &mut comparison);
+                    if let Some(failure) = comparison.failure {
+                        return Err(failure);
+                    }
+                    match compared {
+                        Ok(std::cmp::Ordering::Equal) => return Ok(*position),
+                        Ok(_) => {}
+                        Err(error) => return Err(WireGraphError::Preparation(error)),
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn iter(&self) -> impl Iterator<Item = (&CheckedNodeId, &Option<usize>)> {
+        let (ordinary, caller) = match self {
+            Self::Ordinary(values) => (Some(values.iter()), None),
+            Self::Caller(values) => (
+                None,
+                Some(values.iter().map(|(id, position)| (id, position))),
+            ),
+        };
+        ordinary
+            .into_iter()
+            .flatten()
+            .chain(caller.into_iter().flatten())
+    }
+
+    // This is the existing, deliberately unmetered key API. The paid API below
+    // uses the actual caller for every ID comparison, on either storage kind.
+    #[implements("FR-226-AC-13")]
+    fn existing_position(&self, id: &CheckedNodeId) -> Option<&Option<usize>> {
+        match self {
+            Self::Ordinary(values) => values.get(id),
+            Self::Caller(values) => values
+                .iter()
+                .find(|(candidate, _)| candidate == id)
+                .map(|(_, position)| position),
+        }
+    }
+}
+
+/// Bridges native ID comparison through the same invocation budget used by
+/// the accounted graph projection, retaining the original denial cause.
+struct AccountedComparison<'a, 'b> {
+    owner: &'a mut AccountedGraph<'b>,
+    failure: Option<WireGraphError>,
+}
+
+impl filament_exact::Reservation for AccountedComparison<'_, '_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        match self
+            .owner
+            .charge(NativeJoinChargeKind::Storage, bytes as u128)
+        {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.failure = Some(error);
+                Err(filament_exact::ReservationDenied)
+            }
+        }
+    }
+}
+
+impl filament_exact::IntegerDecimalBudget for AccountedComparison<'_, '_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        match self.owner.charge(NativeJoinChargeKind::Work, units as u128) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.failure = Some(error);
+                Err(filament_exact::ReservationDenied)
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1411,6 +1558,34 @@ struct PackageGraphNode {
 enum IdentityView {
     Structural,
     Document,
+}
+
+/// The caller-funded constructor's in-place operand substitution.
+#[implements("FR-226-AC-13")]
+fn resolve_slots_using<P: KeyWork>(
+    id: &mut CheckedNodeId,
+    row: &[CheckedOperandEntry],
+    provision: &mut P,
+) -> Result<(), P::Error> {
+    for segment in &mut id.path {
+        provision.work()?;
+        if let CheckedNodePathSegment::Operand(slot) = segment {
+            let entry = usize::try_from(*slot)
+                .ok()
+                .and_then(|slot| row.get(slot))
+                .ok_or(WireIdError::OperandSlot { slot: *slot })?;
+            *segment = match entry {
+                CheckedOperandEntry::Node(index) => CheckedNodePathSegment::Index(*index),
+                CheckedOperandEntry::Dependency(CheckedDependencyOperand { package, node }) => {
+                    CheckedNodePathSegment::Dependency {
+                        package: provision.shared_text(package)?,
+                        node: *node,
+                    }
+                }
+            };
+        }
+    }
+    Ok(())
 }
 
 /// The keys in graph order; the index is derived from them, and a hash map's
@@ -1826,8 +2001,9 @@ impl WireGraph {
     ///
     /// [`WireIdError::IndexOutOfRange`], [`WireIdError::Cycle`] when a node's
     /// key is defined in terms of itself, or [`WireIdError::Key`].
+    #[implements("FR-226-AC-13")]
     pub fn new<'a>(ids: impl IntoIterator<Item = &'a CheckedNodeId>) -> Result<Self, WireIdError> {
-        Self::new_with(ids, &mut UnmeteredKey)
+        preparation::new_unmetered(ids)
     }
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -1909,7 +2085,7 @@ impl WireGraph {
             keys,
             resolved,
             index,
-            slots: BTreeMap::new(),
+            slots: SlotIndex::default(),
             rows: Vec::new(),
         })
     }
@@ -1920,6 +2096,7 @@ impl WireGraph {
     ///
     /// Refuses missing rows, invalid slots, graph indices and cycles.
     #[implements("IR-FR-038-AC-671")]
+    #[implements("FR-226-AC-13")]
     pub fn with_operand_rows(
         ids: &[CheckedNodeId],
         rows: &[Vec<CheckedOperandEntry>],
@@ -1977,8 +2154,10 @@ impl WireGraph {
             {
                 admit_id(id, provision)?;
                 provision.retain(1)?;
-                graph
-                    .slots
+                let SlotIndex::Ordinary(slots) = &mut graph.slots else {
+                    unreachable!("the ordinary constructor starts with its original tree");
+                };
+                slots
                     .entry(id.clone())
                     .and_modify(|entry| *entry = None)
                     .or_insert(Some(position));
@@ -2373,8 +2552,8 @@ impl WireGraph {
         provision: &mut AccountedGraph<'_>,
     ) -> Result<NodeKey, WireGraphError> {
         provision.work()?;
-        if let Some(Some(position)) = self.slots.get(id) {
-            return Ok(self.keys[*position].clone());
+        if let Some(position) = self.slots.get_accounted(id, provision)? {
+            return Ok(self.keys[position].clone());
         }
         admit_id(id, provision)?;
         let held = resolve_held_id(
@@ -2423,8 +2602,9 @@ impl WireGraph {
     ///
     /// [`WireIdError::IndexOutOfRange`], [`WireIdError::OperandSlot`] for an
     /// ambiguous or unscoped slot-form ID, or [`WireIdError::Key`].
+    #[implements("FR-226-AC-13")]
     pub fn key(&self, id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
-        if let Some(Some(position)) = self.slots.get(id) {
+        if let Some(Some(position)) = self.slots.existing_position(id) {
             return Ok(self.keys[*position].clone());
         }
         let held = resolve_held_id(
@@ -2446,6 +2626,16 @@ impl WireGraph {
         held: &CheckedNodeId,
         row: Option<&[CheckedOperandEntry]>,
     ) -> Result<NodeKey, WireIdError> {
+        self.key_of_held_using(id, held, row, &mut UnmeteredKey)
+    }
+
+    fn key_of_held_using<P: preparation::GraphProvision>(
+        &self,
+        id: &CheckedNodeId,
+        held: &CheckedNodeId,
+        row: Option<&[CheckedOperandEntry]>,
+        provision: &mut P,
+    ) -> Result<NodeKey, P::Error> {
         let mut cache = StructuralKeys::default();
         for (segment, key) in id.path.iter().zip(held.path.iter()) {
             let at = match (segment, row) {
@@ -2461,13 +2651,14 @@ impl WireGraph {
             };
             if let (Some(at), CheckedNodePathSegment::Node(operand)) = (at, key) {
                 if let Some(key) = usize::try_from(at).ok().and_then(|at| self.keys.get(at)) {
-                    cache
-                        .by_operand
-                        .insert(Arc::as_ptr(operand), (Arc::clone(operand), key.clone()));
+                    let held = provision.id_reference(operand)?;
+                    let key = provision.reference(key)?;
+                    provision.cache_room(&mut cache)?;
+                    cache.by_operand.insert(Arc::as_ptr(operand), (held, key));
                 }
             }
         }
-        cache.key(held)
+        cache.key_with(held, provision)
     }
 
     /// The wire id of `key` in this document: its own path, each operand
@@ -2837,11 +3028,12 @@ mod tests {
         keys
     }
 
+    #[implements("FR-226-AC-13")]
     fn wire_ids(keys: &[NodeKey]) -> Vec<CheckedNodeId> {
         let graph = WireGraph {
             keys: keys.to_vec(),
             resolved: Vec::new(),
-            slots: BTreeMap::new(),
+            slots: SlotIndex::default(),
             rows: Vec::new(),
             index: keys
                 .iter()

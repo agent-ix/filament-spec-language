@@ -201,7 +201,7 @@ impl Permutation {
 }
 
 /// How a state constraint reads at one state (FR-158).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ConstraintValue {
     /// The constraint holds: the state is expanded.
     Holds,

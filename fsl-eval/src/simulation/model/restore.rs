@@ -704,7 +704,7 @@ impl Restore<'_, '_, '_> {
                     .checked_mul(4 * size_of::<(&DeclarationKey, &str, &super::StateField)>())
                     .ok_or(ModelKeyError::SizeOverflow)?,
             )?;
-            for field in fields {
+            for field in fields.iter() {
                 self.tick(
                     field
                         .name

@@ -22,7 +22,9 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
 use fsl_semantics::model::state::ModelState;
 
-use super::{pre_observations, text_limits, text_of, transition_of, FrameRefused, Run};
+use super::{
+    pre_observations, text_limits, text_of, transition_of, FrameRefused, OrderedResults, Run,
+};
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::model::contracts::{conjunction, Conjunction};
 use crate::simulation::model::domain::{Domain, Odometer};
@@ -68,7 +70,7 @@ pub enum Rejection {
 }
 
 /// How one transition identity fared.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum Judgement {
     /// The identity is a transition from `pre` to `post`.
     Accepted,
@@ -81,12 +83,12 @@ pub enum Judgement {
         /// guard) and not its postconditions.
         guard: bool,
         /// The conjuncts, by clause name.
-        conjuncts: Vec<(String, ClauseOutcome)>,
+        conjuncts: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
     },
 }
 
 /// One abstract transition identity and its judgement.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct Judged {
     /// The identity: the operation, the receiver and one argument vector.
     pub transition: ModelTransition,
@@ -368,6 +370,8 @@ impl ModelSystem<'_> {
                 row,
                 application,
                 args: &args,
+                argument_origins: None,
+                self_population: None,
                 transition: &transition,
                 transition_bytes: &transition_bytes,
                 postconditions: &postconditions,
@@ -396,9 +400,12 @@ impl Run<'_, '_, '_> {
         request: &AbstractApplication<'_>,
     ) -> Result<Judgement, ExpansionStop> {
         match conjunction(self.walk, preconditions, |info| {
-            pre_observations(self.walk, info, self.row, self.args)
+            Ok(pre_observations(self.walk, info, self.row, self.args))
         })? {
             Conjunction::True => {}
+            Conjunction::DiagnosticUndecided(original) => {
+                return Err(self.walk.stop_diagnostic_clause(original));
+            }
             Conjunction::False(clause) => {
                 return Ok(Judgement::Rejected(Rejection::Precondition { clause }));
             }
@@ -420,17 +427,28 @@ impl Run<'_, '_, '_> {
             .collect();
         let results: Vec<Option<Value>> = match request.result {
             Some(bound) => vec![Some(bound.clone())],
-            None => match self.result_order(&post_references)? {
+            None => match self.result_order(&post_references, None)? {
                 None => vec![None],
-                Some(values) => values.into_iter().map(Some).collect(),
+                Some(OrderedResults::Ordinary(values)) => values.into_iter().map(Some).collect(),
+                Some(OrderedResults::Diagnostic(..)) => return Err(stop(BROKEN)),
             },
         };
         let mut evidence = None;
         let mut undecided = None;
         for result in results {
-            match self.post_conjunction(&mut evidence, request.post, &effect, result.as_ref())? {
+            match self.post_conjunction(
+                &mut evidence,
+                request.post,
+                &effect,
+                result.as_ref(),
+                None,
+                None,
+            )? {
                 Conjunction::True => return Ok(Judgement::Accepted),
                 Conjunction::False(_) => {}
+                Conjunction::DiagnosticUndecided(original) => {
+                    return Err(self.walk.stop_diagnostic_clause(original));
+                }
                 Conjunction::Undecided(found) => {
                     undecided.get_or_insert(found);
                 }

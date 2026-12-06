@@ -16,12 +16,13 @@ use crate::proof_result::{
     TerminalValue, UnavailabilityCause,
 };
 use fsl_foundation::{BackendId, RequestIndex};
+use std::sync::Arc;
 
 /// The induction depth of a per-step simulation record (ADR-020 RE-2).
 pub const STEP_INDUCTION_DEPTH: u64 = 1;
 
 /// What the core's checker (FR-314) made of a backend's proof certificate.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum BackendCertificate {
     /// The backend supplied none.
     Absent,
@@ -37,15 +38,14 @@ pub enum BackendCertificate {
         /// Where the rule failed.
         at: CertificateLocus,
     },
-    /// A limit or a cancellation stopped the check (FR-314 `Stopped`): the
-    /// record settles V-7 with the cause, never `proved`.
-    Stopped(IncompleteCause),
+    /// A request-funded cause shared by repeated stopped records.
+    StoppedShared(Arc<IncompleteCause>),
     /// The check faulted (FR-314 `Fault`): the record settles `failed`.
     Fault,
 }
 
 /// What the SMT backend returned for one per-step simulation record.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum StepBackendOutcome {
     /// No candidate backend settled the record (V-8).
     NoCandidate,
@@ -65,12 +65,14 @@ pub enum StepBackendOutcome {
 /// A backend result for a per-step simulation record that neither holds nor
 /// fails: FSpec FR-468 "Other backend results". The record takes the result
 /// FR-331 records for it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum OtherBackendResult {
     /// `inconclusive`, such as a solver `unknown` (`solver-inconclusive`).
     Inconclusive(InconclusiveCause),
     /// `incomplete`: a timeout, a limit or a cancellation.
     Incomplete(IncompleteCause),
+    /// An incomplete cause shared by sibling request-funded results.
+    IncompleteShared(Arc<IncompleteCause>),
     /// `unsupported`: a missing solver or tool.
     Unsupported(UnavailabilityCause),
     /// `failed`: a backend fault.
@@ -78,7 +80,7 @@ pub enum OtherBackendResult {
 }
 
 /// One per-step simulation record, settled.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StepSimulationSettlement {
     /// The terminal value.
     pub value: TerminalValue,
@@ -92,8 +94,8 @@ impl StepSimulationSettlement {
     /// The FR-331 terminal record of this settlement for the per-step
     /// simulation record at `request_index`, which `backend` settled. A
     /// per-step record never settles `refuted`, so it carries no replay.
-    pub fn to_terminal(&self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
-        TerminalRecord::with_backend(request_index, backend, self.value.clone())
+    pub fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
+        TerminalRecord::with_backend(request_index, backend, self.value)
     }
 }
 
@@ -101,7 +103,9 @@ impl StepSimulationSettlement {
 pub fn settle_step_simulation(outcome: StepBackendOutcome) -> StepSimulationSettlement {
     match outcome {
         StepBackendOutcome::Holds { certificate } => match certificate {
-            BackendCertificate::Stopped(cause) => unavailable(TerminalValue::Incomplete(cause)),
+            BackendCertificate::StoppedShared(cause) => {
+                unavailable(TerminalValue::IncompleteShared(cause))
+            }
             BackendCertificate::Fault => unavailable(TerminalValue::Failed),
             BackendCertificate::Rejected { rule, at } => StepSimulationSettlement {
                 value: TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -111,22 +115,28 @@ pub fn settle_step_simulation(outcome: StepBackendOutcome) -> StepSimulationSett
                 basis: SettlementBasis::Unsettled,
                 truth: Truth::Pending,
             },
-            BackendCertificate::Absent
-            | BackendCertificate::Unverifiable
-            | BackendCertificate::Verified => StepSimulationSettlement {
+            BackendCertificate::Verified => StepSimulationSettlement {
                 value: TerminalValue::Proved {
                     basis: ProofBasis::Inductive {
                         depth: STEP_INDUCTION_DEPTH,
                     },
-                    certification: if certificate == BackendCertificate::Verified {
-                        Certification::Certified
-                    } else {
-                        Certification::Uncertified
-                    },
+                    certification: Certification::Certified,
                 },
                 basis: SettlementBasis::DecisiveWitness,
                 truth: Truth::Satisfied,
             },
+            BackendCertificate::Absent | BackendCertificate::Unverifiable => {
+                StepSimulationSettlement {
+                    value: TerminalValue::Proved {
+                        basis: ProofBasis::Inductive {
+                            depth: STEP_INDUCTION_DEPTH,
+                        },
+                        certification: Certification::Uncertified,
+                    },
+                    basis: SettlementBasis::DecisiveWitness,
+                    truth: Truth::Satisfied,
+                }
+            }
         },
         StepBackendOutcome::Counterexample => StepSimulationSettlement {
             value: TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed {
@@ -147,6 +157,9 @@ pub fn settle_step_simulation(outcome: StepBackendOutcome) -> StepSimulationSett
                 truth: Truth::Pending,
             },
             OtherBackendResult::Incomplete(cause) => unavailable(TerminalValue::Incomplete(cause)),
+            OtherBackendResult::IncompleteShared(cause) => {
+                unavailable(TerminalValue::IncompleteShared(cause))
+            }
             OtherBackendResult::Unsupported(cause) => {
                 unavailable(TerminalValue::Unsupported(cause))
             }

@@ -85,7 +85,7 @@ impl PendingLinks {
     /// its first call, and the reported families come in charge order
     /// (ascending alias, then root key), not call order. Every other refusal
     /// is kept as it is, and a failed family no call needed is dropped.
-    pub fn report(&self, refusals: Vec<SemanticCheckRefusal>) -> Vec<SemanticCheckRefusal> {
+    pub fn report(self, refusals: Vec<SemanticCheckRefusal>) -> Vec<SemanticCheckRefusal> {
         // Each reached family, by its place in the charge order, with the
         // location of its first call.
         let mut reached: BTreeMap<usize, Location> = BTreeMap::new();
@@ -110,13 +110,16 @@ impl PendingLinks {
         }
         // One record for each failing subtype, family by family in charge
         // order, each at its family's first call.
-        let block = reached.into_iter().flat_map(|(index, location)| {
-            self.0[index].refusals.iter().map(move |refusal| {
-                let mut refusal = refusal.clone();
-                refusal.location = location.clone();
-                refusal
-            })
-        });
+        let mut families = self.0;
+        let mut block = Vec::new();
+        for (index, location) in reached {
+            if let Some(family) = families.get_mut(index) {
+                block.extend(family.refusals.drain(..).map(|mut refusal| {
+                    refusal.location = location.clone();
+                    refusal
+                }));
+            }
+        }
         if let Some(at) = block_at {
             kept.splice(at..at, block);
         }

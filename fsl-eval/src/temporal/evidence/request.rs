@@ -318,7 +318,7 @@ pub enum Indeterminate {
 }
 
 /// Why a call returned no truth although it ran (FR-523, FR-524).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum EvidenceIncomplete {
     /// A semantic family result was incomplete independently of the meter.
     Family(crate::semantic_incomplete::SemanticIncomplete),
@@ -353,7 +353,7 @@ pub enum EvidenceIncomplete {
 ///
 /// Caller-authored or cloned data carries no evaluator authority. Borrow the
 /// original full result from [`super::EvaluatedEvidence::result`].
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct EvidenceResult {
     /// The activation state.
     pub activation: ActivationState,

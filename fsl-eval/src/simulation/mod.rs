@@ -35,6 +35,8 @@ pub mod protocol;
 mod reduction;
 mod sample;
 mod sampled;
+#[cfg(test)]
+pub(crate) use sampled::world as test_world;
 mod subject;
 mod trace;
 
@@ -72,4 +74,6 @@ pub use subject::{
     Bounded, ConstraintError, Cut, InitialStateRefusal, SubjectSystem, SubjectTransition,
     TransitionNumbering,
 };
-pub use trace::{replay, ReplayError, SampleProvenance, Step, StopReason, Trace};
+pub use trace::{
+    replay, replay_with, ReplayError, ReplayWithError, SampleProvenance, Step, StopReason, Trace,
+};

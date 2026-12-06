@@ -15,13 +15,36 @@ pub mod composite;
 mod expression;
 pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::evaluate_clause_set;
+pub(crate) use expression::evaluate_generated_package_protocol_frame_diagnostic;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
+pub(crate) use expression::evaluate_generated_package_protocol_slot_diagnostic;
+pub(crate) use expression::evaluate_owned_package_protocol_frame_diagnostic;
+pub(crate) use expression::evaluate_prepared_package_state_clause_frame_diagnostic;
+pub(crate) use expression::evaluate_protocol_slot_diagnostic;
+pub(crate) use expression::native_frame_key_work;
+pub(crate) use expression::native_frame_keys_equal;
+pub(crate) use expression::native_protocol_session_policy;
+pub(crate) use expression::package_node_reads_diagnostic;
+pub(crate) use expression::package_operation_footprint_diagnostic;
+pub(crate) use expression::package_operation_footprint_diagnostic_selecting;
+pub use expression::PreparedDiagnosticPoints;
+pub(crate) use expression::PreparedDiagnosticSelection;
 pub use expression::{
     convert_text_value, evaluate_model_relation, evaluate_model_relation_transitions,
     ModelRelationEvaluation, S6aRewardEvaluator,
 };
 pub(crate) use expression::{
+    evaluate_clause_set_policy, evaluate_clause_set_using,
     evaluate_hyper_holds_with_component_bindings, evaluate_model_relation_tuple,
+    evaluate_state_clause_frame_diagnostic, ClauseHost, ClauseSetPolicy,
+};
+pub(crate) use expression::{
+    evaluate_join_predicate_with_points_diagnostic,
+    evaluate_operation_contract_frame_with_points_diagnostic,
+    evaluate_owned_package_protocol_frame_with_points_diagnostic,
+    evaluate_prepared_package_state_clause_frame_with_points_diagnostic,
+    evaluate_protocol_slot_with_points_diagnostic,
+    evaluate_state_clause_frame_with_points_diagnostic,
 };
 pub use expression::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
@@ -112,12 +135,12 @@ pub use expression::{
     BareSourceOperationEvaluationFailure, BareValueInvariantFailure, BinderCharges, ChargeAmounts,
     CheckedPackageEvaluation, ClauseEvaluation, ClauseRead, ClauseSetEntry, ClauseSetEvaluation,
     ClauseSetOutcome, ComparisonReport, FrameEvaluation, HoldsAtom, HoldsBinders,
-    InvalidQualifiedName, InvocationBinding, ObservationIdentity, OperationCharge, OperationLedger,
-    PackageClosure, PackageTask, ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation,
-    ProtocolSuppliedValue, ProtocolSupply, QualifiedName, RuntimeValuePath, Separation,
-    SeparationStep, StopReport, SuppliedValue, TemporalUseFailure, TruncatedOperationLedger,
-    ValueInvariantEvaluation, ValueInvariantOutcome, ValueInvariantResult, ValuePathStep,
-    ValuePathSubject, WitnessClaim, BINDER_ACCOUNTING_VERSION,
+    InvalidQualifiedName, OperationCharge, OperationLedger, PackageClosure, PackageTask,
+    ProtocolReferenceOccurrence, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSuppliedValue,
+    ProtocolSupply, QualifiedName, Separation, SeparationStep, StopReport, SuppliedValue,
+    TemporalUseFailure, TruncatedOperationLedger, ValueInvariantEvaluation,
+    ValueInvariantEvaluationFailure, ValueInvariantOutcome, ValueInvariantResult, WitnessClaim,
+    BINDER_ACCOUNTING_VERSION,
 };
 pub use expression::{bare_evaluate_frame, PackageOperations, ProjectedReward};
 pub use expression::{

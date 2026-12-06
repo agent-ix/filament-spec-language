@@ -11,18 +11,22 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{compare_keys, Incomplete, ScalarLimits, Value};
+use filament_exact::{
+    compare_keys, Incomplete, NodeKey, NodeKeyView, PathSegmentView, ScalarLimits, Value,
+};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedStop;
-use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
-use fsl_eval::value::ObservationIdentity;
-use fsl_eval::value::StopReport;
-use fsl_foundation::witness::{
-    InvocationBinding, RuntimeValuePath, SeparationStep, ValuePathStep, ValuePathSubject,
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, ObservationIdentity, RuntimeValuePath, ValuePathStep,
+    ValuePathSubject,
 };
+use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
+use fsl_eval::value::StopReport;
+use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::witness::SeparationStep;
 
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::HybridCounterexample;
@@ -34,16 +38,321 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
 pub use wire::CauseCodecError;
+pub use wire::IncompleteProjectionNativeFailure;
 pub(crate) use wire::{
     decode_state_value, encode_state_value, validate_state_element, DecisiveWire,
     ProtocolWitnessWire, RecordWire,
 };
 
-/// Serialize FR-207's canonical runtime value path for command result
-/// adapters that emit FR-366 value-invariant items.
-pub fn runtime_value_path_json(path: &RuntimeValuePath) -> serde_json::Value {
-    serde_json::to_value(wire::PathWire::of(path))
-        .expect("runtime value path wire form is serializable")
+/// Serialize the canonical runtime value path for value-invariant items and
+/// semantic-incomplete outcomes.
+#[implements("FSpec-FR-145-AC-15", "FSpec-FR-207-AC-13", "FSpec-FR-331-AC-87")]
+pub fn runtime_value_path_json(
+    path: &RuntimeValuePath,
+    owner: Option<&mut OutputAdmission>,
+) -> Result<serde_json::Value, CauseCodecError> {
+    let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
+    let work = path_output_work(path)?;
+    owner
+        .admit_work(work)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    // PathWire owns the identity strings, step vector and canonical MapKey
+    // RawValues. Reserve a conservative output-retention bound before those
+    // copies/encodings are made. The source value's retained bytes bound the
+    // counting pass; the exact encoded size is then charged as work before
+    // PathWire performs the encoding that creates each RawValue.
+    let text_bound = usize::try_from(work)
+        .ok()
+        .and_then(|work| work.checked_mul(6))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let identity_count = path_identity_count(path)?;
+    let structure_count = path
+        .steps
+        .len()
+        .checked_add(1)
+        .and_then(|count| count.checked_add(identity_count))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let structure_bytes = structure_count
+        .checked_mul(64)
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let structure_bound = wire::PathWire::materialized_structure_bytes(path)?
+        .checked_add(structure_bytes)
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    let materialization_bound = text_bound
+        .checked_add(
+            path.steps
+                .len()
+                .checked_add(1)
+                .and_then(|count| count.checked_mul(256))
+                .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
+        )
+        .and_then(|bytes| bytes.checked_add(structure_bound))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    owner
+        .admit_output_bytes(materialization_bound)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    let key_wire_bytes = wire::PathWire::map_key_wire_bytes(path)?;
+    let key_bound = path.steps.iter().try_fold(0_usize, |bytes, step| {
+        let ValuePathStep::MapKey(key) = step else {
+            return Ok(bytes);
+        };
+        bytes
+            .checked_add(
+                key.retained_bytes()
+                    .checked_mul(6)
+                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
+            )
+            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
+    })?;
+    if key_wire_bytes > key_bound {
+        return Err(CauseCodecError::PathAdmissionSizeOverflow);
+    }
+    owner
+        .admit_work(
+            u64::try_from(key_wire_bytes)
+                .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
+        )
+        .map_err(CauseCodecError::OutputAdmission)?;
+    let wire = wire::PathWire::of(path)?;
+    let output_bytes = wire.serialized_len()?;
+    owner
+        .admit_output_bytes(output_bytes)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    Ok(serde_json::to_value(wire)?)
+}
+
+struct ProjectedFieldsRef<'a>(&'a filament_semantic_value::catalog::projection::ProjectedFields);
+
+impl serde::Serialize for ProjectedFieldsRef<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (name, value) in self.0.iter() {
+            map.serialize_entry(name, value)?;
+        }
+        map.end()
+    }
+}
+
+/// Serialize owner-projected fields into a JSON object under the same
+/// request owner as the value path that accompanies them.
+pub fn projected_fields_json(
+    fields: &filament_semantic_value::catalog::projection::ProjectedFields,
+    owner: &mut OutputAdmission,
+) -> Result<serde_json::Value, CauseCodecError> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or_else(|| std::io::Error::other("projected field size overflow"))?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, &ProjectedFieldsRef(fields))?;
+    owner
+        .admit_output_bytes(counter.0)
+        .map_err(CauseCodecError::OutputAdmission)?;
+    Ok(serde_json::to_value(ProjectedFieldsRef(fields))?)
+}
+
+/// Project an original incomplete cause into JSON directly under its output owner.
+#[implements("FSpec-FR-331-AC-87")]
+pub fn incomplete_fields_json(
+    cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    owner: &mut OutputAdmission,
+) -> Result<Option<serde_json::Value>, CauseCodecError> {
+    use filament_semantic_value::catalog::projection::incomplete_fields_with_funding;
+    let source = cause
+        .source
+        .as_ref()
+        .ok_or(CauseCodecError::IncompleteProjection(
+            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
+        ))?;
+    let fields = incomplete_fields_with_funding(source.as_ref(), &mut |request| {
+        owner
+            .admit_value_funding(request)
+            .map_err(CauseCodecError::IncompleteProjectionAdmission)
+    })
+    .map_err(|failure| match failure {
+        filament_exact::ValueFundingError::Policy(
+            CauseCodecError::IncompleteProjectionAdmission(failure),
+        ) => CauseCodecError::IncompleteProjectionAdmission(failure),
+        filament_exact::ValueFundingError::Policy(error) => error,
+        filament_exact::ValueFundingError::Allocation { requested } => {
+            CauseCodecError::IncompleteProjectionNative(
+                IncompleteProjectionNativeFailure::Allocation { requested },
+            )
+        }
+        filament_exact::ValueFundingError::Capacity { requested } => {
+            CauseCodecError::IncompleteProjectionNative(
+                IncompleteProjectionNativeFailure::Capacity { requested },
+            )
+        }
+    })?;
+    let fields = fields.map_err(|_| {
+        CauseCodecError::IncompleteProjection(
+            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
+        )
+    })?;
+    fields
+        .map(|fields| projected_fields_json(&fields, owner))
+        .transpose()
+}
+
+fn path_output_work(path: &RuntimeValuePath) -> Result<u64, CauseCodecError> {
+    let mut units = 1_usize
+        .checked_add(path.observation.authority.len())
+        .and_then(|units| units.checked_add(path.observation.identity.len()))
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+    match &path.subject {
+        ValuePathSubject::Object(object) => {
+            let (universe_text, universe_nodes) =
+                node_text_complexity(object.universe().root_type())?;
+            let (type_text, type_nodes) = effective_text_complexity(object.object_type())?;
+            units = add_path_work(units, universe_text)?;
+            units = add_path_work(units, type_text)?;
+            units = add_path_work(units, object.object().as_str().len())?;
+            units = add_path_work(units, universe_nodes.saturating_add(type_nodes))?;
+        }
+        ValuePathSubject::Invocation {
+            invocation,
+            binding,
+        } => {
+            let add_identity = |units, authority: &str, identity: &str| {
+                add_path_work(add_path_work(units, authority.len())?, identity.len())
+            };
+            units = match invocation {
+                InvocationIdentity::Observation(identity) => {
+                    add_identity(units, &identity.authority, &identity.identity)?
+                }
+                InvocationIdentity::Document(identity) => {
+                    let units = add_identity(units, &identity.authority, &identity.identity)?;
+                    add_path_work(
+                        add_path_work(units, identity.revision_namespace.len())?,
+                        identity.revision.len(),
+                    )?
+                }
+            };
+            if let InvocationBinding::Parameter(parameter) = binding {
+                units = add_path_work(units, parameter.len())?;
+            }
+        }
+        ValuePathSubject::Population(universe) => {
+            let (text, nodes) = node_text_complexity(universe.root_type())?;
+            units = add_path_work(add_path_work(units, text)?, nodes)?;
+        }
+        ValuePathSubject::Built(occurrence) => {
+            let (text, nodes) = node_text_complexity(occurrence.node())?;
+            units = add_path_work(add_path_work(units, text)?, nodes)?;
+            units = add_path_work(units, occurrence.origin().role().as_str().len())?;
+        }
+    }
+    for step in &path.steps {
+        units = units
+            .checked_add(1)
+            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+        match step {
+            ValuePathStep::Field(name) | ValuePathStep::Member(name) => {
+                units = units
+                    .checked_add(name.len())
+                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+            }
+            ValuePathStep::OptionValue | ValuePathStep::Index(_) => {}
+            ValuePathStep::MapKey(value) => {
+                units = units
+                    .checked_add(value.retained_bytes())
+                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
+            }
+            ValuePathStep::Reference(object) => {
+                let (universe_text, universe_nodes) =
+                    node_text_complexity(object.universe().root_type())?;
+                let (type_text, type_nodes) = effective_text_complexity(object.object_type())?;
+                units = add_path_work(units, universe_text)?;
+                units = add_path_work(units, type_text)?;
+                units = add_path_work(units, object.object().as_str().len())?;
+                units = add_path_work(units, universe_nodes.saturating_add(type_nodes))?;
+            }
+        }
+    }
+    u64::try_from(units).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)
+}
+
+fn add_path_work(units: usize, amount: usize) -> Result<usize, CauseCodecError> {
+    units
+        .checked_add(amount)
+        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
+}
+
+fn node_text_complexity(node: &NodeKey) -> Result<(usize, usize), CauseCodecError> {
+    fn visit(view: NodeKeyView<'_>) -> Result<(usize, usize), CauseCodecError> {
+        let mut text = view.package().len();
+        let mut nodes = 1_usize;
+        for segment in view.path() {
+            match segment {
+                PathSegmentView::Text(segment) => text = add_path_work(text, segment.len())?,
+                PathSegmentView::Node(node) => {
+                    let (nested_text, nested_nodes) = visit(node)?;
+                    text = add_path_work(text, nested_text)?;
+                    nodes = add_path_work(nodes, nested_nodes)?;
+                }
+            }
+        }
+        Ok((text, nodes))
+    }
+    visit(node.view())
+}
+
+fn effective_text_complexity(
+    identity: &filament_exact::EffectiveId,
+) -> Result<(usize, usize), CauseCodecError> {
+    let (text, count) =
+        identity
+            .owner_chain()
+            .iter()
+            .try_fold((0_usize, 0_usize), |(text, count), original| {
+                Ok::<_, CauseCodecError>((
+                    add_path_work(
+                        add_path_work(text, original.package().len())?,
+                        original.node().len(),
+                    )?,
+                    add_path_work(count, 1)?,
+                ))
+            })?;
+    Ok((text, count))
+}
+
+fn path_identity_count(path: &RuntimeValuePath) -> Result<usize, CauseCodecError> {
+    let mut count = match &path.subject {
+        ValuePathSubject::Object(object) => {
+            let (_, universe) = node_text_complexity(object.universe().root_type())?;
+            let (_, declarations) = effective_text_complexity(object.object_type())?;
+            add_path_work(universe, declarations)?
+        }
+        ValuePathSubject::Invocation { .. } => 1,
+        ValuePathSubject::Population(universe) => node_text_complexity(universe.root_type())?.1,
+        ValuePathSubject::Built(occurrence) => {
+            add_path_work(node_text_complexity(occurrence.node())?.1, 1)?
+        }
+    };
+    for step in &path.steps {
+        if let ValuePathStep::Reference(object) = step {
+            let (_, universe) = node_text_complexity(object.universe().root_type())?;
+            let (_, declarations) = effective_text_complexity(object.object_type())?;
+            count = add_path_work(count, add_path_work(universe, declarations)?)?;
+        }
+    }
+    Ok(count)
 }
 
 pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value {
@@ -80,7 +389,7 @@ impl Verdict {
 
 /// Why a replay settled `inconclusive` (FR-072-AC-2): typed, never a
 /// display string. Each case carries both verdicts.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum DisagreementCause {
     /// The replay completed a value, and its verdict differs from the
     /// proved one.
@@ -190,26 +499,29 @@ impl DisagreementCause {
         proved: Verdict,
         replayed: Verdict,
         completed: bool,
-        witness: &WitnessCheck,
-    ) -> Option<Self> {
+        witness: WitnessCheck,
+    ) -> (Option<Self>, Option<Box<SeparatingWitnessRecord>>) {
         if !completed {
-            Some(Self::NoValue { proved, replayed })
+            (Some(Self::NoValue { proved, replayed }), None)
         } else if proved != replayed {
-            Some(Self::Verdicts { proved, replayed })
+            (Some(Self::Verdicts { proved, replayed }), None)
         } else {
             match witness {
-                WitnessCheck::Agrees(_) => None,
+                WitnessCheck::Agrees(record) => (None, record),
                 WitnessCheck::Disagrees {
                     given,
                     derived,
                     failure,
-                } => Some(Self::Witness {
-                    proved,
-                    replayed,
-                    given: given.clone(),
-                    derived: derived.clone(),
-                    failure: failure.clone(),
-                }),
+                } => (
+                    Some(Self::Witness {
+                        proved,
+                        replayed,
+                        given,
+                        derived,
+                        failure,
+                    }),
+                    None,
+                ),
             }
         }
     }
@@ -333,7 +645,7 @@ pub struct SeparationRefusal {
 
 /// FR-268: how a replay's separating witness compares, given to
 /// [`WitnessArmResult::settle`] and [`InputArmResult::settle`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum WitnessCheck {
     /// The witness agrees: the record the result carries on agreement
     /// (present exactly when the settlement basis is decisive; always
@@ -448,25 +760,6 @@ pub struct SeparatingWitnessRecord {
     pub trace_position: Option<TracePosition>,
 }
 
-impl PartialEq for SeparatingWitnessRecord {
-    fn eq(&self, other: &Self) -> bool {
-        self.quantifier == other.quantifier
-            && self.deciding_comparison == other.deciding_comparison
-            && (self.operands.as_ref().is_some_and(|left| {
-                other.operands.as_ref().is_some_and(|right| {
-                    same_element(&left[0], &right[0]) && same_element(&left[1], &right[1])
-                })
-            }) || (self.operands.is_none() && other.operands.is_none()))
-            && self.decision_path == other.decision_path
-            && self.deciding_element == other.deciding_element
-            && self.index == other.index
-            && self.value_path == other.value_path
-            && self.trace_position == other.trace_position
-    }
-}
-
-impl Eq for SeparatingWitnessRecord {}
-
 /// Two deciding elements are the same under ADR-013 O-13 semantic
 /// equality. A value holding a float has no canonical key (O-13 excludes
 /// floats from `=`), so two such values are the same exactly when they
@@ -500,19 +793,6 @@ pub struct TemporalDecisive {
     /// The sample position that supplied the decisive aggregate.
     pub position: Option<u64>,
 }
-
-impl PartialEq for TemporalDecisive {
-    fn eq(&self, other: &Self) -> bool {
-        self.quantifier == other.quantifier
-            && same_element(&self.element, &other.element)
-            && self.index == other.index
-            && self.value_path == other.value_path
-            && self.aggregate == other.aggregate
-            && self.position == other.position
-    }
-}
-
-impl Eq for TemporalDecisive {}
 
 impl TemporalDecisive {
     /// This decisive information read at trace position `position`.
@@ -612,25 +892,25 @@ impl SeparatingWitnessRecord {
                 invocation,
                 binding,
             } => {
-                invocation.authority.len()
-                    + invocation.identity.len()
+                let identity_bytes = match invocation {
+                    InvocationIdentity::Observation(invocation) => {
+                        invocation.authority.len() + invocation.identity.len()
+                    }
+                    InvocationIdentity::Document(invocation) => {
+                        invocation.authority.len()
+                            + invocation.identity.len()
+                            + invocation.revision_namespace.len()
+                            + invocation.revision.len()
+                    }
+                };
+                identity_bytes
                     + match binding {
                         InvocationBinding::Parameter(parameter) => 1 + parameter.len(),
                         InvocationBinding::Result | InvocationBinding::Receiver => 1,
                     }
             }
-            ValuePathSubject::FunctionInvocation {
-                invocation,
-                binding,
-            } => {
-                invocation.authority.len()
-                    + invocation.identity.len()
-                    + invocation.revision_namespace.len()
-                    + invocation.revision.len()
-                    + match binding {
-                        InvocationBinding::Parameter(parameter) => 1 + parameter.len(),
-                        InvocationBinding::Result | InvocationBinding::Receiver => 1,
-                    }
+            ValuePathSubject::Population(universe) => {
+                32 + crate::id_text::universe_text(universe).map_or(0, |text| text.len())
             }
             ValuePathSubject::Built(occurrence) => {
                 32 + occurrence.origin().role().as_str().len() + 8
@@ -644,6 +924,8 @@ impl SeparatingWitnessRecord {
                 ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
                 ValuePathStep::Index(_) => 8,
                 ValuePathStep::OptionValue => 1,
+                ValuePathStep::MapKey(value) => crate::result::wire::encode_state_value(value)
+                    .map_or(usize::MAX, |text| text.len()),
                 ValuePathStep::Reference(object) => 64 + object.object().as_str().len(),
             })
             .sum();
@@ -736,7 +1018,7 @@ pub(crate) fn value_bytes(value: &Value) -> usize {
 /// `TryFrom` or `Into` exists between this type and [`InputArmResult`], in
 /// either direction (FR-072-AC-1): a call site typed to accept one can
 /// never be satisfied by the other.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct WitnessArmResult {
     settlement: WitnessSettlement,
     disagreement: Option<DisagreementCause>,
@@ -768,11 +1050,8 @@ impl WitnessArmResult {
         resolved_regions: Vec<SourceRegion>,
         charges: ScalarLimits,
     ) -> Self {
-        let disagreement = DisagreementCause::of(proved, replayed, value.is_some(), &witness);
-        let record = match witness {
-            WitnessCheck::Agrees(record) if disagreement.is_none() => record,
-            WitnessCheck::Agrees(_) | WitnessCheck::Disagrees { .. } => None,
-        };
+        let (disagreement, record) =
+            DisagreementCause::of(proved, replayed, value.is_some(), witness);
         Self {
             settlement: if disagreement.is_none() {
                 WitnessSettlement::ReproducedWithEvaluatedWitness
@@ -900,7 +1179,7 @@ impl WitnessArmResult {
 /// field at all, since an `Input`-arm agreement is never decisive backend
 /// evidence -- reinforcing FR-072-AC-1's type-boundary property beyond just
 /// "no conversion impl exists".
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct InputArmResult {
     settlement: InputSettlement,
     disagreement: Option<DisagreementCause>,
@@ -924,11 +1203,11 @@ impl InputArmResult {
         replayed: Verdict,
         category: Category,
         value: Option<EvaluatedValue>,
-        witness: &WitnessCheck,
+        witness: WitnessCheck,
         resolved_regions: Vec<SourceRegion>,
         charges: ScalarLimits,
     ) -> Self {
-        let disagreement = DisagreementCause::of(proved, replayed, value.is_some(), witness);
+        let (disagreement, _) = DisagreementCause::of(proved, replayed, value.is_some(), witness);
         Self {
             settlement: if disagreement.is_none() {
                 InputSettlement::ReproducedWithoutWitness
@@ -1078,7 +1357,7 @@ impl ObservedTemporalParity {
 /// FR-072's observed temporal replay result. It keeps the packet position,
 /// evaluator value (including insufficient-data and incomplete details),
 /// undefined locus, and replay-parity cause as typed members.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ObservedTemporalResult {
     settlement: ObservedTemporalSettlement,
     position: TemporalPosition,
@@ -1197,9 +1476,11 @@ impl ObservedTemporalResult {
             TemporalOutcome::FamilyIncomplete(cause) => std::mem::size_of_val(cause)
                 .saturating_add(cause.code.len())
                 .saturating_add(cause.cause.len())
-                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
-                    fields.iter().fold(0usize, |bytes, (key, value)| {
-                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
+                    fields.map_or(0, |fields| {
+                        fields.iter().fold(0usize, |bytes, (key, value)| {
+                            bytes.saturating_add(key.len()).saturating_add(value.len())
+                        })
                     })
                 })),
             TemporalOutcome::MissingFairnessPremise { constraint } => {
@@ -1231,7 +1512,7 @@ impl ObservedTemporalResult {
 /// `Witness`-arm and `Input`-arm result types. No shared, arm-agnostic
 /// Boolean or flag represents agreement across both arms; a caller must
 /// match on the arm to read a settlement.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ReplayResult {
     /// The `Witness`-arm result.
     Witness(WitnessArmResult),
@@ -1553,7 +1834,37 @@ pub fn read_bounded(
 mod tests {
     use super::*;
     use crate::bounds::DEFAULT_INPUT_BYTES;
+    use filament_semantic_value::value_path::{ObservationIdentity, ValuePathSubject};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    fn runtime_path_materialization_refuses_before_wire_encoding_when_output_is_exhausted() {
+        let identity = |name: &str| ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: name.to_owned(),
+        };
+        let path = RuntimeValuePath {
+            observation: identity("q1"),
+            subject: ValuePathSubject::Invocation {
+                invocation: InvocationIdentity::Observation(identity("i1")),
+                binding: InvocationBinding::Result,
+            },
+            steps: vec![ValuePathStep::Member("field".to_owned())],
+        };
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000,
+            output_bytes: 1,
+        });
+
+        assert!(matches!(
+            runtime_value_path_json(&path, Some(&mut owner)),
+            Err(CauseCodecError::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }
+            ))
+        ));
+        assert_eq!(owner.output_bytes(), 0);
+    }
 
     fn regions() -> Vec<SourceRegion> {
         use fsl_foundation::source::provenance::RawSourceRef;
@@ -1577,6 +1888,39 @@ mod tests {
         }
     }
 
+    fn projected_test_fields() -> filament_semantic_value::catalog::projection::ProjectedFields {
+        use filament_semantic_value::catalog::projection::{
+            incomplete_fields_with_funding, FieldFormatter, ProjectedFields, ProjectionFailure,
+        };
+        use filament_semantic_value::incomplete::IncompleteCoded;
+        use std::convert::Infallible;
+
+        #[derive(Debug)]
+        struct Cause;
+
+        impl IncompleteCoded for Cause {
+            fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "semantic_incomplete",
+                    "missing-value",
+                )
+            }
+
+            fn project_incomplete_fields(
+                &self,
+                output: &mut FieldFormatter<'_>,
+            ) -> Result<Option<()>, ProjectionFailure> {
+                output.text("field", "Aλ")?;
+                Ok(Some(()))
+            }
+        }
+
+        incomplete_fields_with_funding(&Cause, &mut |_| Ok::<(), Infallible>(()))
+            .expect("the test owner accepts every field projection request")
+            .expect("the test cause provides fields")
+            .expect("the field projection is available")
+    }
+
     #[test]
     fn native_string_result_size_uses_utf8_bytes() {
         assert_eq!(value_bytes(&Value::String("Aλ雪".to_owned())), 6);
@@ -1590,13 +1934,17 @@ mod tests {
     fn bounded_family_incomplete_result_counts_owned_field_bytes() {
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
 
-        let fields = Some(BTreeMap::from([("field".to_owned(), "Aλ".to_owned())]));
+        let fields = Some(projected_test_fields());
         let replay = || {
             let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
                 code: "semantic_incomplete".to_owned(),
                 cause: "missing-value".to_owned(),
-                fields: fields.clone(),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
+                    fields.clone(),
+                ),
                 occurrence_index: Some(2),
+                value_path: None,
+                source: None,
             });
             ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
                 ObservedTemporalKind::Formula,
@@ -1616,8 +1964,10 @@ mod tests {
             TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
                 code: "semantic_incomplete".to_owned(),
                 cause: "missing-value".to_owned(),
-                fields: None,
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
                 occurrence_index: Some(2),
+                value_path: None,
+                source: None,
             }),
             None,
             charges(),
@@ -1629,21 +1979,20 @@ mod tests {
 
         let exact = ReplayLimits::default()
             .with_input_bytes(u64::try_from(measured).expect("small family-incomplete result"));
-        assert!(read_bounded(result.clone(), exact).is_ok());
+        assert!(read_bounded(replay(), exact).is_ok());
         let one_short = ReplayLimits::default()
             .with_input_bytes(u64::try_from(measured - 1).expect("small family-incomplete result"));
-        assert_eq!(
-            read_bounded(result, one_short),
-            Err(BoundExceeded {
-                bound: one_short.input_bytes,
-                actual: u128::try_from(measured).expect("small family-incomplete result"),
-            })
-        );
+        assert!(matches!(
+            read_bounded(replay(), one_short),
+            Err(BoundExceeded { bound, actual })
+                if bound == one_short.input_bytes
+                    && actual == u128::try_from(measured).expect("small family-incomplete result")
+        ));
     }
 
     fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
         use filament_exact::{Origin, Role};
-        use fsl_eval::value::ObservationIdentity;
+        use filament_semantic_value::value_path::ObservationIdentity;
         SeparatingWitnessRecord {
             quantifier: Some(OccurrenceKey::new(
                 crate::fixture_node(7),
@@ -1857,7 +2206,7 @@ mod tests {
             Verdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             regions(),
             charges(),
         );
@@ -1912,7 +2261,7 @@ mod tests {
             Verdict::from_category(Category::Refusal),
             Category::Refusal,
             Some(EvaluatedValue::Boolean(false)),
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             regions(),
             charges(),
         );
@@ -1954,7 +2303,7 @@ mod tests {
             violation,
             Category::Violation,
             None,
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             regions(),
             charges(),
         );

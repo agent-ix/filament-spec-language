@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-331 diagnostics: original native data, canonical endpoints and strict reading.
+
+use ix_trace_rs::implements;
+
+use filament_exact::{NodeKey, Origin};
+use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::budget::{
+    BudgetStop, DiagnosticBudget, DiagnosticCause, DiagnosticGrant, DiagnosticMeasurement,
+    DiagnosticProjectionError as FoundationProjectionError, DiagnosticUsage,
+    DiagnosticWarningStream, DiagnosticWireError,
+};
+use fsl_foundation::diagnostic::LoadBufferingWarning;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::sync::Arc;
+
+use super::TransitionIdentity;
+use crate::outcome::WireLocus;
+use fsl_foundation::RequestIndex;
+
+pub use fsl_foundation::budget::{DiagnosticItemContext, DiagnosticReadContext};
+
+/// Why a stream cannot be accepted against the caller's actual request context.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum DiagnosticReadError {
+    /// New streams need caller grant and route facts.
+    #[error("diagnostic reading requires the caller's grant and route context")]
+    ContextRequired,
+    /// The exact pair is absent from the actual native owners' registries.
+    #[error("native diagnostic pair {code}/{cause} is not registered")]
+    UnknownNativeDiagnostic {
+        /// The original code family.
+        code: String,
+        /// The original closed cause.
+        cause: String,
+    },
+    /// A declared kernel diagnostic omitted one of its required string fields.
+    #[error("native diagnostic payload {code}/{cause} is incomplete")]
+    NativeDiagnosticPayload {
+        /// The original code family.
+        code: String,
+        /// The original closed cause.
+        cause: String,
+    },
+    /// A required route has no explicit diagnostic grant.
+    #[error("applicable diagnostic route has no caller grant")]
+    GrantRequired,
+    /// A result-settled applicable item omitted its required stream.
+    #[error("applicable item {0:?} omitted its diagnostic stream")]
+    MissingStream(RequestIndex),
+    /// A stream appears without a grant, on another route or beside a disposition.
+    #[error("diagnostic stream is inapplicable to item {0:?}")]
+    InapplicableStream(RequestIndex),
+    /// The caller supplied no actual route fact for this item, or supplied two.
+    #[error("diagnostic route context is absent or repeated for item {0:?}")]
+    ItemContext(RequestIndex),
+    /// A cumulative snapshot exceeds its actual grant.
+    #[error("diagnostic usage exceeds the caller grant on item {0:?}")]
+    UsageExceeded(RequestIndex),
+    /// A snapshot goes backwards in the actual supplied settlement order.
+    #[error("diagnostic usage decreased in settlement order on item {0:?}")]
+    UsageDecreased(RequestIndex),
+    /// Legacy pairs duplicate the pair producer's new stream.
+    #[error("load-buffering pairs are duplicated outside the stream on item {0:?}")]
+    DuplicatedPairs(RequestIndex),
+}
+
+#[implements("FSpec-FR-331-AC-81")]
+pub(crate) fn validate_diagnostic_context<'a>(
+    context: &DiagnosticReadContext<'_>,
+    mut record: impl FnMut(RequestIndex) -> Option<(Option<&'a RecordedDiagnosticStream>, bool)>,
+) -> Result<(), DiagnosticReadError> {
+    let mut previous: Option<DiagnosticUsage> = None;
+    for (position, item) in context.items.iter().enumerate() {
+        if context.items[..position]
+            .iter()
+            .any(|prior| prior.request_index == item.request_index)
+        {
+            return Err(DiagnosticReadError::ItemContext(item.request_index));
+        }
+        let (stream, legacy_pairs) = record(item.request_index)
+            .ok_or(DiagnosticReadError::ItemContext(item.request_index))?;
+        let required = item.applicable && !item.disposition_settled;
+        if required && context.grant.is_none() {
+            return Err(DiagnosticReadError::GrantRequired);
+        }
+        match (stream, required, context.grant) {
+            (None, true, _) => return Err(DiagnosticReadError::MissingStream(item.request_index)),
+            (Some(_), false, _) | (Some(_), _, None) => {
+                return Err(DiagnosticReadError::InapplicableStream(item.request_index))
+            }
+            (Some(stream), true, Some(grant)) => {
+                if legacy_pairs {
+                    return Err(DiagnosticReadError::DuplicatedPairs(item.request_index));
+                }
+                if !stream.usage_within(grant) {
+                    return Err(DiagnosticReadError::UsageExceeded(item.request_index));
+                }
+                let usage = stream.usage();
+                if previous.is_some_and(|previous| {
+                    usage.work_units < previous.work_units
+                        || usage.retained_bytes < previous.retained_bytes
+                }) {
+                    return Err(DiagnosticReadError::UsageDecreased(item.request_index));
+                }
+                previous = Some(usage);
+            }
+            (None, false, _) => {}
+        }
+    }
+    Ok(())
+}
+
+/// The shared leaf-owned cause with this format's actual source point.
+pub type RecordedDiagnosticCause = DiagnosticCause<DiagnosticWhere>;
+
+/// A source-point reservation or allocation failure, retaining the original stop.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum DiagnosticProjectionError {
+    /// The genuine role has no admitted FR-322 occurrence spelling.
+    #[error("native occurrence role has no provider locus spelling")]
+    OccurrenceRole,
+    /// The actual diagnostic owner denied a required charge.
+    #[error("diagnostic point stopped: {0:?}")]
+    Budget(BudgetStop),
+    /// The admitted point traversal could not allocate its storage.
+    #[error("diagnostic point allocation failed for {requested} bytes")]
+    Allocation {
+        /// The requested traversal storage.
+        requested: u64,
+    },
+    /// The original cause has no admitted representation without invented data.
+    #[error(transparent)]
+    Wire(#[from] DiagnosticWireError),
+}
+
+impl From<BudgetStop> for DiagnosticProjectionError {
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn from(stop: BudgetStop) -> Self {
+        Self::Budget(stop)
+    }
+}
+
+type NativeStream = DiagnosticWarningStream<ModelTransition, RecordedDiagnosticCause>;
+
+/// The existing FR-331 evaluation-point envelope for an actual native occurrence.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticWhere {
+    #[serde(deserialize_with = "fsl_foundation::serde_object::from_object")]
+    locus: WireLocus,
+    #[serde(skip)]
+    payload_bytes: Option<u128>,
+}
+
+impl DiagnosticWhere {
+    /// Preserve the node and occurrence actually supplied by native evaluation.
+    /// Charges the same diagnostic owner before traversal storage or role copying.
+    ///
+    /// # Errors
+    /// Preserves the original charge denial or an admitted allocation failure.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    pub fn from_occurrence(
+        point: &OccurrenceKey,
+        owner: &DiagnosticBudget,
+    ) -> Result<Self, DiagnosticProjectionError> {
+        Self::encode_occurrence(point.node(), point.origin(), owner)
+    }
+
+    /// Encode the actual borrowed node and origin supplied by native preparation.
+    ///
+    /// # Errors
+    /// Preserves the original charge denial or an admitted allocation failure.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    pub fn from_native_parts(
+        node: &NodeKey,
+        origin: &Origin,
+        owner: &DiagnosticBudget,
+    ) -> Result<Self, FoundationProjectionError> {
+        Self::encode_occurrence(node, origin, owner).map_err(|error| match error {
+            DiagnosticProjectionError::OccurrenceRole => FoundationProjectionError::OccurrenceRole,
+            DiagnosticProjectionError::Budget(stop) => FoundationProjectionError::Budget(stop),
+            DiagnosticProjectionError::Allocation { requested } => {
+                FoundationProjectionError::Allocation { requested }
+            }
+            DiagnosticProjectionError::Wire(error) => FoundationProjectionError::Wire(error),
+        })
+    }
+
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn encode_occurrence(
+        node: &NodeKey,
+        origin: &Origin,
+        owner: &DiagnosticBudget,
+    ) -> Result<Self, DiagnosticProjectionError> {
+        if fsl_package::occurrence_role(origin.role().as_str()).is_none() {
+            return Err(DiagnosticProjectionError::OccurrenceRole);
+        }
+        struct Admission<'a> {
+            owner: &'a DiagnosticBudget,
+            stack: u64,
+        }
+        impl super::DiagnosticNodeAdmission for Admission<'_> {
+            type Error = DiagnosticProjectionError;
+            fn visit(&mut self) -> Result<(), Self::Error> {
+                self.owner
+                    .charge(filament_exact::Charge::new(
+                        filament_exact::ChargePoint::ModelCandidate,
+                    ))
+                    .map_err(Into::into)
+            }
+            fn reserve(&mut self, bytes: u64) -> Result<(), Self::Error> {
+                self.owner.retain(bytes.saturating_sub(self.stack))?;
+                self.stack = bytes;
+                Ok(())
+            }
+            fn allocation(&mut self, requested: u64) -> Self::Error {
+                DiagnosticProjectionError::Allocation { requested }
+            }
+        }
+        let node_bytes = super::measure_diagnostic_node(node, &mut Admission { owner, stack: 0 })?;
+        let role_bytes = u64::try_from(origin.role().as_str().len()).unwrap_or(u64::MAX);
+        owner.retain(role_bytes)?;
+        let payload_bytes = node_bytes
+            .saturating_add(u128::from(role_bytes))
+            .saturating_add(u128::try_from(std::mem::size_of::<WireLocus>()).unwrap_or(u128::MAX));
+        Ok(Self {
+            locus: WireLocus::of_parts(node, origin),
+            payload_bytes: Some(payload_bytes),
+        })
+    }
+
+    #[implements("FR-069-AC-4")]
+    pub(crate) fn measure<E>(
+        &self,
+        node_bytes: &mut impl FnMut(&filament_exact::NodeKey) -> Result<u128, E>,
+    ) -> Result<u128, E> {
+        match self.payload_bytes {
+            Some(bytes) => Ok(bytes),
+            None => self.locus.diagnostic_payload_bytes(node_bytes),
+        }
+    }
+}
+
+#[implements("FSpec-FR-331-AC-80")]
+fn registered_native_pair(code: &str, cause: &str) -> bool {
+    [
+        fsl_foundation::CATALOG_PAIRS,
+        fsl_semantics::CATALOG_PAIRS,
+        fsl_eval::CATALOG_PAIRS,
+        fsl_package::CATALOG_PAIRS,
+        crate::CATALOG_PAIRS,
+    ]
+    .into_iter()
+    .flatten()
+    .any(|pair| pair.code() == code && pair.cause() == cause)
+        || crate::spine::kernel_diagnostic_pair(code, cause)
+}
+
+/// A producer stream shared by the native model record and terminal projection.
+/// Empty completion and fixed-data stops need no heap envelope, including when
+/// retained_bytes is zero. Nonempty evidence uses a reservation made before work.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordedDiagnosticStream(Storage);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Zero retained-byte grants require fixed inline stop storage without a heap allocation"
+)]
+enum Storage {
+    Inline(NativeStream),
+    Shared(Arc<NativeStream>),
+}
+
+/// Storage and two retained references admitted before diagnostic production.
+/// Finishing moves the existing warning vector and stop without another charge.
+#[derive(Debug)]
+pub struct DiagnosticStreamReservation {
+    _private: (),
+}
+
+impl DiagnosticStreamReservation {
+    /// Bytes charged for the shared envelope and its model/terminal references.
+    #[implements("FR-226-AC-13")]
+    pub fn retained_bytes() -> u64 {
+        u64::try_from(std::mem::size_of::<NativeStream>())
+            .unwrap_or(u64::MAX)
+            .saturating_add(
+                u64::try_from(2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>())
+                    .unwrap_or(u64::MAX),
+            )
+            .saturating_add(
+                u64::try_from(2 * std::mem::size_of::<Arc<NativeStream>>()).unwrap_or(u64::MAX),
+            )
+    }
+
+    /// Reserve this storage from the actual request-wide owner before work.
+    ///
+    /// # Errors
+    /// Preserves the exact denied retention/cancellation record.
+    #[implements("FR-226-AC-13")]
+    pub fn new(owner: &DiagnosticBudget) -> Result<Self, BudgetStop> {
+        owner.retain(Self::retained_bytes())?;
+        Ok(Self { _private: () })
+    }
+
+    /// Move an original completed or stopped stream into the admitted envelope.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79")]
+    pub fn finish(self, stream: NativeStream) -> RecordedDiagnosticStream {
+        RecordedDiagnosticStream(Storage::Shared(Arc::new(stream)))
+    }
+}
+
+impl RecordedDiagnosticStream {
+    /// Retain an empty completion or a fixed-data empty stop without allocation.
+    ///
+    /// # Errors
+    /// Returns the original stream unchanged when shared storage is required.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-81")]
+    #[expect(
+        clippy::result_large_err,
+        reason = "Return the original stream by move without allocating after a zero-retained-byte stop"
+    )]
+    pub fn from_inline(stream: NativeStream) -> Result<Self, NativeStream> {
+        let admissible = match &stream {
+            DiagnosticWarningStream::Complete { warnings, .. } => warnings.is_empty(),
+            DiagnosticWarningStream::Incomplete {
+                warnings, cause, ..
+            } => warnings.is_empty() && cause.is_fixed_storage(),
+        };
+        if admissible {
+            Ok(Self(Storage::Inline(stream)))
+        } else {
+            Err(stream)
+        }
+    }
+
+    /// The original stream, with its native transition identities and typed stop.
+    #[implements("FSpec-FR-331-AC-80")]
+    pub fn native(&self) -> &NativeStream {
+        match &self.0 {
+            Storage::Inline(stream) => stream,
+            Storage::Shared(stream) => stream,
+        }
+    }
+
+    #[implements("FSpec-FR-331-AC-80")]
+    pub(crate) fn validate_catalog(&self) -> Result<(), DiagnosticReadError> {
+        if let DiagnosticWarningStream::Incomplete {
+            cause: diagnostic, ..
+        } = self.native()
+        {
+            if let Some((code, cause)) = diagnostic.catalog_pair() {
+                if !registered_native_pair(code, cause) {
+                    return Err(DiagnosticReadError::UnknownNativeDiagnostic {
+                        code: code.into(),
+                        cause: cause.into(),
+                    });
+                }
+                if crate::spine::kernel_diagnostic_fields(code).is_some_and(|fields| {
+                    fields
+                        .iter()
+                        .any(|name| !diagnostic.catalog_detail_is_text(name))
+                }) {
+                    return Err(DiagnosticReadError::NativeDiagnosticPayload {
+                        code: code.into(),
+                        cause: cause.into(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The cumulative request-owner usage at this stream's settlement.
+    #[implements("FSpec-FR-331-AC-79")]
+    pub fn usage(&self) -> DiagnosticUsage {
+        match self.native() {
+            DiagnosticWarningStream::Complete { usage, .. }
+            | DiagnosticWarningStream::Incomplete { usage, .. } => *usage,
+        }
+    }
+
+    /// Check the actual caller grant; a standalone decoder has no such authority.
+    #[implements("FSpec-FR-331-AC-81")]
+    pub fn usage_within(&self, grant: &DiagnosticGrant) -> bool {
+        let usage = self.usage();
+        usage.work_units <= grant.scalar_limits.work_units
+            && usage.retained_bytes <= grant.retained_bytes
+    }
+
+    #[implements("FR-069-AC-4")]
+    pub(crate) fn measured_bytes<E>(
+        &self,
+        node_bytes: &mut impl FnMut(&filament_exact::NodeKey) -> Result<u128, E>,
+    ) -> Result<u128, E> {
+        let (warnings, cause) = match self.native() {
+            DiagnosticWarningStream::Complete { warnings, .. } => (warnings, None),
+            DiagnosticWarningStream::Incomplete {
+                warnings, cause, ..
+            } => (warnings, Some(cause)),
+        };
+        let mut bytes = u128::try_from(std::mem::size_of::<Self>()).unwrap_or(u128::MAX);
+        for warning in warnings {
+            let LoadBufferingWarning::LoadBufferingShape { load, store } = warning;
+            bytes = bytes
+                .saturating_add(
+                    u128::try_from(std::mem::size_of::<LoadBufferingWarning<ModelTransition>>())
+                        .unwrap_or(u128::MAX),
+                )
+                .saturating_add(TransitionIdentity::borrowed(load).retained_payload_bytes())
+                .saturating_add(TransitionIdentity::borrowed(store).retained_payload_bytes());
+        }
+        if let Some(cause) = cause {
+            // Each source point and each original kernel key shares this reader's
+            // explicit traversal admission rather than the producer's usage.
+            struct Measurement<'a, F>(&'a mut F);
+            impl<F, E> DiagnosticMeasurement<DiagnosticWhere> for Measurement<'_, F>
+            where
+                F: FnMut(&filament_exact::NodeKey) -> Result<u128, E>,
+            {
+                type Error = E;
+                fn point(&mut self, point: &DiagnosticWhere) -> Result<u128, E> {
+                    point.measure(self.0)
+                }
+                fn node(&mut self, key: &filament_exact::NodeKey) -> Result<u128, E> {
+                    (self.0)(key)
+                }
+            }
+            bytes = bytes.saturating_add(cause.measured_bytes(&mut Measurement(node_bytes))?);
+        }
+        Ok(bytes)
+    }
+}
+
+impl Serialize for RecordedDiagnosticStream {
+    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.validate_catalog().map_err(serde::ser::Error::custom)?;
+        self.native()
+            .serialize_with_transition(serializer, TransitionIdentity::borrowed)
+    }
+}
+
+impl<'de> Deserialize<'de> for RecordedDiagnosticStream {
+    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-80")]
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        let stream: DiagnosticWarningStream<TransitionIdentity<'static>, RecordedDiagnosticCause> =
+            DiagnosticWarningStream::deserialize(decoder)?;
+        let transitions = |warnings: Vec<LoadBufferingWarning<TransitionIdentity<'static>>>| {
+            warnings
+                .into_iter()
+                .map(|warning| {
+                    let LoadBufferingWarning::LoadBufferingShape { load, store } = warning;
+                    LoadBufferingWarning::LoadBufferingShape {
+                        load: load.into_model(),
+                        store: store.into_model(),
+                    }
+                })
+                .collect()
+        };
+        let stream = match stream {
+            DiagnosticWarningStream::Complete { warnings, usage } => {
+                DiagnosticWarningStream::Complete {
+                    warnings: transitions(warnings),
+                    usage,
+                }
+            }
+            DiagnosticWarningStream::Incomplete {
+                warnings,
+                cause,
+                usage,
+            } => DiagnosticWarningStream::Incomplete {
+                warnings: transitions(warnings),
+                cause,
+                usage,
+            },
+        };
+        // Reading is admitted by its input owner; it cannot mint producer usage.
+        let stream = Self(Storage::Shared(Arc::new(stream)));
+        stream
+            .validate_catalog()
+            .map_err(serde::de::Error::custom)?;
+        Ok(stream)
+    }
+}

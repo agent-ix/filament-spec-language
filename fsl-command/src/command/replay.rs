@@ -136,14 +136,18 @@ pub(super) fn run_bytes(
         Vec::new(),
     )?;
     caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
-    let packages =
-        fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
-            .map_err(|refusal| fsl_replay::ReplayRefusal::DomainPackages(Box::new(refusal)));
-    let result = packages.and_then(|packages| fsl_replay::replay(request, &packages, limits));
+    let work_units = request.accounting_limits().work_units;
+    let result = fsl_replay::replay(request, limits);
     match result {
-        Ok(result) => {
+        Ok(mut result) => {
+            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units,
+                    output_bytes: caller.emit_output_bytes(),
+                },
+            );
             let row = result
-                .to_function_json()
+                .to_function_json(Some(&mut output_owner))
                 .map_err(|error| RunCause::ReplayOutput {
                     outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
                         0, &error,

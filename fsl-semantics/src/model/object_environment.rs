@@ -25,6 +25,62 @@ use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use filament_semantic_value::object_closure::ObjectClosure;
 use ix_trace_rs::implements;
 
+mod indices;
+mod overlay;
+mod projection;
+mod retained;
+pub use indices::{
+    visit_reference_origin_writes, ReferenceOriginIndexStorageSink, ReferenceOriginIndices,
+};
+pub(crate) use overlay::copy_field_identity_parts_with_budget;
+pub use projection::ReferenceOriginProjectionError;
+pub use retained::{ReferenceOriginComparison, ReferenceOriginStorageSink};
+
+/// Actual assigned holder/field identities that shadow admitted origins.
+/// Empty assigned values remain writes; this mask never authenticates a value.
+#[derive(Clone, Debug, Default)]
+pub struct ReferenceOriginWrites {
+    entries: BTreeSet<(DeclarationKey, String, DeclarationKey)>,
+}
+
+impl ReferenceOriginWrites {
+    /// Start an empty write history; admission remains the caller's expense.
+    #[implements("FR-226-AC-9")]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record the actual field assignment, preserving ordered native keys.
+    #[implements("FR-226-AC-9")]
+    pub fn insert(&mut self, row: (DeclarationKey, String, DeclarationKey)) -> bool {
+        self.entries.insert(row)
+    }
+
+    /// Whether this exact holder/field identity has been assigned.
+    #[implements("FR-226-AC-9")]
+    pub fn contains(&self, row: &(DeclarationKey, String, DeclarationKey)) -> bool {
+        self.entries.contains(row)
+    }
+
+    /// The actual retained assignment count.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether no assignments have been recorded.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Visit original assignment identities in their native order.
+    #[implements("FR-226-AC-9")]
+    pub fn iter(
+        &self,
+    ) -> std::collections::btree_set::Iter<'_, (DeclarationKey, String, DeclarationKey)> {
+        self.entries.iter()
+    }
+}
+
 /// The explicitly selected population of one reference occurrence. These
 /// facts accompany values; constructing this record does not authenticate it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -196,10 +252,32 @@ impl Default for ReferenceOrigins {
     }
 }
 
-type FieldOriginIndex = BTreeMap<NodeKey, BTreeMap<String, BTreeMap<FieldRef, ReferenceOrigins>>>;
-type ContextOriginIndex = BTreeMap<ObjectReference, BTreeMap<FieldRef, ReferenceOrigins>>;
+/// The original admitted holder/field origin index.
+pub type FieldOriginIndex =
+    BTreeMap<NodeKey, BTreeMap<String, BTreeMap<FieldRef, ReferenceOrigins>>>;
+/// The original admitted context-field origin index.
+pub type ContextOriginIndex = BTreeMap<ObjectReference, BTreeMap<FieldRef, ReferenceOrigins>>;
 
 impl ReferenceOrigins {
+    /// Share only this selected view's original backing and locus handles.
+    /// The caller retains their payload separately in the same storage ledger.
+    ///
+    /// # Errors
+    /// The original admission refusal, before either outgoing handle is copied.
+    #[implements("FR-226-AC-13")]
+    pub fn try_clone_with_budget(
+        &self,
+        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+    ) -> Result<Self, filament_exact::ReservationDenied> {
+        for present in [self.backing.is_some(), self.locus.is_some()] {
+            if present {
+                budget.work(1)?;
+                budget.reserve(8)?;
+            }
+        }
+        Ok(self.clone())
+    }
+
     /// Move existing validated supplied paths into the shared prefix arena.
     pub fn from_parts(
         references: Vec<ReferenceOccurrence>,
@@ -530,6 +608,7 @@ pub struct ObjectEnvironment {
     /// Exact declared population nodes and their normalized member types.
     population_provenance: Arc<BTreeMap<NodeKey, PopulationProvenance>>,
     field_origins: Option<Arc<FieldOriginIndex>>,
+    field_origin_delta: Option<Arc<FieldOriginIndex>>,
     context_origins: Option<Arc<ContextOriginIndex>>,
     /// The FR-106 check-7 population closure rooted at each declared
     /// population, retaining the snapshot's exact reference provenance.
@@ -561,29 +640,136 @@ pub struct PlacePresences {
     pub slots: BTreeMap<(ObjectReference, String), Vec<bool>>,
 }
 
+/// Original immutable root policy: one entry/header and one outgoing reference.
+/// Payload entries already belong to the moved constructor input.
+#[implements("FR-226-AC-13")]
+fn admit_arc(
+    payload: std::alloc::Layout,
+    budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+) -> Result<(), filament_exact::ReservationDenied> {
+    budget.work(1)?;
+    budget.reserve(256 + 8)?;
+    let header = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>();
+    let (allocation, _) = header
+        .extend(payload)
+        .map_err(|_| filament_exact::ReservationDenied)?;
+    budget.permit_allocation(allocation.pad_to_align().size())
+}
+
 impl ObjectEnvironment {
     /// The environment over `objects`, with no population recorded yet.
+    #[implements("FR-226-AC-13")]
     pub fn new(objects: ObjectClosure) -> Self {
-        Self {
-            objects: Arc::new(objects),
-            field_overrides: Arc::new(BTreeMap::new()),
+        match Self::new_using(objects, &mut |_| Ok::<_, std::convert::Infallible>(())) {
+            Ok(environment) => environment,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Move the admitted closure into the same environment constructor policy.
+    ///
+    /// # Errors
+    /// The original work/storage/allocation admission denial before a new root.
+    #[implements("FR-226-AC-13")]
+    pub fn new_with_budget(
+        objects: ObjectClosure,
+        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<Self, filament_exact::ReservationDenied> {
+        Self::new_using(objects, &mut |layout| admit_arc(layout, budget))
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn new_using<E>(
+        objects: ObjectClosure,
+        before_arc: &mut impl FnMut(std::alloc::Layout) -> Result<(), E>,
+    ) -> Result<Self, E> {
+        fn shared<T, E>(
+            value: T,
+            before: &mut impl FnMut(std::alloc::Layout) -> Result<(), E>,
+        ) -> Result<Arc<T>, E> {
+            before(std::alloc::Layout::new::<T>())?;
+            Ok(Arc::new(value))
+        }
+        Ok(Self {
+            objects: shared(objects, before_arc)?,
+            field_overrides: shared(BTreeMap::new(), before_arc)?,
             populations: BTreeMap::new(),
-            out_of_range: Arc::new(Vec::new()),
+            out_of_range: shared(Vec::new(), before_arc)?,
             unresolved_references: false,
             extents: None,
-            population_sizes: Arc::new(BTreeMap::new()),
-            references: Arc::new(Vec::new()),
-            population_members: Arc::new(BTreeMap::new()),
-            population_completeness: Arc::new(BTreeMap::new()),
-            population_provenance: Arc::new(BTreeMap::new()),
+            population_sizes: shared(BTreeMap::new(), before_arc)?,
+            references: shared(Vec::new(), before_arc)?,
+            population_members: shared(BTreeMap::new(), before_arc)?,
+            population_completeness: shared(BTreeMap::new(), before_arc)?,
+            population_provenance: shared(BTreeMap::new(), before_arc)?,
             field_origins: None,
+            field_origin_delta: None,
             context_origins: None,
-            population_reference_closures: Arc::new(BTreeMap::new()),
-            history: Arc::new(BTreeMap::new()),
+            population_reference_closures: shared(BTreeMap::new(), before_arc)?,
+            history: shared(BTreeMap::new(), before_arc)?,
             read_log: None,
             place_presence: PlacePresences::default(),
             step_position: None,
-        }
+        })
+    }
+
+    /// Move the admitted extents under the caller's original root admission.
+    ///
+    /// # Errors
+    /// The original caller denial, before allocating the immutable root.
+    #[implements("FR-226-AC-13")]
+    pub fn with_extents_with_budget(
+        self,
+        value: RelationshipExtents,
+        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<Self, filament_exact::ReservationDenied> {
+        admit_arc(std::alloc::Layout::new::<RelationshipExtents>(), budget)?;
+        Ok(self.with_extents(value))
+    }
+
+    /// Move the admitted population sizes under the caller's original root admission.
+    ///
+    /// # Errors
+    /// The original caller denial, before allocating the immutable root.
+    #[implements("FR-226-AC-13")]
+    pub fn with_population_sizes_with_budget(
+        self,
+        value: BTreeMap<String, u64>,
+        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<Self, filament_exact::ReservationDenied> {
+        admit_arc(std::alloc::Layout::new::<BTreeMap<String, u64>>(), budget)?;
+        Ok(self.with_population_sizes(value))
+    }
+
+    /// Move the admitted population members under the caller's original root admission.
+    ///
+    /// # Errors
+    /// The original caller denial, before allocating the immutable root.
+    #[implements("FR-226-AC-13")]
+    pub fn with_population_members_with_budget(
+        self,
+        value: BTreeMap<String, Vec<ObjectReference>>,
+        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<Self, filament_exact::ReservationDenied> {
+        admit_arc(
+            std::alloc::Layout::new::<BTreeMap<String, Vec<ObjectReference>>>(),
+            budget,
+        )?;
+        Ok(self.with_population_members(value))
+    }
+
+    /// Move the admitted population completeness under the caller's original root admission.
+    ///
+    /// # Errors
+    /// The original caller denial, before allocating the immutable root.
+    #[implements("FR-226-AC-13")]
+    pub fn with_population_completeness_with_budget(
+        self,
+        value: BTreeMap<String, bool>,
+        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<Self, filament_exact::ReservationDenied> {
+        admit_arc(std::alloc::Layout::new::<BTreeMap<String, bool>>(), budget)?;
+        Ok(self.with_population_completeness(value))
     }
 
     /// This environment read at the protocol position `position`, so a step
@@ -764,17 +950,20 @@ impl ObjectEnvironment {
 
     /// The admitted field's exact targets and unavailable subtrees, addressed
     /// by its explicitly declared holder population, local key and field.
+    #[implements("FR-226-AC-9")]
     pub fn field_reference_origins(
         &self,
         population: &NodeKey,
         owner: &str,
         field: &FieldRef,
     ) -> Option<&ReferenceOrigins> {
-        self.field_origins
-            .as_ref()?
-            .get(population)?
-            .get(owner)?
-            .get(field)
+        indices::field_origins_in(
+            self.field_origins.as_ref(),
+            self.field_origin_delta.as_ref(),
+            population,
+            owner,
+            field,
+        )
     }
 
     /// The field origins of the context explicitly attached by this snapshot.
@@ -786,6 +975,7 @@ impl ObjectEnvironment {
         self.context_origins.as_ref()?.get(owner)?.get(field)
     }
 
+    #[implements("FR-226-AC-9")]
     pub(crate) fn with_field_reference_origins(
         mut self,
         rows: impl IntoIterator<Item = (NodeKey, String, FieldRef, ReferenceOrigins)>,
@@ -807,6 +997,7 @@ impl ObjectEnvironment {
             }
         }
         self.field_origins = (!index.is_empty()).then(|| Arc::new(index));
+        self.field_origin_delta = None;
         self
     }
 

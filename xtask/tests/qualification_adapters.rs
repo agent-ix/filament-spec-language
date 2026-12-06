@@ -1397,13 +1397,13 @@ fn replay_fixture_source(source: &str) -> Fixture {
             parameter: selected.site.parameters[0].1.clone(),
             value: fsl_replay::WitnessValue::Integer(1),
         }]),
-        invocation: Some(fsl_replay::InvocationDocumentRef {
+        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "commits".to_owned(),
             revision: "a1".to_owned(),
         }),
-        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "commits".to_owned(),
@@ -1489,13 +1489,13 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         &emitted,
         &models,
         limits,
-        fsl_replay::InvocationDocumentRef {
+        filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "commits".to_owned(),
             revision: "a1".to_owned(),
         },
-        fsl_replay::InvocationDocumentRef {
+        filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
             revision_namespace: "commits".to_owned(),

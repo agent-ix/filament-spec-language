@@ -8,10 +8,12 @@ use std::collections::BTreeSet;
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
+
 use ix_trace_rs::implements;
 
 use super::{
-    constraint_reads_of, descendants, BodyScope, Derivation, DerivationClause, FootprintObject,
+    constraint_reads_of, BodyScope, Derivation, DerivationClause, FootprintAdmission,
+    FootprintBudget, FootprintDerivationError, FootprintObject, FootprintProvision,
     FootprintRefusal, Observed, Reader, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
 };
 use crate::check::{CheckedNode, FslCheckedGraph};
@@ -48,6 +50,16 @@ pub trait ReadNode<'a>: Copy + 'a {
     #[implements("NFR-141-AC-6")]
     fn children(self) -> Self::Children;
 
+    /// Visit the same original operands without creating a temporary list.
+    /// A paid derivation admits each visit and worklist push in this callback.
+    ///
+    /// # Errors
+    /// The visitor's first refusal, before any later operand is visited.
+    #[implements("FR-155-AC-2", "FR-226-AC-13")]
+    fn try_for_each_child<E>(self, child: &mut impl FnMut(Self) -> Result<(), E>) -> Result<(), E> {
+        crate::check::ir::try_for_each_node_child(self.kind(), &mut |id| child(self.at(id)))
+    }
+
     /// The body of function `function` that a call at this node calls: out
     /// of `graph` for a checked body, out of the projection for a package
     /// node, which ignores `graph`.
@@ -57,6 +69,19 @@ pub trait ReadNode<'a>: Copy + 'a {
     /// dispatched call, or `None` when this node source has no linked table.
     fn dispatch_functions(self, _graph: Option<&'a FslCheckedGraph>) -> Option<Vec<usize>> {
         None
+    }
+
+    /// The same owner dispatch table with caller-funded lookup and output.
+    /// A node source with no linked table keeps its original `None` policy.
+    ///
+    /// # Errors
+    /// Original caller denial or actual allocation/size failure.
+    fn dispatch_functions_with_budget(
+        self,
+        _graph: Option<&'a FslCheckedGraph>,
+        _budget: &mut dyn FootprintBudget,
+    ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
+        Ok(None)
     }
 }
 
@@ -103,11 +128,160 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
         }
         Some(functions.into_iter().collect())
     }
+    fn dispatch_functions_with_budget(
+        self,
+        graph: Option<&'a FslCheckedGraph>,
+        budget: &mut dyn FootprintBudget,
+    ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
+        let admission = FootprintAdmission::new(budget);
+        admission.work(1)?;
+        let Some(graph) = graph else {
+            return Ok(None);
+        };
+        admission.work(1)?;
+        let Some(application) = graph.node_key(self) else {
+            return Ok(None);
+        };
+        // Traverse the existing immutable owner table. Native equality is
+        // retained, and no temporary NodeKey/ExpressionLocation is cloned.
+        for ((candidate, location), decision) in graph.dispatch_producer_decisions() {
+            admission.work(1)?;
+            admission
+                .budget
+                .borrow_mut()
+                .admit_node_comparisons(application, candidate, 1)
+                .map_err(|_| FootprintDerivationError::Denied)?;
+            if candidate != application {
+                continue;
+            }
+            if !crate::check::observation::location_equal_with_work(
+                location,
+                self.location(),
+                &mut |units| admission.visit(units),
+            )? {
+                continue;
+            }
+            let mut functions = Vec::new();
+            for (_, candidate) in decision.table.entries() {
+                admission.work(1)?;
+                insert_function(&mut functions, candidate.body, &admission)?;
+                for function in &candidate.precondition_clauses {
+                    admission.work(1)?;
+                    insert_function(&mut functions, *function, &admission)?;
+                }
+            }
+            return Ok(Some(functions));
+        }
+        Ok(None)
+    }
+}
+
+/// Same sorted unique native function indices as the original BTreeSet,
+/// using only fallible admitted list growth and scalar comparisons.
+fn insert_function(
+    functions: &mut Vec<usize>,
+    function: usize,
+    admission: &FootprintAdmission<'_>,
+) -> Result<(), FootprintDerivationError> {
+    let mut at = functions.len();
+    for (index, candidate) in functions.iter().enumerate() {
+        admission.work(1)?;
+        match candidate.cmp(&function) {
+            std::cmp::Ordering::Equal => return Ok(()),
+            std::cmp::Ordering::Greater => {
+                at = index;
+                break;
+            }
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    admission.work(functions.len() - at)?;
+    admission.push(functions, function)?;
+    functions[at..].rotate_right(1);
+    Ok(())
+}
+
+/// Borrow one real native parameter name/type from existing clause metadata.
+/// This view owns no values, identity, allocation allowance or inferred types.
+pub trait ClauseParameters {
+    /// The actual parameter at its declared slot, or genuine absence.
+    fn parameter(&self, index: usize) -> Option<(&str, &ValueType)>;
+}
+impl ClauseParameters for Vec<(String, ValueType)> {
+    fn parameter(&self, index: usize) -> Option<(&str, &ValueType)> {
+        self.get(index)
+            .map(|(name, value_type)| (name.as_str(), value_type))
+    }
+}
+impl ClauseParameters for Vec<(&str, &ValueType)> {
+    fn parameter(&self, index: usize) -> Option<(&str, &ValueType)> {
+        self.get(index).copied()
+    }
+}
+
+/// The original pre-observed locations, retained either by an ordinary
+/// owned index or a paid borrowed-location list. No path is reconstructed.
+pub trait PreReadLocations {
+    /// Ordinary native membership policy.
+    fn contains(&self, location: &Location) -> bool;
+    /// Same native membership with work before each actual equality scan.
+    ///
+    /// # Errors
+    /// The caller's original work denial.
+    fn contains_with_work(
+        &self,
+        location: &Location,
+        work: &mut dyn FnMut(u64) -> Result<(), FootprintDerivationError>,
+    ) -> Result<bool, FootprintDerivationError>;
+}
+impl PreReadLocations for BTreeSet<Location> {
+    fn contains(&self, location: &Location) -> bool {
+        BTreeSet::contains(self, location)
+    }
+    fn contains_with_work(
+        &self,
+        location: &Location,
+        work: &mut dyn FnMut(u64) -> Result<(), FootprintDerivationError>,
+    ) -> Result<bool, FootprintDerivationError> {
+        for candidate in self {
+            work(1)?;
+            if crate::check::observation::location_equal_with_work(
+                candidate,
+                location,
+                &mut |units| work(units),
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+impl PreReadLocations for Vec<&Location> {
+    fn contains(&self, location: &Location) -> bool {
+        self.iter().any(|candidate| *candidate == location)
+    }
+    fn contains_with_work(
+        &self,
+        location: &Location,
+        work: &mut dyn FnMut(u64) -> Result<(), FootprintDerivationError>,
+    ) -> Result<bool, FootprintDerivationError> {
+        for candidate in self {
+            work(1)?;
+            if crate::check::observation::location_equal_with_work(
+                candidate,
+                location,
+                &mut |units| work(units),
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// One state clause body a footprint derivation reads, as the package route
 /// projects it.
-pub struct ClauseBody<'a, N> {
+pub struct ClauseBody<'a, N, P = Vec<(String, ValueType)>, R = BTreeSet<Location>> {
     /// The clause's declared name.
     pub name: &'a str,
     /// The clause node's key.
@@ -120,22 +294,22 @@ pub struct ClauseBody<'a, N> {
     /// Whether slot 1 is `result`.
     pub binds_result: bool,
     /// `self`, `result` when bound, then the operation's parameters.
-    pub parameters: Vec<(String, ValueType)>,
+    pub parameters: P,
     /// The observation the clause's own reads take.
     pub observation: Observation,
     /// The locations the body reads under `pre(..)`.
-    pub pre_reads: BTreeSet<Location>,
+    pub pre_reads: R,
     /// The body's root.
     pub root: N,
 }
 
-impl<N> ClauseBody<'_, N> {
+impl<N, P: ClauseParameters, R: PreReadLocations> ClauseBody<'_, N, P, R> {
     fn scope(&self) -> BodyScope<'_> {
         BodyScope {
             name: self.name,
             receivers: &[0],
             binds_result: self.binds_result,
-            parameters: &self.parameters,
+            parameters: super::Parameters::Projected(&self.parameters),
             observed: Observed::Pre(&self.pre_reads),
             observation: self.observation,
         }
@@ -178,11 +352,11 @@ pub fn derive_selected_footprint_over<'a, N: ReadNode<'a>>(
     let clauses = clauses
         .iter()
         .map(|clause| DerivationClause {
-            identity: clause.identity.clone(),
+            identity: &clause.identity,
             owner: clause
                 .operation
                 .as_ref()
-                .map(|(declaring, name)| (declaring.clone(), name.clone())),
+                .map(|(declaring, name)| (declaring, name.as_str())),
             scope: clause.scope(),
             root: clause.root,
         })
@@ -200,9 +374,8 @@ pub fn derive_selected_footprint_over<'a, N: ReadNode<'a>>(
         declaring,
         operation,
         arguments,
-        select,
     }
-    .run()
+    .run(select)
 }
 
 /// [`super::derive_constraint_reads`] over a clause body of any [`ReadNode`]
@@ -225,7 +398,7 @@ fn unobserved<'c>(name: &'c str, parameters: &'c [(String, ValueType)]) -> BodyS
         name,
         receivers: &[0],
         binds_result: false,
-        parameters,
+        parameters: super::Parameters::Owned(parameters),
         observed: Observed::None,
         observation: Observation::Current,
     }
@@ -274,17 +447,7 @@ pub fn derive_node_reads_over<'a, N: ReadNode<'a>>(
         receivers,
         ..unobserved(name, parameters)
     };
-    Ok(reader
-        .body_reads(&scope, body)?
-        .into_iter()
-        .map(|(location, _)| match location {
-            SymbolicLocation::Field {
-                object: FootprintObject::Param(_),
-                field,
-            } => SymbolicLocation::AnyField { field },
-            other => other,
-        })
-        .collect())
+    super::node_reads_using(&reader, &scope, body, &super::LegacyFootprint)
 }
 
 /// [`super::derive_guard_reads`] over a body of any [`ReadNode`] source.
@@ -345,14 +508,190 @@ pub fn pre_observed_locations<'a, N: ReadNode<'a>>(
 /// The reference literals a body of any [`ReadNode`] source names, each as
 /// the (object type, identity) it is bound by.
 pub fn reference_literals_of<'a, N: ReadNode<'a>>(root: N) -> Vec<(EffectiveId, Vec<u8>)> {
-    std::iter::once(root)
-        .chain(descendants(root))
-        .filter_map(|node| match node.kind() {
-            NodeKind::ReferenceLiteral {
-                object_type,
-                identity,
-            } => Some((object_type.clone(), identity.clone())),
-            _ => None,
-        })
-        .collect()
+    match super::reference_literals_using(root, &super::LegacyFootprint) {
+        Ok(found) => found,
+        Err(never) => match never {
+            FootprintRefusal::UnsupportedForm { .. } | FootprintRefusal::Unresolved { .. } => {
+                unreachable!("literal collection has no semantic refusal")
+            }
+        },
+    }
+}
+
+/// The original node-read derivation using borrowed native parameter types
+/// and the caller's actual work/storage owner. Source callers pass their real
+/// checked graph; package projections retain their original no-source graph.
+///
+/// # Errors
+/// Original semantic refusal, caller denial, or native storage/size failure.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the original node read inputs plus borrowed native graph and explicit admission"
+)]
+pub fn derive_node_reads_over_with_budget<'node, N: ReadNode<'node>>(
+    types: &'node TypeEnvironment,
+    model: &'node StateModel,
+    graph: Option<&'node FslCheckedGraph>,
+    name: &str,
+    parameters: &[(&str, &ValueType)],
+    receivers: &[usize],
+    body: N,
+    budget: &mut dyn FootprintBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let admission = FootprintAdmission::new(budget);
+    let reader = Reader::over_using(types, model, graph, None, &admission)?;
+    let scope = BodyScope {
+        name,
+        receivers,
+        binds_result: false,
+        parameters: super::Parameters::Borrowed(parameters),
+        observed: Observed::None,
+        observation: Observation::Current,
+    };
+    super::node_reads_using(&reader, &scope, body, &admission)
+}
+
+/// The existing created-reference literal report, with fallible admitted
+/// copies of the original native EffectiveId and authored identity bytes.
+///
+/// # Errors
+/// Caller denial or actual storage/size failure, distinct from semantic refusal.
+pub fn reference_literals_of_with_budget<'node, N: ReadNode<'node>>(
+    root: N,
+    budget: &mut dyn FootprintBudget,
+) -> Result<Vec<(EffectiveId, Vec<u8>)>, FootprintDerivationError> {
+    super::reference_literals_using(root, &FootprintAdmission::new(budget))
+}
+
+/// Original static operation rules over actual prepared package clause bodies
+/// and the exact field table retained by the native ModelSystem owner.
+///
+/// # Errors
+/// Original refusal, caller denial, or actual native allocation/size failure.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "original native derivation and its prepared owner inputs"
+)]
+#[implements("FR-155-AC-2", "FR-155-AC-4", "FR-226-AC-13")]
+pub fn derive_selected_footprint_over_with_budget<
+    'node,
+    N: ReadNode<'node>,
+    P: ClauseParameters + 'node,
+    R: PreReadLocations + 'node,
+>(
+    types: &'node TypeEnvironment,
+    model: &'node StateModel,
+    clauses: &'node [ClauseBody<'node, N, P, R>],
+    fields: &std::collections::BTreeMap<
+        filament_checked::key::DeclarationKey,
+        std::sync::Arc<Vec<crate::model::state::StateField>>,
+    >,
+    reference_literals: &'node ReferenceLiterals,
+    operation: PackageOperation<'node>,
+    selected: &BTreeSet<NodeKey>,
+    budget: &mut dyn FootprintBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
+    derive_footprint_over_selecting_with_budget(
+        types,
+        model,
+        clauses,
+        fields,
+        reference_literals,
+        operation,
+        Some(selected),
+        budget,
+    )
+}
+
+/// The same original paid ReadNode derivation, selecting all operation clauses
+/// for `None` and only the exact supplied identities for `Some` (including empty).
+///
+/// # Errors
+/// Original refusal, caller denial and native allocation/size failure.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "original native derivation inputs and optional borrowed selection"
+)]
+#[implements("FR-155-AC-2", "FR-155-AC-4", "FR-226-AC-13")]
+pub fn derive_footprint_over_selecting_with_budget<
+    'node,
+    N: ReadNode<'node>,
+    P: ClauseParameters + 'node,
+    R: PreReadLocations + 'node,
+>(
+    types: &'node TypeEnvironment,
+    model: &'node StateModel,
+    clauses: &'node [ClauseBody<'node, N, P, R>],
+    fields: &std::collections::BTreeMap<
+        filament_checked::key::DeclarationKey,
+        std::sync::Arc<Vec<crate::model::state::StateField>>,
+    >,
+    reference_literals: &'node ReferenceLiterals,
+    operation: PackageOperation<'node>,
+    selected: Option<&BTreeSet<NodeKey>>,
+    budget: &mut dyn FootprintBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
+    let admission = FootprintAdmission::new(budget);
+    let reader = Reader::over_using(types, model, None, Some(reference_literals), &admission)?;
+    let mut found = Vec::new();
+    for clause in clauses {
+        admission.work(1)?;
+        admission.push(
+            &mut found,
+            DerivationClause {
+                identity: &clause.identity,
+                owner: clause
+                    .operation
+                    .as_ref()
+                    .map(|(declaring, name)| (declaring, name.as_str())),
+                scope: clause.scope(),
+                root: clause.root,
+            },
+        )?;
+    }
+    let PackageOperation {
+        receiver_type,
+        declaring,
+        operation,
+        arguments,
+    } = operation;
+    let derivation = Derivation {
+        reader,
+        clauses: found,
+        receiver_type,
+        declaring,
+        operation,
+        arguments,
+    };
+    derivation.run_using(
+        &admission,
+        &mut |holder| derivation.reference_fields_with_budget(holder, fields, &admission),
+        &mut |identity, _| super::select_with_budget(selected, identity, &admission),
+    )
+}
+
+/// The original FR104 walk, returning only genuine borrowed native locations
+/// observed under pre. Its caller funds task/result/list growth before use.
+///
+/// # Errors
+/// Caller denial or original native allocation/size failure.
+pub fn pre_observed_locations_with_budget<'node, N: ReadNode<'node>>(
+    root: N,
+    clause: Observation,
+    roots: usize,
+    budget: &mut dyn FootprintBudget,
+) -> Result<Vec<&'node Location>, FootprintDerivationError> {
+    let observed =
+        crate::check::observation::observed_reads_with_budget(root, clause, roots, budget)?;
+    let admission = FootprintAdmission::new(budget);
+    let mut found = Vec::new();
+    for (node, observation) in observed {
+        admission.work(1)?;
+        if observation == Observation::Pre {
+            if let Some(location) = node.location() {
+                admission.push(&mut found, location)?;
+            }
+        }
+    }
+    Ok(found)
 }

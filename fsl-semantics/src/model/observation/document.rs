@@ -5387,6 +5387,9 @@ pub(super) struct AdmittedPopulation {
 /// its snapshot listed.
 pub(super) struct AdmittedInitial {
     pub(super) populations: Vec<AdmittedPopulation>,
+    /// The SAME authenticated field/context origin indices produced by
+    /// finish_populations; consumers move their original owner, not Values.
+    pub(super) environment: ObjectEnvironment,
     pub(super) extents:
         Vec<filament_semantic_value::relationship_extent::RelationshipExtent<DeclarationKey>>,
 }
@@ -5400,6 +5403,7 @@ pub(super) struct AdmittedObject {
 /// FR-106 checks 6 to 8 over an initial state's one snapshot, where check 7
 /// requires every population the snapshot lists: every population the
 /// document lists, in the document's order, with its objects.
+#[implements("FR-226-AC-9")]
 pub(super) fn admit_initial_populations(
     views: &[ModelView],
     types: &TypeEnvironment,
@@ -5467,8 +5471,9 @@ pub(super) fn admit_initial_populations(
         });
     }
     let extents = super::relationships::supplied_extents(&values.extents)?;
-    finish_populations(types, values)?;
+    let environment = finish_populations(types, values)?.environment;
     Ok(AdmittedInitial {
+        environment,
         populations: admitted
             .into_iter()
             .map(|(_, population)| population)

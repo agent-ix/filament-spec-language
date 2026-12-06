@@ -19,7 +19,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -27,7 +26,6 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_semantics::model::object_environment::StepPosition;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
@@ -39,7 +37,6 @@ use super::reference_bindings::ReferenceBinding;
 use super::walk::{rows_of, stop, Row};
 use super::{state_document, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use crate::simulation::protocol::StepReads;
 use crate::simulation::StateKey;
 use crate::temporal::{AtomReading, CaptureReading};
 use crate::value::{
@@ -115,7 +112,7 @@ pub struct PreparedClauseLetters<'s, 'a> {
     /// Base package bindings extended with literals from this separately
     /// checked temporal clause.
     reference_bindings: std::borrow::Cow<'s, super::reference_bindings::ReferenceBindings>,
-    capture_reads: Vec<usize>,
+    first_capture_read: Option<usize>,
     parameter: &'s EffectiveId,
     /// The declaration key of the parameter's object type.
     type_key: &'s DeclarationKey,
@@ -162,10 +159,7 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
 pub struct ClauseLetters<'s, 'a> {
     preparation: Preparation<'s, 'a>,
     /// The last state observed, by its canonical key.
-    observed: RefCell<Option<(StateKey, Option<Arc<StepPosition>>, Rc<Observed>)>>,
-    /// The protocol position the readings are taken at (FSpec FR-828), set by
-    /// the protocol check before it reads a clause that reads step identities.
-    step: RefCell<Option<Arc<StepPosition>>>,
+    observed: RefCell<Option<(StateKey, Rc<Observed>)>>,
     /// How many states have been observed (not read from `observed`).
     observations: Cell<u64>,
     /// Original package call stop, retained beyond the letter engine boundary.
@@ -207,11 +201,9 @@ pub struct DecisiveObservation {
 
 /// One state as the letters read it: its synthesized observation and its
 /// objects.
-pub struct Observed {
-    /// The model state's synthesized observation.
-    pub observation: Observation,
-    /// Its ordered, deduplicated native object rows.
-    pub rows: Vec<Row>,
+pub(super) struct Observed {
+    pub(super) observation: Observation,
+    pub(super) rows: Vec<Row>,
 }
 
 impl<'a> ModelSystem<'a> {
@@ -320,7 +312,7 @@ impl<'a> ModelSystem<'a> {
             identity: IdentityLimits::default(),
             system: self,
             node: ClauseSource::Source(node),
-            capture_reads: Vec::new(),
+            first_capture_read: None,
             reference_bindings,
             parameter,
             type_key,
@@ -401,34 +393,6 @@ impl<'a> ModelSystem<'a> {
         )
     }
 
-    /// The step identities the package clause at `key` reads (FSpec FR-828),
-    /// read from the admitted package. A package or clause node the system
-    /// cannot resolve reads every step.
-    #[must_use]
-    #[implements("FR-205-AC-17")]
-    pub fn package_clause_step_reads(&self, key: &NodeKey) -> StepReads {
-        let Some(package) = self.input().admitted_package() else {
-            return StepReads::Unknown;
-        };
-        let bare = fsl_package::BarePackage::new(package);
-        let Some(clause) = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| bare.node_key(&node.node_id).as_ref() == Some(key))
-        else {
-            return StepReads::Unknown;
-        };
-        let reads = package.step_reads_of_clause(&clause.node_id);
-        StepReads::Package {
-            message: reads.message_targets().clone(),
-            delivery: reads.delivery_targets().clone(),
-            effect: reads.effect_targets().clone(),
-            exact: reads.is_exact(),
-        }
-    }
-
-    #[implements("FR-1000-AC-5")]
     fn letters<'s>(
         &'s self,
         node: ClauseSource<'s>,
@@ -455,34 +419,39 @@ impl<'a> ModelSystem<'a> {
                 )
                 .map_err(LettersRefusal::ReferenceBindingsAdmission)?
             }
-            (ClauseSource::Package { clause, key, .. }, _) => self
-                .reference_bindings
-                .with_literals(
-                    self.evaluator()
-                        .temporal_reference_literals(&clause.evaluator_view(), key),
-                    BTreeSet::new(),
-                    &self.model,
-                    self.types,
-                    &self.populations,
-                    &self.universes,
-                    &self.initial_base,
-                )
-                .map_err(LettersRefusal::ReferenceBindingsAdmission)?,
+            (ClauseSource::Package { clause, key, .. }, _) => {
+                let (literals, barred) = self
+                    .evaluator()
+                    .temporal_reference_literals(&clause.evaluator_view(), key);
+                self.reference_bindings
+                    .with_literals(
+                        literals,
+                        barred,
+                        &self.model,
+                        self.types,
+                        &self.populations,
+                        &self.universes,
+                        &self.initial_base,
+                    )
+                    .map_err(LettersRefusal::ReferenceBindingsAdmission)?
+            }
             (ClauseSource::Source(_), None) => self.reference_bindings.clone(),
         };
-        let capture_reads = match node {
-            ClauseSource::Source(_) => Vec::new(),
+        let first_capture_read = match node {
+            ClauseSource::Source(_) => None,
             ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
                 .evaluator()
-                .package_captured_reads(&clause.evaluator_view(), key)?,
-            ClauseSource::Package { .. } => Vec::new(),
+                .package_captured_reads(&clause.evaluator_view(), key)?
+                .into_iter()
+                .next(),
+            ClauseSource::Package { .. } => None,
         };
         Ok(ClauseLetters::from_preparation(Preparation::Owned(
             PreparedClauseLetters {
                 identity,
                 system: self,
                 node,
-                capture_reads,
+                first_capture_read,
                 reference_bindings: std::borrow::Cow::Owned(reference_bindings),
                 parameter,
                 type_key,
@@ -519,7 +488,6 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
         Self {
             preparation,
             observed: RefCell::new(None),
-            step: RefCell::new(None),
             observations: Cell::new(0),
             call_failure: RefCell::new(None),
             use_failure: RefCell::new(None),
@@ -603,7 +571,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
-                            self.preparation.system.model.type_environment(),
+                            self.preparation.system.types,
                             meter,
                             claim,
                             &mut budget,
@@ -623,12 +591,12 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
-                            self.preparation.system.model.type_environment(),
+                            self.preparation.system.types,
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?
                 };
-                return reading(&evaluation.outcome, evaluation.location.as_ref(), meter);
+                return reading(evaluation.outcome, evaluation.location.as_ref());
             }
         };
         let (body, slots) = fsl_semantics::source::temporal_condition(node, atom.index())
@@ -690,7 +658,7 @@ impl ClauseLetters<'_, '_> {
             }
         }
         .map_err(AtomStop::Fault)?;
-        reading(&evaluation.outcome, evaluation.location.as_ref(), meter)
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Evaluate a clause's captures at an activation and return their typed
@@ -781,7 +749,7 @@ impl ClauseLetters<'_, '_> {
                 values.push(value.clone());
                 continue;
             }
-            let reading = match verdict(&evaluation.outcome, evaluation.location.as_ref(), meter) {
+            let reading = match verdict(evaluation.outcome, evaluation.location.as_ref()) {
                 Verdict::Undecided(outcome) => {
                     if let Some(cause) = outcome.undefined_cause() {
                         CaptureReading::Undefined {
@@ -856,67 +824,6 @@ impl ClauseLetters<'_, '_> {
 }
 
 impl ClauseLetters<'_, '_> {
-    /// The canonical key of one captured value. A step identity is a record
-    /// of native byte sequences the model value encoding has no typed form
-    /// for (FSpec FR-828), so records and byte sequences are framed here,
-    /// options by their presence; every other value has the model's canonical
-    /// value key (`value_key`).
-    fn capture_key_into(
-        &self,
-        value: &Value,
-        key: &mut Vec<u8>,
-        dead: bool,
-    ) -> Result<(), AtomStop> {
-        match value {
-            Value::Bytes(bytes) => {
-                key.push(b'b');
-                key.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-                key.extend_from_slice(bytes);
-            }
-            Value::Composite(record) => {
-                if dead {
-                    // A removed instance's identity is read as `none`; only
-                    // its presence is kept.
-                    key.push(b'c');
-                    return Ok(());
-                }
-                let declaration = format!("{:?}", record.declaration());
-                key.push(b'c');
-                key.extend_from_slice(&(declaration.len() as u64).to_le_bytes());
-                key.extend_from_slice(declaration.as_bytes());
-                for slot in record.slots() {
-                    match slot {
-                        filament_exact::FieldValue::Present(inner) => {
-                            key.push(b'p');
-                            self.capture_key_into(inner, key, dead)?;
-                        }
-                        _ => key.push(b'a'),
-                    }
-                }
-            }
-            Value::Option(option) => match option.payload() {
-                Some(inner) => {
-                    key.push(b's');
-                    self.capture_key_into(inner, key, dead)?;
-                }
-                None => key.push(b'n'),
-            },
-            other => {
-                key.push(b'v');
-                let typed = self
-                    .preparation
-                    .system
-                    .value_key(other)
-                    .map_err(|_| fault("a-capture-value-has-a-canonical-key"))?;
-                key.extend_from_slice(&(typed.len() as u64).to_le_bytes());
-                key.extend(typed);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl ClauseLetters<'_, '_> {
     /// The reference of the parameter's type under `instance`'s key, which no
     /// object of the state need hold.
     ///
@@ -981,33 +888,27 @@ impl ClauseLetters<'_, '_> {
             .system
             .canonical_state_key_ref_with_identity(state, self.preparation.identity)
             .map_err(AtomStop::Encoding)?;
-        let step = self.step.borrow().clone();
         let known = self
             .observed
             .borrow()
             .as_ref()
-            .filter(|(known, position, _)| known == key && *position == step)
-            .map(|(_, _, observed)| Rc::clone(observed));
+            .filter(|(known, _)| known == key)
+            .map(|(_, observed)| Rc::clone(observed));
         match known {
             Some(observed) => Ok(observed),
             None => {
-                let mut observation = self
+                let observation = self
                     .preparation
                     .system
                     .model
                     .observation(state.state(), state_document())
                     .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
-                if let Some(position) = &step {
-                    observation.environment = observation
-                        .environment
-                        .with_step_position(Arc::clone(position));
-                }
                 let rows = rows_of(self.preparation.system, state.state())
                     .map_err(AtomStop::Unobservable)?;
                 let observed = Rc::new(Observed { observation, rows });
                 self.observations
                     .set(self.observations.get().saturating_add(1));
-                *self.observed.borrow_mut() = Some((key.clone(), step, Rc::clone(&observed)));
+                *self.observed.borrow_mut() = Some((key.clone(), Rc::clone(&observed)));
                 Ok(observed)
             }
         }
@@ -1022,11 +923,10 @@ fn fault(invariant: &'static str) -> AtomStop {
 /// The reading of a condition's clause `outcome`.
 #[implements("FR-090-AC-27")]
 fn reading(
-    outcome: &FamilyOutcome<Value>,
+    outcome: FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
-    meter: &mut Meter,
 ) -> Result<AtomReading, AtomStop> {
-    match verdict(outcome, location, meter) {
+    match verdict(outcome, location) {
         Verdict::True => Ok(AtomReading::True),
         Verdict::False => Ok(AtomReading::False),
         Verdict::Undecided(outcome) => {
@@ -1044,24 +944,6 @@ fn reading(
 }
 
 impl ModelLetters for ClauseLetters<'_, '_> {
-    /// Fix the protocol position the following readings are taken at.
-    #[implements("FR-205-AC-17")]
-    fn at_step(&self, position: Option<StepPosition>) {
-        *self.step.borrow_mut() = position.map(Arc::new);
-    }
-
-    /// The step identities the clause reads: the source clause's checked
-    /// reads, or the package's reads of the clause node.
-    #[implements("FR-205-AC-17")]
-    fn step_reads(&self) -> StepReads {
-        match self.preparation.node {
-            ClauseSource::Source(node) => StepReads::Source(node.step_reads()),
-            ClauseSource::Package { key, .. } => {
-                self.preparation.system.package_clause_step_reads(key)
-            }
-        }
-    }
-
     /// # Errors
     ///
     /// [`AtomStop::Incomplete`] when the meter runs out in the evaluation; [`AtomStop::Refused`] when the
@@ -1144,7 +1026,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                         )
                         .map_err(|failure| self.call_stop(failure))?
                 };
-                return reading(&evaluation.outcome, evaluation.location.as_ref(), meter);
+                return reading(evaluation.outcome, evaluation.location.as_ref());
             }
         };
         let (body, slots) = node
@@ -1202,7 +1084,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             }
         }
         .map_err(AtomStop::Fault)?;
-        reading(&evaluation.outcome, evaluation.location.as_ref(), meter)
+        reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-337 "Capture observation": the captures in source order, each
@@ -1226,106 +1108,11 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     }
 
     #[implements("FR-337-AC-12")]
-    fn captured_reads(&self) -> Vec<usize> {
-        match self.preparation.node {
-            ClauseSource::Source(node) => node.captured_reads(),
-            ClauseSource::Package { .. } => self.preparation.capture_reads.clone(),
-        }
-    }
-
-    #[implements("FR-337-AC-12")]
     fn captured_read(&self) -> Option<usize> {
-        self.captured_reads().into_iter().min()
-    }
-
-    fn capture_values(
-        &self,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<(CaptureReading, Vec<Value>), AtomStop> {
-        self.captures_with_values(instance, state, meter)
-    }
-
-    fn atom_under(
-        &self,
-        atom: FormulaNodeId,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        captures: &[Value],
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        self.atom_with_captures(atom, instance, state, captures, meter)
-    }
-
-    fn capture_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
-        let mut key = Vec::new();
-        self.capture_key_into(value, &mut key, false)?;
-        Ok(key)
-    }
-
-    fn capture_dead_key(&self, index: usize, value: &Value) -> Result<Vec<u8>, AtomStop> {
-        // Only a capture the conditions read solely as an `=`/`!=` operand
-        // against a step identity read is dead (FR-338 "Dead captures");
-        // the package route keeps every capture live.
-        let dead = match self.preparation.node {
-            ClauseSource::Source(node) => node.dead_capture_reads().contains(&index),
-            ClauseSource::Package { .. } => false,
-        };
-        let mut key = Vec::new();
-        self.capture_key_into(value, &mut key, dead)?;
-        Ok(key)
-    }
-
-    fn dead_capture_indices(&self) -> Vec<usize> {
         match self.preparation.node {
-            ClauseSource::Source(node) => node.dead_capture_reads(),
-            ClauseSource::Package { .. } => Vec::new(),
+            ClauseSource::Source(node) => node.captured_read(),
+            ClauseSource::Package { .. } => self.preparation.first_capture_read,
         }
-    }
-
-    #[implements("FR-338-AC-27")]
-    fn capture_vector_values(
-        &self,
-        values: &[Value],
-        removed: bool,
-    ) -> Result<Vec<Option<serde_json::Value>>, AtomStop> {
-        let dead = self.dead_capture_indices();
-        self.captured_reads()
-            .into_iter()
-            .map(|index| {
-                let value = values
-                    .get(index)
-                    .ok_or_else(|| fault("a-read-capture-has-a-fixed-value"))?;
-                // Absence remains observable: `none = read` is true after
-                // removal, whereas a present identity is unequal to `none`.
-                let absent = matches!(value, Value::Option(option) if option.payload().is_none());
-                if removed && dead.contains(&index) && !absent {
-                    return Ok(None);
-                }
-                let encoded = if crate::automaton::is_step_capture(value) {
-                    crate::automaton::capture_value_json(
-                        value,
-                        self.preparation.identity.input_bytes,
-                    )
-                    .map_err(|failure| match failure {
-                        crate::automaton::KeyRefusal::Canonical(error) => AtomStop::Encoding(error),
-                        other => AtomStop::Encoding(
-                            crate::simulation::EncodingRefusal::NoEncoding(other.to_string()),
-                        ),
-                    })?
-                } else {
-                    let bytes = crate::simulation::key::canonical_bytes(
-                        &super::encode::value_enc(value, self.preparation.system.typing()),
-                        self.preparation.identity,
-                    )
-                    .map_err(AtomStop::Encoding)?;
-                    serde_json::from_slice(&bytes)
-                        .map_err(|_| fault("a-canonical-value-is-valid-json"))?
-                };
-                Ok(Some(encoded))
-            })
-            .collect()
     }
 
     #[implements("FR-337-AC-14")]
@@ -1387,32 +1174,14 @@ mod family_incomplete_atom_tests {
     use crate::model_subject::AtomStop;
     use crate::temporal::LetterStop;
     use filament_eval::{FamilyOutcome, FamilyResult};
-    use filament_exact::{ChargePoint, Incomplete, LimitKind, Meter, Outcome};
-    use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
+    use filament_exact::{ChargePoint, Incomplete, LimitKind, Outcome};
     use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
-    use filament_semantic_value::incomplete::IncompleteCoded;
+    use filament_semantic_value::incomplete::UnavailableObservation;
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
 
     #[derive(Debug)]
     struct RefusedCause;
-
-    #[derive(Debug)]
-    struct ProjectedCause;
-
-    impl IncompleteCoded for ProjectedCause {
-        fn catalog_code(&self) -> CatalogCode {
-            CatalogCode::new("incomplete_population", "missing-required-artifact")
-        }
-
-        fn project_incomplete_fields(
-            &self,
-            output: &mut FieldFormatter<'_>,
-        ) -> Result<Option<()>, ProjectionFailure> {
-            output.text("member", "sender")?;
-            Ok(Some(()))
-        }
-    }
 
     impl CatalogCoded for RefusedCause {
         fn catalog_code(&self) -> CatalogCode {
@@ -1425,27 +1194,34 @@ mod family_incomplete_atom_tests {
     }
 
     #[test]
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
+    #[trace("FR-090-AC-27")]
     fn reading_preserves_semantic_incomplete_at_the_atom_boundary() {
-        let outcome =
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause)));
-        let mut meter = Meter::new(crate::test_support::scalar_limits());
-        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome, None, &mut meter) else {
+        let outcome = FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
+            UnavailableObservation::new(2),
+        )));
+        let Err(AtomStop::FamilyIncomplete(cause)) = reading(outcome, None) else {
             panic!("a semantic incomplete remains distinct at the atom boundary")
         };
 
-        assert_eq!(cause.code, "incomplete_population");
-        assert_eq!(cause.cause, "missing-required-artifact");
-        assert_eq!(cause.occurrence_index, None);
-        assert_eq!(
+        assert_eq!(cause.code, "unavailable_observation");
+        assert_eq!(cause.cause, "missing-required-valuation");
+        assert_eq!(cause.occurrence_index, Some(2));
+        assert!(matches!(
             cause.fields,
-            Some(BTreeMap::from([("member".to_owned(), "sender".to_owned())]))
+            fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+        ));
+        assert!(
+            cause.source.is_some(),
+            "the original cause remains retained"
         );
-        assert!(meter.consumed(LimitKind::ProjectionBytes) > 0);
-        assert_eq!(
-            LetterStop::from(AtomStop::FamilyIncomplete(cause.clone())),
-            LetterStop::FamilyIncomplete(cause)
-        );
+        let LetterStop::FamilyIncomplete(letter_cause) =
+            LetterStop::from(AtomStop::FamilyIncomplete(cause))
+        else {
+            panic!("the semantic incomplete remains distinct at the letter boundary")
+        };
+        assert_eq!(letter_cause.code, "unavailable_observation");
+        assert_eq!(letter_cause.cause, "missing-required-valuation");
+        assert_eq!(letter_cause.occurrence_index, Some(2));
     }
 
     #[test]
@@ -1458,39 +1234,9 @@ mod family_incomplete_atom_tests {
             next_charge: filament_exact::Integer::from(1_u64),
             charge_point: ChargePoint::FunctionCall,
         }));
-        assert!(matches!(
-            reading(
-                &meter,
-                None,
-                &mut Meter::new(crate::test_support::scalar_limits())
-            ),
-            Err(AtomStop::Incomplete(_))
-        ));
+        assert!(matches!(reading(meter, None), Err(AtomStop::Incomplete(_))));
 
         let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
-        assert!(matches!(
-            reading(
-                &refused,
-                None,
-                &mut Meter::new(crate::test_support::scalar_limits())
-            ),
-            Err(AtomStop::Refused(_))
-        ));
-    }
-
-    #[test]
-    #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
-    fn projection_exhaustion_at_the_atom_boundary_keeps_typed_meter_incomplete() {
-        let outcome =
-            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(ProjectedCause)));
-        let mut limits = crate::test_support::scalar_limits();
-        limits.projection_bytes = 0;
-        let mut meter = Meter::new(limits);
-        let Err(AtomStop::Incomplete(incomplete)) = reading(&outcome, None, &mut meter) else {
-            panic!("projection exhaustion remains a typed atom incomplete");
-        };
-        assert_eq!(incomplete.limit_kind, LimitKind::ProjectionBytes);
-        assert_eq!(incomplete.limit, 0);
-        assert_eq!(meter.consumed(LimitKind::ProjectionBytes), 0);
+        assert!(matches!(reading(refused, None), Err(AtomStop::Refused(_))));
     }
 }

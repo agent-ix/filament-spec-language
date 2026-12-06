@@ -2,6 +2,62 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 //! Shared arrangements implementation with Verus-only loop invariants.
 
+include!("work.rs");
+
+// Keep the shared Verus token tree stable under repeated rustfmt passes.
+#[rustfmt::skip]
+macro_rules! arrangements_body {
+    ($mode:ident, $before:ident, $base:ident, $length:ident) => {{
+        domain_result!($mode, {
+                domain_work!($mode, $before);
+            if $length > $base {
+                return domain_result!($mode, 0);
+            }
+            let mut total = 1_u128;
+            let mut step = 0_u128;
+            let mut remaining = $length;
+            #[cfg_attr(
+                verus_keep_ghost,
+                verus_spec(
+                    invariant
+                        step <= $length,
+                        remaining == $length - step,
+                        $length <= $base,
+                        total as int
+                        == verus_proofs::saturate_u128(
+                            verus_proofs::arrangements_product($base as nat, step as nat),
+                        ),
+                    decreases remaining,
+                )
+            )]
+            while remaining != 0 {
+                domain_work!($mode, $before);
+                let factor = $base - step;
+                let previous_total = total;
+                total = arrangements_multiply_step(previous_total, factor);
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    verus_proofs::lemma_arrangements_prefix_step($base, step, previous_total, total);
+                }
+                if total == u128::MAX {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        verus_proofs::lemma_saturated_arrangements_suffix(
+                            $base as nat,
+                            $length as nat,
+                            (step + 1) as nat,
+                        );
+                    }
+                    return domain_result!($mode, total);
+                }
+                step += 1;
+                remaining -= 1;
+            }
+            total
+        })
+    }};
+}
+
 #[cfg(not(verus_keep_ghost))]
 use ix_trace_rs::implements;
 #[cfg(verus_keep_ghost)]
@@ -26,49 +82,17 @@ mod verus_proofs;
     )
 )]
 pub(crate) fn arrangements(base: u128, length: u128) -> u128 {
-    if length > base {
-        return 0;
-    }
-    let mut total = 1_u128;
-    let mut step = 0_u128;
-    let mut remaining = length;
-    #[cfg_attr(
-        verus_keep_ghost,
-        verus_spec(
-            invariant
-                step <= length,
-                remaining == length - step,
-                length <= base,
-                total as int
-                == verus_proofs::saturate_u128(
-                    verus_proofs::arrangements_product(base as nat, step as nat),
-                ),
-            decreases remaining,
-        )
-    )]
-    while remaining != 0 {
-        let factor = base - step;
-        let previous_total = total;
-        total = arrangements_multiply_step(previous_total, factor);
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            verus_proofs::lemma_arrangements_prefix_step(base, step, previous_total, total);
-        }
-        if total == u128::MAX {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                verus_proofs::lemma_saturated_arrangements_suffix(
-                    base as nat,
-                    length as nat,
-                    (step + 1) as nat,
-                );
-            }
-            return total;
-        }
-        step += 1;
-        remaining -= 1;
-    }
-    total
+    arrangements_body!(plain, no_admission, base, length)
+}
+
+#[cfg(not(verus_keep_ghost))]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn arrangements_with_work<E>(
+    base: u128,
+    length: u128,
+    before: &mut impl FnMut() -> Result<(), E>,
+) -> Result<u128, E> {
+    arrangements_body!(funded, before, base, length)
 }
 
 /// One full-width saturating product in the arrangements recurrence.

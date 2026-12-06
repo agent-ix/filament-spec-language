@@ -7,19 +7,52 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{EffectiveId, ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::object_environment::PlacePresences;
+use fsl_semantics::model::object_environment::{
+    ReferenceOccurrence, ReferenceOriginProjectionError, ReferenceOrigins,
+};
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::footprints::Enforcement;
 use super::{
-    contracts, frames, state_document, Application, ClauseInfo, ModelFinding, ModelSimState,
-    ModelSystem, BROKEN, EXHAUSTED,
+    contracts, frames, Application, ClauseInfo, ModelFinding, ModelSimState, ModelSystem, BROKEN,
+    EXHAUSTED,
 };
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
+
+/// Fund original chooser paths/population metadata through the same actual
+/// diagnostic owner, whether the chooser belongs to a Walk or stored OVER.
+#[implements("FR-226-AC-13")]
+pub(super) fn fund_reference_origins(
+    system: &ModelSystem<'_>,
+    bytes: usize,
+    work: u64,
+) -> Result<(), ReferenceOriginProjectionError> {
+    let accounting = system
+        .diagnostic_budget
+        .as_ref()
+        .ok_or(ReferenceOriginProjectionError::Denied)?;
+    let bytes = u64::try_from(bytes).map_err(|_| ReferenceOriginProjectionError::SizeOverflow)?;
+    let charged = accounting
+        .budget
+        .charge(
+            filament_exact::Charge::new(filament_exact::ChargePoint::CollectionVisit)
+                .work(filament_exact::Integer::from(work)),
+        )
+        .and_then(|()| accounting.budget.retain(bytes));
+    charged.map_err(|failure| {
+        let mut stopped = accounting.stopped.lock().expect("diagnostic stop lock");
+        if stopped.is_none() {
+            *stopped = Some(failure.into());
+        }
+        ReferenceOriginProjectionError::Denied
+    })
+}
 
 /// A stop with `cause`.
 pub(super) const fn stop(cause: filament_semantic_value::catalog::CatalogCode) -> ExpansionStop {
@@ -246,15 +279,352 @@ impl Row {
 /// Ordered, unselected clause metadata shared by receivers of one type.
 type SelectedCache<'s> = RefCell<BTreeMap<EffectiveId, BTreeMap<DeclarationKey, Rc<Selected<'s>>>>>;
 
+/// The actual typed call accepted by the original recommendations-only
+/// precondition branch, before any result or post-state is generated.
+pub(crate) struct DiagnosticRecommendation<'call> {
+    pub(crate) population: &'call DeclarationKey,
+    pub(crate) receiver: &'call ObjectReference,
+    pub(crate) arguments: &'call [(String, Value)],
+    pub(crate) argument_origins: &'call [ReferenceOrigins],
+}
+
+/// Consume an original accepted call while its native frame remains borrowed.
+/// The caller funds any actual retained data before promoting those originals.
+pub(crate) type DiagnosticRecommendationVisitor<'visitor> =
+    dyn for<'call> Fn(DiagnosticRecommendation<'call>) -> Result<(), ExpansionStop> + 'visitor;
+
+/// Borrowed native data after the selected postconditions hold, before a
+/// successor or result text is allocated. The actual row retains population
+/// authority without a receiver-value or membership inference.
+pub(crate) struct DiagnosticOutcome<'o> {
+    pub(crate) population: &'o DeclarationKey,
+    pub(crate) receiver: &'o ObjectReference,
+    pub(crate) arguments: &'o [(String, Value)],
+    pub(crate) argument_origins: &'o [ReferenceOrigins],
+    pub(crate) state: &'o ModelState,
+    pub(crate) post_observation: &'o Observation,
+    pub(crate) result: Option<&'o Value>,
+    pub(crate) result_origins: Option<&'o ReferenceOrigins>,
+    pub(crate) transition: &'o ModelTransition,
+    /// Native effect metadata before any result text is materialized.
+    /// The current typed result is supplied separately above.
+    pub(crate) effect: &'o super::StepEffect,
+}
+
+/// Consume one borrowed native outcome. The caller admits any retained data
+/// through its actual diagnostic owner before promoting the original values.
+pub(crate) type DiagnosticOutcomeVisitor<'s> =
+    dyn for<'o> Fn(DiagnosticOutcome<'o>) -> Result<(), ExpansionStop> + 's;
+
+/// The actual diagnostic owner's construction and adoption of the original
+/// native chooser's already-funded raw occurrence storage.
+pub(crate) type DiagnosticOriginConstructor<'s> =
+    dyn Fn(Vec<ReferenceOccurrence>) -> Result<ReferenceOrigins, ExpansionStop> + 's;
+
+/// The native receiver view constructed from the actual row's admitted P.
+/// It uses the same origin/value owner outside a unique value-build loan.
+pub(crate) type DiagnosticReceiverOrigin<'owner> =
+    dyn Fn(&filament_exact::NodeKey) -> Result<ReferenceOrigins, ExpansionStop> + 'owner;
+
+/// Move a stopped clause's actual cause AND evaluation point before unwinding
+/// the native walk. The scalar accounting slot alone cannot carry that point.
+pub(crate) type DiagnosticClauseStop<'s> = dyn Fn(
+        Result<
+            fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
+            filament_eval::CallFailure,
+        >,
+    ) -> ExpansionStop
+    + 's;
+
+/// Hold the actual current native clause result in the SAME first-stop owner
+/// while its ready destination slot is admitted. Success returns that exact
+/// owned result so the original conjunction can still suppress it by false.
+pub(crate) type DiagnosticClauseStorage<'s> = dyn Fn(
+        fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
+        &mut dyn FnMut() -> Result<(), filament_eval::CallFailure>,
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
+        filament_eval::CallFailure,
+    > + 's;
+
+/// The original new-node factory, invoked once by its actual construction
+/// owner with the same work/storage admission before adopting that root.
+pub(crate) type DiagnosticNodeBuild<'build> = dyn FnMut(
+        &mut dyn filament_exact::IntegerDecimalBudget,
+    ) -> Result<filament_exact::NodeKey, super::ModelKeyExpansionError>
+    + 'build;
+
+/// Construction authority for the actual borrowed inputs of the native
+/// chooser. These hooks retain original shared backing before a real clone;
+/// they grant no independent counters or caller-claimed paid status.
+pub(crate) trait DiagnosticValueAdmission:
+    fsl_semantics::source::footprint::FootprintBudget
+    + fsl_foundation::budget::DiagnosticPreparationBudget
+{
+    /// Register original shared state backing before the first native clone.
+    /// Owned top metadata and actual outgoing handles belong to the copier.
+    fn retain_state_inputs(
+        &mut self,
+        original: &fsl_semantics::model::state::ModelState,
+    ) -> Result<(), super::ModelKeyExpansionError>;
+    fn retain_state_population_input(
+        &mut self,
+        original: &std::sync::Arc<fsl_semantics::model::state::StateObjects>,
+    ) -> Result<(), super::ModelKeyExpansionError>;
+    fn retain_state_object_input(
+        &mut self,
+        original: &std::sync::Arc<fsl_semantics::model::state::StateObject>,
+    ) -> Result<(), super::ModelKeyExpansionError>;
+    fn retain_state_object_key_input(
+        &mut self,
+        original: &std::sync::Arc<str>,
+    ) -> Result<(), super::ModelKeyExpansionError>;
+    /// Immediate successful ORIGINAL first-generator return, after all mutable
+    /// construction. Only newly constructed parent pins/inspection are new.
+    fn adopt_constructed_state(
+        &mut self,
+        original: &fsl_semantics::model::state::ModelState,
+        constructed: &fsl_semantics::model::state::ModelState,
+    ) -> Result<(), super::ModelKeyExpansionError>;
+    /// The original optional-field descriptor factory pays its real copy and
+    /// new std Arc under this same budget, then pins that exact output once.
+    fn construct_type_arc(
+        &mut self,
+        build: &mut dyn FnMut(
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        ) -> Result<
+            std::sync::Arc<filament_exact::ValueType>,
+            super::ModelKeyExpansionError,
+        >,
+    ) -> Result<std::sync::Arc<filament_exact::ValueType>, super::ModelKeyExpansionError>;
+
+    /// Register the actual shared custody roots before the original state
+    /// clone. The same request origin/value ledgers retain payload once;
+    /// actual copier work/handles remain with the original clone budget.
+    /// No root is inferred from state keys.
+    fn retain_state_origin_inputs(
+        &mut self,
+        indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
+        writes: Option<
+            &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
+        >,
+    ) -> Result<(), super::ModelKeyExpansionError>;
+
+    /// Validate the SAME original O metadata before copying its outgoing
+    /// origin handles. This does not adopt an unknown borrowed product.
+    fn validate_origin_environment(
+        &mut self,
+        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    ) -> Result<(), filament_exact::ReservationDenied>;
+
+    /// Immediately consume the original controlled delta factory and pin
+    /// its actual new output after validating every borrowed input root.
+    fn construct_origin_delta(
+        &mut self,
+        original: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
+        rows: Vec<(
+            filament_exact::NodeKey,
+            String,
+            filament_semantic_value::declaration::FieldRef,
+            ReferenceOrigins,
+        )>,
+    ) -> Result<
+        fsl_semantics::model::object_environment::ReferenceOriginIndices,
+        filament_exact::ReservationDenied,
+    >;
+
+    /// Only the original typed state's funded mask writer supplies this
+    /// synchronous build. Its actual returned root is pinned immediately;
+    /// known inputs and constructor-paid owned fields are never rebilled.
+    fn construct_state_origin_writes(
+        &mut self,
+        original: Option<
+            &std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
+        >,
+        build: &mut dyn FnMut(
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        ) -> Result<
+            std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
+            super::ModelKeyExpansionError,
+        >,
+    ) -> Result<
+        std::sync::Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
+        super::ModelKeyExpansionError,
+    >;
+
+    /// Preserve an original native environment-query failure before unwind.
+    fn preserve_environment_failure(
+        &mut self,
+        original: filament_semantic_value::declaration::EnvironmentFailure,
+    ) -> super::ModelKeyExpansionError;
+
+    /// Move the original observation/index/identity preparation error into
+    /// the same actual owner before returning the generic key unwind.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn preserve_observation_failure(
+        &mut self,
+        original: fsl_semantics::model::observation::ObservationPreparationError,
+    ) -> super::ModelKeyExpansionError;
+
+    /// Move an original owned Clock codec failure into the SAME first-stop
+    /// slot before generic key unwind; no Clone/Eq public carrier is changed.
+    fn preserve_clock_identity_failure(
+        &mut self,
+        original: fsl_semantics::model::clock_reference::identity::IdentityError<
+            core::convert::Infallible,
+        >,
+    ) -> super::ModelKeyExpansionError;
+
+    /// Preserve the actual native impossible-capacity/copy error distinctly
+    /// from physical allocation and caller denial.
+    fn preserve_identity_copy_failure(
+        &mut self,
+        original: filament_exact::IdentityCopyError<core::convert::Infallible>,
+    ) -> super::ModelKeyExpansionError;
+    /// Move the original native parse invariant record into the SAME first
+    /// stop, without a generic broken-construction replacement.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn preserve_noncanonical_integer(
+        &mut self,
+        original: filament_exact::NonCanonicalInteger,
+    ) -> super::ModelKeyExpansionError;
+
+    /// Preserve the original native decimal writer bound/overflow record.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn preserve_integer_decimal_failure(
+        &mut self,
+        original: filament_exact::IntegerDecimalError,
+    ) -> super::ModelKeyExpansionError;
+
+    /// Preserve the original universe normalization error before generic unwind.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn preserve_universe_identity_failure(
+        &mut self,
+        original: fsl_semantics::model::normalize::UniverseIdentityError,
+    ) -> super::ModelKeyExpansionError;
+
+    /// Preserve the native empty-object-identity refusal without losing it in None.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn preserve_empty_object_identity(
+        &mut self,
+        original: filament_exact::EmptyObjectIdentity,
+    ) -> super::ModelKeyExpansionError;
+
+    /// The original Clock port preserves the SAME generic native copy owner.
+    fn preserve_clock_copy_failure(
+        &mut self,
+        original: filament_exact::IdentityCopyError<core::convert::Infallible>,
+    ) -> super::ModelKeyExpansionError {
+        self.preserve_identity_copy_failure(original)
+    }
+
+    fn nodes_equal(
+        &mut self,
+        left: &filament_exact::NodeKey,
+        right: &filament_exact::NodeKey,
+    ) -> Result<bool, super::ModelKeyExpansionError>;
+    fn construct_node(
+        &mut self,
+        build: &mut DiagnosticNodeBuild<'_>,
+    ) -> Result<filament_exact::NodeKey, super::ModelKeyExpansionError>;
+    fn borrowed_value(&mut self, value: &Value) -> Result<(), super::ModelKeyExpansionError>;
+    fn borrowed_type(
+        &mut self,
+        value_type: &filament_exact::ValueType,
+    ) -> Result<(), super::ModelKeyExpansionError>;
+    fn borrowed_node(
+        &mut self,
+        node: &filament_exact::NodeKey,
+    ) -> Result<(), super::ModelKeyExpansionError>;
+}
+
+/// Actual products retained by the selected package's original paid cache.
+pub(crate) type DiagnosticPackageClauses<'prepared> = (
+    &'prepared fsl_package::BareWorld,
+    &'prepared fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    &'prepared [crate::value::ProjectedClause],
+);
+
+pub(crate) type DiagnosticValueBuild<'build> = dyn FnMut(
+        &mut filament_exact::Meter,
+        filament_eval::SessionLimits,
+        &mut dyn DiagnosticValueAdmission,
+    ) -> Result<Option<Value>, super::ModelKeyExpansionError>
+    + 'build;
+
+pub(crate) type DiagnosticValueConstructor<'owner> = dyn for<'build> Fn(&mut DiagnosticValueBuild<'build>) -> Result<Option<Value>, ExpansionStop>
+    + 'owner;
+
+pub(super) trait OriginalOriginFunding {
+    fn fund_origin(&self, bytes: usize, work: u64) -> Result<(), ReferenceOriginProjectionError>;
+}
+
+impl OriginalOriginFunding for Walk<'_, '_> {
+    #[implements("FR-226-AC-13")]
+    fn fund_origin(&self, bytes: usize, work: u64) -> Result<(), ReferenceOriginProjectionError> {
+        fund_reference_origins(self.system, bytes, work)
+    }
+}
+
+impl OriginalOriginFunding for ModelSystem<'_> {
+    #[implements("FR-226-AC-13")]
+    fn fund_origin(&self, bytes: usize, work: u64) -> Result<(), ReferenceOriginProjectionError> {
+        fund_reference_origins(self, bytes, work)
+    }
+}
+
+impl<T: OriginalOriginFunding + ?Sized> OriginalOriginFunding for &T {
+    #[implements("FR-226-AC-13")]
+    fn fund_origin(&self, bytes: usize, work: u64) -> Result<(), ReferenceOriginProjectionError> {
+        (**self).fund_origin(bytes, work)
+    }
+}
+
+pub(super) struct NativeOriginBudget<'w, T: OriginalOriginFunding + ?Sized>(pub(super) &'w T);
+
+impl<T: OriginalOriginFunding + ?Sized> filament_exact::Reservation for NativeOriginBudget<'_, T> {
+    #[implements("FR-226-AC-13")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .fund_origin(bytes, 0)
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
+
+impl<T: OriginalOriginFunding + ?Sized> filament_exact::IntegerDecimalBudget
+    for NativeOriginBudget<'_, T>
+{
+    #[implements("FR-226-AC-13")]
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .fund_origin(0, units)
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
+
 /// What an expansion reads: the system, the expanded state, its observation
 /// and its objects in ascending (population, key) order.
 pub(super) struct Walk<'s, 'a> {
     pub(super) result_policy: ResultPolicy,
+    pub(super) diagnostic_outcome_visitor: Option<&'s DiagnosticOutcomeVisitor<'s>>,
+    pub(super) diagnostic_recommendation_visitor: Option<&'s DiagnosticRecommendationVisitor<'s>>,
+    pub(super) diagnostic_origin_constructor: Option<&'s DiagnosticOriginConstructor<'s>>,
+    pub(super) diagnostic_value_constructor: Option<&'s DiagnosticValueConstructor<'s>>,
+    pub(super) diagnostic_receiver_origin: Option<&'s DiagnosticReceiverOrigin<'s>>,
+    pub(super) diagnostic_clause_stop: Option<&'s DiagnosticClauseStop<'s>>,
+    pub(super) diagnostic_clause_storage: Option<&'s DiagnosticClauseStorage<'s>>,
+    pub(super) diagnostic_points: Option<&'s crate::value::PreparedDiagnosticPoints<'s>>,
+    pub(super) diagnostic_selection:
+        std::cell::RefCell<Option<crate::value::PreparedDiagnosticSelection<'s, 's>>>,
+    pub(super) diagnostic_package_clauses: Option<DiagnosticPackageClauses<'s>>,
+    pub(super) diagnostic_stop: Option<&'s super::DiagnosticStopSlot>,
+    pub(super) diagnostic_identity:
+        Option<filament_semantic_value::identity_limits::IdentityLimits>,
     pub(super) key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
     pub(super) cancel: Option<filament_exact::Cancel>,
     pub(super) system: &'s ModelSystem<'a>,
     pub(super) state: &'s ModelSimState,
-    pub(super) observation: Observation,
+    pub(super) observation: Cow<'s, Observation>,
     pub(super) rows: Vec<Row>,
     pub(super) selected_cache: SelectedCache<'s>,
     /// The footprints each step's clauses are held to, when the expansion
@@ -305,6 +675,796 @@ pub(super) enum ResultPolicy {
 pub(super) type PostPresence<'s> = &'s dyn Fn(&ModelState) -> Result<PlacePresences, ExpansionStop>;
 
 impl<'s, 'a> Walk<'s, 'a> {
+    /// Move the point row associated with the actual first undecided native
+    /// result. Later clause invocations may refill/select other rows without
+    /// changing this original result's table-bound selection.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn hold_diagnostic_selection(
+        &self,
+        selection: crate::value::PreparedDiagnosticSelection<'s, 's>,
+    ) {
+        let mut first = self.diagnostic_selection.borrow_mut();
+        if first.is_none() {
+            *first = Some(selection);
+        }
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn discard_diagnostic_selection(&self) {
+        self.diagnostic_selection.borrow_mut().take();
+        if let Some(points) = self.diagnostic_points {
+            points.clear_invocation();
+        }
+    }
+
+    /// Only the final ORIGINAL conjunction result invokes its actual stop
+    /// callback. Restore its captured table row by move, without new lookup,
+    /// point reconstruction, clone, refill, storage or cancellation poll.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn stop_diagnostic_clause(
+        &self,
+        original: fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
+    ) -> ExpansionStop {
+        if let Err(original) = self.restore_diagnostic_selection() {
+            return original;
+        }
+        match self.diagnostic_clause_stop {
+            Some(stopped) => stopped(Ok(original)),
+            None => stop(BROKEN),
+        }
+    }
+
+    pub(super) fn restore_diagnostic_selection(&self) -> Result<(), ExpansionStop> {
+        if let Some(selection) = self.diagnostic_selection.borrow_mut().take() {
+            let Some(accounting) = self.system.diagnostic_budget.as_ref() else {
+                return Err(stop(BROKEN));
+            };
+            if let Err(failed) = selection.restore(&accounting.budget) {
+                let _ = self.diagnostic_point_failure(failed);
+                return Err(stop(BROKEN));
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn diagnostic_point_failure(
+        &self,
+        original: fsl_foundation::diagnostic::DiagnosticFrameError,
+    ) -> super::ModelKeyExpansionError {
+        use fsl_foundation::budget::DiagnosticStop;
+        use fsl_foundation::diagnostic::DiagnosticFrameError;
+        self.record_scalar_stop(match original {
+            DiagnosticFrameError::Budget(original) => DiagnosticStop::Budget(original),
+            DiagnosticFrameError::Allocation { requested } => {
+                DiagnosticStop::Allocation { requested }
+            }
+            DiagnosticFrameError::SizeOverflow => DiagnosticStop::SizeOverflow,
+            DiagnosticFrameError::Fault(original) => DiagnosticStop::Fault(original),
+        });
+        super::ModelKeyExpansionError::Expansion(stop(BROKEN))
+    }
+
+    /// Run the original checked operation body over the already funded native
+    /// frame and original borrowed O, with this request's actual invocation
+    /// meter/session. No evaluator view or observation map is rebuilt.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn operation_clause_diagnostic<O: std::borrow::Borrow<Observation>>(
+        &self,
+        package: &fsl_package::CheckedPackage,
+        clause: &fsl_semantics::source::CheckedOperationClause,
+        observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        ExpansionStop,
+    > {
+        let points = self.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
+        points.clear_invocation();
+        use fsl_semantics::source::StatePredicate;
+        let frame = super::diagnostic_frames::operation_frame(
+            self,
+            observations,
+            clause.binds_result(),
+            clause.slots(),
+        )?;
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let owner = &self
+            .system
+            .diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| stop(BROKEN))?
+            .budget;
+        let identity = self.diagnostic_identity.ok_or_else(|| stop(BROKEN))?;
+        let mut frame = Some(frame);
+        let mut evaluated = None;
+        construct(&mut |meter, session, admission| {
+            let frame = frame
+                .take()
+                .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
+            match crate::value::evaluate_operation_contract_frame_with_points_diagnostic(
+                package,
+                clause,
+                observations,
+                frame,
+                (meter, session, identity),
+                owner,
+                (points, admission),
+            ) {
+                Ok(original) => {
+                    evaluated = Some(original);
+                    Ok(None)
+                }
+                Err(original) => Err(self.diagnostic_point_failure(original)),
+            }
+        })?;
+        evaluated.ok_or_else(|| stop(BROKEN))
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn state_clause_diagnostic<O: std::borrow::Borrow<Observation>>(
+        &self,
+        package: &fsl_package::CheckedPackage,
+        clause: &fsl_semantics::source::CheckedStateClause,
+        observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
+    ) -> Result<
+        Result<
+            fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
+            filament_semantic_value::catalog::InternalFault,
+        >,
+        ExpansionStop,
+    > {
+        let points = self.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
+        points.clear_invocation();
+        let skip = 1 + usize::from(clause.binds_result());
+        let parameters = clause
+            .parameters()
+            .get(skip..)
+            .ok_or_else(|| stop(BROKEN))?
+            .iter()
+            .map(|(name, _)| name.as_str());
+        let frame = super::diagnostic_frames::state_frame(
+            self,
+            observations,
+            clause.binds_result(),
+            clause.slots(),
+            parameters,
+        )?;
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let owner = &self
+            .system
+            .diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| stop(BROKEN))?
+            .budget;
+        let identity = self.diagnostic_identity.ok_or_else(|| stop(BROKEN))?;
+        let mut frame = Some(frame);
+        let mut evaluated = None;
+        construct(&mut |meter, session, admission| {
+            let frame = frame
+                .take()
+                .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
+            match crate::value::evaluate_state_clause_frame_with_points_diagnostic(
+                package,
+                clause,
+                observations,
+                frame,
+                (meter, session, identity),
+                owner,
+                (points, admission),
+            ) {
+                Ok(original) => {
+                    evaluated = Some(Ok(original));
+                    Ok(None)
+                }
+                Err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault(original)) => {
+                    evaluated = Some(Err(original));
+                    Ok(None)
+                }
+                Err(original) => Err(self.diagnostic_point_failure(original)),
+            }
+        })?;
+        evaluated.ok_or_else(|| stop(BROKEN))
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn package_state_clause_diagnostic<O: std::borrow::Borrow<Observation>>(
+        &self,
+        projected: &crate::value::ProjectedClause,
+        observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
+    ) -> Result<
+        Result<
+            fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
+            filament_semantic_value::catalog::InternalFault,
+        >,
+        ExpansionStop,
+    > {
+        let points = self.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
+        points.clear_invocation();
+        use fsl_semantics::model::clause_observation::Observation as Instant;
+        let (world, declarations, _) = self
+            .diagnostic_package_clauses
+            .ok_or_else(|| stop(BROKEN))?;
+        let clause = &projected.clause;
+        for (position, (_, slot)) in clause.parameters().iter().enumerate() {
+            self.prepare_native_values(&mut |values| {
+                let work = values.work(1);
+                values.required(work)
+            })?;
+            if *slot != position {
+                return Ok(Err(filament_semantic_value::catalog::InternalFault::new(
+                    "FR-940",
+                    "state-clause-parameters-take-their-slots-in-order",
+                )));
+            }
+        }
+        let binds_result = clause.observation() == Instant::Post
+            && clause.parameters().len() > 1
+            && observations.result.is_some();
+        let skip = 1 + usize::from(binds_result);
+        let parameters = clause
+            .parameters()
+            .get(skip..)
+            .ok_or_else(|| stop(BROKEN))?
+            .iter()
+            .map(|(name, _)| name.as_str());
+        let frame = super::diagnostic_frames::state_frame(
+            self,
+            observations,
+            binds_result,
+            clause.projection().frame_slots(),
+            parameters,
+        )?;
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let owner = &self
+            .system
+            .diagnostic_budget
+            .as_ref()
+            .ok_or_else(|| stop(BROKEN))?
+            .budget;
+        let identity = self.diagnostic_identity.ok_or_else(|| stop(BROKEN))?;
+        let mut frame = Some(frame);
+        let mut evaluation = None;
+        construct(&mut |meter, session, admission| {
+            let frame = frame
+                .take()
+                .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
+            match crate::value::evaluate_prepared_package_state_clause_frame_with_points_diagnostic(
+                world,
+                declarations,
+                projected,
+                observations,
+                frame,
+                (meter, session, identity),
+                (owner, points, admission),
+            ) {
+                Ok(original) => {
+                    evaluation = Some(Ok(original));
+                    Ok(None)
+                }
+                Err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault(original)) => {
+                    evaluation = Some(Err(original));
+                    Ok(None)
+                }
+                Err(original) => Err(self.diagnostic_point_failure(original)),
+            }
+        })?;
+        evaluation.ok_or_else(|| stop(BROKEN))
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn origin_funding(
+        &self,
+        bytes: usize,
+        work: u64,
+    ) -> Result<(), ReferenceOriginProjectionError> {
+        fund_reference_origins(self.system, bytes, work)
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn origin_failure(error: ReferenceOriginProjectionError) -> ExpansionStop {
+        match error {
+            ReferenceOriginProjectionError::Denied
+            | ReferenceOriginProjectionError::Allocation { .. }
+            | ReferenceOriginProjectionError::SizeOverflow => stop(EXHAUSTED),
+            ReferenceOriginProjectionError::Unavailable { .. }
+            | ReferenceOriginProjectionError::InvalidPrefix { .. } => stop(BROKEN),
+        }
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn population_choices<'p>(
+        &self,
+        populations: impl ExactSizeIterator<Item = &'p DeclarationKey>,
+    ) -> Result<Vec<filament_exact::NodeKey>, ExpansionStop> {
+        let bytes = populations
+            .len()
+            .checked_mul(std::mem::size_of::<filament_exact::NodeKey>())
+            .ok_or_else(|| stop(EXHAUSTED))?;
+        self.origin_funding(bytes, 1)
+            .map_err(Self::origin_failure)?;
+        let mut choices = Vec::new();
+        choices
+            .try_reserve_exact(populations.len())
+            .map_err(|_| stop(EXHAUSTED))?;
+        for population in populations {
+            choices.push(self.population_choice(population)?);
+        }
+        Ok(choices)
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn population_choice(
+        &self,
+        population: &DeclarationKey,
+    ) -> Result<filament_exact::NodeKey, ExpansionStop> {
+        population_choice(self.system, population)
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn copied_population_choice(
+        &self,
+        population: &filament_exact::NodeKey,
+    ) -> Result<filament_exact::NodeKey, ExpansionStop> {
+        copied_population_choice(self.system, population)
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn diagnostic_reference_choices(
+        &self,
+    ) -> Result<(Vec<ObjectReference>, Vec<filament_exact::NodeKey>), ExpansionStop> {
+        let bytes = self
+            .rows
+            .len()
+            .checked_mul(std::mem::size_of::<ObjectReference>())
+            .ok_or_else(|| stop(EXHAUSTED))?;
+        self.origin_funding(
+            bytes,
+            u64::try_from(self.rows.len()).map_err(|_| stop(EXHAUSTED))?,
+        )
+        .map_err(Self::origin_failure)?;
+        let populations = self.population_choices(self.rows.iter().map(|row| &row.population))?;
+        let mut references = Vec::new();
+        references
+            .try_reserve_exact(self.rows.len())
+            .map_err(|_| stop(EXHAUSTED))?;
+        for row in &self.rows {
+            references.push(self.reference_choice(&row.reference)?);
+        }
+        Ok((references, populations))
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn reference_choice(
+        &self,
+        reference: &ObjectReference,
+    ) -> Result<ObjectReference, ExpansionStop> {
+        let object_type = reference
+            .object_type()
+            .try_clone_with(&mut |bytes| self.origin_funding(bytes, 1))
+            .map_err(|error| match error {
+                filament_exact::IdentityCopyError::Policy(error) => Self::origin_failure(error),
+                filament_exact::IdentityCopyError::Allocation { .. }
+                | filament_exact::IdentityCopyError::Capacity { .. } => stop(EXHAUSTED),
+            })?;
+        let object = reference.object().as_str();
+        self.origin_funding(
+            object.len(),
+            u64::try_from(object.len()).map_err(|_| stop(EXHAUSTED))?,
+        )
+        .map_err(Self::origin_failure)?;
+        let mut copied = String::new();
+        copied
+            .try_reserve_exact(object.len())
+            .map_err(|_| stop(EXHAUSTED))?;
+        copied.push_str(object);
+        let object = filament_exact::ObjectId::new(copied).map_err(|_| stop(BROKEN))?;
+        Ok(ObjectReference::new(
+            reference.universe().clone(),
+            object_type,
+            object,
+        ))
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn attributed_value_domain(
+        &self,
+        value_type: &filament_exact::ValueType,
+        objects: &[ObjectReference],
+        populations: &[filament_exact::NodeKey],
+    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
+        let Some(clocks) =
+            self.system
+                .clock_reference_choices_for(value_type, self.clock_selectors, self)?
+        else {
+            return Ok(None);
+        };
+        let fund = |bytes, work| self.origin_funding(bytes, work);
+        let references = super::domain::ReferenceDomains::attributed(
+            objects,
+            populations,
+            &clocks.values,
+            &clocks.populations,
+            &fund,
+        );
+        let bits = match self
+            .system
+            .max_value_bits
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => None,
+            bits => Some(bits),
+        };
+        super::domain::Domain::of_attributed(
+            value_type,
+            &references,
+            self.system.types,
+            &self.system.record_orders,
+            bits,
+            self.diagnostic_value_constructor
+                .ok_or_else(|| stop(BROKEN))?,
+            &|cause| self.record_scalar_stop(cause),
+            &Self::origin_failure,
+        )
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn record_scalar_stop(&self, cause: fsl_foundation::budget::DiagnosticStop) {
+        record_scalar_stop(self.system, self.diagnostic_stop, cause)
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn construct_native_value(
+        &self,
+        build: &mut impl FnMut(
+            &mut super::domain::values::Values<'_>,
+        ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
+    ) -> Result<Option<Value>, ExpansionStop> {
+        construct_native_value(
+            self.system,
+            self.diagnostic_value_constructor
+                .ok_or_else(|| stop(BROKEN))?,
+            build,
+        )
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn prepare_native_values<T>(
+        &self,
+        prepare: &mut impl FnMut(
+            &mut super::domain::values::Values<'_>,
+        ) -> Result<T, super::ModelKeyExpansionError>,
+    ) -> Result<T, ExpansionStop> {
+        prepare_native_values(
+            self.system,
+            self.diagnostic_value_constructor
+                .ok_or_else(|| stop(BROKEN))?,
+            prepare,
+        )
+    }
+
+    pub(super) fn diagnostic_support_domain(
+        &self,
+        support: &super::probabilistic::RandomSupport,
+    ) -> Result<super::domain::Domain, ExpansionStop> {
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        super::domain::Domain::listed_with_origins(support, construct, &|cause| {
+            self.record_scalar_stop(cause)
+        })
+    }
+
+    pub(super) fn diagnostic_domain_len(
+        &self,
+        domain: &super::domain::Domain,
+    ) -> Result<u128, ExpansionStop> {
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let fund = |bytes, work| self.origin_funding(bytes, work);
+        domain.len_with_origins(&fund, construct, &|cause| self.record_scalar_stop(cause))
+    }
+
+    pub(super) fn diagnostic_odometer(
+        &self,
+        domains: &[super::domain::Domain],
+    ) -> Result<super::domain::Odometer, ExpansionStop> {
+        self.diagnostic_odometer_by(domains.len(), |index| {
+            self.diagnostic_domain_len(&domains[index])
+        })
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn diagnostic_odometer_by(
+        &self,
+        count: usize,
+        mut radix: impl FnMut(usize) -> Result<u128, ExpansionStop>,
+    ) -> Result<super::domain::Odometer, ExpansionStop> {
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let record = |cause| self.record_scalar_stop(cause);
+        let mut radices = None;
+        construct(&mut |meter, _session, budget| {
+            let mut admission = super::domain::values::Values {
+                meter,
+                budget,
+                record: &record,
+                stopped: None,
+            };
+            radices = admission.capacity(count);
+            if let Some(error) = admission.stopped {
+                return Err(error);
+            }
+            Ok(None)
+        })?;
+        let mut radices = radices.ok_or_else(|| stop(BROKEN))?;
+        for index in 0..count {
+            let mut ready = Some(radix(index)?);
+            self.prepare_native_values(&mut |admission| {
+                let ready = ready
+                    .take()
+                    .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
+                let initialized = admission.push(&mut radices, ready);
+                admission.required(initialized)
+            })?;
+        }
+        self.diagnostic_odometer_from_radices(radices)
+    }
+
+    pub(super) fn diagnostic_odometer_from_radices(
+        &self,
+        radices: Vec<u128>,
+    ) -> Result<super::domain::Odometer, ExpansionStop> {
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let record = |cause| self.record_scalar_stop(cause);
+        let mut input = Some(radices);
+        let mut odometer = None;
+        construct(&mut |meter, _session, budget| {
+            let mut admission = super::domain::values::Values {
+                meter,
+                budget,
+                record: &record,
+                stopped: None,
+            };
+            let radices = input
+                .take()
+                .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
+            odometer = super::domain::Odometer::new_funded(radices, &mut admission);
+            if let Some(error) = admission.stopped {
+                return Err(error);
+            }
+            Ok(None)
+        })?;
+        odometer.ok_or_else(|| stop(BROKEN))
+    }
+
+    pub(super) fn diagnostic_next_digits(
+        &self,
+        odometer: &mut super::domain::Odometer,
+    ) -> Result<Option<Vec<u128>>, ExpansionStop> {
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let record = |cause| self.record_scalar_stop(cause);
+        let mut digits = None;
+        construct(&mut |meter, _session, budget| {
+            let mut admission = super::domain::values::Values {
+                meter,
+                budget,
+                record: &record,
+                stopped: None,
+            };
+            digits = odometer.next_funded(&mut admission);
+            if let Some(error) = admission.stopped {
+                return Err(error);
+            }
+            Ok(None)
+        })?;
+        digits.ok_or_else(|| stop(BROKEN))
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn diagnostic_result_order(
+        &self,
+        domain: &super::domain::Domain,
+        count: usize,
+    ) -> Result<Vec<u128>, ExpansionStop> {
+        use super::domain::values::Values;
+        let construct = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let identity = self.diagnostic_identity.ok_or_else(|| stop(BROKEN))?;
+        let record = |cause| self.record_scalar_stop(cause);
+        let mut keyed: Vec<(Vec<u8>, u128)> = Vec::new();
+        construct(&mut |meter, _session, budget| {
+            let mut admission = Values {
+                meter,
+                budget,
+                record: &record,
+                stopped: None,
+            };
+            let prepared = admission.capacity(count);
+            if let Some(error) = admission.stopped {
+                return Err(error);
+            }
+            keyed =
+                prepared.ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
+            Ok(None)
+        })?;
+        for index in 0..count {
+            let index = index as u128;
+            let (value, _) = self
+                .chosen_origins(domain, index)?
+                .ok_or_else(|| stop(BROKEN))?;
+            let mut encoded = None;
+            construct(&mut |meter, _session, budget| {
+                let cancel = meter
+                    .cancel()
+                    .cloned()
+                    .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
+                let mut admission = Values {
+                    meter,
+                    budget,
+                    record: &record,
+                    stopped: None,
+                };
+                let result = super::encode::bounded::value_bytes(
+                    &value,
+                    self.system.typing(),
+                    identity,
+                    &mut super::SingleOwnerRunBudget::new(&mut admission),
+                    &cancel,
+                );
+                if let Some(error) = admission.stopped {
+                    return Err(error);
+                }
+                encoded = Some(result?);
+                Ok(None)
+            })?;
+            let mut ready = Some((encoded.ok_or_else(|| stop(BROKEN))?, index));
+            self.prepare_native_values(&mut |admission| {
+                let ready = ready
+                    .take()
+                    .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))?;
+                let initialized = admission.push(&mut keyed, ready);
+                admission.required(initialized)
+            })?;
+        }
+        let mut ordered = None;
+        construct(&mut |meter, _session, budget| {
+            let mut admission = Values {
+                meter,
+                budget,
+                record: &record,
+                stopped: None,
+            };
+            let sorted = (|| {
+                for at in 1..keyed.len() {
+                    let mut next = at;
+                    while next != 0 {
+                        let mut order = std::cmp::Ordering::Equal;
+                        let (mut left, mut right) =
+                            (keyed[next - 1].0.iter(), keyed[next].0.iter());
+                        loop {
+                            admission.work(1)?;
+                            match (left.next(), right.next()) {
+                                (Some(left), Some(right)) => {
+                                    order = left.cmp(right);
+                                    if !order.is_eq() {
+                                        break;
+                                    }
+                                }
+                                (None, None) => break,
+                                (None, Some(_)) => {
+                                    order = std::cmp::Ordering::Less;
+                                    break;
+                                }
+                                (Some(_), None) => {
+                                    order = std::cmp::Ordering::Greater;
+                                    break;
+                                }
+                            }
+                        }
+                        if order.is_eq() {
+                            admission.work(1)?;
+                            order = keyed[next - 1].1.cmp(&keyed[next].1);
+                        }
+                        if !order.is_gt() {
+                            break;
+                        }
+                        admission.work(1)?;
+                        keyed.swap(next - 1, next);
+                        next -= 1;
+                    }
+                }
+                let mut order = admission.capacity(count)?;
+                for (_, index) in &keyed {
+                    admission.work(1)?;
+                    admission.push(&mut order, *index)?;
+                }
+                Some(order)
+            })();
+            if let Some(error) = admission.stopped {
+                return Err(error);
+            }
+            ordered = sorted;
+            Ok(None)
+        })?;
+        ordered.ok_or_else(|| stop(BROKEN))
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn chosen_origins(
+        &self,
+        domain: &super::domain::Domain,
+        index: u128,
+    ) -> Result<Option<(Value, ReferenceOrigins)>, ExpansionStop> {
+        let construct_value = self
+            .diagnostic_value_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        let witness = self.diagnostic_stop.ok_or_else(|| stop(BROKEN))?;
+        let record = |cause| {
+            if let Err(cause) = self.system.remember_diagnostic_stop(cause) {
+                // The immutable entry witness is the same original slot;
+                // retain a returned cause even if this private invariant fails.
+                let mut first = witness.lock().expect("diagnostic stop lock");
+                if first.is_none() {
+                    *first = Some(cause);
+                }
+            }
+        };
+        let fund = |bytes, work| self.origin_funding(bytes, work);
+        let Some((value, references)) = domain.nth_with_origins(
+            index,
+            &fund,
+            construct_value,
+            &record,
+            &Self::origin_failure,
+        )?
+        else {
+            return Ok(None);
+        };
+        let construct = self
+            .diagnostic_origin_constructor
+            .ok_or_else(|| stop(BROKEN))?;
+        Ok(Some((value, construct(references)?)))
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    pub(super) fn attributed_field_domain(
+        &self,
+        type_key: &DeclarationKey,
+        field: &fsl_semantics::model::state::StateField,
+        objects: &[ObjectReference],
+        populations: &[filament_exact::NodeKey],
+    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
+        if self
+            .system
+            .clock_counts
+            .iter()
+            .any(|(key, count, min, max)| {
+                key == type_key && count.key == field.key && max.is_some_and(|max| max < *min)
+            })
+        {
+            return Ok(Some(super::domain::Domain::Listed(Vec::new())));
+        }
+        if matches!(&field.value_type, filament_exact::ValueType::Integer) {
+            return self.field_domain(type_key, field, objects);
+        }
+        self.attributed_value_domain(&field.value_type, objects, populations)
+    }
+
     pub(super) fn value_domain(
         &self,
         value_type: &filament_exact::ValueType,
@@ -521,8 +1681,9 @@ pub(super) struct ContractFinding {
     pub(super) finding: ModelFinding,
     /// The receiver, arguments and, for a postcondition, the candidate
     /// post-state and result the finding was made at (FSpec FR-485 reads
-    /// them for a counterexample).
-    pub(super) case: Box<FindingCase>,
+    /// them for a counterexample). Ordinary counterexample production always
+    /// retains Some; diagnostic finding-only consumers construct no unused case.
+    pub(super) case: Option<Box<FindingCase>>,
 }
 
 /// Where a contract finding was made: the application's receiver and
@@ -550,56 +1711,387 @@ pub(crate) struct Applied {
     pub(crate) result: Option<Value>,
 }
 
+/// The original present-row traversal, with storage/identity construction
+/// selected before its first object visit. The ordinary policy preserves its
+/// original BTreeSet identity dedup; diagnostic rows reuse their held native
+/// references without cloning a second index.
+trait RowConstruction {
+    type Error;
+    fn visit(&mut self) -> Result<(), Self::Error>;
+    fn reference(
+        &mut self,
+        system: &ModelSystem<'_>,
+        type_key: &DeclarationKey,
+        object: &str,
+    ) -> Result<ObjectReference, Self::Error>;
+    fn unique(&mut self, rows: &[Row], reference: &ObjectReference) -> Result<bool, Self::Error>;
+    fn push(
+        &mut self,
+        rows: &mut Vec<Row>,
+        population: &DeclarationKey,
+        key: &str,
+        type_key: &DeclarationKey,
+        reference: ObjectReference,
+    ) -> Result<(), Self::Error>;
+}
+
+struct OrdinaryRows {
+    seen: BTreeSet<ObjectReference>,
+}
+
+impl RowConstruction for OrdinaryRows {
+    type Error = ExpansionStop;
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn reference(
+        &mut self,
+        system: &ModelSystem<'_>,
+        type_key: &DeclarationKey,
+        object: &str,
+    ) -> Result<ObjectReference, Self::Error> {
+        system
+            .model
+            .object_reference(type_key, object)
+            .map_err(|_| stop(BROKEN))
+    }
+    fn unique(&mut self, _: &[Row], reference: &ObjectReference) -> Result<bool, Self::Error> {
+        Ok(self.seen.insert(reference.clone()))
+    }
+    fn push(
+        &mut self,
+        rows: &mut Vec<Row>,
+        population: &DeclarationKey,
+        key: &str,
+        type_key: &DeclarationKey,
+        reference: ObjectReference,
+    ) -> Result<(), Self::Error> {
+        rows.push(Row {
+            population: population.clone(),
+            key: key.to_owned(),
+            type_key: type_key.clone(),
+            reference,
+        });
+        Ok(())
+    }
+}
+
+struct FundedRows<'visit, 'budget> {
+    values: &'visit mut super::domain::values::Values<'budget>,
+}
+
+impl RowConstruction for FundedRows<'_, '_> {
+    type Error = super::ModelKeyExpansionError;
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        self.values.work(1).ok_or_else(|| row_failure(self.values))
+    }
+    fn reference(
+        &mut self,
+        system: &ModelSystem<'_>,
+        type_key: &DeclarationKey,
+        object: &str,
+    ) -> Result<ObjectReference, Self::Error> {
+        self.values
+            .object_reference(&system.model, type_key, object)
+            .ok_or_else(|| row_failure(self.values))
+    }
+    fn unique(&mut self, rows: &[Row], reference: &ObjectReference) -> Result<bool, Self::Error> {
+        for row in rows {
+            self.visit()?;
+            if row_references_equal(self.values, &row.reference, reference)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+    #[implements("FR-226-AC-13")]
+    fn push(
+        &mut self,
+        rows: &mut Vec<Row>,
+        population: &DeclarationKey,
+        key: &str,
+        type_key: &DeclarationKey,
+        reference: ObjectReference,
+    ) -> Result<(), Self::Error> {
+        self.values
+            .capacity_room(rows, 1)
+            .ok_or_else(|| row_failure(self.values))?;
+        let population = row_declaration_copy(self.values, population)?;
+        let key = self
+            .values
+            .text(key)
+            .ok_or_else(|| row_failure(self.values))?;
+        let type_key = row_declaration_copy(self.values, type_key)?;
+        let ready = Row {
+            population,
+            key,
+            type_key,
+            reference,
+        };
+        self.values
+            .storage(256)
+            .ok_or_else(|| row_failure(self.values))?;
+        self.values
+            .push(rows, ready)
+            .ok_or_else(|| row_failure(self.values))?;
+        Ok(())
+    }
+}
+
+pub(super) fn row_failure(
+    values: &mut super::domain::values::Values<'_>,
+) -> super::ModelKeyExpansionError {
+    values
+        .stopped
+        .take()
+        .unwrap_or_else(|| super::ModelKeyExpansionError::Expansion(stop(BROKEN)))
+}
+
+pub(super) fn row_declaration_copy(
+    values: &mut super::domain::values::Values<'_>,
+    key: &DeclarationKey,
+) -> Result<DeclarationKey, super::ModelKeyExpansionError> {
+    Ok(DeclarationKey {
+        package: values
+            .text(&key.package)
+            .ok_or_else(|| row_failure(values))?,
+        node: values.text(&key.node).ok_or_else(|| row_failure(values))?,
+    })
+}
+
+/// ObjectReference is the native (universe, effective type, object id) triple.
+/// Every component comparison uses its original native equality; its node
+/// comparison delegates the single original caller-funded helper.
+pub(super) fn row_references_equal(
+    values: &mut super::domain::values::Values<'_>,
+    left: &ObjectReference,
+    right: &ObjectReference,
+) -> Result<bool, super::ModelKeyExpansionError> {
+    let nodes_equal = values
+        .nodes_equal(left.universe().root_type(), right.universe().root_type())
+        .ok_or_else(|| row_failure(values))?;
+    if !nodes_equal {
+        return Ok(false);
+    }
+    for identity in [left.object_type(), right.object_type()] {
+        values.work(1).ok_or_else(|| row_failure(values))?;
+        for part in identity.owner_chain() {
+            let bytes = part
+                .package()
+                .len()
+                .checked_add(part.node().len())
+                .and_then(|n| n.checked_add(1))
+                .ok_or(super::ModelKeyError::SizeOverflow)?;
+            values
+                .work(u64::try_from(bytes).map_err(|_| super::ModelKeyError::SizeOverflow)?)
+                .ok_or_else(|| row_failure(values))?;
+        }
+    }
+    if left.object_type() != right.object_type() {
+        return Ok(false);
+    }
+    let bytes = left
+        .object()
+        .as_str()
+        .len()
+        .checked_add(right.object().as_str().len())
+        .and_then(|n| n.checked_add(1))
+        .ok_or(super::ModelKeyError::SizeOverflow)?;
+    values
+        .work(u64::try_from(bytes).map_err(|_| super::ModelKeyError::SizeOverflow)?)
+        .ok_or_else(|| row_failure(values))?;
+    Ok(left.object() == right.object())
+}
+
+fn rows_of_using<P: RowConstruction>(
+    system: &ModelSystem<'_>,
+    state: &ModelState,
+    construction: &mut P,
+) -> Result<Vec<Row>, P::Error> {
+    let mut rows = Vec::new();
+    for (population, objects) in &state.populations {
+        construction.visit()?;
+        for (object_key, object) in objects.iter() {
+            construction.visit()?;
+            let reference = construction.reference(system, &object.type_identity, object_key)?;
+            if !construction.unique(&rows, &reference)? {
+                continue;
+            }
+            construction.push(
+                &mut rows,
+                population,
+                object_key,
+                &object.type_identity,
+                reference,
+            )?;
+        }
+    }
+    Ok(rows)
+}
+
 /// The objects of `state`, in ascending (population, key) order, with a
 /// shared native reference represented once even when several populations
 /// list that object.
 #[implements("FR-120-AC-2")]
 pub fn rows_of(
     system: &ModelSystem<'_>,
-    state: &fsl_semantics::model::state::ModelState,
+    state: &ModelState,
 ) -> Result<Vec<Row>, ExpansionStop> {
-    let mut rows = Vec::new();
-    let mut seen = BTreeSet::new();
-    for (population, objects) in &state.populations {
-        for (object_key, object) in objects.iter() {
-            let reference = system
-                .model
-                .object_reference(&object.type_identity, object_key)
-                .map_err(|_| stop(BROKEN))?;
-            if !seen.insert(reference.clone()) {
-                continue;
-            }
-            rows.push(Row {
-                population: population.clone(),
-                key: object_key.to_string(),
-                type_key: object.type_identity.clone(),
-                reference,
-            });
+    rows_of_using(
+        system,
+        state,
+        &mut OrdinaryRows {
+            seen: BTreeSet::new(),
+        },
+    )
+}
+
+/// The actual constructor runs this temporary metadata work once with no
+/// Value adoption. Its owner/witness is checked before any row is created.
+pub(super) fn prepare_diagnostic_metadata<T>(
+    system: &ModelSystem<'_>,
+    construct: &DiagnosticValueConstructor<'_>,
+    prepare: &mut impl FnMut(
+        &mut super::domain::values::Values<'_>,
+    ) -> Result<T, super::ModelKeyExpansionError>,
+) -> Result<T, ExpansionStop> {
+    let accounting = system
+        .diagnostic_budget
+        .as_ref()
+        .ok_or_else(|| stop(BROKEN))?;
+    let record = |cause| {
+        let mut first = accounting.stopped.lock().expect("diagnostic stop lock");
+        if first.is_none() {
+            *first = Some(cause);
         }
-    }
+    };
+    let mut prepared = None;
+    construct(&mut |meter, _session, budget| {
+        let mut values = super::domain::values::Values {
+            meter,
+            budget,
+            record: &record,
+            stopped: None,
+        };
+        let result = prepare(&mut values);
+        if let Some(error) = values.stopped {
+            return Err(error);
+        }
+        prepared = Some(result?);
+        Ok(None)
+    })?;
+    prepared.ok_or_else(|| stop(BROKEN))
+}
+
+/// The diagnostic rows of `state` followed by the rows of the objects its
+/// universe could name that it does not hold, in lookup order.
+pub(super) fn diagnostic_rows_with_absent(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    construct: &DiagnosticValueConstructor<'_>,
+) -> Result<Vec<Row>, ExpansionStop> {
+    let mut rows = diagnostic_rows_of(system, state.state(), construct)?;
+    rows.extend(absent_rows(system, state));
     Ok(rows)
+}
+
+pub(super) fn diagnostic_rows_of(
+    system: &ModelSystem<'_>,
+    state: &ModelState,
+    construct: &DiagnosticValueConstructor<'_>,
+) -> Result<Vec<Row>, ExpansionStop> {
+    prepare_diagnostic_metadata(system, construct, &mut |values| {
+        rows_of_using(system, state, &mut FundedRows { values })
+    })
 }
 
 /// What an expansion of `state` reads: its synthesized observation and its
 /// objects (FR-120 "Frame and observation seam"), and the footprints its
 /// clauses are held to when the expansion enforces them.
+#[implements("FR-226-AC-13")]
 pub(super) fn walk_of<'s, 'a>(
     system: &'s ModelSystem<'a>,
     state: &'s ModelSimState,
     enforcement: Option<&'s Enforcement<'s>>,
 ) -> Result<Walk<'s, 'a>, ExpansionStop> {
-    let observation = system
-        .model
-        .observation(state.state(), state_document())
-        .map_err(|_| stop(BROKEN))?;
-    Ok(Walk {
+    let observation = match system.native_precheck_observation(state) {
+        Some(Ok(original)) => Cow::Borrowed(original),
+        Some(Err(_original)) => return Err(stop(BROKEN)),
+        None => Cow::Owned(
+            system
+                .observation_of_state(state)
+                .map_err(|_| stop(BROKEN))?,
+        ),
+    };
+    walk_with_observation(system, state, observation, enforcement)
+}
+
+/// Both ordinary owned walks and retained first-O/diagnostic borrowed walks
+/// use this original row/selection initialization. No observation is synthesized
+/// or copied inside this initializer.
+#[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
+#[implements("FR-226-AC-13")]
+pub(super) fn walk_with_observation<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    state: &'s ModelSimState,
+    observation: Cow<'s, Observation>,
+    enforcement: Option<&'s Enforcement<'s>>,
+) -> Result<Walk<'s, 'a>, ExpansionStop> {
+    let rows = rows_of(system, state.state())?;
+    Ok(walk_with_prepared_rows(
+        system,
+        state,
+        observation,
+        enforcement,
+        rows,
+    ))
+}
+
+pub(super) fn diagnostic_walk_with_observation<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    state: &'s ModelSimState,
+    observation: Cow<'s, Observation>,
+    enforcement: Option<&'s Enforcement<'s>>,
+    construct: &'s DiagnosticValueConstructor<'s>,
+) -> Result<Walk<'s, 'a>, ExpansionStop> {
+    let accounting = system
+        .diagnostic_budget
+        .as_ref()
+        .ok_or_else(|| stop(BROKEN))?;
+    let rows = diagnostic_rows_of(system, state.state(), construct)?;
+    let mut walk = walk_with_prepared_rows(system, state, observation, enforcement, rows);
+    walk.diagnostic_value_constructor = Some(construct);
+    walk.diagnostic_stop = Some(&accounting.stopped);
+    Ok(walk)
+}
+
+fn walk_with_prepared_rows<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    state: &'s ModelSimState,
+    observation: Cow<'s, Observation>,
+    enforcement: Option<&'s Enforcement<'s>>,
+    rows: Vec<Row>,
+) -> Walk<'s, 'a> {
+    Walk {
         result_policy: ResultPolicy::FirstResult,
+        diagnostic_outcome_visitor: None,
+        diagnostic_recommendation_visitor: None,
+        diagnostic_origin_constructor: None,
+        diagnostic_value_constructor: None,
+        diagnostic_receiver_origin: None,
+        diagnostic_clause_stop: None,
+        diagnostic_clause_storage: None,
+        diagnostic_points: None,
+        diagnostic_selection: std::cell::RefCell::new(None),
+        diagnostic_package_clauses: None,
+        diagnostic_stop: None,
+        diagnostic_identity: None,
         cancel: None,
         key_policy: None,
         system,
         state,
         observation,
-        rows: rows_of(system, state.state())?,
+        rows,
         selected_cache: RefCell::new(BTreeMap::new()),
         enforcement,
         clock_selectors: None,
@@ -608,7 +2100,7 @@ pub(super) fn walk_of<'s, 'a>(
         omitted_preconditions: None,
         visitor_stopped: std::cell::Cell::new(false),
         retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
-    })
+    }
 }
 
 /// A source-plan walk does not retain the full node's invocation product.
@@ -995,14 +2487,84 @@ fn expand<'s>(
 /// Contract findings in the order their siblings follow (FR-120
 /// "Invariants"): ascending transition-identity bytes, then candidate
 /// state-key bytes (none first), then clause name.
+#[implements("FR-226-AC-13")]
 pub(super) fn sorted_contract_findings(mut contract: Vec<ContractFinding>) -> Vec<ModelFinding> {
-    contract.sort_by(|left: &ContractFinding, right: &ContractFinding| {
-        left.transition
-            .cmp(&right.transition)
-            .then_with(|| left.candidate.cmp(&right.candidate))
-            .then_with(|| left.clause.cmp(&right.clause))
+    contract.sort_by(|left, right| {
+        contract_finding_order(None, left, right)
+            .expect("ordinary finding ordering has no diagnostic admission")
     });
     contract.into_iter().map(|entry| entry.finding).collect()
+}
+
+/// The original transition/candidate/clause order, shared by both storage
+/// routes. Diagnostic comparison admits each actual native byte comparison.
+#[implements("FR-226-AC-13")]
+fn contract_finding_order(
+    walk: Option<&Walk<'_, '_>>,
+    left: &ContractFinding,
+    right: &ContractFinding,
+) -> Result<std::cmp::Ordering, ExpansionStop> {
+    let order = super::encode::compare_bytes(walk, &left.transition, &right.transition)?;
+    if !order.is_eq() {
+        return Ok(order);
+    }
+    if let Some(walk) = walk {
+        super::encode::equality_work(Some(walk), 1)?;
+    }
+    let order = match (left.candidate.as_deref(), right.candidate.as_deref()) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (Some(left), Some(right)) => super::encode::compare_bytes(walk, left, right)?,
+    };
+    if !order.is_eq() {
+        return Ok(order);
+    }
+    super::encode::compare_bytes(walk, left.clause.as_bytes(), right.clause.as_bytes())
+}
+
+/// Retain the original sibling order without an uncharged sort scratch
+/// buffer or copied finding/evaluation in the diagnostic route.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(super) fn sorted_contract_findings_at(
+    walk: &Walk<'_, '_>,
+    mut contract: Vec<ContractFinding>,
+) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    if walk.diagnostic_value_constructor.is_none() {
+        return Ok(sorted_contract_findings(contract));
+    }
+    for index in 1..contract.len() {
+        super::encode::equality_work(Some(walk), 1)?;
+        let mut position = index;
+        while position > 0 {
+            super::encode::equality_work(Some(walk), 1)?;
+            let order =
+                contract_finding_order(Some(walk), &contract[position - 1], &contract[position])?;
+            if !order.is_gt() {
+                break;
+            }
+            super::encode::equality_work(Some(walk), 1)?;
+            contract.swap(position - 1, position);
+            position -= 1;
+        }
+    }
+    let mut original = Some(contract);
+    walk.prepare_native_values(&mut |admission| {
+        let original = original
+            .take()
+            .ok_or_else(|| super::ModelKeyExpansionError::Expansion(stop(super::BROKEN)))?;
+        let findings = admission.capacity(original.len());
+        let mut findings = admission.required(findings)?;
+        let mut entries = original.into_iter();
+        loop {
+            let ready = admission.work(1);
+            admission.required(ready)?;
+            let Some(entry) = entries.next() else { break };
+            let initialized = admission.push(&mut findings, entry.finding);
+            admission.required(initialized)?;
+        }
+        Ok(findings)
+    })
 }
 
 /// Every transition identity of the subject at `state`, enabled or not, in
@@ -1192,4 +2754,107 @@ mod selected_cache_tests {
             "actual operations have separate metadata"
         );
     }
+}
+
+/// The original scalar stop slot and immutable converted owner, shared by
+/// Walk construction and first-state preparation without another observer.
+#[implements("FR-226-AC-13")]
+pub(super) fn record_scalar_stop(
+    system: &ModelSystem<'_>,
+    witness: Option<&super::DiagnosticStopSlot>,
+    cause: fsl_foundation::budget::DiagnosticStop,
+) {
+    if let Err(cause) = system.remember_diagnostic_stop(cause) {
+        if let Some(witness) = witness {
+            let mut first = witness.lock().expect("diagnostic stop lock");
+            if first.is_none() {
+                *first = Some(cause);
+            }
+        }
+    }
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn construct_native_value(
+    system: &ModelSystem<'_>,
+    construct: &DiagnosticValueConstructor<'_>,
+    build: &mut impl FnMut(
+        &mut super::domain::values::Values<'_>,
+    ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
+) -> Result<Option<Value>, ExpansionStop> {
+    let witness = &system
+        .diagnostic_budget
+        .as_ref()
+        .ok_or_else(|| stop(BROKEN))?
+        .stopped;
+    construct(&mut |meter, _session, budget| {
+        let record = |cause| record_scalar_stop(system, Some(witness), cause);
+        let mut admission = super::domain::values::Values {
+            meter,
+            budget,
+            record: &record,
+            stopped: None,
+        };
+        let result = build(&mut admission);
+        if let Some(error) = admission.stopped {
+            return Err(error);
+        }
+        result
+    })
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn prepare_native_values<T>(
+    system: &ModelSystem<'_>,
+    construct: &DiagnosticValueConstructor<'_>,
+    prepare: &mut impl FnMut(
+        &mut super::domain::values::Values<'_>,
+    ) -> Result<T, super::ModelKeyExpansionError>,
+) -> Result<T, ExpansionStop> {
+    prepare_diagnostic_metadata(system, construct, prepare)
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn population_choice(
+    system: &ModelSystem<'_>,
+    population: &DeclarationKey,
+) -> Result<filament_exact::NodeKey, ExpansionStop> {
+    let identity = fsl_semantics::model::key::ModelNodeIdentity::new(
+        &population.package,
+        "relation",
+        "population",
+        &population.node,
+    )
+    .map_err(|_| stop(BROKEN))?;
+    let key = identity
+        .try_to_node_key_with(
+            &mut |units| fund_reference_origins(system, 0, units),
+            &mut |bytes| fund_reference_origins(system, bytes, 0),
+        )
+        .map_err(|failure| match failure {
+            filament_exact::NodeKeyConstructionError::Policy(error) => Walk::origin_failure(error),
+            filament_exact::NodeKeyConstructionError::Construction(
+                filament_exact::InvalidNodeKey::Allocation { .. },
+            ) => stop(EXHAUSTED),
+            filament_exact::NodeKeyConstructionError::Construction(_) => stop(BROKEN),
+        })?;
+    Ok(key)
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn copied_population_choice(
+    system: &ModelSystem<'_>,
+    population: &filament_exact::NodeKey,
+) -> Result<filament_exact::NodeKey, ExpansionStop> {
+    population
+        .try_clone_with(&mut |bytes| {
+            let work =
+                u64::try_from(bytes).map_err(|_| ReferenceOriginProjectionError::SizeOverflow)?;
+            fund_reference_origins(system, bytes, work)
+        })
+        .map_err(|error| match error {
+            filament_exact::IdentityCopyError::Policy(error) => Walk::origin_failure(error),
+            filament_exact::IdentityCopyError::Allocation { .. }
+            | filament_exact::IdentityCopyError::Capacity { .. } => stop(EXHAUSTED),
+        })
 }

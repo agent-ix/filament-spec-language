@@ -19,11 +19,12 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Declaration, OperationClauseKind,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::diagnostic::catalog_category;
-use fsl_foundation::witness::{
-    InvocationBinding, InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
-    SeparationStep, ValuePathStep, ValuePathSubject,
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationDocumentRef, InvocationIdentity, ObservationIdentity,
+    RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
+use fsl_foundation::diagnostic::catalog_category;
+use fsl_foundation::witness::SeparationStep;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedHybridModel;
 use ix_trace_rs::{implements, string_edge};
@@ -41,8 +42,8 @@ use filament_semantic_value::catalog::Category;
 mod replay;
 mod value;
 use value::{
-    decode_element, encode_element, reference_of, validate_boolean_element_shape,
-    validate_element_shape, Keys,
+    decode_element, encode_element, encoded_element_len, reference_of,
+    validate_boolean_element_shape, validate_element_shape, Keys,
 };
 
 /// Why a [`DisagreementCause`] did not encode or read.
@@ -89,6 +90,24 @@ pub enum CauseCodecError {
     /// is empty or not a catalog spelling.
     #[error("the refusal's {0} is not a catalog spelling")]
     Spelling(&'static str),
+    /// A semantic-incomplete snapshot has not completed its owner-funded projection.
+    #[error("semantic-incomplete fields are unavailable at the wire boundary: {0:?}")]
+    IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
+    /// Owner-funded projection stopped at the request's output owner.
+    #[error("semantic-incomplete projection admission stopped: {0:?}")]
+    IncompleteProjectionAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Projection's native reserve/initialization failed after owner admission.
+    #[error("semantic-incomplete projection could not materialize native output: {0:?}")]
+    IncompleteProjectionNative(IncompleteProjectionNativeFailure),
+    /// A runtime value path reached an output boundary without its request owner.
+    #[error("runtime value path output has no request admission owner")]
+    OutputAdmissionUnavailable,
+    /// The request owner refused path-encoding work or retained output bytes.
+    #[error("runtime value path output admission stopped: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Path work or byte counts overflowed native addressable size.
+    #[error("runtime value path output size overflowed")]
+    PathAdmissionSizeOverflow,
     /// A member's membership in its declared type was not decided because
     /// the type environment could not reserve storage (`resource_exhausted`):
     /// never a [`Self::Value`] refusal.
@@ -111,6 +130,15 @@ pub enum CauseCodecError {
     /// This cause codec currently admits only the formula counterexample arm.
     #[error("the hybrid counterexample kind is not supported by this codec")]
     HybridKind,
+}
+
+/// A native failure distinct from an output-owner refusal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IncompleteProjectionNativeFailure {
+    /// The allocator denied an admitted reserve.
+    Allocation { requested: usize },
+    /// A projected native layout could not be represented.
+    Capacity { requested: usize },
 }
 
 /// A [`CauseCodecError::Shape`] refusal.
@@ -628,7 +656,7 @@ impl RecordWire<Box<RawValue>> {
                 .map(|path| path.iter().map(OccurrenceWire::of).collect()),
             deciding_element,
             index: record.index,
-            value_path: PathWire::of(&record.value_path),
+            value_path: PathWire::of(&record.value_path)?,
             trace_position: record
                 .trace_position
                 .as_ref()
@@ -807,7 +835,7 @@ impl ProtocolWitnessWire {
             .ok_or(CauseCodecError::Shape("trace_position"))?;
         let wire = Self {
             deciding_element: node.clone(),
-            value_path: PathWire::of(&record.value_path),
+            value_path: PathWire::of(&record.value_path)?,
             trace_position: position.as_str().to_owned(),
         };
         wire.validate()?;
@@ -1023,7 +1051,7 @@ impl DecisiveWire {
             quantifier: decisive.quantifier.as_ref().map(OccurrenceWire::of),
             element: encode_element(&decisive.element)?,
             index: decisive.index,
-            value_path: PathWire::of(&decisive.value_path),
+            value_path: PathWire::of(&decisive.value_path)?,
             aggregate: decisive.aggregate.as_ref().map(OccurrenceWire::of),
             position: decisive.position,
         })
@@ -1116,6 +1144,9 @@ enum SubjectWire {
         #[serde(skip_serializing_if = "Option::is_none")]
         parameter: Option<String>,
     },
+    Population {
+        universe: String,
+    },
     Built {
         occurrence: OccurrenceWire,
     },
@@ -1136,6 +1167,7 @@ enum StepWire {
     OptionValue,
     Member { name: String },
     Index { index: u64 },
+    MapKey { key: Box<RawValue> },
     Reference { object: ObjectWire },
 }
 
@@ -1150,6 +1182,57 @@ struct ObjectWire {
 }
 
 impl PathWire {
+    /// Bytes of owned wire structure allocated by `of`, before string payloads.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub(super) fn materialized_structure_bytes(
+        path: &RuntimeValuePath,
+    ) -> Result<usize, CauseCodecError> {
+        std::mem::size_of::<Self>()
+            .checked_add(
+                path.steps
+                    .len()
+                    .checked_mul(std::mem::size_of::<StepWire>())
+                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
+            )
+            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
+    }
+
+    /// Count the canonical MapKey payloads before `of` allocates their RawValue storage.
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub(super) fn map_key_wire_bytes(path: &RuntimeValuePath) -> Result<usize, CauseCodecError> {
+        path.steps.iter().try_fold(0_usize, |total, step| {
+            let ValuePathStep::MapKey(key) = step else {
+                return Ok(total);
+            };
+            total
+                .checked_add(encoded_element_len(key)?)
+                .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
+        })
+    }
+
+    /// Count the canonical JSON bytes without retaining a serialized buffer.
+    pub(super) fn serialized_len(&self) -> Result<usize, CauseCodecError> {
+        struct Counter(usize);
+
+        impl std::io::Write for Counter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| std::io::Error::other("path output size overflow"))?;
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut counter = Counter(0);
+        serde_json::to_writer(&mut counter, self)?;
+        Ok(counter.0)
+    }
+
     /// Validate the path's package-independent identifiers at strict read.
     fn validate_shape(&self) -> Result<(), CauseCodecError> {
         match &self.root.subject {
@@ -1202,33 +1285,46 @@ impl PathWire {
                     _ => return Err(CauseCodecError::Shape("invocation_binding")),
                 }
             }
+            SubjectWire::Population { universe } => {
+                spelled(crate::id_text::universe_from_text, universe, "universe")?;
+            }
             SubjectWire::Built { occurrence } => {
                 occurrence.clone().read()?;
             }
         }
         for step in &self.steps {
-            if let StepWire::Reference { object } = step {
-                spelled(
-                    crate::id_text::universe_from_text,
-                    &object.universe,
-                    "universe",
-                )?;
-                spelled(
-                    crate::id_text::effective_from_text,
-                    &object.object_type,
-                    "type",
-                )?;
-                filament_exact::ObjectId::new(object.object_identity.clone())
-                    .map_err(|_| CauseCodecError::Empty("object_identity"))?;
+            match step {
+                StepWire::Reference { object } => {
+                    spelled(
+                        crate::id_text::universe_from_text,
+                        &object.universe,
+                        "universe",
+                    )?;
+                    spelled(
+                        crate::id_text::effective_from_text,
+                        &object.object_type,
+                        "type",
+                    )?;
+                    filament_exact::ObjectId::new(object.object_identity.clone())
+                        .map_err(|_| CauseCodecError::Empty("object_identity"))?;
+                }
+                StepWire::MapKey { key } => {
+                    let document = filament_canonical::read(key.get().as_bytes(), u64::MAX)?;
+                    validate_element_shape(document.root())?;
+                }
+                StepWire::Field { .. }
+                | StepWire::OptionValue
+                | StepWire::Member { .. }
+                | StepWire::Index { .. } => {}
             }
         }
         Ok(())
     }
 
     #[implements("FSpec-FR-207-AC-13")]
-    pub(super) fn of(path: &RuntimeValuePath) -> Self {
+    pub(super) fn of(path: &RuntimeValuePath) -> Result<Self, CauseCodecError> {
         let observation = &path.observation;
-        Self {
+        Ok(Self {
             kind: PathKind::RuntimeValue,
             root: RootWire {
                 observation: ObservationWire {
@@ -1238,9 +1334,9 @@ impl PathWire {
                 subject: match &path.subject {
                     ValuePathSubject::Object(object) => SubjectWire::Object {
                         universe: crate::id_text::universe_text(object.universe())
-                            .unwrap_or_default(),
+                            .ok_or(CauseCodecError::Shape("universe"))?,
                         object_type: crate::id_text::effective_text(object.object_type())
-                            .unwrap_or_default(),
+                            .ok_or(CauseCodecError::Shape("type"))?,
                         object_identity: object.object().as_str().to_owned(),
                     },
                     ValuePathSubject::Invocation {
@@ -1254,37 +1350,32 @@ impl PathWire {
                             InvocationBinding::Result => (InvocationBindingWire::Result, None),
                             InvocationBinding::Receiver => (InvocationBindingWire::Receiver, None),
                         };
-                        SubjectWire::Invocation {
-                            invocation: InvocationWire::Snapshot(ObservationWire {
-                                authority: invocation.authority.clone(),
-                                identity: invocation.identity.clone(),
-                            }),
-                            binding,
-                            parameter,
-                        }
-                    }
-                    ValuePathSubject::FunctionInvocation {
-                        invocation,
-                        binding,
-                    } => {
-                        let (binding, parameter) = match binding {
-                            InvocationBinding::Parameter(parameter) => {
-                                (InvocationBindingWire::Parameter, Some(parameter.clone()))
+                        let invocation = match invocation {
+                            InvocationIdentity::Observation(invocation) => {
+                                InvocationWire::Snapshot(ObservationWire {
+                                    authority: invocation.authority.clone(),
+                                    identity: invocation.identity.clone(),
+                                })
                             }
-                            InvocationBinding::Result => (InvocationBindingWire::Result, None),
-                            InvocationBinding::Receiver => (InvocationBindingWire::Receiver, None),
+                            InvocationIdentity::Document(invocation) => {
+                                InvocationWire::Function(InvocationDocumentWire {
+                                    authority: invocation.authority.clone(),
+                                    identity: invocation.identity.clone(),
+                                    revision_namespace: invocation.revision_namespace.clone(),
+                                    revision: invocation.revision.clone(),
+                                })
+                            }
                         };
                         SubjectWire::Invocation {
-                            invocation: InvocationWire::Function(InvocationDocumentWire {
-                                authority: invocation.authority.clone(),
-                                identity: invocation.identity.clone(),
-                                revision_namespace: invocation.revision_namespace.clone(),
-                                revision: invocation.revision.clone(),
-                            }),
+                            invocation,
                             binding,
                             parameter,
                         }
                     }
+                    ValuePathSubject::Population(universe) => SubjectWire::Population {
+                        universe: crate::id_text::universe_text(universe)
+                            .ok_or(CauseCodecError::Shape("universe"))?,
+                    },
                     ValuePathSubject::Built(occurrence) => SubjectWire::Built {
                         occurrence: OccurrenceWire::of(occurrence),
                     },
@@ -1293,23 +1384,28 @@ impl PathWire {
             steps: path
                 .steps
                 .iter()
-                .map(|step| match step {
-                    ValuePathStep::Field(name) => StepWire::Field { name: name.clone() },
-                    ValuePathStep::OptionValue => StepWire::OptionValue,
-                    ValuePathStep::Member(name) => StepWire::Member { name: name.clone() },
-                    ValuePathStep::Index(index) => StepWire::Index { index: *index },
-                    ValuePathStep::Reference(object) => StepWire::Reference {
-                        object: ObjectWire {
-                            universe: crate::id_text::universe_text(object.universe())
-                                .unwrap_or_default(),
-                            object_type: crate::id_text::effective_text(object.object_type())
-                                .unwrap_or_default(),
-                            object_identity: object.object().as_str().to_owned(),
+                .map(|step| {
+                    Ok(match step {
+                        ValuePathStep::Field(name) => StepWire::Field { name: name.clone() },
+                        ValuePathStep::OptionValue => StepWire::OptionValue,
+                        ValuePathStep::Member(name) => StepWire::Member { name: name.clone() },
+                        ValuePathStep::Index(index) => StepWire::Index { index: *index },
+                        ValuePathStep::MapKey(key) => StepWire::MapKey {
+                            key: encode_element(key)?,
                         },
-                    },
+                        ValuePathStep::Reference(object) => StepWire::Reference {
+                            object: ObjectWire {
+                                universe: crate::id_text::universe_text(object.universe())
+                                    .ok_or(CauseCodecError::Shape("universe"))?,
+                                object_type: crate::id_text::effective_text(object.object_type())
+                                    .ok_or(CauseCodecError::Shape("type"))?,
+                                object_identity: object.object().as_str().to_owned(),
+                            },
+                        },
+                    })
                 })
-                .collect(),
-        }
+                .collect::<Result<_, CauseCodecError>>()?,
+        })
     }
 
     #[implements("FSpec-FR-207-AC-13")]
@@ -1347,25 +1443,28 @@ impl PathWire {
                     };
                     match invocation {
                         InvocationWire::Snapshot(invocation) => ValuePathSubject::Invocation {
-                            invocation: ObservationIdentity {
+                            invocation: InvocationIdentity::Observation(ObservationIdentity {
                                 authority: invocation.authority,
                                 identity: invocation.identity,
-                            },
+                            }),
                             binding,
                         },
-                        InvocationWire::Function(invocation) => {
-                            ValuePathSubject::FunctionInvocation {
-                                invocation: InvocationDocumentRef {
-                                    authority: invocation.authority,
-                                    identity: invocation.identity,
-                                    revision_namespace: invocation.revision_namespace,
-                                    revision: invocation.revision,
-                                },
-                                binding,
-                            }
-                        }
+                        InvocationWire::Function(invocation) => ValuePathSubject::Invocation {
+                            invocation: InvocationIdentity::Document(InvocationDocumentRef {
+                                authority: invocation.authority,
+                                identity: invocation.identity,
+                                revision_namespace: invocation.revision_namespace,
+                                revision: invocation.revision,
+                            }),
+                            binding,
+                        },
                     }
                 }
+                SubjectWire::Population { universe } => ValuePathSubject::Population(spelled(
+                    crate::id_text::universe_from_text,
+                    &universe,
+                    "universe",
+                )?),
                 SubjectWire::Built { occurrence } => ValuePathSubject::Built(occurrence.read()?),
             },
             steps: self
@@ -1377,6 +1476,11 @@ impl PathWire {
                         StepWire::OptionValue => ValuePathStep::OptionValue,
                         StepWire::Member { name } => ValuePathStep::Member(name),
                         StepWire::Index { index } => ValuePathStep::Index(index),
+                        StepWire::MapKey { key } => {
+                            let document =
+                                filament_canonical::read(key.get().as_bytes(), u64::MAX)?;
+                            ValuePathStep::MapKey(decode_element(document.root(), keys)?)
+                        }
                         StepWire::Reference { object } => ValuePathStep::Reference(reference_of(
                             keys,
                             &object.universe,
@@ -1690,18 +1794,19 @@ mod tc235_path_tests {
         let path = |binding| RuntimeValuePath {
             observation: identity("q1"),
             subject: ValuePathSubject::Invocation {
-                invocation: identity("i1"),
+                invocation: InvocationIdentity::Observation(identity("i1")),
                 binding,
             },
             steps: vec![ValuePathStep::Field("placed".to_owned())],
         };
         let receiver = path(InvocationBinding::Receiver);
         let parameter = path(InvocationBinding::Parameter("flags".to_owned()));
-        assert_ne!(receiver, parameter);
         assert!(InvocationBinding::Parameter("flags".to_owned()) < InvocationBinding::Receiver);
-        let encode = |path: &RuntimeValuePath| serde_json::to_value(PathWire::of(path)).unwrap();
+        let encode =
+            |path: &RuntimeValuePath| serde_json::to_value(PathWire::of(path).unwrap()).unwrap();
         let receiver_json = encode(&receiver);
         let parameter_json = encode(&parameter);
+        assert_ne!(receiver_json, parameter_json);
         assert_eq!(receiver_json["kind"], "runtime_value");
         assert_eq!(receiver_json["root"]["observation"]["identity"], "q1");
         assert_eq!(
@@ -1762,22 +1867,22 @@ mod tc235_path_tests {
                 authority: "test".to_owned(),
                 identity: "q1".to_owned(),
             },
-            subject: ValuePathSubject::FunctionInvocation {
-                invocation: InvocationDocumentRef {
+            subject: ValuePathSubject::Invocation {
+                invocation: InvocationIdentity::Document(InvocationDocumentRef {
                     authority: "test".to_owned(),
                     identity: "ix://test/invocation".to_owned(),
                     revision_namespace: "commits".to_owned(),
                     revision: revision.to_owned(),
-                },
+                }),
                 binding: InvocationBinding::Parameter("q".to_owned()),
             },
             steps: vec![ValuePathStep::Index(2)],
         };
         let first = path("a1");
         let second = path("b2");
-        assert_ne!(first, second);
-
-        let json = serde_json::to_value(PathWire::of(&first)).unwrap();
+        let json = serde_json::to_value(PathWire::of(&first).unwrap()).unwrap();
+        let second_json = serde_json::to_value(PathWire::of(&second).unwrap()).unwrap();
+        assert_ne!(json, second_json);
         assert_eq!(json["root"]["subject"]["tag"], "invocation");
         assert_eq!(json["root"]["subject"]["invocation"]["authority"], "test");
         assert_eq!(
@@ -1798,6 +1903,85 @@ mod tc235_path_tests {
         let wire: PathWire = serde_json::from_value(json.clone()).unwrap();
         wire.validate_shape().unwrap();
         assert_eq!(serde_json::to_value(wire).unwrap(), json);
+    }
+
+    #[trace("FSpec-FR-207-AC-13")]
+    #[test]
+    fn map_key_path_steps_use_the_canonical_typed_value_encoding() {
+        let path = RuntimeValuePath {
+            observation: ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "q1".to_owned(),
+            },
+            subject: ValuePathSubject::Built(OccurrenceKey::new(
+                crate::fixture_node(1),
+                Origin::new(filament_exact::Role::new("test"), 0),
+            )),
+            steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
+        };
+        let encoded = serde_json::to_value(PathWire::of(&path).unwrap()).unwrap();
+        let equivalent = RuntimeValuePath {
+            observation: path.observation.clone(),
+            subject: path.subject.clone(),
+            steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
+        };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000,
+                output_bytes: 1_000,
+            },
+        );
+        assert!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &path,
+                &equivalent,
+                &mut owner,
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            serde_json::to_vec(&PathWire::of(&path).unwrap()).unwrap(),
+            serde_json::to_vec(&PathWire::of(&equivalent).unwrap()).unwrap(),
+            "typed equality and the established path wire have identical identity semantics"
+        );
+        let different_key = RuntimeValuePath {
+            observation: path.observation.clone(),
+            subject: path.subject.clone(),
+            steps: vec![ValuePathStep::MapKey(Value::Boolean(false))],
+        };
+        assert!(
+            !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &path,
+                &different_key,
+                &mut owner,
+            )
+            .unwrap()
+        );
+        let mut denied = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 1_000,
+            },
+        );
+        assert!(matches!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &path,
+                &equivalent,
+                &mut denied,
+            ),
+            Err(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
+                    fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 0, .. }
+                )
+            )
+        ));
+        let key = encoded["steps"][0]["key"].as_object().unwrap();
+        assert_eq!(key.get("kind"), Some(&serde_json::json!("boolean")));
+        assert_eq!(key.get("value"), Some(&serde_json::json!(true)));
+        assert_eq!(
+            serde_json::to_string(&encoded["steps"][0]["key"]).unwrap(),
+            "{\"kind\":\"boolean\",\"value\":true}"
+        );
     }
 
     /// A `reference` step carries the referenced object's declared identity
@@ -1824,7 +2008,7 @@ mod tc235_path_tests {
                 ValuePathStep::Reference(object("root")),
             ],
         };
-        let json = serde_json::to_value(PathWire::of(&path)).unwrap();
+        let json = serde_json::to_value(PathWire::of(&path).unwrap()).unwrap();
         assert_eq!(
             json["steps"][1],
             serde_json::json!({

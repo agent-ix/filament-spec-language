@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 mod debug;
 mod fold;
 pub use debug::{debug_tree, DebugField, DebugNode};
-pub use fold::{fold, Entered, Flow, Fold, Kids};
+pub use fold::{fold, fold_with_funding, Entered, Flow, Fold, Kids};
 
 /// Drop every value nested under `root` from an explicit heap stack.
 ///

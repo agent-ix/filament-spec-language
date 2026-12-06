@@ -417,7 +417,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     };
     assert!(
         matches!(
-            stop.clone(),
+            &stop,
             StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
                 allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
@@ -448,24 +448,39 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         },
         meter: &meter,
     };
-    let outcome = StatisticalOutcome::Stopped {
-        stop: stop.clone(),
-        partial: partial.clone(),
-        provenance: provenance.clone(),
-    };
     for workers in [2, 4, 64] {
-        assert_eq!(
-            run_with(low, true, workers),
-            Ok(outcome.clone()),
-            "model work retains ascending logical admission with workers={workers}"
-        );
+        let actual = run_with(low, true, workers);
+        let Ok(StatisticalOutcome::Stopped {
+            stop: actual_stop,
+            partial: actual_partial,
+            provenance: actual_provenance,
+        }) = actual
+        else {
+            panic!("model work preserves the same stop with workers={workers}: {actual:?}")
+        };
+        assert!(matches!(
+            (&actual_stop, &stop),
+            (
+                StatisticalStop::Expansion(actual),
+                StatisticalStop::Expansion(expected)
+            ) if actual == expected
+        ));
+        assert_eq!(actual_partial, partial);
+        assert_eq!(actual_provenance, provenance);
     }
-    let statistical =
-        settle_statistical(&outcome, limits).expect("the fixture native construction succeeds");
-    let StatisticalStop::Expansion(expansion) = &stop else {
+    let statistical = settle_statistical(
+        StatisticalOutcome::Stopped {
+            stop,
+            partial,
+            provenance,
+        },
+        limits,
+    )
+    .expect("the fixture native construction succeeds");
+    let StatisticalStop::Expansion(expansion) = stop else {
         panic!("expected an expansion stop, got {stop:?}");
     };
-    let exact = settle_exact_prob_build_issue(&ExactProbBuildIssue::Expansion(*expansion), limits)
+    let exact = settle_exact_prob_build_issue(ExactProbBuildIssue::Expansion(expansion), limits)
         .expect("the fixture native construction succeeds");
     assert_eq!(statistical.value, exact.value().clone());
     assert_eq!(statistical.measured(), None);
@@ -527,7 +542,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         },
         meter: &meter,
     };
-    let local_record = settle_statistical(&local_candidate, local_limits)
+    let local_record = settle_statistical(local_candidate, local_limits)
         .expect("the fixture native construction succeeds");
     assert_eq!(
         local_record.value,
@@ -572,7 +587,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         }
     ));
     let cancelled_record =
-        settle_statistical(&cancelled, limits).expect("the fixture native construction succeeds");
+        settle_statistical(cancelled, limits).expect("the fixture native construction succeeds");
     assert_eq!(
         cancelled_record.value,
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -2686,8 +2701,19 @@ fn a_draw_above_the_range_is_unsupported() {
     let Ok(unsupported) = outcome else {
         panic!("an outcome: {outcome:?}");
     };
+    let StatisticalOutcome::Unsupported { cause, provenance } = unsupported else {
+        panic!("an unsupported run")
+    };
+    let StatisticalUnsupported::TotalAboveDrawRange { total } = cause else {
+        panic!("the draw range was exceeded: {cause:?}")
+    };
+    let total_text = total.to_string();
+    let trace_count = provenance.tests[0].traces.count;
     let record = settle_statistical(
-        &unsupported,
+        StatisticalOutcome::Unsupported {
+            cause: StatisticalUnsupported::TotalAboveDrawRange { total },
+            provenance,
+        },
         SubjectLimits {
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
@@ -2700,18 +2726,11 @@ fn a_draw_above_the_range_is_unsupported() {
         panic!("settles unsupported: {record:?}");
     };
     assert_eq!(cause.as_str(), "total-above-draw-range");
-    let StatisticalOutcome::Unsupported {
-        cause: StatisticalUnsupported::TotalAboveDrawRange { total },
-        provenance,
-    } = unsupported
-    else {
-        panic!("an unsupported run: {unsupported:?}");
-    };
     assert_eq!(
-        total.to_string(),
+        total_text,
         "115792089237316195423570985008687907853269984665640564039457584007913129639937"
     );
-    assert_eq!(provenance.tests[0].traces.count, 1);
+    assert_eq!(trace_count, 1);
 }
 
 /// FR-192-AC-4's gate clauses (TC-627 step 4): through `check_statistical`,
@@ -2742,9 +2761,21 @@ fn exact_only_claims_are_refused_before_any_sample() {
             DEFAULT_MAX_WITNESSES,
         )
         .expect_err("the gate refuses before a sample");
-        assert_eq!(refusal, refusal_expected);
+        assert!(matches!(
+            (&refusal, &refusal_expected),
+            (
+                StatisticalRefusal::EveryScheduler,
+                StatisticalRefusal::EveryScheduler
+            ) | (
+                StatisticalRefusal::MissingConfidence,
+                StatisticalRefusal::MissingConfidence
+            ) | (
+                StatisticalRefusal::ExactOnlyForm,
+                StatisticalRefusal::ExactOnlyForm
+            )
+        ));
         let record =
-            settle_statistical_refusal(&refusal).expect("a gate refusal has a terminal settlement");
+            settle_statistical_refusal(refusal).expect("a gate refusal has a terminal settlement");
         let TerminalValue::Unsupported(cause) = record.value else {
             panic!("an exact-only gate refusal settles unsupported: {record:?}");
         };
@@ -2775,8 +2806,8 @@ fn a_subject_without_an_initial_binding_pair_is_inconclusive() {
         DEFAULT_MAX_WITNESSES,
     )
     .expect_err("there is no test to sample");
-    assert_eq!(refusal, StatisticalRefusal::NoTest);
-    let record = settle_statistical_refusal(&refusal).expect("NoTest settles");
+    assert!(matches!(refusal, StatisticalRefusal::NoTest));
+    let record = settle_statistical_refusal(refusal).expect("NoTest settles");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
@@ -2801,8 +2832,8 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
         DEFAULT_MAX_WITNESSES,
     )
     .expect_err("there is no instance to sample");
-    assert_eq!(refusal, StatisticalRefusal::NoInstance);
-    let record = settle_statistical_refusal(&refusal).expect("NoInstance settles");
+    assert!(matches!(refusal, StatisticalRefusal::NoInstance));
+    let record = settle_statistical_refusal(refusal).expect("NoInstance settles");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
@@ -2923,7 +2954,7 @@ fn two_symmetric_servers_run_one_test() {
         refusal,
         StatisticalRefusal::Symmetry(SymmetryRefusal::NotSymmetric { declaration: 0, .. })
     ));
-    assert!(settle_statistical_refusal(&refusal).is_err());
+    assert!(settle_statistical_refusal(refusal).is_err());
 }
 
 /// Checks FR-189-AC-3's symmetry clause under each workload: workload

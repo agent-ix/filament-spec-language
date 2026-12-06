@@ -26,6 +26,77 @@ fn relation(steps: &GuardedSteps) -> String {
     format!("{steps:?}")
 }
 
+#[trace("FR-249-AC-8", "FR-226-AC-9")]
+#[test]
+fn equal_key_and_anchor_do_not_transfer_original_origin_custody_through_task_cache() {
+    let world = task_world("");
+    let system = system(&world);
+    let product = product(&system);
+    let timed = product.source();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
+    let original = timed
+        .guarded_expansion(initial.discrete())
+        .expect("actual retained source result");
+    assert!(!original.steps.is_empty());
+    assert_eq!(timed.task_source_expansion_count(), 1);
+    assert_eq!(timed.task_source_memo_entries(), 1);
+    let original_candidates = timed
+        .task_source_cached_candidates(initial.discrete())
+        .expect("actual candidate prefix");
+
+    // Public raw reconstruction is deliberately unauthenticated. It has the
+    // SAME semantic data and anchor, but no authority to reuse the original
+    // source state's separately retained reference-origin product.
+    let other = system.pre_state(
+        initial.discrete().state().clone(),
+        initial
+            .discrete()
+            .anchor()
+            .expect("actual initial anchor")
+            .clone(),
+    );
+    let (_, left) = system
+        .state_key(initial.discrete(), IdentityLimits::default())
+        .expect("original key");
+    let (_, right) = system
+        .state_key(&other, IdentityLimits::default())
+        .expect("same native semantic key");
+    assert_eq!(left, right);
+    assert_eq!(initial.discrete().anchor(), other.anchor());
+    let rebuilt = timed
+        .guarded_expansion(&other)
+        .expect("real fresh expansion under its own custody");
+    assert_eq!(
+        relation(&original),
+        relation(&rebuilt),
+        "ordinary semantic relation remains unchanged"
+    );
+    assert_eq!(
+        timed.task_source_expansion_count(),
+        2,
+        "semantic equality does not authenticate cached metadata"
+    );
+    assert_eq!(timed.task_source_memo_entries(), 2);
+    assert_eq!(
+        timed.task_source_cached_candidates(&other),
+        Some(original_candidates)
+    );
+    let repeated = timed
+        .guarded_expansion(&other)
+        .expect("its own stable input may reuse its result");
+    assert_eq!(relation(&rebuilt), relation(&repeated));
+    let cloned = initial.discrete().clone();
+    let repeated = timed
+        .guarded_expansion(&cloned)
+        .expect("native shallow clone keeps actual original custody roots");
+    assert_eq!(relation(&original), relation(&repeated));
+    assert_eq!(timed.task_source_expansion_count(), 2);
+    assert_eq!(timed.task_source_memo_entries(), 2);
+}
+
 #[trace("FR-249-AC-8", "FR-101-AC-2")]
 #[test]
 fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {

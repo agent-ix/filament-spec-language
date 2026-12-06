@@ -215,7 +215,7 @@ fn source(value: &Value, pointer: &str) -> Result<(String, String), RequestDefec
 fn invocation_ref(
     value: &Value,
     pointer: &str,
-) -> Result<fsl_replay::InvocationDocumentRef, RequestDefect> {
+) -> Result<filament_semantic_value::value_path::InvocationDocumentRef, RequestDefect> {
     let fields = object(value, pointer)?;
     const LABELS: [&str; 4] = ["authority", "identity", "revision_namespace", "revision"];
     if fields.len() != LABELS.len() || fields.keys().any(|key| !LABELS.contains(&key.as_str())) {
@@ -234,7 +234,7 @@ fn invocation_ref(
         }
         Ok(value.to_owned())
     };
-    Ok(fsl_replay::InvocationDocumentRef {
+    Ok(filament_semantic_value::value_path::InvocationDocumentRef {
         authority: read("authority")?,
         identity: read("identity")?,
         revision_namespace: read("revision_namespace")?,

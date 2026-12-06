@@ -7,8 +7,10 @@ use super::clause_set::{admit, documents, Documents};
 use super::frame_replay::{config_version_unit, unit_for, Unit};
 use super::*;
 use crate::spine::{CallOutcome, CallRefusal, ClauseRunReport};
-use fsl_eval::value::ValuePathSubject;
-use fsl_eval::value::{ClauseEvaluation, ObservationIdentity, RuntimeValuePath, ValuePathStep};
+use filament_semantic_value::value_path::{
+    ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+};
+use fsl_eval::value::ClauseEvaluation;
 
 const UNLIMITED: u64 = 1_000_000;
 
@@ -225,8 +227,13 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
             Some(path(
                 "W",
                 &ValuePathSubject::Invocation {
-                    invocation: identity("i1"),
-                    binding: fsl_eval::value::InvocationBinding::Parameter("target".to_owned()),
+                    invocation:
+                        filament_semantic_value::value_path::InvocationIdentity::Observation(
+                            identity("i1")
+                        ),
+                    binding: filament_semantic_value::value_path::InvocationBinding::Parameter(
+                        "target".to_owned()
+                    ),
                 },
                 vec![ValuePathStep::Reference(b.clone()), member("versionNumber")],
             )),

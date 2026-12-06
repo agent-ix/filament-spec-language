@@ -458,7 +458,7 @@ pub use model_check::refinement_replay::{
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
     settle_refinement_safety_with_assumption_replay, settle_refinement_with_assumption_replay,
-    RefinementRecord,
+    RefinementHalfValue, RefinementRecord,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -476,9 +476,10 @@ pub use model_check::replay::{
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
-    settle_protocol_check, settle_smt_proof, settle_smt_proof_with_evidence, smt_query_digest,
-    subject_binding, subject_run_limits, CertificateChecker, Execution, ModelCheckRecord,
-    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
+    settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
+    settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
+    CertificateChecker, Execution, ModelCheckRecord, RecordWarning, ResultLabel,
+    SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
@@ -490,8 +491,8 @@ pub use model_check::state_graph::{
     StateGraphPropertyForm, TrapClosure, WitnessPath, WitnessSource,
 };
 pub use model_check::step_safety::{
-    certify_step_records, settle_step_records, StepCertification, StepRecordVerdict,
-    StepRecordsSettlement,
+    certify_step_records, settle_step_records, StepCertification, StepCertificationError,
+    StepRecordVerdict, StepRecordsSettlement, StepSafety,
 };
 pub use model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
@@ -646,13 +647,14 @@ pub use product_action::{
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
 pub use proof_result::{
-    read_assignment_counterexample, read_backend_provider_envelope, read_first_party_solver_basis,
+    read_assignment_counterexample, read_backend_provider_envelope,
+    read_backend_provider_envelope_with_diagnostics, read_first_party_solver_basis,
     read_plugin_assignments, read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
     read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    DeclineCode, EmptyEnvelopeSet, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
+    DeclineCode, EnvelopeSourceRefusal, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
     FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
     MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
     PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
@@ -730,6 +732,10 @@ pub use execute::{ObjectEnvironmentFailure, Unresolved};
 pub use filament_checked::model::domain_package::DomainPackageRef;
 pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};
 pub use filament_semantic_value::bound::DomainKey;
+pub use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationDocumentRef, InvocationIdentity, ObservationIdentity,
+    RuntimeValuePath, ValuePathStep, ValuePathSubject,
+};
 pub use fsl_foundation::bound::{
     DomainKind, EmptyFiniteBound, FiniteBound, FiniteBoundKind, ProofBound, ProofBoundRefusal,
 };
@@ -746,9 +752,10 @@ pub use request::{
     ReplayRequestRefusal, ReplayRequestWire, StageLimitNameRefusal, StageLimits, StateEnvironment,
 };
 pub use result::{
-    read_bounded, runtime_value_path_json, CauseCodecError, DecidingElement, DisagreementCause,
-    EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement,
-    HybridTraceDisagreement, InputArmResult, InputSettlement, ObservedTemporalParity,
+    incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
+    CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, HybridReplayRecord,
+    HybridReplayResult, HybridReplaySettlement, HybridTraceDisagreement,
+    IncompleteProjectionNativeFailure, InputArmResult, InputSettlement, ObservedTemporalParity,
     ObservedTemporalResult, ObservedTemporalSettlement, ReplayResult, SeparatingWitnessRecord,
     SeparationReason, SeparationRefusal, TemporalDecisive, Verdict, WitnessArmResult, WitnessCheck,
     WitnessFailure, WitnessSettlement,
@@ -764,10 +771,7 @@ pub use target::{
 // path a separating witness record carries, re-exported so CG names them
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
-pub use fsl_foundation::witness::{
-    InvocationBinding, InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
-    SeparationStep, ValuePathStep, ValuePathSubject,
-};
+pub use fsl_foundation::witness::SeparationStep;
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
     OperatorIdentity, OperatorParityReport, OperatorParityResult, ScalarAgreement, ScalarClaim,

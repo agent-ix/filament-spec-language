@@ -130,6 +130,7 @@ type WireRow<L> = Option<(String, L)>;
 /// The rows of the walk from `root`, appended to `pending` in visit order,
 /// each located by `wire`. `deref_by_record` keys the `deref` of every
 /// attribute the checker recorded one for, not only of a derefed one.
+#[implements("FR-1048-AC-4")]
 pub(super) fn term_rows<L>(
     graph: &CheckedGraph,
     root: CheckedNode<'_>,
@@ -220,8 +221,9 @@ pub(super) fn term_rows<L>(
             );
         }
         for application in claimed_here {
-            // The `j`th visit of one position takes the `j`th occurrence
-            // recorded there; a position recorded once keeps that one.
+            // The `j`th walk visit takes the `j`th recorded occurrence. A
+            // repeated checker-node edge without another recorded
+            // occurrence is not another wire term.
             let recorded: Vec<&filament_exact::Origin> = applications
                 .get(at)
                 .into_iter()
@@ -230,11 +232,9 @@ pub(super) fn term_rows<L>(
                 .map(|(_, origin)| origin)
                 .collect();
             let seen = visits.entry((at, application)).or_default();
-            let origin = recorded
-                .get(*seen)
-                .or_else(|| recorded.last())
-                .copied()
-                .ok_or_else(|| refusal(application))?;
+            let Some(origin) = recorded.get(*seen).copied() else {
+                continue;
+            };
             *seen += 1;
             let row_application = emitted_node_ids
                 .get(application)

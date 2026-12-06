@@ -124,6 +124,34 @@ impl BudgetDenial {
         ]);
         fields
     }
+
+    /// Write the original fixed caller-budget record through its native owner.
+    /// # Errors
+    /// The original caller or native formatter stop, without a legacy map copy.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    pub fn project_catalog_fields(
+        &self,
+        output: &mut filament_semantic_value::catalog::projection::FieldFormatter<'_>,
+    ) -> Result<Option<()>, filament_semantic_value::catalog::projection::ProjectionFailure> {
+        let Some(charge) = &self.charge else {
+            return LimitExceeded::new(self.setting, self.limit, self.actual)
+                .project_catalog_fields(output);
+        };
+        output.text("setting", self.setting.name())?;
+        output.field("limit", &mut |out| out.unsigned(u128::from(self.limit)))?;
+        output.field("actual", &mut |out| out.unsigned(self.actual))?;
+        output.text("stage", charge.owner.stage)?;
+        output.text("accounting_contract", charge.owner.accounting_contract)?;
+        output.text("limit_kind", charge.limit_kind)?;
+        output.field("consumed", &mut |out| {
+            out.unsigned(u128::from(charge.consumed))
+        })?;
+        output.field("next_charge", &mut |out| {
+            out.unsigned(u128::from(charge.next_charge))
+        })?;
+        output.text("charge_point", charge.charge_point)?;
+        Ok(Some(()))
+    }
 }
 
 #[cfg(test)]

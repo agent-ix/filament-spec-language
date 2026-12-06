@@ -23,7 +23,6 @@ use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 
 use super::identity::IdentityStream;
-use super::outcome::WindowEvaluation;
 use super::run::{anchors, reaches, Anchors, Prior, Run, Seed, Tail};
 use super::trace::{
     canonical, TimestampedObservation, TimestampedTrace, WindowClock, WindowProgress,
@@ -55,9 +54,9 @@ pub struct WindowState {
     /// and the first undefined reading of all of them.
     seed: Seed,
     identity: IdentityStream,
-    /// The stop at an established activation, which every later evaluation
-    /// returns.
-    stopped: Option<Result<Tail, TemporalRefusal>>,
+    /// A terminal report remains owned by the state and is borrowed by later
+    /// reads; the typed cause is never consumed or cloned.
+    terminal: Option<std::sync::Arc<super::outcome::WindowEvaluation>>,
     /// The ticks before an anchor that its activation can read.
     back: i128,
     /// The ticks after an anchor that its activation, and the windows of
@@ -150,7 +149,7 @@ impl WindowState {
             prior: Prior::default(),
             seed: Seed::default(),
             identity: IdentityStream::default(),
-            stopped: None,
+            terminal: None,
             back,
             ahead,
         })
@@ -198,7 +197,8 @@ impl WindowState {
     ///
     /// # Errors
     ///
-    /// As [`super::evaluate_finite_window`]; the state is then unchanged.
+    /// As [`super::evaluate_finite_window`]. Terminal results remain available
+    /// through a borrowed view on later reads.
     pub fn evaluate<L: TemporalLetters>(
         &mut self,
         clause: &ClauseFacts,
@@ -207,7 +207,10 @@ impl WindowState {
         asserted: WindowProgress,
         letters: &mut L,
         meter: &mut Meter,
-    ) -> Result<WindowEvaluation, TemporalRefusal> {
+    ) -> Result<super::outcome::WindowEvaluationView, TemporalRefusal> {
+        if let Some(terminal) = self.terminal.as_ref() {
+            return Ok(super::outcome::WindowEvaluationView::Shared(std::sync::Arc::clone(terminal)));
+        }
         let mut positions = self.positions.clone();
         let kept = positions.len().saturating_sub(self.fresh);
         if let Some(fresh) = positions.get_mut(kept..) {
@@ -249,10 +252,7 @@ impl WindowState {
             lateness: super::trace::Lateness::default(),
         };
         let whole = anchors(clause, &trace, None);
-        let range = match &self.stopped {
-            Some(_) => whole.range.end..whole.range.end,
-            None => self.cursor.max(whole.range.start)..whole.range.end,
-        };
+        let range = self.cursor.max(whole.range.start)..whole.range.end;
         let mut run = Run::new(
             clause,
             &trace,
@@ -265,20 +265,13 @@ impl WindowState {
             },
             self.seed.clone(),
         )?;
-        let (done, tail) = match &self.stopped {
-            Some(Ok(tail)) => (Vec::new(), tail.clone()),
-            Some(Err(refusal)) => return Err(refusal.clone()),
-            None => run.drive(&self.prior)?,
-        };
-        let evaluation = run
-            .settle(&self.prior, &done, tail.clone(), &self.identity)
-            .map_err(TemporalRefusal::Fault)?;
+        let (done, tail) = run.drive(&self.prior)?;
 
         // Summarize the activations no later position or progress changes.
         let mut prior = self.prior.clone();
         let mut cursor = range.start;
         let mut journal = 0;
-        let mut stopped = self.stopped.clone();
+        let mut stopped = false;
         let ahead = self.ahead;
         let settled = |anchor: usize| run.settled(anchor, ahead).map_err(TemporalRefusal::Fault);
         for finished in &done {
@@ -300,22 +293,17 @@ impl WindowState {
         while cursor < next && settled(cursor)? {
             cursor = cursor.saturating_add(1);
         }
-        let permanent = stopped.is_none()
-            && cursor == run.current
-            && !matches!(tail, Tail::Done | Tail::Incomplete(_))
+        let permanent = cursor == run.current
+            && !matches!(&tail, Tail::Done | Tail::Incomplete(_))
             && settled(run.current)?;
         if permanent {
-            stopped = Some(Ok(tail));
+            stopped = true;
             journal = run.journal.len();
         }
-        let seed = if stopped.is_some() && self.stopped.is_some() {
-            self.seed.clone()
-        } else {
-            run.seed_at(journal)
-        };
+        let seed = run.seed_at(journal);
 
         // Freeze the positions no later activation reads.
-        let frontier = if stopped.is_some() {
+        let frontier = if stopped {
             observed
         } else {
             let floor = progress.watermark.inclusive().saturating_add(1);
@@ -372,6 +360,9 @@ impl WindowState {
             .and_then(<[_]>::last)
             .map(|position| position.stamp)
             .or(self.last_observed);
+        let evaluation = run
+            .settle(&self.prior, &done, tail, &self.identity)
+            .map_err(TemporalRefusal::Fault)?;
         let mut positions = trace.positions;
         positions.truncate(held);
         let drop = frontier.saturating_sub(self.base).min(positions.len());
@@ -386,7 +377,12 @@ impl WindowState {
         self.prior = prior;
         self.seed = seed;
         self.identity = identity;
-        self.stopped = stopped;
-        Ok(evaluation)
+        if stopped {
+            self.terminal = Some(std::sync::Arc::new(evaluation));
+            let terminal = self.terminal.as_ref().expect("terminal report was stored");
+            Ok(super::outcome::WindowEvaluationView::Shared(std::sync::Arc::clone(terminal)))
+        } else {
+            Ok(super::outcome::WindowEvaluationView::Owned(evaluation))
+        }
     }
 }

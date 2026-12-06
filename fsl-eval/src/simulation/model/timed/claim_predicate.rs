@@ -217,7 +217,7 @@ impl DelaySet {
 
 /// A claim predicate read at a discrete state: the reading of a predicate
 /// over the discrete state, or the placed parts of one that reads a clock.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum TimedReading {
     /// A predicate that reads no clock, as the state-predicate route reads
     /// it: its truth is the same at every clock valuation.
@@ -509,10 +509,10 @@ mod tests {
             clocked(&[&[(ClockOp::GreaterOrEqual, ms(5))]]).constant_after(&at, Some(&upto)),
             Some(false)
         );
-        assert_eq!(
+        assert!(matches!(
             clocked(&[&[(ClockOp::Greater, ms(1))]]).at(&at),
             PredicateReading::False
-        );
+        ));
     }
 
     /// A predicate over the discrete state holds after every delay or none.

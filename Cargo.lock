@@ -1396,7 +1396,6 @@ dependencies = [
 name = "fsl-eval"
 version = "0.1.0"
 dependencies = [
- "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-eval",
@@ -1411,7 +1410,7 @@ dependencies = [
  "fsl-package",
  "fsl-proptest-policy",
  "fsl-semantics",
- "fsv-failing-allocator",
+ "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=4cd56e1cca7f5ecdf72bbb17e48737b458c3313f)",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "proc-macro2",
  "proptest",
@@ -1635,7 +1634,7 @@ dependencies = [
  "fsl-route",
  "fsl-semantics",
  "fsl-source",
- "fsv-failing-allocator",
+ "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=0004f6e311f308066d0fe15ac20993b49df89418)",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "jsonschema 0.17.1",
  "num-bigint",
@@ -1680,7 +1679,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-proptest-policy",
- "fsv-failing-allocator",
+ "fsv-failing-allocator 0.0.0 (git+https://github.com/agent-ix/filament-semantic-value?rev=0004f6e311f308066d0fe15ac20993b49df89418)",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "num-bigint",
  "num-traits",
@@ -1726,6 +1725,11 @@ dependencies = [
 name = "fsv-failing-allocator"
 version = "0.0.0"
 source = "git+https://github.com/agent-ix/filament-semantic-value?rev=0004f6e311f308066d0fe15ac20993b49df89418#0004f6e311f308066d0fe15ac20993b49df89418"
+
+[[package]]
+name = "fsv-failing-allocator"
+version = "0.0.0"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=4cd56e1cca7f5ecdf72bbb17e48737b458c3313f#4cd56e1cca7f5ecdf72bbb17e48737b458c3313f"
 
 [[package]]
 name = "futures-core"

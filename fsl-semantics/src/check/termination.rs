@@ -613,6 +613,32 @@ mod tests {
 
     use super::*;
     use crate::check::ir::{BodyBuilder, CheckedBody, Node};
+
+    fn assert_same_refusal(actual: &SemanticCheckRefusal, expected: &SemanticCheckRefusal) {
+        assert_eq!(actual.location, expected.location);
+        match (actual.cause.as_ref(), expected.cause.as_ref()) {
+            (
+                CheckCause::DefinitionCycle { edges: actual },
+                CheckCause::DefinitionCycle { edges: expected },
+            ) => {
+                assert_eq!(actual, expected);
+            }
+            (
+                CheckCause::UnprovedDecrease {
+                    cycle: actual_cycle,
+                    obligation: actual_obligation,
+                },
+                CheckCause::UnprovedDecrease {
+                    cycle: expected_cycle,
+                    obligation: expected_obligation,
+                },
+            ) => {
+                assert_eq!(actual_cycle, expected_cycle);
+                assert_eq!(actual_obligation, expected_obligation);
+            }
+            (actual, expected) => panic!("termination refusals differ: {actual:?} / {expected:?}"),
+        }
+    }
     use filament_semantic_value::location::ExpressionOwner as Origin;
 
     /// The earlier component partition, kept only as this module's
@@ -912,7 +938,11 @@ mod tests {
             let expected = closure_components(&members);
             assert_eq!(recursive_components(&members).list, expected, "seed {seed}");
             let refusals = check(&members);
-            assert_eq!(refusals, closure_check(&members), "seed {seed}");
+            let expected_refusals = closure_check(&members);
+            assert_eq!(refusals.len(), expected_refusals.len(), "seed {seed}");
+            for (actual, expected) in refusals.iter().zip(&expected_refusals) {
+                assert_same_refusal(actual, expected);
+            }
             recursive_components_seen += expected.len();
             multi_member_components += expected.iter().filter(|c| c.len() > 1).count();
             refusals_seen += refusals.len();

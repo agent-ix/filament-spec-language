@@ -19,7 +19,7 @@ fn value_invariants_change_with_the_actual_money_value_and_charge_each_compariso
         let mut meter = unlimited();
         let result = documents
             .package
-            .evaluate_value_invariants(&observations, &mut meter)
+            .evaluate_value_invariants(&observations, &mut meter, &mut invariant_output_owner())
             .expect("the actual invariant evaluator runs on admitted observations");
         assert_eq!(
             result.outcome,

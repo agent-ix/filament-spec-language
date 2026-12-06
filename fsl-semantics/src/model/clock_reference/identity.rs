@@ -2,8 +2,16 @@
 //! FR-230's place/v2 grammar. Declaration authentication belongs to the
 //! checked-source and admitted-package adapters, not to decoded strings.
 
+use decoding::{Access, Decoder};
+use encoding::{IdentityEncoding, IdentityWriter};
 use filament_canonical::{Encode, Limits, Node, NodeRef, Sink, Writer};
 use filament_exact::Integer;
+use ix_trace_rs::implements;
+
+mod decoding;
+mod encoding;
+mod population;
+pub use population::PopulationProjectionError;
 
 /// A canonical nonnegative decimal string. No JSON number conversion occurs.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -19,6 +27,32 @@ impl Decimal {
             return Err(IdentityError::Malformed);
         }
         Ok(Self(text.to_owned()))
+    }
+
+    /// Copy the original admitted spelling under the caller's existing owner.
+    /// No selector parsing, normalization or numeric conversion is repeated.
+    ///
+    /// # Errors
+    /// The original caller denial or allocation failure before owned growth.
+    #[implements("FR-230-AC-43", "FR-226-AC-13")]
+    pub fn try_clone_with_budget(
+        &self,
+        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+    ) -> Result<Self, IdentityError> {
+        encoding::copy_text(self.as_str(), &std::cell::RefCell::new(budget)).map(Self)
+    }
+
+    /// Format an actual native selector through the same original decimal
+    /// writer, with its output admitted before allocation.
+    ///
+    /// # Errors
+    /// The original caller denial or allocation failure before owned growth.
+    #[implements("FR-230-AC-43", "FR-226-AC-13")]
+    pub fn from_u64_with_budget(
+        value: u64,
+        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+    ) -> Result<Self, IdentityError> {
+        encoding::unsigned(value, Some(&std::cell::RefCell::new(budget))).map(Self)
     }
 
     /// The canonical decimal spelling.
@@ -218,7 +252,10 @@ pub struct PlaceIdentity {
 
 /// A malformed identity or the existing canonical reader/writer's refusal.
 #[derive(Debug, thiserror::Error)]
-pub enum IdentityError {
+pub enum IdentityError<P: core::error::Error = core::convert::Infallible> {
+    /// The original preparation policy refused the next operation.
+    #[error(transparent)]
+    Preparation(P),
     /// The text or decoded component shape violates the place/v2 grammar.
     #[error("malformed canonical clock-place identity")]
     Malformed,
@@ -230,96 +267,115 @@ pub enum IdentityError {
     Read(#[from] filament_canonical::ReadError),
 }
 
+impl IdentityError {
+    pub(super) fn prepare<P: core::error::Error>(self) -> IdentityError<P> {
+        match self {
+            Self::Malformed => IdentityError::Malformed,
+            Self::Canonical(error) => IdentityError::Canonical(error),
+            Self::Read(error) => IdentityError::Read(error),
+            Self::Preparation(never) => match never {},
+        }
+    }
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn position_with_preparation<
+    B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
+>(
+    position: usize,
+    budget: &mut B,
+) -> Result<String, IdentityError> {
+    encoding::position_prepared(position, &std::cell::RefCell::new(budget))
+}
+
 impl PlaceIdentity {
     /// Encode the complete canonical text under the caller's byte ceiling.
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
     pub fn encode(&self, limits: Limits) -> Result<String, IdentityError> {
-        self.validate_indices()?;
-        let components = [
-            filament_canonical::to_vec(&self.population, limits)?,
-            filament_canonical::to_vec(&self.owner, limits)?,
-            filament_canonical::to_vec(&self.template.scope, limits)?,
-            filament_canonical::to_vec(&Path(&self.template.path), limits)?,
-            filament_canonical::to_vec(&Indices(&self.indices), limits)?,
-        ];
-        let mut text = String::from("place/v2");
-        for component in components {
-            let required = text
-                .len()
-                .saturating_add(1)
-                .saturating_add(component.len().saturating_mul(2));
-            check_bytes(required, limits)?;
-            text.push('/');
-            for byte in component {
-                const HEX: &[u8; 16] = b"0123456789abcdef";
-                text.push(char::from(HEX[usize::from(byte >> 4)]));
-                text.push(char::from(HEX[usize::from(byte & 15)]));
-            }
-        }
-        Ok(text)
+        encoding::encode::<dyn filament_exact::IntegerDecimalBudget>(self, limits, None)
+    }
+
+    /// Encode through the SAME original writer under the actual preparation
+    /// owner's native work / initialized LEN / physical permission schedule.
+    #[implements("FR-230-AC-43", "FR-226-AC-13")]
+    pub(super) fn encode_with_preparation(
+        &self,
+        limits: Limits,
+        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    ) -> Result<String, IdentityError> {
+        encoding::encode_prepared(self, limits, &std::cell::RefCell::new(budget))
     }
 
     /// Decode only v2, preserving exact decimal strings and requiring a byte
     /// equal canonical round trip. Declaration admission is a separate check.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
     pub fn decode(text: &str, limits: Limits) -> Result<Self, IdentityError> {
-        check_bytes(text.len(), limits)?;
-        let pieces: Vec<_> = text
-            .strip_prefix("place/v2/")
-            .ok_or(IdentityError::Malformed)?
-            .split('/')
-            .collect();
-        let [population, owner, scope, path, indices] = pieces.as_slice() else {
-            return Err(IdentityError::Malformed);
-        };
-        let population = read_component(population, limits)?;
-        let owner = read_component(owner, limits)?;
-        let scope = read_component(scope, limits)?;
-        let path = read_component(path, limits)?;
-        let indices = read_component(indices, limits)?;
-        let identity = Self {
-            population: DeclarationScope::read(population.root())?,
-            owner: string(owner.root())?.to_owned(),
-            template: PlaceTemplate {
-                scope: DeclarationScope::read(scope.root())?,
-                path: array(path.root())?
-                    .into_iter()
-                    .map(PathEntry::read)
-                    .collect::<Result<_, _>>()?,
-            },
-            indices: array(indices.root())?
-                .into_iter()
-                .map(SlotIndex::read)
-                .collect::<Result<_, _>>()?,
-        };
-        if identity.encode(limits)? != text {
-            return Err(IdentityError::Malformed);
-        }
-        Ok(identity)
+        Decoder::new(decoding::Plain).decode(text, limits)
+    }
+
+    /// Decode with the original caller's work, initialization and allocation owner.
+    ///
+    /// # Errors
+    /// The first original preparation refusal or canonical grammar error.
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    pub fn decode_with_budget<B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized>(
+        text: &str,
+        limits: Limits,
+        budget: &mut B,
+    ) -> Result<Self, IdentityError<crate::model::object_environment::ReferenceOriginProjectionError>>
+    {
+        let owner = std::cell::RefCell::new(budget);
+        Decoder::new(decoding::Funded(&owner)).decode(text, limits)
     }
 
     fn validate_indices(&self) -> Result<(), IdentityError> {
+        self.validate_indices_using(
+            &mut || Ok(()),
+            &mut |position| Ok(position.to_string()),
+            &mut |left, right| Ok(left == right),
+        )
+    }
+
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    fn validate_indices_using(
+        &self,
+        work: &mut impl FnMut() -> Result<(), IdentityError>,
+        position_text: &mut impl FnMut(usize) -> Result<String, IdentityError>,
+        equal: &mut impl FnMut(&str, &str) -> Result<bool, IdentityError>,
+    ) -> Result<(), IdentityError> {
+        work()?;
         if self.owner.is_empty() || self.template.path.is_empty() {
             return Err(IdentityError::Malformed);
         }
-        let leaf = self.template.path.iter().rev().find_map(|step| match step {
-            PathEntry::Field { carrier, .. }
-            | PathEntry::Tuple { carrier, .. }
-            | PathEntry::Case { carrier, .. }
-            | PathEntry::Collection { carrier, .. } => Some(&carrier.leaf),
-            PathEntry::Option => None,
-        });
+        let mut leaf = None;
+        for step in self.template.path.iter().rev() {
+            work()?;
+            match step {
+                PathEntry::Field { carrier, .. }
+                | PathEntry::Tuple { carrier, .. }
+                | PathEntry::Case { carrier, .. }
+                | PathEntry::Collection { carrier, .. } => {
+                    leaf = Some(&carrier.leaf);
+                    break;
+                }
+                PathEntry::Option => {}
+            }
+        }
         if !matches!(leaf, Some(CarrierLeaf::Clock)) {
             return Err(IdentityError::Malformed);
         }
         let mut indices = self.indices.iter();
         for (position, entry) in self.template.path.iter().enumerate() {
+            work()?;
             if matches!(entry, PathEntry::Collection { .. }) {
                 let index = indices.next().ok_or(IdentityError::Malformed)?;
-                if index.path_position.as_str() != position.to_string() {
+                if !equal(index.path_position.as_str(), &position_text(position)?)? {
                     return Err(IdentityError::Malformed);
                 }
             }
         }
+        work()?;
         if indices.next().is_some() {
             return Err(IdentityError::Malformed);
         }
@@ -342,27 +398,10 @@ fn check_bytes(required: usize, limits: Limits) -> Result<(), IdentityError> {
     Ok(())
 }
 
-fn read_component(
-    text: &str,
-    limits: Limits,
-) -> Result<filament_canonical::Document, IdentityError> {
-    let mut bytes = Vec::new();
-    let mut digits = text.bytes();
-    while let Some(high) = digits.next() {
-        let low = digits.next().ok_or(IdentityError::Malformed)?;
-        let digit = |byte| match byte {
-            b'0'..=b'9' => Ok(byte - b'0'),
-            b'a'..=b'f' => Ok(byte - b'a' + 10),
-            _ => Err(IdentityError::Malformed),
-        };
-        bytes.push((digit(high)? << 4) | digit(low)?);
-    }
-    Ok(filament_canonical::read(&bytes, limits.max_bytes())?)
-}
-
-fn array<'d>(node: NodeRef<'d>) -> Result<Vec<NodeRef<'d>>, IdentityError> {
-    match node.node() {
-        Node::Array(items) => Ok(items.collect()),
+fn hex_digit(byte: u8) -> Result<u8, IdentityError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
         _ => Err(IdentityError::Malformed),
     }
 }
@@ -376,21 +415,56 @@ fn string<'d>(node: NodeRef<'d>) -> Result<&'d str, IdentityError> {
 
 impl DeclarationScope {
     #[ix_trace_rs::string_edge]
-    fn read(node: NodeRef<'_>) -> Result<Self, IdentityError> {
-        let parts = array(node)?;
-        match parts.as_slice() {
-            [tag, authority, identity, declaration] if string(*tag)? == "source" => {
+    #[implements("FR-230-AC-45")]
+    fn read<A: decoding::Access>(
+        node: NodeRef<'_>,
+        reader: &Decoder<A>,
+    ) -> Result<Self, IdentityError<A::Error>> {
+        let parts = reader.array(node)?;
+        Self::read_parts_using(
+            &parts,
+            |text| reader.copy(text),
+            |left, right| reader.equal(left, right),
+            |node| reader.string(node),
+            || IdentityError::Malformed,
+        )
+    }
+
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    fn read_parts_with<E: From<IdentityError>>(
+        parts: &[NodeRef<'_>],
+        copy: impl FnMut(&str) -> Result<String, E>,
+    ) -> Result<Self, E> {
+        Self::read_parts_using(
+            parts,
+            copy,
+            |left, right| Ok(left == right),
+            |node| string(node).map_err(Into::into),
+            || IdentityError::<core::convert::Infallible>::Malformed.into(),
+        )
+    }
+
+    #[implements("FR-230-AC-45")]
+    fn read_parts_using<'d, E>(
+        parts: &[NodeRef<'d>],
+        mut copy: impl FnMut(&str) -> Result<String, E>,
+        mut equal: impl FnMut(&str, &str) -> Result<bool, E>,
+        mut text: impl FnMut(NodeRef<'d>) -> Result<&'d str, E>,
+        malformed: impl FnOnce() -> E,
+    ) -> Result<Self, E> {
+        match parts {
+            [tag, authority, identity, declaration] if equal(text(*tag)?, "source")? => {
                 Ok(Self::Source {
-                    authority: string(*authority)?.to_owned(),
-                    identity: string(*identity)?.to_owned(),
-                    declaration: string(*declaration)?.to_owned(),
+                    authority: copy(text(*authority)?)?,
+                    identity: copy(text(*identity)?)?,
+                    declaration: copy(text(*declaration)?)?,
                 })
             }
-            [tag, identity, declaration] if string(*tag)? == "model" => Ok(Self::Model {
-                identity: string(*identity)?.to_owned(),
-                declaration: string(*declaration)?.to_owned(),
+            [tag, identity, declaration] if equal(text(*tag)?, "model")? => Ok(Self::Model {
+                identity: copy(text(*identity)?)?,
+                declaration: copy(text(*declaration)?)?,
             }),
-            _ => Err(IdentityError::Malformed),
+            _ => Err(malformed()),
         }
     }
 }
@@ -399,6 +473,16 @@ impl Encode for DeclarationScope {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        encoding::plain(self, writer)
+    }
+}
+
+impl IdentityEncoding for DeclarationScope {
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    fn write_identity<W: IdentityWriter>(
+        &self,
+        writer: &mut W,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         match self {
@@ -426,9 +510,9 @@ impl Encode for DeclarationScope {
 }
 
 impl CollectionShape {
-    fn write_fields<S: Sink + ?Sized>(
+    fn write_fields<W: IdentityWriter>(
         &self,
-        writer: &mut Writer<'_, S>,
+        writer: &mut W,
     ) -> Result<(), filament_canonical::Error> {
         writer.string(self.kind.text())?;
         writer.string(self.minimum.as_str())?;
@@ -438,18 +522,19 @@ impl CollectionShape {
         }
     }
 
-    fn read(
+    fn read<A: Access>(
         kind: NodeRef<'_>,
         minimum: NodeRef<'_>,
         maximum: NodeRef<'_>,
-    ) -> Result<Self, IdentityError> {
+        decoder: &Decoder<A>,
+    ) -> Result<Self, IdentityError<A::Error>> {
         Ok(Self {
-            kind: CollectionKind::read(string(kind)?)?,
-            minimum: Decimal::new(string(minimum)?)?,
+            kind: CollectionKind::read(decoder.string(kind)?).map_err(IdentityError::prepare)?,
+            minimum: decoder.decimal(decoder.string(minimum)?)?,
             maximum: if matches!(maximum.node(), Node::Null) {
                 None
             } else {
-                Some(Decimal::new(string(maximum)?)?)
+                Some(decoder.decimal(decoder.string(maximum)?)?)
             },
         })
     }
@@ -459,6 +544,16 @@ impl Encode for Carrier {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        encoding::plain(self, writer)
+    }
+}
+
+impl IdentityEncoding for Carrier {
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    fn write_identity<W: IdentityWriter>(
+        &self,
+        writer: &mut W,
     ) -> Result<(), filament_canonical::Error> {
         for layer in &self.layers {
             writer.begin_array()?;
@@ -475,7 +570,7 @@ impl Encode for Carrier {
             CarrierLeaf::Clock => writer.string("clock")?,
             CarrierLeaf::Declared(scope) => {
                 writer.string("declared")?;
-                scope.encode_into(writer)?;
+                scope.write_identity(writer)?;
             }
             CarrierLeaf::Tuple => writer.string("tuple")?,
             CarrierLeaf::Union => writer.string("union")?,
@@ -490,28 +585,36 @@ impl Encode for Carrier {
 }
 
 impl Carrier {
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
     #[ix_trace_rs::string_edge]
-    fn read(mut node: NodeRef<'_>) -> Result<Self, IdentityError> {
+    fn read<A: Access>(
+        mut node: NodeRef<'_>,
+        decoder: &Decoder<A>,
+    ) -> Result<Self, IdentityError<A::Error>> {
         let mut layers = Vec::new();
         loop {
-            let parts = array(node)?;
+            decoder.work(1)?;
+            let parts = decoder.array(node)?;
             let leaf = match parts.as_slice() {
-                [tag, next] if string(*tag)? == "option" => {
-                    layers.push(CarrierLayer::Option);
+                [tag, next] if decoder.string(*tag)? == "option" => {
+                    decoder.push(&mut layers, CarrierLayer::Option)?;
                     node = *next;
                     continue;
                 }
-                [tag, kind, min, max, next] if string(*tag)? == "collection" => {
-                    layers.push(CarrierLayer::Collection(CollectionShape::read(
-                        *kind, *min, *max,
-                    )?));
+                [tag, kind, min, max, next] if decoder.string(*tag)? == "collection" => {
+                    decoder.push(
+                        &mut layers,
+                        CarrierLayer::Collection(CollectionShape::read(
+                            *kind, *min, *max, decoder,
+                        )?),
+                    )?;
                     node = *next;
                     continue;
                 }
-                [tag, scope] if string(*tag)? == "declared" => {
-                    CarrierLeaf::Declared(DeclarationScope::read(*scope)?)
+                [tag, scope] if decoder.string(*tag)? == "declared" => {
+                    CarrierLeaf::Declared(DeclarationScope::read(*scope, decoder)?)
                 }
-                [tag] => match string(*tag)? {
+                [tag] => match decoder.string(*tag)? {
                     "clock" => CarrierLeaf::Clock,
                     "tuple" => CarrierLeaf::Tuple,
                     "union" => CarrierLeaf::Union,
@@ -532,6 +635,16 @@ impl Encode for Path<'_> {
         &self,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
+        encoding::plain(self, writer)
+    }
+}
+
+impl IdentityEncoding for Path<'_> {
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    fn write_identity<W: IdentityWriter>(
+        &self,
+        writer: &mut W,
+    ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for entry in self.0 {
             writer.begin_array()?;
@@ -542,24 +655,24 @@ impl Encode for Path<'_> {
                     carrier,
                 } => {
                     writer.string("field")?;
-                    declaring.encode_into(writer)?;
+                    declaring.write_identity(writer)?;
                     writer.string(member)?;
-                    carrier.encode_into(writer)?;
+                    carrier.write_identity(writer)?;
                 }
                 PathEntry::Tuple { position, carrier } => {
                     writer.string("tuple")?;
                     writer.string(position.as_str())?;
-                    carrier.encode_into(writer)?;
+                    carrier.write_identity(writer)?;
                 }
                 PathEntry::Case { name, carrier } => {
                     writer.string("case")?;
                     writer.string(name)?;
-                    carrier.encode_into(writer)?;
+                    carrier.write_identity(writer)?;
                 }
                 PathEntry::Collection { shape, carrier } => {
                     writer.string("collection")?;
                     shape.write_fields(writer)?;
-                    carrier.encode_into(writer)?;
+                    carrier.write_identity(writer)?;
                 }
                 PathEntry::Option => writer.string("option")?,
             }
@@ -570,30 +683,37 @@ impl Encode for Path<'_> {
 }
 
 impl PathEntry {
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
     #[ix_trace_rs::string_edge]
-    fn read(node: NodeRef<'_>) -> Result<Self, IdentityError> {
-        let parts = array(node)?;
+    fn read<A: Access>(
+        node: NodeRef<'_>,
+        decoder: &Decoder<A>,
+    ) -> Result<Self, IdentityError<A::Error>> {
+        decoder.work(1)?;
+        let parts = decoder.array(node)?;
         match parts.as_slice() {
-            [tag, declaring, member, carrier] if string(*tag)? == "field" => Ok(Self::Field {
-                declaring: DeclarationScope::read(*declaring)?,
-                member: string(*member)?.to_owned(),
-                carrier: Carrier::read(*carrier)?,
-            }),
-            [tag, position, carrier] if string(*tag)? == "tuple" => Ok(Self::Tuple {
-                position: Decimal::new(string(*position)?)?,
-                carrier: Carrier::read(*carrier)?,
-            }),
-            [tag, name, carrier] if string(*tag)? == "case" => Ok(Self::Case {
-                name: string(*name)?.to_owned(),
-                carrier: Carrier::read(*carrier)?,
-            }),
-            [tag, kind, min, max, carrier] if string(*tag)? == "collection" => {
-                Ok(Self::Collection {
-                    shape: CollectionShape::read(*kind, *min, *max)?,
-                    carrier: Carrier::read(*carrier)?,
+            [tag, declaring, member, carrier] if decoder.string(*tag)? == "field" => {
+                Ok(Self::Field {
+                    declaring: DeclarationScope::read(*declaring, decoder)?,
+                    member: decoder.copy(decoder.string(*member)?)?,
+                    carrier: Carrier::read(*carrier, decoder)?,
                 })
             }
-            [tag] if string(*tag)? == "option" => Ok(Self::Option),
+            [tag, position, carrier] if decoder.string(*tag)? == "tuple" => Ok(Self::Tuple {
+                position: decoder.decimal(decoder.string(*position)?)?,
+                carrier: Carrier::read(*carrier, decoder)?,
+            }),
+            [tag, name, carrier] if decoder.string(*tag)? == "case" => Ok(Self::Case {
+                name: decoder.copy(decoder.string(*name)?)?,
+                carrier: Carrier::read(*carrier, decoder)?,
+            }),
+            [tag, kind, min, max, carrier] if decoder.string(*tag)? == "collection" => {
+                Ok(Self::Collection {
+                    shape: CollectionShape::read(*kind, *min, *max, decoder)?,
+                    carrier: Carrier::read(*carrier, decoder)?,
+                })
+            }
+            [tag] if decoder.string(*tag)? == "option" => Ok(Self::Option),
             _ => Err(IdentityError::Malformed),
         }
     }
@@ -605,6 +725,16 @@ impl Encode for Indices<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
+    ) -> Result<(), filament_canonical::Error> {
+        encoding::plain(self, writer)
+    }
+}
+
+impl IdentityEncoding for Indices<'_> {
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
+    fn write_identity<W: IdentityWriter>(
+        &self,
+        writer: &mut W,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_array()?;
         for index in self.0 {
@@ -619,13 +749,18 @@ impl Encode for Indices<'_> {
 }
 
 impl SlotIndex {
+    #[implements("FR-230-AC-45", "FR-226-AC-13")]
     #[ix_trace_rs::string_edge]
-    fn read(node: NodeRef<'_>) -> Result<Self, IdentityError> {
-        let parts = array(node)?;
+    fn read<A: Access>(
+        node: NodeRef<'_>,
+        decoder: &Decoder<A>,
+    ) -> Result<Self, IdentityError<A::Error>> {
+        decoder.work(1)?;
+        let parts = decoder.array(node)?;
         match parts.as_slice() {
-            [tag, position, index] if string(*tag)? == "slot" => Ok(Self {
-                path_position: Decimal::new(string(*position)?)?,
-                index: Decimal::new(string(*index)?)?,
+            [tag, position, index] if decoder.string(*tag)? == "slot" => Ok(Self {
+                path_position: decoder.decimal(decoder.string(*position)?)?,
+                index: decoder.decimal(decoder.string(*index)?)?,
             }),
             _ => Err(IdentityError::Malformed),
         }

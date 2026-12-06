@@ -708,7 +708,7 @@ impl SettlementBasis {
 }
 
 /// FR-331's reason a run has no completed result.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Debug)]
 pub enum IncompleteCause {
     /// A family-specific semantic cause reported an incomplete result.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
@@ -779,15 +779,17 @@ impl IncompleteCause {
 
     /// Bytes this cause adds beyond its fixed-size terminal value.
     #[implements("FR-069-AC-4")]
-    fn measured_bytes(&self) -> usize {
+    pub(crate) fn measured_bytes(&self) -> usize {
         match self {
             Self::FamilySemanticIncomplete(cause) => cause
                 .code
                 .len()
                 .saturating_add(cause.cause.len())
-                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
-                    fields.iter().fold(0usize, |bytes, (key, value)| {
-                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
+                    fields.map_or(0, |fields| {
+                        fields.iter().fold(0usize, |bytes, (key, value)| {
+                            bytes.saturating_add(key.len()).saturating_add(value.len())
+                        })
                     })
                 })),
             Self::TimedOut
@@ -1734,7 +1736,7 @@ pub enum DeclineCode {
 /// them apart without inspecting anything but this value.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum TerminalValue {
     /// A proof carrying its strength and exactly one certification.
     /// A zero-check `Checks` basis is vacuous (category `inconclusive`);
@@ -1763,6 +1765,10 @@ pub enum TerminalValue {
     Unsupported(UnavailabilityCause),
     /// A backend result of `incomplete`.
     Incomplete(IncompleteCause),
+    /// A request-funded shared incomplete cause retained by repeated output
+    /// rows. The wire value is identical to [`TerminalValue::Incomplete`];
+    /// the shared form avoids duplicating a non-copyable semantic cause.
+    IncompleteShared(std::sync::Arc<IncompleteCause>),
     /// A backend result of `inconclusive`, with its typed cause.
     Inconclusive(InconclusiveCause),
     /// A backend result of `failed`: the tool itself failed.
@@ -1859,7 +1865,7 @@ impl TerminalValue {
             Self::Refuted => Category::Violation,
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
-            Self::Incomplete(_) => Category::Incomplete,
+            Self::Incomplete(_) | Self::IncompleteShared(_) => Category::Incomplete,
             Self::Failed | Self::SpillStorageFailed(_) | Self::ToolFailed(_) => {
                 Category::InternalFailure
             }
@@ -1899,10 +1905,21 @@ impl TerminalValue {
             | Self::Declined { .. }
             | Self::Unsupported(_)
             | Self::Incomplete(_)
+            | Self::IncompleteShared(_)
             | Self::Failed
             | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
             | Self::Measured(_) => None,
+        }
+    }
+
+    /// Borrow the incomplete cause regardless of whether this terminal row
+    /// owns it or shares a request-funded cause with sibling rows.
+    pub fn incomplete_cause(&self) -> Option<&IncompleteCause> {
+        match self {
+            Self::Incomplete(cause) => Some(cause),
+            Self::IncompleteShared(cause) => Some(cause),
+            _ => None,
         }
     }
 
@@ -1964,6 +1981,7 @@ impl TerminalValue {
             | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_) => 0,
             Self::Incomplete(cause) => cause.measured_bytes(),
+            Self::IncompleteShared(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
         }
     }
@@ -1974,8 +1992,8 @@ impl TerminalValue {
 /// (ADR-013 O-24), and a consumer joins on the index, never on text.
 ///
 /// filament:canonical
-#[derive(Clone, Debug)]
-pub struct TerminalRecord {
+#[derive(Debug)]
+pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     request_index: RequestIndex,
     /// The producing backend, present when this record was settled from a
     /// replay result through the public constructor.  Legacy provider-side
@@ -1988,6 +2006,10 @@ pub struct TerminalRecord {
     cross_check: Option<CrossCheckRun>,
     /// Non-semantic warnings retained from the model-check settlement.
     warnings: Vec<RecordedWarning>,
+    /// Completion and original typed causes from only the pair producer.
+    load_buffering_diagnostics: Option<D>,
+    /// Genuine authority captured at verdict settlement; never read from wire.
+    verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
     protocol_analysis_key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
     protocol_analysis_root: Option<crate::RuntimeValuePath>,
@@ -2016,26 +2038,136 @@ pub struct TerminalRecord {
     backend_basis: Option<crate::ReferenceOutput>,
 }
 
-impl PartialEq for TerminalRecord {
-    fn eq(&self, other: &Self) -> bool {
-        self.request_index == other.request_index
-            && self.backend == other.backend
-            && self.value == other.value
-            && self.cross_check == other.cross_check
-            && self.replay == other.replay
-            && self.protocol_analysis_key == other.protocol_analysis_key
-            && self.protocol_analysis_root == other.protocol_analysis_root
-            && self.diagnostic == other.diagnostic
-            && self.exact_certificate == other.exact_certificate
-            && self.exact_certificate_document == other.exact_certificate_document
-            && self.exact_counterpart_document == other.exact_counterpart_document
-            && self.disposition_detail == other.disposition_detail
-            && self.disposed == other.disposed
-            && self.diagnostic_detail == other.diagnostic_detail
+impl<D> TerminalRecord<D> {
+    /// Move this diagnostic field into an already prepared outcome item.
+    /// Return this terminal record with the field absent, the target owning the
+    /// original field, and the target's previous field. All verdict and evidence
+    /// fields stay in their original holders. This move allocates nothing and
+    /// does not establish that the two supplied records describe the same run.
+    /// The caller prepares the outcome item through the ordinary terminal route
+    /// before diagnostic production can stop.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    #[must_use]
+    pub fn move_load_buffering_diagnostics_to_outcome<E>(
+        self,
+        item: crate::OutcomeItem<E>,
+    ) -> (TerminalRecord, crate::OutcomeItem<D>, Option<E>) {
+        let mut diagnostic = None;
+        let terminal = match self.try_map_load_buffering_diagnostics(|original| {
+            diagnostic = original;
+            Ok::<_, (Option<D>, core::convert::Infallible)>(None::<crate::RecordedDiagnosticStream>)
+        }) {
+            Ok(terminal) => terminal,
+            Err((_, never)) => match never {},
+        };
+        let mut previous = None;
+        let item = match item.try_map_load_buffering_diagnostics(|original| {
+            previous = original;
+            Ok::<_, (Option<E>, core::convert::Infallible)>(diagnostic)
+        }) {
+            Ok(item) => item,
+            Err((_, never)) => match never {},
+        };
+        (terminal, item, previous)
+    }
+
+    /// Convert the independently owned diagnostic field while moving all verdict
+    /// and evidence fields unchanged. On refusal, return this original holder
+    /// and the converter's original failure; no pair, point or cause is copied.
+    /// The converter retains its own admission policy. This transfer allocates
+    /// nothing and supplies no diagnostic completion or provenance authority.
+    ///
+    /// # Errors
+    /// The converter returns the original diagnostic field and failure by move.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native holder by move without allocating after a diagnostic denial"
+    )]
+    pub fn try_map_load_buffering_diagnostics<E, F>(
+        self,
+        convert: impl FnOnce(Option<D>) -> Result<Option<E>, (Option<D>, F)>,
+    ) -> Result<TerminalRecord<E>, (Self, F)> {
+        let Self {
+            request_index,
+            backend,
+            value,
+            cross_check,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            replay,
+            protocol_analysis_key,
+            protocol_analysis_root,
+            diagnostic,
+            exact_certificate,
+            exact_certificate_document,
+            exact_counterpart_document,
+            disposition_detail,
+            disposed,
+            diagnostic_detail,
+            backend_transition,
+            backend_verdict,
+            backend_basis,
+        } = self;
+        match convert(load_buffering_diagnostics) {
+            Ok(load_buffering_diagnostics) => Ok(TerminalRecord {
+                request_index,
+                backend,
+                value,
+                cross_check,
+                warnings,
+                load_buffering_diagnostics,
+                verdict_cancellation,
+                replay,
+                protocol_analysis_key,
+                protocol_analysis_root,
+                diagnostic,
+                exact_certificate,
+                exact_certificate_document,
+                exact_counterpart_document,
+                disposition_detail,
+                disposed,
+                diagnostic_detail,
+                backend_transition,
+                backend_verdict,
+                backend_basis,
+            }),
+            Err((load_buffering_diagnostics, original)) => Err((
+                Self {
+                    request_index,
+                    backend,
+                    value,
+                    cross_check,
+                    warnings,
+                    load_buffering_diagnostics,
+                    verdict_cancellation,
+                    replay,
+                    protocol_analysis_key,
+                    protocol_analysis_root,
+                    diagnostic,
+                    exact_certificate,
+                    exact_certificate_document,
+                    exact_counterpart_document,
+                    disposition_detail,
+                    disposed,
+                    diagnostic_detail,
+                    backend_transition,
+                    backend_verdict,
+                    backend_basis,
+                },
+                original,
+            )),
+        }
+    }
+
+    /// Borrow this holder's original diagnostic field without projecting it.
+    #[implements("FSpec-FR-331-AC-79")]
+    #[implements("FR-226-AC-6")]
+    pub fn load_buffering_diagnostics(&self) -> Option<&D> {
+        self.load_buffering_diagnostics.as_ref()
     }
 }
-
-impl Eq for TerminalRecord {}
 
 impl TerminalRecord {
     /// Retain the backend transition spelling of the original native cause.
@@ -2176,6 +2308,8 @@ impl TerminalRecord {
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         })
     }
 
@@ -2546,6 +2680,8 @@ impl TerminalRecord {
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         }
     }
 
@@ -2599,6 +2735,8 @@ impl TerminalRecord {
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         }
     }
 
@@ -2646,6 +2784,8 @@ impl TerminalRecord {
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         }
     }
 
@@ -2694,6 +2834,8 @@ impl TerminalRecord {
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         }
     }
 
@@ -2704,6 +2846,37 @@ impl TerminalRecord {
         cause: IncompleteCause,
     ) -> Self {
         Self::with_backend(request_index, backend, TerminalValue::Incomplete(cause))
+    }
+
+    /// Build an incomplete record sharing one request-funded cause with
+    /// sibling output rows.
+    pub fn incomplete_shared(
+        request_index: RequestIndex,
+        backend: BackendId,
+        cause: std::sync::Arc<IncompleteCause>,
+    ) -> Self {
+        Self::with_backend(
+            request_index,
+            backend,
+            TerminalValue::IncompleteShared(cause),
+        )
+    }
+
+    /// Enforce a cancellation observed by the caller during verdict work.
+    /// Replaces the prior verdict and its evidence as a fresh cancelled record,
+    /// while moving the independent diagnostic stream and captured authority.
+    /// The caller supplies the genuine verdict-phase source, never a stop that
+    /// was observed only during diagnostics.
+    #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
+    pub fn into_cancelled(self, source: CancelCause) -> Self {
+        let mut cancelled = Self::from_value(
+            self.request_index,
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
+        );
+        cancelled.backend = self.backend;
+        cancelled.load_buffering_diagnostics = self.load_buffering_diagnostics;
+        cancelled.verdict_cancellation = self.verdict_cancellation;
+        cancelled
     }
 
     /// FR-259 B6: an allocator stop, carrying its requested byte count and
@@ -2900,6 +3073,8 @@ impl TerminalRecord {
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         }
     }
 
@@ -2934,6 +3109,8 @@ impl TerminalRecord {
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         }
     }
 
@@ -2966,6 +3143,8 @@ impl TerminalRecord {
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         }
     }
 
@@ -3011,6 +3190,8 @@ impl TerminalRecord {
             disposed,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
             exact_certificate: None,
             exact_certificate_document: None,
             exact_counterpart_document: None,
@@ -3050,6 +3231,8 @@ impl TerminalRecord {
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
+            load_buffering_diagnostics: None,
+            verdict_cancellation: None,
         }
     }
 
@@ -3103,6 +3286,32 @@ impl TerminalRecord {
     #[implements("FR-226-AC-6")]
     pub(crate) fn with_warnings(mut self, warnings: Vec<RecordedWarning>) -> Self {
         self.warnings = warnings;
+        self
+    }
+
+    /// Move the admitted stream into this native settlement without cloning pairs.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    pub(crate) fn with_load_buffering_diagnostics(
+        mut self,
+        stream: crate::RecordedDiagnosticStream,
+    ) -> Self {
+        self.load_buffering_diagnostics = Some(stream);
+        self
+    }
+
+    /// The actual request cancellation authority captured when the verdict settled.
+    #[implements("FR-226-AC-13")]
+    pub fn verdict_cancellation(&self) -> Option<fsl_foundation::budget::VerdictCancellation> {
+        self.verdict_cancellation
+    }
+
+    /// Preserve actual native phase authority independently of stream status.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn with_verdict_cancellation(
+        mut self,
+        snapshot: fsl_foundation::budget::VerdictCancellation,
+    ) -> Self {
+        self.verdict_cancellation = Some(snapshot);
         self
     }
 
@@ -3194,15 +3403,16 @@ pub enum TerminalRecordRefusal {
 /// (FR-069-CON-1): a caller cannot name an arbitrary category directly.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProofResultEnvelope {
+#[derive(Debug)]
+pub struct ProofResultEnvelope<'a> {
     category: Category,
-    record: TerminalRecord,
+    record: &'a TerminalRecord,
+    source: &'a BackendProviderSource,
     backend: BackendId,
     inconclusive_cause: Option<ReportedInconclusiveCause>,
 }
 
-impl ProofResultEnvelope {
+impl ProofResultEnvelope<'_> {
     /// The item's ADR-013 O-16 category.
     pub fn category(&self) -> Category {
         self.category
@@ -3210,7 +3420,7 @@ impl ProofResultEnvelope {
 
     /// The FR-331 terminal record this category was read from.
     pub fn record(&self) -> &TerminalRecord {
-        &self.record
+        self.record
     }
 
     /// The `backend` member (ADR-013 O-19).
@@ -3235,6 +3445,23 @@ pub enum ProofResultRefusal {
     /// The encoded envelope exceeds the configured reader bound.
     #[error(transparent)]
     BoundExceeded(#[from] BoundExceeded),
+    /// The caller did not supply or contradicted diagnostic route/grant facts.
+    #[error(transparent)]
+    Diagnostics(#[from] crate::DiagnosticReadError),
+    /// Borrowed identity traversal needs more metadata than the admitted input.
+    #[error("diagnostic traversal storage {required} exceeds input admission {bound}")]
+    DiagnosticTraversalStorage {
+        /// The actual caller input bound.
+        bound: u64,
+        /// The metadata high-water requested before allocation.
+        required: u64,
+    },
+    /// Input-admitted metadata could not be allocated.
+    #[error("diagnostic traversal allocation failed for {requested} bytes")]
+    DiagnosticTraversalAllocation {
+        /// The actual requested allocation, distinct from an encoded-size claim.
+        requested: u64,
+    },
     /// A record's producing backend differs from the provider identity in
     /// the source envelope.
     #[error("record backend {record} differs from provider backend {provider}")]
@@ -3268,8 +3495,36 @@ pub struct BackendProviderSource {
 /// replay, cross-check, warning and nested cause bytes. No caller-declared number can
 /// understate an oversized item list past the bound (B3).
 #[implements("FR-069-AC-4", "FR-226-AC-6")]
-fn measured_encoded_bytes(source: &BackendProviderSource) -> u128 {
-    source.items.iter().fold(
+#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-80")]
+fn measured_encoded_bytes(
+    source: &BackendProviderSource,
+    limits: ReplayLimits,
+) -> Result<u128, ProofResultRefusal> {
+    struct Admission {
+        bound: u64,
+    }
+    impl crate::shared_wire::DiagnosticNodeAdmission for Admission {
+        type Error = ProofResultRefusal;
+        fn visit(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn reserve(&mut self, required: u64) -> Result<(), Self::Error> {
+            if required > self.bound {
+                return Err(ProofResultRefusal::DiagnosticTraversalStorage {
+                    bound: self.bound,
+                    required,
+                });
+            }
+            Ok(())
+        }
+        fn allocation(&mut self, requested: u64) -> Self::Error {
+            ProofResultRefusal::DiagnosticTraversalAllocation { requested }
+        }
+    }
+    let mut admission = Admission {
+        bound: limits.input_bytes,
+    };
+    source.items.iter().try_fold(
         u128::try_from(source.backend_identity.len()).unwrap_or(u128::MAX),
         |bytes, record| {
             let retained = [
@@ -3286,9 +3541,15 @@ fn measured_encoded_bytes(source: &BackendProviderSource) -> u128 {
             .fold(bytes, |bytes, part| {
                 bytes.saturating_add(u128::try_from(part).unwrap_or(u128::MAX))
             });
-            record.warnings.iter().fold(retained, |bytes, warning| {
+            let retained = record.warnings.iter().fold(retained, |bytes, warning| {
                 bytes.saturating_add(warning.measured_bytes())
-            })
+            });
+            match &record.load_buffering_diagnostics {
+                Some(stream) => Ok(retained.saturating_add(stream.measured_bytes(&mut |key| {
+                    crate::shared_wire::measure_diagnostic_node(key, &mut admission)
+                })?)),
+                None => Ok(retained),
+            }
         },
     )
 }
@@ -3299,19 +3560,94 @@ fn measured_encoded_bytes(source: &BackendProviderSource) -> u128 {
 /// the configured reader bound (FR-069-AC-4).
 #[implements("FR-069-AC-4", "FR-226-AC-6")]
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-81")]
 pub fn read_backend_provider_envelope(
     source: &BackendProviderSource,
     limits: ReplayLimits,
-) -> Result<Vec<ProofResultEnvelope>, ProofResultRefusal> {
+) -> Result<Vec<ProofResultEnvelope<'_>>, ProofResultRefusal> {
+    read_backend_provider_envelope_in_context(source, limits, None)
+}
+
+/// Read a provider envelope against the actual caller diagnostic route/grant facts.
+///
+/// # Errors
+/// Retains reader bound/storage errors and typed diagnostic context refusals.
+#[implements("FR-069-AC-4", "FSpec-FR-331-AC-81")]
+pub fn read_backend_provider_envelope_with_diagnostics<'a>(
+    source: &'a BackendProviderSource,
+    limits: ReplayLimits,
+    context: &crate::DiagnosticReadContext<'_>,
+) -> Result<Vec<ProofResultEnvelope<'a>>, ProofResultRefusal> {
+    read_backend_provider_envelope_in_context(source, limits, Some(context))
+}
+
+#[implements("FR-069-AC-4", "FSpec-FR-331-AC-81")]
+fn read_backend_provider_envelope_in_context<'a>(
+    source: &'a BackendProviderSource,
+    limits: ReplayLimits,
+    context: Option<&crate::DiagnosticReadContext<'_>>,
+) -> Result<Vec<ProofResultEnvelope<'a>>, ProofResultRefusal> {
     // The bound check happens strictly first: nothing below this point
     // touches `source.items` until it has passed.
-    let actual = measured_encoded_bytes(source);
+    let actual = measured_encoded_bytes(source, limits)?;
     if actual > u128::from(limits.input_bytes) {
         return Err(BoundExceeded {
             bound: limits.input_bytes,
             actual,
         }
         .into());
+    }
+
+    for record in &source.items {
+        if let Some(stream) = record.load_buffering_diagnostics() {
+            stream.validate_catalog()?;
+        }
+    }
+
+    match context {
+        Some(context) => {
+            for (position, record) in source.items.iter().enumerate() {
+                if source.items[..position]
+                    .iter()
+                    .any(|prior| prior.request_index == record.request_index)
+                {
+                    return Err(
+                        crate::DiagnosticReadError::ItemContext(record.request_index).into(),
+                    );
+                }
+                if !context
+                    .items
+                    .iter()
+                    .any(|item| item.request_index == record.request_index)
+                {
+                    return Err(
+                        crate::DiagnosticReadError::ItemContext(record.request_index).into(),
+                    );
+                }
+            }
+            crate::shared_wire::validate_diagnostic_context(context, |index| {
+                source
+                    .items
+                    .iter()
+                    .find(|record| record.request_index == index)
+                    .map(|record| {
+                        (
+                            record.load_buffering_diagnostics(),
+                            record.warnings.iter().any(|warning| {
+                                matches!(warning, RecordedWarning::LoadBufferingShape { .. })
+                            }),
+                        )
+                    })
+            })?;
+        }
+        None if source
+            .items
+            .iter()
+            .any(|record| record.load_buffering_diagnostics.is_some()) =>
+        {
+            return Err(crate::DiagnosticReadError::ContextRequired.into())
+        }
+        None => {}
     }
 
     let backend = BackendId::new(source.backend_identity.clone());
@@ -3331,35 +3667,42 @@ pub fn read_backend_provider_envelope(
         .map(|record| ProofResultEnvelope {
             category: record.value().category(),
             inconclusive_cause: record.value().inconclusive_cause(),
-            record: record.clone(),
+            record,
+            source,
             backend: backend.clone(),
         })
         .collect())
 }
 
-impl ProofResultEnvelope {
-    /// Re-serialize `envelopes` (every one read from a single source) back
-    /// into the [`BackendProviderSource`] shape [`read_backend_provider_envelope`]
-    /// consumes, for round-tripping a positive read through the reader again
-    /// (FR-069-AC-3's construct -> serialize -> read round trip). Every
-    /// envelope this reader ever produces shares one `backend`
-    /// (they all come from the one source it read), so the first envelope's
-    /// is representative. An empty slice has no `backend` to serialize and
-    /// is refused with [`EmptyEnvelopeSet`].
-    pub fn to_source(envelopes: &[Self]) -> Result<BackendProviderSource, EmptyEnvelopeSet> {
-        let first = envelopes.first().ok_or(EmptyEnvelopeSet)?;
-        Ok(BackendProviderSource {
-            backend_identity: first.backend.as_str().to_owned(),
-            items: envelopes.iter().map(|e| e.record.clone()).collect(),
-        })
+impl ProofResultEnvelope<'_> {
+    /// Borrow the one source retained by every envelope, preserving original
+    /// terminal causes and permitting repeated reads without cloning records.
+    /// An empty slice has no source; envelopes assembled from different reads
+    /// are refused by source identity.
+    pub fn to_source<'a>(
+        envelopes: &[ProofResultEnvelope<'a>],
+    ) -> Result<&'a BackendProviderSource, EnvelopeSourceRefusal> {
+        let first = envelopes.first().ok_or(EnvelopeSourceRefusal::Empty)?;
+        if envelopes
+            .iter()
+            .any(|envelope| !std::ptr::eq(envelope.source, first.source))
+        {
+            return Err(EnvelopeSourceRefusal::MixedSources);
+        }
+        Ok(first.source)
     }
 }
 
-/// [`ProofResultEnvelope::to_source`]'s refusal: there is no envelope to
-/// take the source's `backend` from.
+/// Why the envelope slice cannot identify one original provider source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("no proof-result envelope to serialize")]
-pub struct EmptyEnvelopeSet;
+pub enum EnvelopeSourceRefusal {
+    /// No envelope identifies a source.
+    #[error("no proof-result envelope to serialize")]
+    Empty,
+    /// Envelopes refer to distinct provider source documents.
+    #[error("proof-result envelopes refer to different provider sources")]
+    MixedSources,
+}
 
 #[cfg(test)]
 mod tests {
@@ -3586,25 +3929,55 @@ mod tests {
     #[trace("FR-069-AC-4")]
     #[test]
     fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
+        use filament_semantic_value::catalog::projection::{
+            incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
+        };
+        use filament_semantic_value::incomplete::IncompleteCoded;
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+        use std::convert::Infallible;
 
-        let terminal = |fields: Option<std::collections::BTreeMap<String, String>>| {
+        #[derive(Debug)]
+        struct Cause;
+
+        impl IncompleteCoded for Cause {
+            fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "semantic_incomplete",
+                    "missing-value",
+                )
+            }
+
+            fn project_incomplete_fields(
+                &self,
+                output: &mut FieldFormatter<'_>,
+            ) -> Result<Option<()>, ProjectionFailure> {
+                output.text("field", "Aλ")?;
+                Ok(Some(()))
+            }
+        }
+
+        let fields = incomplete_fields_with_funding(&Cause, &mut |_| Ok::<(), Infallible>(()))
+            .expect("test owner admits projection")
+            .expect("cause provides fields");
+
+        let terminal = |fields| {
             TerminalRecord::incomplete(
                 RequestIndex::new(0),
                 BackendId::new("kani-backend-1"),
                 IncompleteCause::FamilySemanticIncomplete(Box::new(SemanticIncomplete {
                     code: "semantic_incomplete".to_owned(),
                     cause: "missing-value".to_owned(),
-                    fields,
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
+                        fields,
+                    ),
                     occurrence_index: Some(2),
+                    value_path: None,
+                    source: None,
                 })),
             )
         };
         let bare = source(vec![terminal(None)]);
-        let result = source(vec![terminal(Some(std::collections::BTreeMap::from([(
-            "field".to_owned(),
-            "Aλ".to_owned(),
-        )])))]);
+        let result = source(vec![terminal(Some(fields))]);
         let measured = measured_encoded_bytes(&result);
         let expected_field_bytes = "field".len() + "Aλ".len();
         assert_eq!(
@@ -3705,7 +4078,11 @@ mod tests {
         let spelled = serde_json::json!({"text": "x".repeat(4096)});
         let bare = provider(None);
         let limits = ReplayLimits::default().with_input_bytes(
-            u64::try_from(measured_encoded_bytes(&bare)).expect("a small record"),
+            u64::try_from(
+                measured_encoded_bytes(&bare, ReplayLimits::default())
+                    .expect("borrowed measurement"),
+            )
+            .expect("a small record"),
         );
 
         assert!(read_backend_provider_envelope(&bare, limits).is_ok());
@@ -3750,7 +4127,11 @@ mod tests {
         let spelled = serde_json::json!({"text": "x".repeat(4096)});
         let bare = provider(None);
         let limits = ReplayLimits::default().with_input_bytes(
-            u64::try_from(measured_encoded_bytes(&bare)).expect("a small record"),
+            u64::try_from(
+                measured_encoded_bytes(&bare, ReplayLimits::default())
+                    .expect("borrowed measurement"),
+            )
+            .expect("a small record"),
         );
 
         assert!(read_backend_provider_envelope(&bare, limits).is_ok());
@@ -4394,7 +4775,9 @@ mod tests {
     fn retained_witness_path_cannot_bypass_envelope_bound() {
         use filament_exact::{Origin, Role, Value};
         use filament_semantic_value::provenance::OccurrenceKey;
-        use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
+        use filament_semantic_value::value_path::{
+            RuntimeValuePath, ValuePathStep, ValuePathSubject,
+        };
 
         let occurrence = OccurrenceKey::new(
             crate::fixture_node(7),
@@ -4408,7 +4791,7 @@ mod tests {
             deciding_element: crate::DecidingElement::Value(Value::Boolean(false)),
             index: Some(0),
             value_path: RuntimeValuePath {
-                observation: fsl_foundation::witness::ObservationIdentity {
+                observation: filament_semantic_value::value_path::ObservationIdentity {
                     authority: "source".to_owned(),
                     identity: "item".to_owned(),
                 },
@@ -4500,7 +4883,9 @@ mod tests {
     fn retained_field_growth_increases_measured_size() {
         use filament_exact::{Integer, Origin, Role, Value};
         use filament_semantic_value::provenance::OccurrenceKey;
-        use fsl_foundation::witness::{RuntimeValuePath, ValuePathStep, ValuePathSubject};
+        use filament_semantic_value::value_path::{
+            RuntimeValuePath, ValuePathStep, ValuePathSubject,
+        };
 
         fn replay_source(replay: ReplayResult) -> BackendProviderSource {
             source(vec![TerminalRecord::new(
@@ -4537,7 +4922,7 @@ mod tests {
                 ))),
                 index: Some(0),
                 value_path: RuntimeValuePath {
-                    observation: fsl_foundation::witness::ObservationIdentity {
+                    observation: filament_semantic_value::value_path::ObservationIdentity {
                         authority: "a".to_owned(),
                         identity: "i".to_owned(),
                     },
@@ -4563,8 +4948,10 @@ mod tests {
         let mut check = |name, before: &BackendProviderSource, after: &BackendProviderSource| {
             cases.push((
                 name,
-                measured_encoded_bytes(before),
-                measured_encoded_bytes(after),
+                measured_encoded_bytes(before, ReplayLimits::default())
+                    .expect("borrowed measurement"),
+                measured_encoded_bytes(after, ReplayLimits::default())
+                    .expect("borrowed measurement"),
             ));
         };
 
@@ -4729,7 +5116,7 @@ mod tests {
                     verdict,
                     Category::Violation,
                     Some(crate::EvaluatedValue::Boolean(false)),
-                    &disagreement,
+                    disagreement,
                     Vec::new(),
                     crate::spine::default_accounting(0),
                 ))
@@ -4958,19 +5345,60 @@ mod tests {
         let serialized = ProofResultEnvelope::to_source(&first).unwrap();
         let second =
             read_backend_provider_envelope(&serialized, crate::ReplayLimits::default()).unwrap();
-        assert_eq!(first, second);
+        assert_eq!(first.len(), second.len());
+        for (left, right) in first.iter().zip(&second) {
+            assert!(std::ptr::eq(left.record(), right.record()));
+            assert_eq!(left.category(), right.category());
+            assert_eq!(left.backend(), right.backend());
+        }
+        assert!(matches!(
+            first[0].record().value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Checks { success_checks: 3 },
+                certification: Certification::Certified,
+            }
+        ));
+        assert!(matches!(first[1].record().value(), TerminalValue::Refuted));
+        assert!(matches!(
+            first[2].record().value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
+        ));
+        assert!(matches!(
+            first[3].record().value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(_))
+        ));
         for envelope in &first {
             assert_eq!(envelope.backend().as_str(), "kani-backend-1");
         }
     }
 
-    /// `to_source` on an empty slice returns [`EmptyEnvelopeSet`] instead of
+    /// `to_source` on an empty slice returns [`EnvelopeSourceRefusal::Empty`] instead of
     /// panicking: there is no envelope to take the `backend` from.
     #[test]
     fn to_source_refuses_an_empty_envelope_set() {
         assert_eq!(
             ProofResultEnvelope::to_source(&[]).unwrap_err(),
-            EmptyEnvelopeSet
+            EnvelopeSourceRefusal::Empty
+        );
+    }
+
+    #[test]
+    fn to_source_refuses_envelopes_from_distinct_source_documents() {
+        let source_a = source(vec![TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Refuted,
+        )]);
+        let source_b = source(vec![TerminalRecord::from_value(
+            RequestIndex::new(1),
+            TerminalValue::Tested,
+        )]);
+        let a = read_backend_provider_envelope(&source_a, crate::ReplayLimits::default()).unwrap();
+        let b = read_backend_provider_envelope(&source_b, crate::ReplayLimits::default()).unwrap();
+        let mut mixed = a;
+        mixed.extend(b);
+        assert_eq!(
+            ProofResultEnvelope::to_source(&mixed),
+            Err(EnvelopeSourceRefusal::MixedSources)
         );
     }
 
@@ -5023,3 +5451,556 @@ mod tests {
 
 #[cfg(test)]
 mod plugin_tests;
+
+#[cfg(test)]
+mod diagnostic_transport_tests {
+    use super::*;
+    use fsl_foundation::budget::{
+        DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
+        VerdictCancellation,
+    };
+    use ix_trace_rs::trace;
+
+    fn grant() -> DiagnosticGrant {
+        DiagnosticGrant {
+            retained_bytes: u64::MAX,
+            scalar_limits: filament_exact::ScalarLimits {
+                integer_bits: u64::MAX,
+                decimal_digits: u64::MAX,
+                scale_expansion: u64::MAX,
+                text_input_bytes: u64::MAX,
+                text_scalars: u64::MAX,
+                normalized_scalars: u64::MAX,
+                unit_edges: u64::MAX,
+                value_occurrences: u64::MAX,
+                work_units: u64::MAX,
+                result_units: u64::MAX,
+            },
+            max_candidates: u64::MAX,
+        }
+    }
+
+    fn with_stop(stop: DiagnosticStop) -> TerminalRecord {
+        let grant = grant();
+        let owner = grant.budget(&filament_exact::Cancel::new());
+        let reservation = crate::DiagnosticStreamReservation::new(&owner).unwrap();
+        let cause = DiagnosticCause::from_native(stop, None, &grant).unwrap();
+        let stream = reservation.finish(DiagnosticWarningStream::Incomplete {
+            warnings: vec![],
+            cause,
+            usage: owner.usage(),
+        });
+        TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Proved {
+                basis: ProofBasis::BoundedComplete { depth: 1 },
+                certification: Certification::Uncertified,
+            },
+        )
+        .with_load_buffering_diagnostics(stream)
+    }
+
+    fn source(record: TerminalRecord) -> BackendProviderSource {
+        BackendProviderSource {
+            backend_identity: "en-1".into(),
+            items: vec![record],
+        }
+    }
+
+    /// The actual native frame error record moves into the leaf cause with
+    /// no formatted payload/map or shared envelope after a stopped grant.
+    #[trace(
+        "FR-226-AC-13",
+        "FR-226-AC-16",
+        "FSpec-FR-331-AC-80",
+        "FSpec-FR-331-AC-82"
+    )]
+    #[test]
+    fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
+        use fsl_foundation::diagnostic::DiagnosticFrameError;
+        for (error, cause, requested) in [
+            (
+                DiagnosticFrameError::Allocation {
+                    requested: usize::MAX,
+                },
+                "allocation-failed",
+                Some(usize::MAX),
+            ),
+            (
+                DiagnosticFrameError::SizeOverflow,
+                "reservation-size-overflow",
+                None,
+            ),
+        ] {
+            let mut grant = grant();
+            grant.retained_bytes = 0;
+            let request = filament_exact::Cancel::new();
+            let _polls = request.count_charges();
+            let owner = grant.budget(&request);
+            let before = owner.usage();
+            let stop = DiagnosticStop::from(error);
+            let original = stop.clone();
+            let cause_record = DiagnosticCause::from_native(stop, None, &grant).unwrap();
+            assert!(cause_record.is_fixed_storage());
+            assert_eq!(cause_record.native_stop(), Some(&original));
+            let stream =
+                crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
+                    warnings: Vec::new(),
+                    cause: cause_record,
+                    usage: before,
+                })
+                .expect("fixed native data needs no Arc envelope or emergency grant");
+            let value = TerminalValue::Proved {
+                basis: ProofBasis::BoundedComplete { depth: 1 },
+                certification: Certification::Uncertified,
+            };
+            let terminal = TerminalRecord::from_value(RequestIndex::new(0), value.clone())
+                .with_load_buffering_diagnostics(stream);
+            assert_eq!(terminal.value(), &value);
+            let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&terminal)).unwrap();
+            let diagnostic = &item["load_buffering_diagnostics"];
+            assert_eq!(diagnostic["status"], "incomplete");
+            assert_eq!(diagnostic["warnings"], serde_json::json!([]));
+            assert_eq!(diagnostic["cause"]["type"], "native-stopped");
+            assert_eq!(diagnostic["cause"]["outcome"], "stopped");
+            assert_eq!(
+                diagnostic["cause"]["diagnostic"]["code"],
+                "resource_exhausted"
+            );
+            assert_eq!(diagnostic["cause"]["diagnostic"]["cause"], cause);
+            if let Some(requested) = requested {
+                assert_eq!(
+                    diagnostic["cause"]["diagnostic"]["detail"]["requested"],
+                    requested.to_string()
+                );
+                let mut malformed = diagnostic.clone();
+                malformed["cause"]["diagnostic"]["detail"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("requested");
+                // Remove the now-empty detail so the failure verifies the
+                // required original payload, rather than empty-map syntax.
+                malformed["cause"]["diagnostic"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("detail");
+                assert!(
+                    serde_json::from_value::<crate::RecordedDiagnosticStream>(malformed).is_err()
+                );
+            }
+            assert!(diagnostic["cause"].get("setting").is_none());
+            assert!(diagnostic["cause"].get("limit").is_none());
+            let source = source(terminal);
+            let facts = [crate::DiagnosticItemContext {
+                request_index: RequestIndex::new(0),
+                applicable: true,
+                disposition_settled: false,
+            }];
+            let context = crate::DiagnosticReadContext {
+                grant: Some(&grant),
+                items: &facts,
+            };
+            assert!(read_backend_provider_envelope_with_diagnostics(
+                &source,
+                ReplayLimits::default(),
+                &context
+            )
+            .is_ok());
+            assert_eq!(owner.usage(), before);
+            assert_eq!(
+                request.charges(),
+                0,
+                "transport does not poll the verdict token"
+            );
+        }
+    }
+
+    #[trace("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
+    #[test]
+    fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence() {
+        use filament_semantic_value::model_transition::ModelTransition;
+        use fsl_foundation::diagnostic::LoadBufferingWarning;
+
+        for has_backend in [false, true] {
+            // Supplied evidence tests this owning handoff, not producer authority.
+            let limits = filament_canonical::Limits::new(1024);
+            let load =
+                ModelTransition::new(r#""Cell::load""#.into(), None, vec![], limits).unwrap();
+            let store =
+                ModelTransition::new(r#""Cell::store""#.into(), None, vec![], limits).unwrap();
+            let pair_bytes = u64::try_from(std::mem::size_of::<
+                LoadBufferingWarning<ModelTransition>,
+            >())
+            .unwrap()
+            .checked_add(u64::try_from(load.operation().len() + store.operation().len()).unwrap())
+            .unwrap();
+            let mut grant = grant();
+            grant.retained_bytes = crate::DiagnosticStreamReservation::retained_bytes()
+                .checked_add(pair_bytes)
+                .unwrap();
+            let request = filament_exact::Cancel::new();
+            let _request_count = request.count_charges();
+            let owner = grant.budget(&request);
+            let diagnostic_cancel = owner.cancellation_token();
+            let _diagnostic_count = diagnostic_cancel.count_charges();
+            let reservation = crate::DiagnosticStreamReservation::new(&owner).unwrap();
+            owner.retain(pair_bytes).unwrap();
+            let warnings = vec![LoadBufferingWarning::LoadBufferingShape { load, store }];
+            let diagnostic_cause = DiagnosticCause::from_native(
+                DiagnosticStop::Budget(fsl_foundation::budget::BudgetStop::Cancelled(
+                    CancelCause::Deadline,
+                )),
+                None,
+                &grant,
+            )
+            .unwrap();
+            let stream = reservation.finish(DiagnosticWarningStream::Incomplete {
+                warnings,
+                cause: diagnostic_cause,
+                usage: owner.usage(),
+            });
+            let index = RequestIndex::new(7);
+            let mut original = TerminalRecord::from_value(
+                index,
+                TerminalValue::Proved {
+                    basis: ProofBasis::BoundedComplete { depth: 1 },
+                    certification: Certification::Uncertified,
+                },
+            );
+            original.backend = has_backend.then(|| BackendId::new("cvc5"));
+            let mut original = original
+                .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                    tool: "z3".into(),
+                    verdict: CrossCheckVerdict::Proved,
+                }))
+                .unwrap()
+                .with_load_buffering_diagnostics(stream);
+            assert!(
+                original.cross_check().is_some(),
+                "the prior proof actually carries cross-check evidence"
+            );
+            request.cancel(CancelCause::Requested);
+            assert!(request.poll());
+            let snapshot = VerdictCancellation::capture(&request);
+            assert_eq!(snapshot.cause(), Some(CancelCause::Requested));
+            original = original.with_verdict_cancellation(snapshot);
+            let backend_pointer = original.backend().map(|backend| backend.as_str().as_ptr());
+            let (pair_pointer, load_pointer) =
+                match original.load_buffering_diagnostics().unwrap().native() {
+                    DiagnosticWarningStream::Incomplete { warnings, .. } => {
+                        assert_eq!(warnings.len(), 1);
+                        let LoadBufferingWarning::LoadBufferingShape { load, .. } = &warnings[0];
+                        (warnings.as_ptr(), load.operation().as_ptr())
+                    }
+                    DiagnosticWarningStream::Complete { .. } => {
+                        panic!("the control retains a stopped prefix")
+                    }
+                };
+            let usage = owner.usage();
+            assert_eq!(
+                usage.retained_bytes, grant.retained_bytes,
+                "handoff has no diagnostic retention left to spend"
+            );
+            let request_polls = request.charges();
+            let diagnostic_polls = diagnostic_cancel.charges();
+            let diagnostic_signal = diagnostic_cancel.tripped();
+
+            let cancelled = original.into_cancelled(CancelCause::Requested);
+
+            assert_eq!(cancelled.request_index(), index);
+            assert_eq!(
+                cancelled.backend().map(BackendId::as_str),
+                has_backend.then_some("cvc5")
+            );
+            assert_eq!(
+                cancelled.backend().map(|backend| backend.as_str().as_ptr()),
+                backend_pointer
+            );
+            assert_eq!(
+                cancelled.value(),
+                &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                    source: CancelCause::Requested
+                })
+            );
+            assert!(
+                cancelled.cross_check().is_none(),
+                "old proof evidence is cleared as on a fresh cancellation"
+            );
+            assert!(cancelled.replay_result().is_none());
+            assert!(cancelled.exact_certificate().is_none());
+            assert!(cancelled.exact_certificate_document().is_none());
+            assert_eq!(cancelled.verdict_cancellation(), Some(snapshot));
+            match cancelled.load_buffering_diagnostics().unwrap().native() {
+                DiagnosticWarningStream::Incomplete {
+                    warnings,
+                    cause,
+                    usage: retained_usage,
+                } => {
+                    assert_eq!(
+                        warnings.as_ptr(),
+                        pair_pointer,
+                        "the admitted pair vector is moved, never cloned"
+                    );
+                    let LoadBufferingWarning::LoadBufferingShape { load, .. } = &warnings[0];
+                    assert_eq!(
+                        load.operation().as_ptr(),
+                        load_pointer,
+                        "endpoint storage also remains original"
+                    );
+                    assert_eq!(
+                        cause.native_stop(),
+                        Some(&DiagnosticStop::Budget(
+                            fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline)
+                        ))
+                    );
+                    assert_eq!(*retained_usage, usage);
+                }
+                DiagnosticWarningStream::Complete { .. } => {
+                    panic!("cancellation must not rewrite diagnostic completion")
+                }
+            }
+            assert_eq!(owner.usage(), usage);
+            assert_eq!(request.charges(), request_polls);
+            assert_eq!(diagnostic_cancel.charges(), diagnostic_polls);
+            assert_eq!(diagnostic_cancel.tripped(), diagnostic_signal);
+        }
+    }
+
+    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-82")]
+    #[test]
+    fn cross_check_reconstruction_keeps_stream_and_genuine_verdict_phase_authority() {
+        let cancel = filament_exact::Cancel::new();
+        let snapshot = VerdictCancellation::capture(&cancel);
+        let record = with_stop(DiagnosticStop::Budget(
+            fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
+        ))
+        .with_verdict_cancellation(snapshot);
+        let before = serde_json::to_value(record.load_buffering_diagnostics()).unwrap();
+        cancel.cancel(CancelCause::Requested);
+        let settled = record
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".into(),
+                verdict: CrossCheckVerdict::Refuted,
+            }))
+            .unwrap();
+        assert!(matches!(
+            settled.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::CrossCheckDisagreement { .. })
+        ));
+        assert_eq!(settled.verdict_cancellation(), Some(snapshot));
+        assert_eq!(settled.verdict_cancellation().unwrap().cause(), None);
+        assert_eq!(
+            serde_json::to_value(settled.load_buffering_diagnostics()).unwrap(),
+            before
+        );
+        let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&settled)).unwrap();
+        assert_eq!(item["load_buffering_diagnostics"]["status"], "incomplete");
+        assert_eq!(
+            item["load_buffering_diagnostics"]["warnings"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            item["load_buffering_diagnostics"]["cause"]["source"],
+            "deadline"
+        );
+        assert!(item.get("verdict_cancellation").is_none());
+    }
+
+    #[trace("FR-069-AC-4", "FSpec-FR-331-AC-80")]
+    #[test]
+    fn empty_incomplete_original_cause_payload_cannot_bypass_input_bound() {
+        let make = |value: String| {
+            source(with_stop(DiagnosticStop::Refused(
+                fsl_foundation::diagnostic::RefusalRecord::new(
+                    CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                    std::collections::BTreeMap::from([("path", value)]),
+                    None,
+                ),
+            )))
+        };
+        let baseline = make(String::new());
+        let oversized = make("x".repeat(8192));
+        let base = measured_encoded_bytes(&baseline, ReplayLimits::default()).unwrap();
+        let actual = measured_encoded_bytes(&oversized, ReplayLimits::default()).unwrap();
+        assert_eq!(
+            actual,
+            base + 8192,
+            "the original payload is measured before record cloning"
+        );
+        let limits = ReplayLimits::default().with_input_bytes(u64::try_from(base).unwrap());
+        assert_eq!(
+            read_backend_provider_envelope(&oversized, limits),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: limits.input_bytes,
+                actual
+            }))
+        );
+    }
+
+    #[trace("FR-069-AC-4", "FSpec-FR-331-AC-80")]
+    #[test]
+    fn deep_original_kernel_keys_use_admitted_borrowed_measurement_at_exact_input_bound() {
+        let mut key = NodeKey::new(
+            "model",
+            vec![filament_exact::PathSegment::Text("leaf".into())],
+            0,
+        )
+        .unwrap();
+        for _ in 0..512 {
+            key = NodeKey::new("model", vec![filament_exact::PathSegment::Node(key)], 0).unwrap();
+        }
+        let input = source(with_stop(DiagnosticStop::KernelRefused(
+            filament_exact::Refusal::ForeignReference {
+                required: filament_exact::UniverseId::new(key.clone()),
+                supplied: filament_exact::UniverseId::new(key),
+            },
+        )));
+        let exact = measured_encoded_bytes(&input, ReplayLimits::default()).unwrap();
+        let limits = ReplayLimits::default().with_input_bytes(u64::try_from(exact).unwrap());
+        let grant = grant();
+        let facts = [crate::DiagnosticItemContext {
+            request_index: RequestIndex::new(0),
+            applicable: true,
+            disposition_settled: false,
+        }];
+        let context = crate::DiagnosticReadContext {
+            grant: Some(&grant),
+            items: &facts,
+        };
+        assert!(read_backend_provider_envelope_with_diagnostics(&input, limits, &context).is_ok());
+        let too_small = limits.with_input_bytes(limits.input_bytes - 1);
+        assert_eq!(
+            read_backend_provider_envelope_with_diagnostics(&input, too_small, &context),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: too_small.input_bytes,
+                actual: exact
+            }))
+        );
+    }
+
+    #[trace("FSpec-FR-331-AC-81", "FR-226-AC-13")]
+    #[test]
+    fn contextual_reader_uses_actual_settlement_order_and_never_sums_usage_snapshots() {
+        let make = |index, work| {
+            TerminalRecord::from_value(RequestIndex::new(index), TerminalValue::Tested)
+                .with_load_buffering_diagnostics(
+                    crate::RecordedDiagnosticStream::from_inline(
+                        DiagnosticWarningStream::Complete {
+                            warnings: vec![],
+                            usage: DiagnosticUsage {
+                                work_units: work,
+                                retained_bytes: 0,
+                            },
+                        },
+                    )
+                    .unwrap(),
+                )
+        };
+        let input = BackendProviderSource {
+            backend_identity: "en-1".into(),
+            items: vec![make(9, 7), make(2, 10)],
+        };
+        let mut grant = grant();
+        grant.scalar_limits.work_units = 10;
+        let facts = [
+            crate::DiagnosticItemContext {
+                request_index: RequestIndex::new(9),
+                applicable: true,
+                disposition_settled: false,
+            },
+            crate::DiagnosticItemContext {
+                request_index: RequestIndex::new(2),
+                applicable: true,
+                disposition_settled: false,
+            },
+        ];
+        let context = crate::DiagnosticReadContext {
+            grant: Some(&grant),
+            items: &facts,
+        };
+        assert_eq!(
+            read_backend_provider_envelope(&input, ReplayLimits::default()),
+            Err(ProofResultRefusal::Diagnostics(
+                crate::DiagnosticReadError::ContextRequired
+            ))
+        );
+        assert!(
+            read_backend_provider_envelope_with_diagnostics(
+                &input,
+                ReplayLimits::default(),
+                &context
+            )
+            .is_ok(),
+            "7 then 10 is cumulative usage within grant10, not total17"
+        );
+        let reversed = [facts[1], facts[0]];
+        assert_eq!(
+            read_backend_provider_envelope_with_diagnostics(
+                &input,
+                ReplayLimits::default(),
+                &crate::DiagnosticReadContext {
+                    grant: Some(&grant),
+                    items: &reversed
+                }
+            ),
+            Err(ProofResultRefusal::Diagnostics(
+                crate::DiagnosticReadError::UsageDecreased(RequestIndex::new(9))
+            ))
+        );
+    }
+
+    #[trace("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81", "FR-226-AC-13")]
+    #[test]
+    fn outcome_contextual_reader_keeps_empty_incomplete_and_checks_the_actual_grant() {
+        let record = with_stop(DiagnosticStop::Budget(
+            fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
+        ));
+        let document = crate::OutcomeDocument::settled(
+            crate::Operation::Prove,
+            None,
+            vec![crate::OutcomeItem::from_terminal(&record)],
+        );
+        let bytes = document.to_bytes().unwrap();
+        let grant = grant();
+        let facts = [crate::DiagnosticItemContext {
+            request_index: RequestIndex::new(0),
+            applicable: true,
+            disposition_settled: false,
+        }];
+        let context = crate::DiagnosticReadContext {
+            grant: Some(&grant),
+            items: &facts,
+        };
+        let limits = ReplayLimits::default().with_input_bytes(u64::try_from(bytes.len()).unwrap());
+        assert!(matches!(
+            crate::read_outcome_document(&bytes),
+            Err(crate::OutcomeReadError::Diagnostics(
+                crate::DiagnosticReadError::ContextRequired
+            ))
+        ));
+        let read = crate::read_outcome_document_with_diagnostics(&bytes, limits, &context).unwrap();
+        assert_eq!(
+            read.items()[0]["load_buffering_diagnostics"]["status"],
+            "incomplete"
+        );
+        assert_eq!(
+            read.items()[0]["load_buffering_diagnostics"]["warnings"],
+            serde_json::json!([])
+        );
+        let mut insufficient = grant;
+        insufficient.retained_bytes = 0;
+        assert!(matches!(
+            crate::read_outcome_document_with_diagnostics(
+                &bytes,
+                limits,
+                &crate::DiagnosticReadContext {
+                    grant: Some(&insufficient),
+                    items: &facts
+                }
+            ),
+            Err(crate::OutcomeReadError::Diagnostics(
+                crate::DiagnosticReadError::UsageExceeded(_)
+            ))
+        ));
+    }
+}

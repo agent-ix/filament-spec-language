@@ -34,11 +34,13 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{
     SuppliedCause, SuppliedFailure, SuppliedRun, SuppliedStop, UnsupportedHelperStop,
 };
+use filament_semantic_value::value_path::{
+    InvocationBinding, InvocationIdentity, RuntimeValuePath, ValuePathSubject,
+};
 use fsl_eval::temporal::{evaluate_observed, TemporalPosition, TemporalRefusal, TemporalTrace};
 use fsl_eval::value::{
     input_refusal_code, supplied_stop_cause, supplied_stop_code, CheckedPackageEvaluation,
 };
-use fsl_foundation::witness::{InvocationBinding, RuntimeValuePath, ValuePathSubject};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{Capability, CheckedInterval};
@@ -236,6 +238,9 @@ pub enum PackageReadRefusal {
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// The request's output owner refused exact typed path comparison.
+    #[error("runtime value path comparison refused: {0:?}")]
+    RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
@@ -834,6 +839,7 @@ impl ReplayRefusal {
             Self::PackageWithIdentity { refusal, .. } => refusal.code(),
             Self::PackageEvidence(refusal) => refusal.code(),
             Self::LimitAboveReader(_) => Code::InvalidRequest,
+            Self::RuntimeValuePathComparison(_) => Code::ResourceExhausted,
             Self::SourceCount(_) => Code::InvalidRequest,
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
@@ -1086,6 +1092,7 @@ impl ReplayRefusal {
             | Self::NotAPredicate { .. }
             | Self::NotAValueFunction { .. }
             | Self::ParityBound(_)
+            | Self::RuntimeValuePathComparison(_)
             | Self::UnsupportedHelper(_)
             | Self::Cancelled(_)
             | Self::Fault(_) => None,
@@ -2292,7 +2299,7 @@ fn settle(
                 Verdict::from_category(replayed),
                 replayed,
                 value,
-                &WitnessCheck::Agrees(None),
+                WitnessCheck::Agrees(None),
                 regions,
                 charges,
             ))
@@ -3560,12 +3567,12 @@ fn function_parameter_paths(
     parameter_names
         .iter()
         .map(|parameter| RuntimeValuePath {
-            observation: fsl_eval::value::ObservationIdentity {
+            observation: filament_semantic_value::value_path::ObservationIdentity {
                 authority: invocation.authority.clone(),
                 identity: invocation.identity.clone(),
             },
-            subject: ValuePathSubject::FunctionInvocation {
-                invocation: invocation.clone(),
+            subject: ValuePathSubject::Invocation {
+                invocation: InvocationIdentity::Document(invocation.clone()),
                 binding: InvocationBinding::Parameter(parameter.clone()),
             },
             steps: Vec::new(),

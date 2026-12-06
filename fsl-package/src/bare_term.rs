@@ -27,14 +27,17 @@ use ix_trace_rs::implements;
 
 use crate::analysis_view::AnalysisView;
 use crate::bare::BarePackage;
-use crate::bare_slot::BareSelectionFailure;
-use crate::checked_v2::wire_graph;
+use crate::bare_slot::{
+    BareProtocolPreparationError, BareSelectionFailure, SlotAdmission, SlotFailure,
+};
+use crate::checked_v2::{wire_graph, wire_graph_with};
 use crate::checked_views::{temporal_subject, Activation, FormulaOperation};
 use crate::native_row::{self, NativeRowError};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::protocol_view::{group_member, text};
 use crate::reader_protocol_projection::{
-    BareWalker, ReaderProtocolProjection, UnsupportedView, WalkFailure,
+    preparation_finish, BareWalker, PreparationCaller, ReaderProtocolProjection, ReaderProvision,
+    UnsupportedView, WalkFailure,
 };
 
 #[path = "bare_term_aggregate.rs"]
@@ -1644,6 +1647,192 @@ impl BareStateClause {
 }
 
 impl<'p> BarePackage<'p> {
+    /// Project a state clause using this package's original world and the
+    /// caller's diagnostic admission for every native preparation step.
+    #[implements("FR-226-AC-13")]
+    pub fn project_state_clause_with(
+        &self,
+        clause: &NodeKey,
+        name: &str,
+        world: &crate::BareWorld,
+        meter: &mut filament_exact::Meter,
+        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ) -> Result<BareStateClause, BareProtocolPreparationError> {
+        if !world.belongs_to(self) {
+            return Err(BareProtocolPreparationError::ForeignWorld);
+        }
+        let (_, identities) = self.witness()?;
+        let graph = wire_graph_with(self.package(), budget)?;
+        let caller = PreparationCaller::new(budget, meter);
+        let admission = SlotAdmission(Some(&caller));
+        let result = self
+            .project_state_clause_using(
+                clause,
+                name,
+                &graph,
+                &admission,
+                || {
+                    caller
+                        .admitted(|budget| {
+                            BareWalker::new_with(
+                                self.package(),
+                                identities,
+                                self.equality_decisions(),
+                                self.exact_type_projections(),
+                                self.dependency_views(),
+                                budget,
+                            )
+                        })
+                        .map_err(|_| caller.stopped())
+                },
+                |projection, root| {
+                    if projection.has_unrepresented_types_with(world.types(), &caller)? {
+                        return Err(admission
+                            .missing_type(self.package().name(), admission.key_copy(root)?)?);
+                    }
+                    Ok(())
+                },
+            )
+            .map_err(|original| admission.error(original));
+        preparation_finish(&caller, result)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn project_state_clause_using<'view>(
+        &'view self,
+        clause: &NodeKey,
+        name: &str,
+        graph: &fsl_semantics::check::wire_id::WireGraph,
+        admission: &SlotAdmission<'_>,
+        make_walker: impl FnOnce() -> Result<BareWalker<'view>, BareProtocolPreparationError>,
+        mut validate: impl FnMut(&ReaderProtocolProjection, &NodeKey) -> Result<(), SlotFailure>,
+    ) -> Result<BareStateClause, SlotFailure> {
+        use filament_contract_model::StateClauseKind;
+        use fsl_semantics::model::clause_observation::Observation;
+
+        let package = self.package();
+        let mut found = None;
+        for node in &package.resolved_graph().nodes {
+            admission.work(1)?;
+            let key = match admission.0 {
+                Some(caller) => caller.key(graph, &node.node_id)?,
+                None => graph
+                    .key(&node.node_id)
+                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
+            };
+            let equal = match admission.0 {
+                Some(caller) => caller.compare_keys(&key, clause)?.is_eq(),
+                None => key == *clause,
+            };
+            if equal {
+                found = Some(node);
+                break;
+            }
+        }
+        let node = match found {
+            Some(node) => node,
+            None => {
+                return Err(SlotSelectionFailure::MissingNode(admission.key_copy(clause)?).into());
+            }
+        };
+        let malformed = || -> SlotFailure {
+            match admission.key_copy(clause) {
+                Ok(key) => SlotSelectionFailure::MalformedNode(key).into(),
+                Err(original) => original,
+            }
+        };
+        let CheckedTerm::Application {
+            operation,
+            arguments,
+            ..
+        } = &node.body
+        else {
+            return Err(malformed());
+        };
+        let read = operation.read().map_err(|_| malformed())?;
+        let Some(CheckedOperationMember::StateClause { clause: kind }) = read.member else {
+            return Err(malformed());
+        };
+        let observation = match kind {
+            StateClauseKind::Invariant | StateClauseKind::Constraint => Observation::Current,
+            StateClauseKind::Precondition => Observation::Pre,
+            StateClauseKind::Postcondition => Observation::Post,
+        };
+        let [CheckedTerm::Aggregate { members, .. }, _anchor, CheckedTerm::Reference { target: body }] =
+            arguments.as_slice()
+        else {
+            return Err(malformed());
+        };
+        let mut keys = Vec::new();
+        let mut names = Vec::new();
+        for member in members {
+            let CheckedTerm::Reference { target } = member else {
+                return Err(malformed());
+            };
+            let parameter = admission.lookup(package, target)?.ok_or_else(malformed)?;
+            let Some(parameter_name) = admission.group(&parameter.body, "name")?.and_then(text)
+            else {
+                return Err(fault("bare-binder-has-a-name").into());
+            };
+            let copied = admission.text(parameter_name)?;
+            admission.push(&mut names, copied)?;
+            let key = match admission.0 {
+                Some(caller) => caller.key(graph, target)?,
+                None => graph
+                    .key(target)
+                    .map_err(|_| fault("bare-package-has-structural-keys"))?,
+            };
+            admission.push(&mut keys, key)?;
+        }
+        let index = match admission.0 {
+            Some(caller) => caller.declaration_index(package, &node.node_id, "state_clause")?,
+            None => declaration_index(package, &node.node_id, "state_clause"),
+        }
+        .ok_or_else(malformed)?;
+        let walker = admission
+            .from_projection(make_walker())?
+            .with_populations(self);
+        let root = match admission.0 {
+            Some(caller) => caller.key(graph, body)?,
+            None => graph
+                .key(body)
+                .map_err(|_| fault("bare-package-has-structural-keys"))?,
+        };
+        let owner = filament_semantic_value::location::ExpressionOwner::StateClause {
+            clause: admission.text(name)?,
+            index,
+        };
+        let mut projection = match admission.0 {
+            Some(caller) => admission
+                .from_projection(walker.project_term_with(&root, &keys, 0, owner, caller))?,
+            None => walker
+                .project_term(&root, &keys, owner)
+                .map_err(|original| SlotFailure::Selection(walk_failure(original)))?,
+        };
+        validate(&projection, &root)?;
+        if let Some(caller) = admission.0 {
+            caller.work(1)?;
+            caller.storage(8)?;
+            projection.bind_prepared_owner(self.owner());
+        }
+        let mut parameters = Vec::new();
+        for (name, key) in names.into_iter().zip(&keys) {
+            let slot = match admission.0 {
+                Some(caller) => projection.local_slot_with(key, caller)?,
+                None => projection.local_slot(key),
+            }
+            .ok_or_else(|| fault("bare-clause-binder-has-a-local-slot"))?;
+            admission.push(&mut parameters, (name, slot))?;
+        }
+        Ok(BareStateClause {
+            observation,
+            parameters,
+            owner_index: index,
+            binders: keys,
+            projection,
+        })
+    }
+
     /// The state clause whose node key is `clause`, its body projected over
     /// its parameters and located under the state clause site `name`
     /// declares (`ExpressionOwner::StateClause`), its index the clause's
@@ -1800,38 +1989,131 @@ impl<'p> BarePackage<'p> {
 /// The rank of `node`'s first `claim` occurrence among every `claim`
 /// occurrence of the nodes of `form` in the same source, by the start of
 /// their source-map regions: the node's declaration index in source order.
+#[implements("FR-226-AC-13")]
 pub(crate) fn declaration_index(
     package: &filament_contract_model::CheckedPackageV2,
     node: &CheckedNodeId,
     form: &str,
 ) -> Option<usize> {
-    use filament_contract_model::CheckedOccurrenceRole;
-    let of_form: BTreeSet<&CheckedNodeId> = package
-        .resolved_graph()
-        .nodes
-        .iter()
-        .filter(|candidate| candidate.semantic_form.as_ref() == form)
-        .map(|candidate| &candidate.node_id)
-        .collect();
-    let claims: Vec<&filament_contract_model::CheckedSourceMapEntry> = package
-        .source_map()
-        .iter()
-        .filter(|entry| {
-            entry.role == CheckedOccurrenceRole::Claim && of_form.contains(&entry.node_id)
-        })
-        .collect();
-    let own = claims
-        .iter()
-        .filter(|entry| entry.node_id == *node)
-        .filter_map(|entry| entry.regions.first())
-        .min_by_key(|region| region.start)?;
-    Some(
-        claims
-            .iter()
-            .filter_map(|entry| entry.regions.first())
-            .filter(|region| region.source == own.source && region.start < own.start)
-            .count(),
-    )
+    declaration_index_using(package, node, form, None)
+        .unwrap_or_else(|_| unreachable!("ordinary declaration ranking has no admission owner"))
+}
+
+/// Rank the same original claim occurrences without copying their identities.
+///
+/// # Errors
+/// The first original native comparison/work refusal or count overflow.
+#[implements("FR-226-AC-13")]
+pub(crate) fn declaration_index_with(
+    package: &filament_contract_model::CheckedPackageV2,
+    node: &CheckedNodeId,
+    form: &str,
+    budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+) -> Result<Option<usize>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    declaration_index_using(package, node, form, Some(budget))
+}
+
+#[implements("FR-226-AC-13")]
+fn declaration_index_using(
+    package: &filament_contract_model::CheckedPackageV2,
+    node: &CheckedNodeId,
+    form: &str,
+    mut budget: Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+) -> Result<Option<usize>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+    use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+    fn work(
+        budget: &mut Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+        units: usize,
+    ) -> Result<(), Error> {
+        if let Some(budget) = budget.as_deref_mut() {
+            budget
+                .work(u64::try_from(units).map_err(|_| Error::SizeOverflow)?)
+                .map_err(|_| Error::Denied)?;
+        }
+        Ok(())
+    }
+    fn same(
+        budget: &mut Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+        left: &CheckedNodeId,
+        right: &CheckedNodeId,
+    ) -> Result<bool, Error> {
+        match budget.as_deref_mut() {
+            Some(budget) => Ok(crate::reader_protocol_projection::compare_node_ids(
+                left, right, budget,
+            )?
+            .is_eq()),
+            None => Ok(left == right),
+        }
+    }
+    fn admitted_claim(
+        package: &filament_contract_model::CheckedPackageV2,
+        entry: &filament_contract_model::CheckedSourceMapEntry,
+        form: &str,
+        budget: &mut Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+    ) -> Result<bool, Error> {
+        work(budget, 1)?;
+        if entry.role != filament_contract_model::CheckedOccurrenceRole::Claim {
+            return Ok(false);
+        }
+        let mut nodes = package.resolved_graph().nodes.iter();
+        loop {
+            work(budget, 1)?;
+            let Some(candidate) = nodes.next() else {
+                return Ok(false);
+            };
+            work(budget, form.len())?;
+            work(budget, candidate.semantic_form.len())?;
+            if candidate.semantic_form.as_ref() == form
+                && same(budget, &candidate.node_id, &entry.node_id)?
+            {
+                return Ok(true);
+            }
+        }
+    }
+    let mut own: Option<&filament_contract_model::CheckedSourceRegion> = None;
+    let mut claims = package.source_map().iter();
+    loop {
+        work(&mut budget, 1)?;
+        let Some(entry) = claims.next() else {
+            break;
+        };
+        if admitted_claim(package, entry, form, &mut budget)?
+            && same(&mut budget, &entry.node_id, node)?
+        {
+            work(&mut budget, 1)?;
+            if let Some(region) = entry.regions.first() {
+                if own.is_none_or(|previous| region.start < previous.start) {
+                    own = Some(region);
+                }
+            }
+        }
+    }
+    let Some(own) = own else {
+        return Ok(None);
+    };
+    let mut rank = 0usize;
+    let mut claims = package.source_map().iter();
+    loop {
+        work(&mut budget, 1)?;
+        let Some(entry) = claims.next() else {
+            break;
+        };
+        if !admitted_claim(package, entry, form, &mut budget)? {
+            continue;
+        }
+        work(&mut budget, 1)?;
+        let Some(region) = entry.regions.first() else {
+            continue;
+        };
+        work(&mut budget, region.source.authority.len())?;
+        work(&mut budget, region.source.identity.len())?;
+        work(&mut budget, own.source.authority.len())?;
+        work(&mut budget, own.source.identity.len())?;
+        if region.source == own.source && region.start < own.start {
+            rank = rank.checked_add(1).ok_or(Error::SizeOverflow)?;
+        }
+    }
+    Ok(Some(rank))
 }
 
 /// Why the package form of a temporal clause was not projected (FR-940).

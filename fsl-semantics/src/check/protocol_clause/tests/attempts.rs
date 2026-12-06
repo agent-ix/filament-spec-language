@@ -130,10 +130,13 @@ fn a_contract_entry_anchored_at_a_different_operation_refuses() {
         "pre ProbePre using v on M::Actor::other {{ true }}\n{}",
         attempt_flow("Flow", "ProbePre")
     );
-    let (refusal, cause) = only_cause(&source);
+    let refusal = only_cause(&source);
     assert_eq!(refusal.cause.code().as_str(), "wrong_snapshot");
     assert_eq!(refusal.cause.cause(), Some("wrong-anchor"));
-    match cause {
+    let CheckCause::ProtocolAnchor(cause) = refusal.cause.as_ref() else {
+        panic!("a protocol anchor, got {refusal:?}");
+    };
+    match cause.as_ref() {
         ProtocolAnchorCause::WrongContractAnchor {
             entry,
             attempt_anchor,
