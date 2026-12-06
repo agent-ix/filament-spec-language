@@ -520,7 +520,8 @@ fn located_span(
     "FR-056-AC-30",
     "FR-260-AC-6",
     "FR-512-AC-4",
-    "FR-512-AC-7"
+    "FR-512-AC-7",
+    "FR-710-AC-4"
 )]
 fn fcd_refusal(
     document: &agent_ix_semantic_ir::json::Json,
@@ -622,6 +623,7 @@ fn fcd_refusal(
     }
 }
 
+#[implements("FR-710-AC-4")]
 fn model_member_exists(document: &agent_ix_semantic_ir::json::Json, identity: &str) -> bool {
     use agent_ix_semantic_ir::json::Json;
 
