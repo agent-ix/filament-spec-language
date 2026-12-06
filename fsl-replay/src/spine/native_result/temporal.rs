@@ -2351,12 +2351,9 @@ mod family_incomplete_reader_tests {
             value_path: None,
             source: None,
         };
-        let (wire, outcome) = super::verdict_wire(
-            &crate::spine::TemporalVerdict::FamilyIncomplete(cause.clone()),
-            None,
-            None,
-        )
-        .expect("the temporal writer emits the family-incomplete row");
+        let verdict = crate::spine::TemporalVerdict::FamilyIncomplete(cause);
+        let (wire, outcome) = super::verdict_wire(&verdict, None, None)
+            .expect("the temporal writer emits the family-incomplete row");
         assert!(outcome.is_none(), "family incomplete has no meter outcome");
         let decoded = decode(&serde_json::to_value(wire).expect("serializes the wire row"))
             .expect("the strict temporal reader accepts its family-incomplete writer row");
@@ -2376,10 +2373,10 @@ mod family_incomplete_reader_tests {
         assert!(matches!(
             decoded.verdict(),
             Some(crate::spine::TemporalVerdict::FamilyIncomplete(actual))
-            if actual.code == cause.code
-                    && actual.cause == cause.cause
-                    && actual.fields == cause.fields
-                    && actual.occurrence_index == cause.occurrence_index
+            if actual.code == "unavailable_observation"
+                    && actual.cause == "missing-required-valuation"
+                    && actual.projected_fields().is_ok_and(|fields| fields.is_none())
+                    && actual.occurrence_index == Some(2)
         ));
         let disposition = super::super::wire::Disposition::new(
             crate::ClauseRunStage::Evaluate,

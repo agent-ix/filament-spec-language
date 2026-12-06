@@ -2653,9 +2653,10 @@ mod family_incomplete_call_wire_tests {
             Some(NativeRunOutcome::FamilyIncomplete {
                 code: "unavailable_observation",
                 cause: "missing-required-valuation",
-                fields: Some(fields),
+                fields: None,
                 occurrence_index: Some(2),
-            }) if fields.get("index").map(String::as_str) == Some("2")
+                value_path: None,
+            })
         ));
     }
 
