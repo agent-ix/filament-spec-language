@@ -136,6 +136,14 @@ impl<Where: Serialize> Serialize for DiagnosticCause<Where> {
     bound(deserialize = "Where: Deserialize<'de>")
 )]
 enum Cause<Where> {
+    SemanticIncomplete(
+        SemanticIncompleteWire<
+            Option<BTreeMap<String, String>>,
+            crate::expression_location_wire::ExpressionLocationWire,
+            crate::runtime_value_path_wire::RuntimeValuePathWire,
+            Where,
+        >,
+    ),
     LimitReached {
         limit: DiagnosticLimit,
         value: U64String,
@@ -202,6 +210,66 @@ enum Cause<Where> {
         )]
         at: Option<Where>,
     },
+}
+
+/// The one semantic-incomplete payload used by borrowed native writing and owned reading.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    deny_unknown_fields,
+    bound(
+        deserialize = "F: Deserialize<'de>, L: Deserialize<'de>, P: Deserialize<'de>, W: Deserialize<'de>"
+    )
+)]
+struct SemanticIncompleteWire<F, L, P, W> {
+    code: SemanticIncompleteCode,
+    cause: SemanticIncompleteCause,
+    #[serde(deserialize_with = "required_semantic_field")]
+    fields: F,
+    location: L,
+    value_path: P,
+    #[serde(
+        rename = "where",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "diagnostic_point"
+    )]
+    at: Option<W>,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum SemanticIncompleteCode {
+    #[serde(rename = "unavailable_observation")]
+    UnavailableObservation,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum SemanticIncompleteCause {
+    #[serde(rename = "missing-required-valuation")]
+    MissingRequiredValuation,
+}
+fn required_semantic_field<'de, D: Deserializer<'de>, F: Deserialize<'de>>(
+    decoder: D,
+) -> Result<F, D::Error> {
+    F::deserialize(decoder)
+}
+#[derive(Serialize)]
+#[serde(tag = "type")]
+enum SemanticIncompleteEnvelope<T> {
+    #[serde(rename = "semantic-incomplete")]
+    SemanticIncomplete(T),
+}
+struct SemanticFields<'a>(Option<&'a ProjectedFields>);
+impl Serialize for SemanticFields<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            None => serializer.serialize_none(),
+            Some(fields) => {
+                let mut map = serializer.serialize_map(Some(fields.len()))?;
+                for (name, value) in fields.iter() {
+                    map.serialize_entry(name, value)?;
+                }
+                map.end()
+            }
+        }
+    }
 }
 
 #[implements("FSpec-FR-331-AC-80")]
@@ -632,6 +700,23 @@ impl<Where> DiagnosticCause<Where> {
                         next_charge,
                         ..
                     } => text_bytes(setting).saturating_add(text_bytes(&next_charge.0)),
+                    Cause::SemanticIncomplete(record) => {
+                        let fields = record.fields.as_ref().map_or(0, |fields| {
+                            fields
+                                .iter()
+                                .map(|(name, value)| {
+                                    text_bytes(name).saturating_add(text_bytes(value))
+                                })
+                                .sum()
+                        });
+                        fields
+                            .saturating_add(record.location.retained_bytes())
+                            .saturating_add(record.value_path.retained_bytes())
+                            .saturating_add(match &record.at {
+                                Some(at) => measurement.point(at)?,
+                                None => 0,
+                            })
+                    }
                     Cause::Cancelled { .. } => 0,
                     Cause::Refused { diagnostic } => diagnostic.measured_bytes(),
                     Cause::NativeStopped { diagnostic, at, .. } => {
@@ -700,6 +785,9 @@ impl<Where> DiagnosticCause<Where> {
                     _ => return None,
                 };
                 Some((pair.code(), pair.cause()))
+            }
+            DiagnosticSource::Read(Cause::SemanticIncomplete(_)) => {
+                Some(("unavailable_observation", "missing-required-valuation"))
             }
             DiagnosticSource::Read(
                 Cause::Refused { diagnostic } | Cause::NativeStopped { diagnostic, .. },
@@ -789,6 +877,9 @@ impl<Where> DiagnosticCause<Where> {
             unreachable!("the source has exactly the native and read alternatives")
         };
         let valid = match cause {
+            Cause::SemanticIncomplete(record) => {
+                record.value_path.validate_semantic_incomplete().is_ok()
+            }
             Cause::LimitReached { limit, setting, .. } => setting == limit.setting(),
             Cause::Accounting { limit, setting, .. } => setting == &limit.setting(),
             Cause::Cancelled { .. }
@@ -924,7 +1015,13 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
                 true,
             )
         }
-        DiagnosticStop::ProjectedFamilyIncomplete { .. } => true,
+        DiagnosticStop::ProjectedFamilyIncomplete {
+            code, value_path, ..
+        } => {
+            code.code() == "unavailable_observation"
+                && code.cause() == "missing-required-valuation"
+                && value_path.validate_semantic_incomplete().is_ok()
+        }
         DiagnosticStop::Stopped(code) => transition::generic_pair_valid(*code, None, false),
         DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionIncomplete(record) => {
             transition::generic_pair_valid(record.catalog, Some(&record.fields), false)
@@ -1111,13 +1208,15 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
             DiagnosticStop::ProjectedFamilyIncomplete {
                 code,
                 fields,
-                occurrence_index,
+                value_path,
+                location,
                 ..
             } => serialize_family_incomplete(
                 serializer,
                 *code,
                 fields.as_ref(),
-                *occurrence_index,
+                location,
+                value_path,
                 self.at,
             ),
             DiagnosticStop::AdmissionRefused(record) => serialize_refused(
@@ -1290,31 +1389,23 @@ fn serialize_family_undefined<S: Serializer, Where: Serialize>(
 fn serialize_family_incomplete<S: Serializer, Where: Serialize>(
     serializer: S,
     code: CatalogCode,
-    projected: Option<&ProjectedFields>,
-    occurrence_index: Option<usize>,
+    fields: Option<&ProjectedFields>,
+    location: &crate::expression_location_wire::ExpressionLocationWire,
+    value_path: &crate::runtime_value_path_wire::RuntimeValuePathWire,
     at: Option<&Where>,
 ) -> Result<S::Ok, S::Error> {
-    let detail = DetailRef::ProjectedFields(projected);
-    let count = 3
-        + usize::from(projected.is_some())
-        + usize::from(occurrence_index.is_some())
-        + usize::from(at.is_some());
-    let mut fields = serializer.serialize_struct("DiagnosticFamilyIncomplete", count)?;
-    fields.serialize_field("type", "family-semantic-incomplete")?;
-    fields.serialize_field("code", code.code())?;
-    fields.serialize_field("cause", code.cause())?;
-    if let Some(projected) = projected {
-        if !projected.is_empty() {
-            fields.serialize_field("detail", &detail)?;
-        }
+    if code.code() != "unavailable_observation" || code.cause() != "missing-required-valuation" {
+        return Err(serde::ser::Error::custom(DiagnosticWireError::InvalidCause));
     }
-    if let Some(occurrence_index) = occurrence_index {
-        fields.serialize_field("occurrence_index", &occurrence_index)?;
-    }
-    if let Some(at) = at {
-        fields.serialize_field("where", at)?;
-    }
-    fields.end()
+    SemanticIncompleteEnvelope::SemanticIncomplete(SemanticIncompleteWire {
+        code: SemanticIncompleteCode::UnavailableObservation,
+        cause: SemanticIncompleteCause::MissingRequiredValuation,
+        fields: SemanticFields(fields),
+        location,
+        value_path,
+        at,
+    })
+    .serialize(serializer)
 }
 
 struct DisplayCount<'a, T>(&'a T);
@@ -1663,9 +1754,16 @@ fn native_payload_bytes<E>(
                     .map_or(0, |_| size::<KernelInvariant>()),
             ),
         DiagnosticStop::ProjectedFamilyUndefined(record) => projected_fields_bytes(&record.fields),
-        DiagnosticStop::ProjectedFamilyIncomplete { fields, .. } => {
-            fields.as_ref().map_or(0, projected_fields_bytes)
-        }
+        DiagnosticStop::ProjectedFamilyIncomplete {
+            fields,
+            value_path,
+            location,
+            ..
+        } => fields
+            .as_ref()
+            .map_or(0, projected_fields_bytes)
+            .saturating_add(value_path.retained_bytes())
+            .saturating_add(location.retained_bytes()),
         DiagnosticStop::FamilyUndefined(record) => text_fields_bytes(
             record
                 .fields
