@@ -25,6 +25,7 @@ pub struct Fixture {
 }
 
 /// Compile one timed-model workload and prepare its read input.
+#[implements("NFR-141-AC-1")]
 pub fn fixture(count: usize) -> Result<Fixture, String> {
     let models = models(count);
     let documents: Vec<Vec<u8>> = models.iter().map(Model::document).collect();

@@ -2032,6 +2032,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
 
 /// Evaluate and settle an already recompiled function claim under its caller's limits.
 #[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7", "FR-098-AC-18", "FR-098-AC-22", "FR-098-AC-27")]
 fn replay_function(
     request: &ReplayRequest,
     compiled: &Recompiled,

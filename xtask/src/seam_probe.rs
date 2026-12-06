@@ -175,6 +175,7 @@ pub struct SeamLocation {
 /// category (see the note above `checked_in_locations`'s
 /// `ProtocolClauseSnapshot::catalog_code` entry) -- `CheckCause::code` is
 /// what actually closes it.
+#[implements("FR-063-AC-6")]
 pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
     [
         SeamLocation {
