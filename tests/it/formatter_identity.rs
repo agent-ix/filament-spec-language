@@ -79,6 +79,65 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
 )]
 mod semantic_models;
 
+#[trace("TC-897", "FR-056-AC-43", "FR-260-AC-6")]
+#[test]
+fn the_outer_adapter_requires_a_decimal_parameter_policy() {
+    let mut parameter = semantic_models::operation_parameter(
+        "attemptUpdate",
+        "note",
+        "ix://filament/native/Decimal",
+    );
+    let document = |parameter| {
+        semantic_models::config_version_document(
+            semantic_models::attempt_update(
+                serde_json::json!([parameter]),
+                serde_json::json!({"modifies": [], "creates": [], "deletes": []}),
+            ),
+            Vec::new(),
+            Vec::new(),
+            serde_json::json!([]),
+        )
+    };
+    parameter["decimal"] = serde_json::json!({"precision": 5, "scale": 2});
+    fsl_model_intake::parse_document(
+        &document(parameter.clone()),
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the producer fixture admits with its authored policy before mutation");
+    parameter
+        .as_object_mut()
+        .expect("the parameter is an object")
+        .remove("decimal")
+        .expect("remove only the admitted Decimal policy");
+    let refused = fsl_model_intake::parse_document(
+        &document(parameter.clone()),
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect_err("the actual producer adapter rejects a missing Decimal policy");
+    assert_eq!(refused.code.as_str(), "invalid_model_binding");
+    assert!(
+        matches!(
+            &refused.cause,
+            fsl_semantics::model::refusal::ModelRefusalCause::MalformedDeclaration
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        refused.detail.contains("DECIMAL_POLICY_MISSING"),
+        "{refused:?}"
+    );
+    assert!(
+        refused.detail.contains("/ir/types/1/operations/0/params/0"),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .detail
+            .contains(parameter["identity"].as_str().expect("parameter identity")),
+        "{refused:?}"
+    );
+}
+
 mod protocol_attempt_fixture {
     use fsl_semantics as semantics;
     include!("../../fsl-semantics/tests/fixtures/protocol_attempt.rs");

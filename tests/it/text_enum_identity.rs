@@ -285,7 +285,7 @@ fn t11_text_accounting_exact_bounds_and_named_denials() {
 
     let mut exact = Meter::new(T11);
     assert_eq!(run(&mut exact), Outcome::Completed(true));
-    assert_eq!(consumed(&exact), [0, 0, 0, 5, 3, 2, 0, 2, 6, 1]);
+    assert_eq!(consumed(&exact), [0, 0, 0, 5, 3, 2, 0, 2, 6, 1, 0]);
     assert_eq!(
         crate::support::admitted_charge_points(&exact),
         [
@@ -612,7 +612,7 @@ fn enum_accounting_exact_bounds_and_named_denials() {
 
     let mut exact = Meter::new(LIMITS);
     assert_eq!(run(&mut exact), Outcome::Completed(true));
-    assert_eq!(consumed(&exact), [0, 0, 0, 0, 0, 0, 0, 2, 3, 1]);
+    assert_eq!(consumed(&exact), [0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 0]);
     assert_eq!(
         crate::support::admitted_charge_points(&exact),
         [

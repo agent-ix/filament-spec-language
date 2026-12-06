@@ -2243,6 +2243,7 @@ impl GenerateRequest {
     #[implements("FSpec-FR-834-AC-4")]
     #[implements("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22")]
     #[implements("FSpec-FR-834-AC-20")]
+    #[implements("FR-964-AC-6", "FSpec-FR-520-AC-21")]
     pub fn admit(document: Value) -> Result<Self, GenerateAdmissionError> {
         let document = crate::unique_json::Deep::new(document);
         let invalid = |pointer: &str, message: &str| GenerateAdmissionError {
@@ -2272,7 +2273,8 @@ impl GenerateRequest {
         // FSpec FR-834: the analyze request's members (one list, shared)
         // plus `kani`.
         if let Some(key) = request.keys().find(|key| {
-            key.as_str() != "kani" && !super::wire::ANALYZE_REQUEST_MEMBERS.contains(&key.as_str())
+            key.as_str() != "kani"
+                && !super::wire::SHARED_ANALYZE_REQUEST_MEMBERS.contains(&key.as_str())
         }) {
             return Err(invalid(
                 &format!("/request/{key}"),

@@ -111,7 +111,9 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
     });
     let model_packages =
         fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
-            .map_err(|error| error.to_string())?;
+            .map_err(|refusal| {
+                fsl_replay::ReplayRefusal::DomainPackages(Box::new(refusal)).to_string()
+            })?;
     let provision = ByteProvision::admit(
         request.byte_provision,
         request.documents,

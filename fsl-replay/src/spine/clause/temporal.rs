@@ -1112,7 +1112,21 @@ pub(crate) fn complete_population_over_failure(
     over: &OverObject,
     environment: &ObjectEnvironment,
 ) -> Option<AdmissionFailure> {
-    match resolve_over(run, over_type, over, Some(environment)) {
+    complete_population_over_failure_from_resolution(
+        resolve_over(run, over_type, over, Some(environment)),
+        over,
+        environment,
+    )
+}
+
+/// The complete-population rule over the source or package route's typed resolution.
+#[implements("FR-350-AC-35")]
+pub(crate) fn complete_population_over_failure_from_resolution(
+    resolved: Result<filament_exact::ObjectReference, OverMiss>,
+    over: &OverObject,
+    environment: &ObjectEnvironment,
+) -> Option<AdmissionFailure> {
+    match resolved {
         Ok(_) | Err(OverMiss::NotReference) => None,
         Err(OverMiss::Universe(failure)) => Some(failure),
         Err(OverMiss::Missing) if environment.population_complete(&over.population) => {

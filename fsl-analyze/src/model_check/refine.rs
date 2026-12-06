@@ -42,7 +42,7 @@ use super::refinement_kernel::{
     abstract_classes, candidate_lasso_has_fair_run, check_initial,
     check_protocol_initial_with_transition_limit, check_protocol_state_relations,
     check_protocol_step_with_transition_limit, check_step_for_model,
-    open_protocol_systems_with_initial_limit, open_systems_with_initial_limit, AbstractClass,
+    open_systems_with_initial_limit, with_protocol_systems_with_initial_limit, AbstractClass,
     AbstractProtocolSystem, RefinementSystems,
 };
 use filament_exact::Cancel;
@@ -271,43 +271,64 @@ type ClassesOf = fn(
 
 #[implements("FR-126-AC-26", "FR-126-AC-34")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
 fn check_with(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
     classes_of: ClassesOf,
-    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    fsl_replay::refinement::with_refinement_abstract_world(
+        request.refinement,
+        &request.concrete.simulation,
+        request.abstract_package,
+        cancel,
+        |world| check_with_world(&request, world, cancel, classes_of, accounting),
+    )
+    .map_err(open_refusal)?
+}
+
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
+fn check_with_world(
+    request: &RefinementCheckRequest<'_>,
+    abstract_world: &dyn fsl_replay::RefinementWorld,
+    cancel: &Cancel,
+    classes_of: ClassesOf,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
     let max_states = request.limits.limits.max_states;
     let opened = match (
         super::refinement_kernel::abstract_side(refinement),
-        request.abstract_protocol_binding,
+        request.abstract_protocol_binding.as_ref(),
     ) {
         (fsl_semantics::check::AbstractSide::Model, _) => open_systems_with_initial_limit(
             refinement,
             &request.concrete.simulation,
-            request.abstract_package,
+            abstract_world,
             request.abstract_initial.clone(),
             max_states,
         )
+        .map(|systems| check_opened(request, systems, cancel, classes_of, accounting))
         .map_err(ProtocolSystemsRefusal::Subject),
         (fsl_semantics::check::AbstractSide::Protocol { .. }, Some(binding)) => {
-            open_protocol_systems_with_initial_limit(
+            with_protocol_systems_with_initial_limit(
                 refinement,
                 &request.concrete.simulation,
-                request.abstract_package,
+                abstract_world,
                 request.abstract_initial.clone(),
-                binding.over,
+                binding.over.clone(),
                 &binding.capacities,
                 Some(max_states),
+                |systems| check_opened(request, systems, cancel, classes_of, accounting),
             )
         }
         (fsl_semantics::check::AbstractSide::Protocol { .. }, None) => {
             return Err(ModelCheckRefusal::ProtocolAbstractSide);
         }
     };
-    let systems = match opened {
-        Ok(systems) => systems,
+    match opened {
+        Ok(outcome) => return outcome,
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
             return Ok(RefinementOutcome {
                 safety: SafetyOutcome::Stopped {
@@ -371,7 +392,18 @@ fn check_with(
             });
         }
         Err(refusal) => return Err(open_refusal(refusal)),
-    };
+    }
+}
+
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
+fn check_opened(
+    request: &RefinementCheckRequest<'_>,
+    systems: RefinementSystems<'_>,
+    cancel: &Cancel,
+    classes_of: ClassesOf,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    let refinement = request.refinement;
     let protocol_system = systems.abstract_protocol.as_ref();
     let RefinementSystems {
         concrete,
@@ -573,6 +605,11 @@ fn open_refusal(refusal: ProtocolSystemsRefusal) -> ModelCheckRefusal {
         }
         ProtocolSystemsRefusal::Capacity(refusal) => {
             ModelCheckRefusal::Protocol(ProtocolRefusal::Capacity(refusal))
+        }
+        ProtocolSystemsRefusal::Protocol(refusal) => ModelCheckRefusal::Protocol(refusal),
+        refusal @ (ProtocolSystemsRefusal::Package(_)
+        | ProtocolSystemsRefusal::BudgetUnavailable) => {
+            ModelCheckRefusal::RefinementSubject(Box::new(refusal))
         }
         ProtocolSystemsRefusal::UnboundCapacity(names) => ModelCheckRefusal::UnboundCapacity(names),
         ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(_)) => {
@@ -1064,10 +1101,8 @@ impl Run<'_, '_> {
             return Ok(None);
         };
         self.validate_candidate_graph()?;
-        let internal: BTreeSet<&str> = super::refinement_kernel::abstract_internal(self.refinement)
-            .iter()
-            .map(|class| class.spelling())
-            .collect();
+        let internal: BTreeSet<&str> =
+            super::refinement_kernel::abstract_internal_names(self.refinement).collect();
         let mut common = Vec::with_capacity(self.nodes.len());
         for (node_index, node) in self.nodes.iter().enumerate() {
             self.poll()?;
@@ -1989,10 +2024,7 @@ impl Run<'_, '_> {
                 .map(|step| step.concrete_post.clone())
                 .unwrap_or_else(|| path.concrete_initial.clone());
             let internal: BTreeSet<_> =
-                super::refinement_kernel::abstract_internal(self.refinement)
-                    .iter()
-                    .map(|class| class.spelling())
-                    .collect();
+                super::refinement_kernel::abstract_internal_names(self.refinement).collect();
             let mut concrete_attached = false;
             for (protocol_transition, reached) in trace.transitions.iter().zip(&trace.candidates) {
                 let class = super::refinement_kernel::protocol_transition_class(

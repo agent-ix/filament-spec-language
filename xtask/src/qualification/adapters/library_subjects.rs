@@ -23,6 +23,10 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "view"),
     (ConsumerType::Tool, "protocol-analysis"),
     (ConsumerType::Tool, "parse-cst"),
+    (ConsumerType::Tool, "linked-protocol"),
+    (ConsumerType::Tool, "protocol-refinement"),
+    (ConsumerType::Tool, "composition-analysis"),
+    (ConsumerType::Tool, "planner-settlement"),
 ];
 
 /// Whether `(consumer, operation)` is executed by this module.
@@ -74,6 +78,18 @@ pub(super) fn execute(
             super::protocol_analysis::execute(inputs, overrides, analysis)
         }
         (ConsumerType::Tool, "parse-cst") => super::parse_cst::execute(inputs, limits.spine.source),
+        (ConsumerType::Tool, "linked-protocol") => {
+            super::linked_protocol::execute(inputs, overrides, limits)
+        }
+        (ConsumerType::Tool, "protocol-refinement") => {
+            super::protocol_refinement::execute(inputs, overrides, analysis)
+        }
+        (ConsumerType::Tool, "composition-analysis") => {
+            super::composition_analysis::execute(inputs, overrides, analysis)
+        }
+        (ConsumerType::Tool, "planner-settlement") => {
+            super::planner_settlement::execute(inputs, overrides, analysis)
+        }
         _ => return None,
     })
 }

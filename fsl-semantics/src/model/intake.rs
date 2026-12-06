@@ -205,6 +205,7 @@ pub fn native_budget_setting(
 mod numbers;
 mod package;
 mod unit;
+pub use numbers::number_lexeme_inexactness;
 pub(crate) use numbers::{first_inexact_number, out_of_range_number};
 pub use package::{DuplicatePackageIdentity, ModelPackageInput};
 pub(crate) use unit::SelectedModelsParts;

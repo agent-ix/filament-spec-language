@@ -65,7 +65,9 @@ pub(super) fn refinement_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let refinement = refinement_at(package, claim)?;
-    if !matches!(refinement.abstract_side(), AbstractSide::Model) {
+    if matches!(refinement.abstract_side(), AbstractSide::Protocol { .. })
+        && form.abstract_protocol_binding.is_none()
+    {
         return None;
     }
     let concrete = ModelSimulationRequest {
@@ -126,6 +128,7 @@ struct RefinementTarget<'a> {
 #[implements("FR-940-AC-61")]
 #[implements("FR-145-AC-9")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-630-AC-12", "FR-630-AC-14")]
 fn run(
     index: RequestIndex,
     target: RefinementTarget<'_>,
@@ -170,7 +173,7 @@ fn run(
                 },
                 abstract_package: package,
                 abstract_initial: abstract_initial.clone(),
-                abstract_protocol_binding: None,
+                abstract_protocol_binding: form.abstract_protocol_binding.clone(),
                 max_depth: form.max_depth,
                 limits: form.limits,
                 retained: Some(&retained),
@@ -200,7 +203,7 @@ fn run(
                 refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
                 abstract_initial: abstract_initial.clone(),
             },
-            abstract_protocol_binding: None,
+            abstract_protocol_binding: form.abstract_protocol_binding.clone(),
             limits: form.limits,
             retained: Some(&retained),
         };
@@ -208,26 +211,44 @@ fn run(
         // the abstract image of each of its positions.
         let mut steps = None;
         let mut output = Ok(None);
+        let mut replay_settlement = None;
         let replay = |payload: &TemporalCounterexample| {
             let settled = replay_refinement_trace(&replay_request, payload)?;
             if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
-                let systems =
-                    open_systems(refinement, concrete, package, abstract_initial.clone())
-                        .map_err(|_| {
-                            fsl_replay::ReplayRefusal::Fault(InternalFault::new(
-                                "analyze",
-                                "the-refinement-subjects-reopen",
-                            ))
-                        })?;
-                steps = Some(counterexample_steps(refinement, &systems, mapped)?);
-                output = super::reference_output::refinement(
-                    &systems,
-                    payload,
-                    steps.as_ref(),
-                    claim,
-                    cancel,
-                );
+                let reopen = || {
+                    fsl_replay::ReplayRefusal::Fault(InternalFault::new(
+                        "analyze",
+                        "the-refinement-subjects-reopen",
+                    ))
+                };
+                let mut visit =
+                    |systems: crate::model_check::refinement_kernel::RefinementSystems<'_>| {
+                        steps = Some(counterexample_steps(refinement, &systems, mapped)?);
+                        output = super::reference_output::refinement(
+                            &systems,
+                            payload,
+                            steps.as_ref(),
+                            claim,
+                            cancel,
+                        );
+                        Ok::<_, fsl_replay::ReplayRefusal>(())
+                    };
+                fsl_replay::refinement::with_refinement_abstract_world(
+                    refinement, concrete, package, cancel, |owner| {
+                        if let Some(binding) = &form.abstract_protocol_binding {
+                            crate::model_check::refinement_kernel::with_protocol_systems_with_initial_limit(
+                                refinement, concrete, owner, abstract_initial.clone(), binding.over.clone(),
+                                &binding.capacities, Some(form.limits.limits.max_states), visit,
+                            ).map_err(|_| reopen())?
+                        } else {
+                            let systems = open_systems(refinement, concrete, owner, abstract_initial.clone())
+                                .map_err(|_| reopen())?;
+                            visit(systems)
+                        }
+                    },
+                ).map_err(|_| reopen())??;
             }
+            replay_settlement = Some(settled.clone());
             Ok(settled)
         };
         let settled = match settle_refinement(
@@ -244,7 +265,9 @@ fn run(
             super::accounting::model_parameters(core, &settled.record)
         });
         match output {
-            Ok(output) => EngineReport::Refinement(Box::new(settled.record), steps, output),
+            Ok(output) => {
+                EngineReport::Refinement(Box::new(settled.record), steps, output, replay_settlement)
+            }
             Err(cause) => EngineReport::Refused(cause),
         }
     })();
@@ -295,6 +318,95 @@ pub(super) struct PackageRefinementSubject<'a> {
 }
 
 impl<'a> PackageRefinementSubject<'a> {
+    #[implements("FR-630-AC-12", "FR-630-AC-14")]
+    pub(super) fn bind_abstract_protocol(
+        &self,
+        form: &mut TemporalItem,
+    ) -> Result<(), &'static str> {
+        use fsl_package::protocol_view::ProtocolRoleModel;
+        use fsl_replay::RefinementRead;
+        let model = self
+            .refinement
+            .selected_model_packages()
+            .map(|(_, abstract_model)| abstract_model);
+        if form
+            .abstract_subject
+            .as_ref()
+            .is_some_and(|subject| Some(subject.library.as_str()) != model)
+        {
+            return Err("temporal.abstract_subject.identity");
+        }
+        let Some(selection) = form.abstract_protocol_selection.as_ref() else {
+            return if matches!(self.refinement.abstract_side(), AbstractSide::Model) {
+                Ok(())
+            } else {
+                Err("temporal.abstract_subject.protocol")
+            };
+        };
+        let root = self.input.package();
+        let (owner, node) = match self
+            .refinement
+            .protocol
+            .ok_or("temporal.abstract_subject.protocol")?
+        {
+            filament_contract_model::RefinementKey::Local(node) => (root, node),
+            filament_contract_model::RefinementKey::External(key) => {
+                let owner = root
+                    .dependency_views()
+                    .iter()
+                    .find(|owner| owner.package().name() == key.package.as_ref())
+                    .ok_or("temporal.abstract_subject.identity")?;
+                (owner, &key.node)
+            }
+        };
+        let protocol = fsl_package::protocol_view::protocol_execution_view(owner.package(), node)
+            .map_err(|_| "temporal.abstract_subject.protocol")?;
+        if protocol.name != selection.protocol
+            || protocol.roles.len() != selection.roles.len()
+            || protocol.roles.iter().any(|role| {
+                let Some(name) = role.path.last() else {
+                    return true;
+                };
+                selection.roles.get(name).is_none_or(|selected| {
+                    selected.kind != "model-binding"
+                        || match role.model {
+                            ProtocolRoleModel::WholeModel(identity) => {
+                                selected.selection != identity
+                            }
+                            ProtocolRoleModel::Type(model) => {
+                                owner.protocol_role_model(model).map_or(true, |identity| {
+                                    identity.original().package() != selected.selection
+                                })
+                            }
+                        }
+                })
+            })
+        {
+            return Err("temporal.abstract_subject.protocol.roles");
+        }
+        selection
+            .validate_quire_assignments()
+            .map_err(|_| "temporal.abstract_subject.protocol.roles")?;
+        let over = selection
+            .over
+            .as_ref()
+            .ok_or("temporal.abstract_subject.protocol.over")?;
+        let capacities = selection
+            .capacity_bindings()
+            .map_err(|_| "temporal.abstract_subject.protocol.capacities")?;
+        form.abstract_protocol_binding = Some(fsl_replay::AbstractProtocolBinding {
+            over: super::protocol_item::over_instance(
+                &self.binding,
+                &(
+                    over.reference.population.clone(),
+                    over.reference.key.clone(),
+                ),
+            ),
+            capacities,
+        });
+        Ok(())
+    }
+
     pub(super) fn new(
         input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
         declaration: &fsl_package::CheckedNodeId,

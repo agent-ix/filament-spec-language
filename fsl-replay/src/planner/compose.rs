@@ -143,28 +143,53 @@ pub struct FixedPointResultRecord {
 }
 
 /// The planner's work budget ran out.
-struct Exhausted;
+enum Exhausted {
+    Planner,
+    Original(super::RequestRefusal),
+}
 
 /// FSpec FR-492 `limits.max_work`: slot reads, pool comparisons, SCC groups,
 /// local rounds and checked fixed-point results.
-struct Meter {
+struct Meter<'a> {
+    context: Option<&'a super::accounting::Context>,
     spent: u64,
     max: u64,
 }
 
-impl Meter {
+impl Meter<'_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn exhausted_n(&mut self, units: u64) -> Result<bool, SettleRefusal> {
+        match self.charge_n(units) {
+            Ok(()) => Ok(false),
+            Err(Exhausted::Planner) => Ok(true),
+            Err(Exhausted::Original(error)) => Err(error.into()),
+        }
+    }
+
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn charge(&mut self) -> Result<(), Exhausted> {
         if self.spent >= self.max {
-            return Err(Exhausted);
+            return Err(Exhausted::Planner);
+        }
+        if let Some(context) = self.context {
+            context
+                .charge(1, 0, "planner_settlement_work")
+                .map_err(Exhausted::Original)?;
         }
         self.spent += 1;
         Ok(())
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn charge_n(&mut self, units: u64) -> Result<(), Exhausted> {
         let remaining = self.max.saturating_sub(self.spent);
         if units > remaining {
-            return Err(Exhausted);
+            return Err(Exhausted::Planner);
+        }
+        if let Some(context) = self.context {
+            context
+                .charge(u128::from(units), 0, "planner_settlement_work")
+                .map_err(Exhausted::Original)?;
         }
         self.spent += units;
         Ok(())
@@ -226,6 +251,7 @@ struct Composition<'a> {
 
 /// Settle an `assume-guarantee` composition from its admitted request.
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub(super) fn settle_composition(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
@@ -234,6 +260,8 @@ pub(super) fn settle_composition(
     if declaration.rule.as_deref() != Some("assume-guarantee") {
         return Err(SettleRefusal::UnsupportedRule);
     }
+    request.account_buffer::<Parts>(declaration.supplies.len())?;
+    request.account_buffer::<DischargeEntry>(declaration.slots.len())?;
     let supplies = declaration
         .supplies
         .iter()
@@ -258,6 +286,7 @@ pub(super) fn settle_composition(
     // suffices, and `incomplete` with the slots read so far otherwise.
     let max_work = request.effective_max_work(budget);
     let mut meter = Meter {
+        context: request.context.as_ref(),
         spent: 0,
         max: max_work,
     };
@@ -270,7 +299,8 @@ pub(super) fn settle_composition(
                 slots.push(outcome);
                 entries.extend(entry);
             }
-            Err(Exhausted) => {
+            Err(Exhausted::Original(error)) => return Err(error.into()),
+            Err(Exhausted::Planner) => {
                 exhausted = true;
                 break;
             }
@@ -321,6 +351,7 @@ pub(super) fn settle_composition(
 }
 
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn settle_fixed_point(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
@@ -334,11 +365,12 @@ fn settle_fixed_point(
     };
     let max_work = request.effective_max_work(budget);
     let mut meter = Meter {
+        context: request.context.as_ref(),
         spent: 0,
         max: max_work,
     };
     let item = (declaration.role, declaration.node.clone());
-    if meter.charge_n(request.fixed_point_comparisons).is_err() || request.fixed_point_exhausted {
+    if meter.exhausted_n(request.fixed_point_comparisons)? || request.fixed_point_exhausted {
         return Ok(PlannerResult {
             item,
             value: PlannerValue::Incomplete,
@@ -362,7 +394,8 @@ fn settle_fixed_point(
                 slots.push(outcome);
                 entries.extend(entry);
             }
-            Err(Exhausted) => {
+            Err(Exhausted::Original(error)) => return Err(error.into()),
+            Err(Exhausted::Planner) => {
                 return Ok(PlannerResult {
                     item,
                     value: PlannerValue::Incomplete,
@@ -404,13 +437,15 @@ fn settle_fixed_point(
     let mut iteration_records = Vec::new();
     let mut terminal_outcome: Option<(PlannerValue, Option<PlannerCause>)> = None;
     for group in groups {
-        if meter.charge().is_err() {
+        if meter.exhausted_n(1)? {
             terminal_outcome = Some((
                 PlannerValue::Incomplete,
                 Some(PlannerCause::WorkLimit { value: max_work }),
             ));
             break;
         }
+        request.account_buffer::<usize>(group.component_guarantees.len())?;
+        request.account_buffer::<FixedPointRoundRecord>(group.rounds.len())?;
         let mut group_record = FixedPointRecord {
             scc: group.scc,
             kind: if group.cyclic { "cyclic" } else { "acyclic" },
@@ -420,7 +455,7 @@ fn settle_fixed_point(
         let mut local_prior = std::collections::BTreeSet::new();
         let mut group_terminal = false;
         for round in &group.rounds {
-            if meter.charge().is_err() {
+            if meter.exhausted_n(1)? {
                 terminal_outcome = Some((
                     PlannerValue::Incomplete,
                     Some(PlannerCause::WorkLimit { value: max_work }),
@@ -428,11 +463,14 @@ fn settle_fixed_point(
                 group_terminal = true;
                 break;
             }
+            request.account_buffer::<FixedPointResultRecord>(round.results.len())?;
+            request.account_buffer::<SlotOutcome>(round.results.len())?;
+            request.account_buffer::<ItemLabel>(round.results.len())?;
             let mut result_records = Vec::with_capacity(round.results.len());
             let mut outcomes = Vec::with_capacity(round.results.len());
             let mut labels = Vec::with_capacity(round.results.len());
             for result_ref in &round.results {
-                if meter.charge().is_err() {
+                if meter.exhausted_n(1)? {
                     terminal_outcome = Some((
                         PlannerValue::Incomplete,
                         Some(PlannerCause::WorkLimit { value: max_work }),
@@ -449,6 +487,9 @@ fn settle_fixed_point(
                 let Some(derived) = declaration.slots.get(result_ref.slot) else {
                     return Err(SettleRefusal::Mismatch);
                 };
+                if let Some(wire) = result.wire.as_ref() {
+                    request.account_json(wire, "planner_round_copy")?;
+                }
                 let Some(wire) = result.wire.as_ref() else {
                     return Err(SettleRefusal::Mismatch);
                 };
@@ -625,6 +666,7 @@ fn settle_fixed_point(
 }
 
 impl Composition<'_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn settle_slot(
         &self,
         index: usize,
@@ -633,6 +675,15 @@ impl Composition<'_> {
     ) -> Result<Settled, Exhausted> {
         // One work unit per slot read.
         meter.charge()?;
+        if let SlotFill::Result(result) = &self.request.slots[index].fill {
+            if let Some(wire) = &result.wire {
+                if let Some(context) = meter.context {
+                    context
+                        .json(wire, "planner_result_copy")
+                        .map_err(Exhausted::Original)?;
+                }
+            }
+        }
         let fill = &self.request.slots[index].fill;
         let bare = |value, cause| SlotOutcome {
             slot: index,
@@ -695,6 +746,7 @@ impl Composition<'_> {
 
     /// FSpec FR-489 "Implication" over the pool, the explicitly named
     /// entries first.
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn discharge_from_pool(
         &self,
         index: usize,
@@ -719,6 +771,13 @@ impl Composition<'_> {
         for at in order {
             meter.charge()?;
             let entry = &pool[at];
+            if let Some(context) = meter.context {
+                if let Some(wire) = &entry.wire {
+                    context
+                        .json(wire, "planner_pool_comparison")
+                        .map_err(Exhausted::Original)?;
+                }
+            }
             if !self.discharges(derived, entry) {
                 continue;
             }

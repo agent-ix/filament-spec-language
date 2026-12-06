@@ -2168,6 +2168,73 @@ fn lost_update_protocol_counterexample_replays() {
     );
 }
 
+#[test]
+#[trace("FR-630-AC-14", "FSpec-FR-379-AC-15")]
+fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parity() {
+    let world = World::with_internals(
+        Variant {
+            peek: false,
+            ..Variant::LOST_UPDATE
+        },
+        &cas_twice(false, true),
+        serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
+    );
+    let outcome = check_refinement(
+        RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            refinement: world.refinement(),
+            concrete: ModelSubject {
+                simulation: world.concrete_request(UNLIMITED),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            abstract_protocol_binding: Some(protocol_binding()),
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &Cancel::new(),
+    )
+    .expect("actual native protocol refinement");
+    let SafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
+        panic!("the independent lost-update case is refuted");
+    };
+    assert_eq!(
+        counterexample.refinement,
+        Some(fsl_replay::RefinementFailure::NoAbstractMatch { position: 4 })
+    );
+    let cancel = Cancel::new();
+    let request = replay_request(&world, &cancel);
+    assert!(matches!(
+        replay_refinement_trace(&request, &counterexample).unwrap(),
+        RefinementTraceSettlement::Reproduced { .. }
+    ));
+    for failure in [
+        fsl_replay::RefinementFailure::NoAbstractMatch { position: 3 },
+        fsl_replay::RefinementFailure::StutterChanged { position: 4 },
+    ] {
+        let mut changed = counterexample.clone();
+        changed.refinement = Some(failure);
+        let settled = replay_refinement_trace(&request, &changed)
+            .expect("actual replay reaches the disagreement");
+        assert!(
+            matches!(settled, RefinementTraceSettlement::Inconclusive(_)),
+            "{settled:?}"
+        );
+        let output =
+            fsl_replay::outcome::RefinementReplayOutput::from_settlement("CasTwice", &settled)
+                .unwrap();
+        output
+            .validate_shape()
+            .expect("the original replay cause has closed syntax");
+        assert!(
+            matches!(output, fsl_replay::outcome::RefinementReplayOutput::Inconclusive {target,..} if target.refinement == "CasTwice")
+        );
+    }
+}
+
 /// FR-148-AC-4 (TC-553): the second commit has no successor in `Once` and
 /// its protocol counterexample replays.
 #[trace("TC-553", "FR-148-AC-4")]

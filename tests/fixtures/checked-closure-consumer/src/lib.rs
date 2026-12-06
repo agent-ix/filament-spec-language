@@ -58,7 +58,7 @@ pub fn run() {
             "consumer.native",
             SOURCE.as_bytes(),
         ),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &Default::default(),
         &DependencyInput::default(),
         &fsl_replay::RequestClocks::default(),
         &name,

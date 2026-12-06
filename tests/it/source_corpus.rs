@@ -1367,7 +1367,7 @@ fn operation_parameter_quantifier_shadowing_is_allowed() {
         std::fs::copy(fixtures.join(&name), scratch.path().join(&name))
             .unwrap_or_else(|error| panic!("stage {name}: {error}"));
     }
-    stage_parameter_models(scratch.path(), &fixtures)
+    stage_parameter_models(scratch.path(), &fixtures, None)
         .unwrap_or_else(|error| panic!("stage operation parameter model: {error}"));
     let report = run_directory(scratch.path())
         .unwrap_or_else(|error| panic!("operation parameter shadow corpus: {error}"));
@@ -1453,25 +1453,42 @@ fn corpus_operations() {
     println!("{report}");
 }
 
-fn stage_parameter_models(directory: &Path, fixtures: &Path) -> Result<(), String> {
+fn stage_parameter_models(
+    directory: &Path,
+    fixtures: &Path,
+    decimal_extension: Option<&str>,
+) -> Result<(), String> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (base, extension, output) in [
-        (
+    let bases = if let Some(extension) = decimal_extension {
+        vec![(
             "examples/checked-handoff/model.semantic-ir.json",
-            Some("workflow.population.json"),
+            Some(extension),
             "workflow-model.json",
-        ),
-        (
-            "examples/switch-transition/switch.semantic-ir.json",
-            Some("switch.population.json"),
-            "switch-model.json",
-        ),
-    ] {
+        )]
+    } else {
+        vec![
+            (
+                "examples/checked-handoff/model.semantic-ir.json",
+                Some("workflow.population.json"),
+                "workflow-model.json",
+            ),
+            (
+                "examples/switch-transition/switch.semantic-ir.json",
+                Some("switch.population.json"),
+                "switch-model.json",
+            ),
+        ]
+    };
+    for (base, extension, output) in bases {
         let bytes = std::fs::read(repository.join(base)).map_err(|error| error.to_string())?;
         let mut model: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         if let Some(extension) = extension {
-            let bytes = std::fs::read(fixtures.join("models").join(extension))
-                .map_err(|error| error.to_string())?;
+            let extension_path = if decimal_extension.is_some() {
+                fixtures.join(extension)
+            } else {
+                fixtures.join("models").join(extension)
+            };
+            let bytes = std::fs::read(extension_path).map_err(|error| error.to_string())?;
             let extension: Value =
                 serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
             let model = model
@@ -1489,6 +1506,18 @@ fn stage_parameter_models(directory: &Path, fixtures: &Path) -> Result<(), Strin
                     .iter()
                     .cloned(),
             );
+            model
+                .get_mut("types")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(|| format!("{base}: types must be an array"))?
+                .extend(
+                    extension
+                        .get("types")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .cloned(),
+                );
             if let Some(construct) = extension.get("construct") {
                 model
                     .get_mut("constructs")
@@ -1523,11 +1552,41 @@ fn stage_parameter_models(directory: &Path, fixtures: &Path) -> Result<(), Strin
                     .push(declaration.clone());
             }
         }
-        std::fs::write(
-            directory.join(output),
-            serde_json::to_vec(&model).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
+        if base == "examples/checked-handoff/model.semantic-ir.json" {
+            let unused = [
+                "ix://agent-ix/checked-handoff/Ratio",
+                "ix://agent-ix/checked-handoff/Exact",
+            ];
+            let types = model
+                .get_mut("types")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(|| format!("{base}: types must be an array"))?;
+            let before = types.len();
+            types.retain(|declaration| {
+                !unused
+                    .iter()
+                    .any(|identity| declaration["identity"] == *identity)
+            });
+            if before - types.len() != unused.len() {
+                return Err(
+                    "the parameter base must hold exactly the two unused Rational aliases"
+                        .to_owned(),
+                );
+            }
+            let remaining = serde_json::to_string(&model).map_err(|error| error.to_string())?;
+            for identity in unused {
+                if remaining.contains(&format!("\"{identity}\"")) {
+                    return Err(format!(
+                        "parameter fixture still references omitted declaration {identity}"
+                    ));
+                }
+            }
+        }
+        let bytes = serde_json::to_vec(&model).map_err(|error| error.to_string())?;
+        fsl_model_intake::package_input([bytes.as_slice()]).map_err(|error| {
+            format!("parameter fixture must pass actual outer admission: {error:?}")
+        })?;
+        std::fs::write(directory.join(output), bytes).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -1548,7 +1607,7 @@ fn corpus_operation_parameters() {
             }
         }
     }
-    stage_parameter_models(scratch.path(), &fixtures)
+    stage_parameter_models(scratch.path(), &fixtures, None)
         .unwrap_or_else(|error| panic!("parameter model fixture: {error}"));
     let admission = run_directory(&scratch.path().join("admission"))
         .unwrap_or_else(|error| panic!("parameter model admission: {error}"));
@@ -1565,67 +1624,7 @@ fn stage_original_decimal_parameter_model(
     source: &Path,
     extension: &str,
 ) -> Result<(), String> {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bytes = std::fs::read(repository.join("examples/checked-handoff/model.semantic-ir.json"))
-        .map_err(|error| error.to_string())?;
-    let mut model: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    let bytes = std::fs::read(source.join(extension)).map_err(|error| error.to_string())?;
-    let extension: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    let populations = model
-        .get_mut("populations")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| "checked-handoff model must declare populations".to_owned())?;
-    populations.extend(
-        extension
-            .get("populations")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "Decimal extension must declare populations".to_owned())?
-            .iter()
-            .cloned(),
-    );
-    model
-        .get_mut("types")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| "checked-handoff model must declare types".to_owned())?
-        .extend(
-            extension
-                .get("types")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .cloned(),
-        );
-    for operation in extension
-        .get("operations")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let owner = operation
-            .get("owner")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "Decimal operation extension must name its owner".to_owned())?;
-        let declaration = operation
-            .get("declaration")
-            .ok_or_else(|| "Decimal operation extension must have a declaration".to_owned())?;
-        model
-            .get_mut("types")
-            .and_then(Value::as_array_mut)
-            .and_then(|types| {
-                types
-                    .iter_mut()
-                    .find(|record| record.get("identity").and_then(Value::as_str) == Some(owner))
-            })
-            .and_then(|record| record.get_mut("operations"))
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| format!("checked-handoff model has no operations for {owner}"))?
-            .push(declaration.clone());
-    }
-    std::fs::write(
-        destination.join("workflow-model.json"),
-        serde_json::to_vec(&model).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())
+    stage_parameter_models(destination, source, Some(extension))
 }
 
 #[trace(

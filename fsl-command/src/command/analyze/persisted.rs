@@ -600,7 +600,7 @@ impl<'a> AnalyzeReadContext<'a> {
             if read.exploration.is_some() || read.diagnostics.is_some() {
                 return Err(AnalyzeReadError::Unsupported("/items/details"));
             }
-            if self.inputs.required(read.request_index)
+            if self.inputs.required(&self.selection, read.request_index)
                 && !matches!(
                     record.value(),
                     TerminalValue::Proved { .. } | TerminalValue::Measured(_)
