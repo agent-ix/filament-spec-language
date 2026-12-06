@@ -154,7 +154,15 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate),
         fsl_replay::TemporalCertificateCheck::Accepted,
     ));
-    let value = case.record("Charge", &letters, &outcome).value;
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    let value = case
+        .record("Charge", &letters, outcome, &mut output_owner)
+        .value;
     assert!(
         matches!(
             &value,
