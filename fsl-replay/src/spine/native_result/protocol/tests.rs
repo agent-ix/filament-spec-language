@@ -399,7 +399,7 @@ fn the_strict_reader_refuses_each_defect_naming_the_member() {
 fn shared_protocol_settlement_rows_preserve_the_native_wire() {
     use std::sync::Arc;
     for (key, realizable) in [(projection(), false), (realizability(), true)] {
-        for sharing in 0..3 {
+        for sharing in 0..4 {
             for (outcome, _, _, _) in rows(realizable) {
                 let witness = matches!(&outcome, AnalysisOutcome::Refuted(())).then(witness);
                 let native = ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
@@ -419,7 +419,11 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
                         TerminalValue::IncompleteShared(Arc::new(cause))
                     }
                     (2, value) => TerminalValue::Shared(Arc::new(value)),
-                    _ => unreachable!("the fixture has three storage forms"),
+                    (3, TerminalValue::Incomplete(cause)) => TerminalValue::Shared(Arc::new(
+                        TerminalValue::IncompleteShared(Arc::new(cause)),
+                    )),
+                    (3, value) => TerminalValue::Shared(Arc::new(value)),
+                    _ => unreachable!("the fixture has four storage forms"),
                 };
                 let shared = ProtocolAnalysisSettlement { value, ..native };
                 let actual = ProtocolAnalysisRecord::new(key.clone(), &shared, witness.as_ref())
