@@ -35,7 +35,7 @@ pub enum RefinementWitnessError {
 /// The FR-351 record of a decisive protocol refinement counterexample: the
 /// deciding protocol element's checked node, the assessed root's value path
 /// with no steps, and the trace position. It has no quantifier and no index.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RefinementWitness {
     wire: ProtocolWitnessWire,
 }

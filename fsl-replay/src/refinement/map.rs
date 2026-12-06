@@ -98,7 +98,7 @@ pub struct HiddenSlot {
 }
 
 /// Why a row evaluation gave no value and no refutation (ADR-020 RE-4).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum EvalFailure {
     /// The evaluator refused the row or ran out of meter.
     Evaluation(Box<ClauseOutcome>),
@@ -110,7 +110,7 @@ pub enum EvalFailure {
 }
 
 /// A mapping row that is refused or incomplete (FR-140 `MappingUndetermined`).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct MappingUndetermined {
     /// The row the mapping could not evaluate.
     pub row: MappingRowRef,
@@ -121,7 +121,7 @@ pub struct MappingUndetermined {
 }
 
 /// Why `map_state` returned no state (FR-140).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum MappingFailure {
     /// A row evaluated undefined: the refinement is refuted at this state
     /// (ADR-020 RE-5).

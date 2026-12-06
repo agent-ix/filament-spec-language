@@ -13,7 +13,7 @@ use crate::{
 use super::{refinement_step_rows, RefinementQueryRequest};
 
 /// Why CG's run-record handoff produced no refinement certificate.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RefinementHandoffRefusal {
     /// Unknown tag, truncated or nonrepresentable field, or trailing bytes.
