@@ -282,6 +282,7 @@ pub fn settle_hyper_check(
 ///
 /// # Errors
 /// As [`settle_hyper_check`]. Errors do not return the outcome.
+#[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
 pub fn settle_hyper_check_with_source(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
