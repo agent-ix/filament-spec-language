@@ -229,6 +229,12 @@ pub enum ModelCheckSettlementError {
         /// The original typed output-admission denial.
         failure: OutputAdmissionFailure,
     },
+    /// The shared run-end record could not be retained under the request owner.
+    #[error("request output admission refused run-end retention: {failure:?}")]
+    RunEndAdmission {
+        /// The original typed output-admission denial.
+        failure: OutputAdmissionFailure,
+    },
 }
 
 impl From<ExpansionStop> for ModelCheckSettlementError {
@@ -1384,6 +1390,27 @@ impl Row {
         Self::incomplete(cause, limit)
     }
 
+    /// Forward a retained run-end cause, projecting only an ordinary named
+    /// resource stop into its terminal limit row.
+    #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+    pub(super) fn stopped_shared_run(
+        cause: &std::sync::Arc<IncompleteCause>,
+        limit: Option<ReachedLimit>,
+    ) -> Self {
+        if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
+            return Self::stopped_run(IncompleteCause::ResourceExhausted, limit);
+        }
+        Self {
+            value: TerminalValue::IncompleteShared(std::sync::Arc::clone(cause)),
+            label: ResultLabel::Failed,
+            basis: SettlementBasis::Unavailable,
+            execution: Execution::ResourceIncomplete,
+            truth: Truth::Unavailable,
+            limit_reached: limit,
+            canonical_refusal: None,
+        }
+    }
+
     /// The row of a certificate check: `accepted`'s when the core accepts
     /// the certificate, `CertificateRejected{rule, at}` when it rejects it,
     /// an `Incomplete` row naming the limit when a limit or cancellation
@@ -1441,6 +1468,7 @@ impl Row {
                     | IncompleteCause::PrecisionBudget { .. }
                     | IncompleteCause::IdleTailUndecided(_) => None,
                     IncompleteCause::FamilySemanticIncomplete(_)
+                    | IncompleteCause::SharedFamilySemanticIncomplete(_)
                     | IncompleteCause::RetainedFamilySemanticIncomplete(_) => None,
                 };
                 Self::incomplete(cause, limit_reached)
