@@ -658,10 +658,10 @@ mod tests {
     #[test]
     fn a_conditional_part_naming_another_model_is_refused() {
         let node_id = nested(0);
-        assert_eq!(
+        assert!(matches!(
             resolve(&written(&node_id, "other"), &item(&node_id)),
             Err(ProbabilityDocumentError::IdentityMismatch)
-        );
+        ));
     }
 
     /// FR-621-AC-16: a certificate identity is the structural id, so one
@@ -670,9 +670,9 @@ mod tests {
     #[test]
     fn a_held_certificate_identity_is_refused() {
         let held = r#"{"ordinal":0,"package":"own","path":["wrap",{"node":0}]}"#;
-        assert_eq!(
+        assert!(matches!(
             resolve(&written(held, "m"), &item(&nested(0))),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
     }
 }
