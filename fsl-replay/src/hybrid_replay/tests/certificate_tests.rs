@@ -1507,11 +1507,18 @@ fn settle_provider(
     let claim = claim(unit, "Below");
     let model = &unit.hybrid_models()[claim.model.get()];
     let read = read_certificate(model, Expect::Witness(&trace), certificate).expect("readable");
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
     crate::hybrid::HybridSettlement::from_provider_certified(
         &unit.graph,
         claim,
         HybridCounterexample { kind, trace },
         Some(&read),
+        &mut output_owner,
         &mut HybridReplayMeter::new(work),
     )
     .expect("the checked model is sound")
@@ -1611,6 +1618,47 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
             rule: R::WorkLimit,
             ..
         })
+    ));
+}
+
+/// FR-146-AC-8: an unfunded rejected witness preserves its typed refusal and pointer.
+#[trace("FR-146-AC-8", "FR-450-AC-11")]
+#[test]
+fn provider_witness_retention_denial_is_not_relabelled_as_work_exhaustion() {
+    let unit = grow_unit(GROW);
+    let claim = claim(&unit, "Below");
+    let trace = one_state(&unit, "Below", 0, &[("v", "1")]);
+    let model = &unit.hybrid_models()[claim.model.get()];
+    let certificate = read_certificate(model, Expect::Witness(&trace), &witness(vec![grow_dwell(8)]))
+        .expect("readable witness");
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: 0,
+        },
+    );
+
+    let refusal = crate::hybrid::HybridSettlement::from_provider_certified(
+        &unit.graph,
+        claim,
+        HybridCounterexample {
+            kind: HybridCounterexampleKind::Formula,
+            trace,
+        },
+        Some(&certificate),
+        &mut output_owner,
+        &mut HybridReplayMeter::new(u64::MAX),
+    )
+    .expect_err("retaining the rejected certificate locus exceeds output funding");
+
+    let HybridReplayRefusal::CertificateRetention { rejection, failure } = refusal else {
+        panic!("output admission denial remains a typed retention refusal")
+    };
+    assert_eq!(rejection.rule, R::WitnessViolation);
+    assert!(rejection.at.starts_with("/certificate"));
+    assert!(matches!(
+        failure,
+        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }
     ));
 }
 
