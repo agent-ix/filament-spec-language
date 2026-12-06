@@ -4,31 +4,16 @@
 use fsl_replay::planner::{PairFreshness, PlannerResultPair, PAIR_FORMAT};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::sync::OnceLock;
 
 #[path = "../../examples/planner_result_v1.rs"]
 #[allow(dead_code, reason = "the example's producer is exercised directly")]
 mod runtime_example;
 
 fn pair_document() -> Value {
-    json!({
-        "format": PAIR_FORMAT,
-        "request": {
-            "format": "filament.planner-settlement/v1",
-            "package": "consumer@1",
-            "item": {"role": "composition", "node": {}},
-            "slots": [],
-            "guarantees": [{"request": {}, "result": {"value": "proved"}}],
-            "discharges": [{"slot": 4, "guarantee": 0}]
-        },
-        "result": {
-            "format": "filament.planner-result/v1",
-            "value": "proved",
-            "certification": "trusted",
-            "discharge": {
-                "discharges": [{"slot": 4, "by": {"guarantee": 0}, "extent": "bounded", "bounds": [{"max": 5}]}]
-            }
-        }
-    })
+    static PAIR: OnceLock<Value> = OnceLock::new();
+    PAIR.get_or_init(|| runtime_example::produce().expect("the real producer emits a pair"))
+        .clone()
 }
 
 #[trace("FR-530-AC-14", "FR-530-AC-18")]
@@ -39,21 +24,25 @@ fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() 
     assert_eq!(document["format"], PAIR_FORMAT);
     assert_eq!(pair.request()["format"], "filament.planner-settlement/v1");
     assert_eq!(pair.result()["format"], "filament.planner-result/v1");
-    assert!(pair.result()["value"].is_string());
+    assert_eq!(pair.result()["value"], "proved");
+    assert_eq!(
+        pair.request()["guarantees"].as_array().map(Vec::len),
+        Some(2)
+    );
+    let links = pair.result()["discharge"]["discharges"]
+        .as_array()
+        .expect("the result carries its discharge rows")
+        .iter()
+        .filter_map(|entry| entry["by"]["guarantee"].as_u64())
+        .collect::<Vec<_>>();
+    assert_eq!(links, [0, 1]);
 }
 
 #[trace("FR-530-AC-15")]
 #[test]
 fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     let pair = PlannerResultPair::read(pair_document()).expect("the pair is valid");
-    let reordered = json!({
-        "discharges": [{"guarantee": 0, "slot": 4}],
-        "guarantees": [{"result": {"value": "proved"}, "request": {}}],
-        "slots": [],
-        "item": {"node": {}, "role": "composition"},
-        "package": "consumer@1",
-        "format": "filament.planner-settlement/v1"
-    });
+    let reordered = pair.request().clone();
     assert!(pair
         .same_request(&reordered)
         .expect("canonical bytes encode"));
@@ -63,7 +52,7 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     );
 
     let mut changed = reordered.clone();
-    changed["package"] = json!("consumer@2");
+    changed["package"] = json!("consumer@changed");
     assert!(!pair.same_request(&changed).expect("canonical bytes encode"));
     assert_eq!(
         pair.freshness(Some(&changed)).expect("compares"),
@@ -83,73 +72,88 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     let mut wrong_result = pair_document();
     wrong_result["result"]["format"] = json!("other");
     assert!(PlannerResultPair::read(wrong_result).is_err());
+    let mut wrong_item = pair_document();
+    wrong_item["result"]["item"]["node"]["package"] = json!("another-item");
+    assert!(PlannerResultPair::read(wrong_item).is_err());
+    let mut missing_result_member = pair_document();
+    missing_result_member["result"]
+        .as_object_mut()
+        .expect("result object")
+        .remove("basis");
+    assert!(PlannerResultPair::read(missing_result_member).is_err());
 }
 
 #[trace("FR-530-AC-16")]
 #[test]
 fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
     let valid = pair_document();
-    assert!(PlannerResultPair::read(valid.clone()).is_ok());
+    let pair = PlannerResultPair::read(valid.clone()).expect("the real pair is structurally valid");
+    runtime_example::validate_pair(valid.clone()).expect("the planner admits its selected links");
 
     let mut missing = valid.clone();
-    missing["request"]["discharges"] = json!([]);
+    missing["request"]["guarantees"] = json!([]);
     assert!(PlannerResultPair::read(missing).is_err());
 
     let mut out_of_range = valid.clone();
-    out_of_range["result"]["discharge"]["discharges"][0]["by"]["guarantee"] = json!(1);
+    out_of_range["result"]["discharge"]["discharges"][0]["by"]["guarantee"] = json!(9);
     assert!(PlannerResultPair::read(out_of_range).is_err());
 
     let mut duplicate_slot = valid.clone();
-    duplicate_slot["request"]["discharges"] = json!([
-        {"slot": 4, "guarantee": 0},
-        {"slot": 4, "guarantee": 0}
-    ]);
+    let first = duplicate_slot["result"]["discharge"]["discharges"][0].clone();
+    duplicate_slot["result"]["discharge"]["discharges"]
+        .as_array_mut()
+        .expect("result rows")
+        .push(first);
     assert!(PlannerResultPair::read(duplicate_slot).is_err());
 
-    let mut wrong_slot = valid;
-    wrong_slot["request"]["discharges"][0]["slot"] = json!(3);
+    let mut wrong_slot = valid.clone();
+    wrong_slot["result"]["discharge"]["discharges"][0]["slot"] = json!(0);
     assert!(PlannerResultPair::read(wrong_slot).is_err());
+
+    let original_request = pair.request().clone();
+    let mut wrong_but_in_range = valid;
+    wrong_but_in_range["result"]["discharge"]["discharges"][0]["by"]["guarantee"] = json!(1);
+    let forged = PlannerResultPair::read(wrong_but_in_range.clone())
+        .expect("the changed reference remains in range");
+    assert_eq!(
+        forged
+            .freshness(Some(&original_request))
+            .expect("compares request only"),
+        PairFreshness::Current
+    );
+    assert!(runtime_example::validate_pair(wrong_but_in_range).is_err());
 }
 
 #[trace("FR-530-AC-17", "FR-530-AC-18")]
 #[test]
 fn stale_classification_never_rewrites_the_retained_result() {
-    let document = pair_document();
+    let (document, reference) = runtime_example::produce_with_reference()
+        .expect("the real producer and independent FR-492 route settle");
     let pair = PlannerResultPair::read(document.clone()).expect("the pair is valid");
     let result = pair.result().clone();
-    let changed = json!({
-        "format": "filament.planner-settlement/v1",
-        "package": "consumer@changed",
-        "item": {"role": "composition", "node": {}},
-        "slots": [],
-        "guarantees": [{"request": {}, "result": {"value": "proved"}}],
-        "discharges": [{"slot": 4, "guarantee": 0}]
-    });
+    assert_eq!(pair.result(), &reference);
+    assert_eq!(pair.result()["value"], "proved");
+
+    let failed = runtime_example::produce_unsupported().expect("unsupported premise path settles");
+    let failed = PlannerResultPair::read(failed).expect("the failed premise pair reads back");
+    assert_eq!(
+        failed.request()["slots"][0]["result"]["result"]["result"],
+        "unsupported"
+    );
+
+    let (refuted_document, refuted_reference) = runtime_example::produce_refuted_with_reference()
+        .expect("the real interface mismatch produces a counterexample");
+    let refuted = PlannerResultPair::read(refuted_document)
+        .expect("the refuted pair reads back with its counterexample");
+    assert_eq!(refuted.result(), &refuted_reference);
+    assert_eq!(refuted.result()["value"], "refuted");
+    assert_eq!(refuted.result()["mismatch"]["reason"], "absent");
+
+    let mut changed = pair.request().clone();
+    changed["package"] = json!("different-package");
     assert_eq!(
         pair.freshness(Some(&changed)).expect("comparison"),
         PairFreshness::Stale
     );
     assert_eq!(pair.result(), &result);
-    assert_eq!(pair.result()["value"], "proved");
-    assert_eq!(pair.result()["certification"], "trusted");
-    assert_eq!(
-        pair.result()["discharge"]["discharges"][0]["bounds"][0]["max"],
-        5
-    );
-
-    for value in [
-        "proved",
-        "refuted",
-        "unsupported",
-        "incomplete",
-        "inconclusive",
-        "failed",
-    ] {
-        let mut document = pair_document();
-        document["result"]["value"] = json!(value);
-        document["result"]["cause"] = json!({"code": format!("{value}-cause")});
-        let original = document["result"].clone();
-        let retained = PlannerResultPair::read(document).expect("result is preserved");
-        assert_eq!(retained.result(), &original);
-    }
 }

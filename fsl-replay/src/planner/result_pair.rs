@@ -86,7 +86,9 @@ impl PlannerResultPair {
         Self::from_documents(request, result)
     }
 
-    /// Admit an envelope's shape and its result-to-request guarantee links.
+    /// Read the envelope's structural shape and direct guarantee references.
+    /// Call [`Self::admit_request`] with the owning package before treating a
+    /// result as admitted evidence or persisting it.
     #[implements("FR-530-AC-15", "FR-530-AC-16")]
     pub fn read(document: Value) -> Result<Self, PlannerResultPairError> {
         let top = object(&document, "")?;
@@ -147,9 +149,10 @@ impl PlannerResultPair {
         }
     }
 
-    /// Re-admit the stored request with the public FR-492 reader. This checks
-    /// request structure and premise records, but does not settle or re-check
-    /// any theorem.
+    /// Re-admit the stored request with the public FR-492 reader, then verify
+    /// guarantee links using the planner's existing FR-489 selection rule.
+    /// The check uses only the admitted premise records; it does not invoke a
+    /// theorem checker or obtain new evidence.
     #[implements("FR-530-AC-16")]
     pub fn admit_request(
         &self,
@@ -159,13 +162,16 @@ impl PlannerResultPair {
         budget: Budget,
     ) -> Result<SettlementRequest, PlannerResultPairError> {
         let bytes = encode_value(&self.request)?;
-        Ok(read_settlement_request_with_budget(
-            package,
-            dependencies,
-            &bytes,
-            limits,
-            budget,
-        )?)
+        let request =
+            read_settlement_request_with_budget(package, dependencies, &bytes, limits, budget)?;
+        // Reuse FR-489's planner-owned selection rule over the already
+        // admitted premise records. This does not invoke a theorem checker or
+        // obtain new evidence; it verifies that every retained pool link is
+        // the one the planner selects for this request.
+        let selected =
+            settle(package, &request, budget, CertificationPolicy::AdmitAny)?.to_wire()?;
+        validate_selected_guarantee_links(&self.result, &selected)?;
+        Ok(request)
     }
 
     #[implements("FR-530-AC-15", "FR-530-AC-16")]
@@ -176,12 +182,76 @@ impl PlannerResultPair {
         if result.get("format").and_then(Value::as_str) != Some("filament.planner-result/v1") {
             return Err(PlannerResultPairError::Invalid("/result/format"));
         }
+        validate_result_shape(&request, &result)?;
         validate_guarantee_links(&request, &result)?;
         // Reject values that cannot participate in the FR-259 canonical
         // identity comparison at the boundary where the pair is admitted.
         encode_value(&request)?;
         Ok(Self { request, result })
     }
+}
+
+#[implements("FR-530-AC-15", "FR-530-AC-16")]
+fn validate_result_shape(request: &Value, result: &Value) -> Result<(), PlannerResultPairError> {
+    let request_item = object(
+        request
+            .get("item")
+            .ok_or(PlannerResultPairError::Invalid("/request/item"))?,
+        "/request/item",
+    )?;
+    exact_members(request_item, &["role", "node"], "/request/item")?;
+    if !request_item.get("role").is_some_and(Value::is_string)
+        || !request_item.get("node").is_some_and(Value::is_object)
+        || !request.get("package").is_some_and(Value::is_string)
+    {
+        return Err(PlannerResultPairError::Invalid("/request/item"));
+    }
+    if request_item.get("role").and_then(Value::as_str) == Some("composition")
+        && !result.get("discharge").is_some_and(Value::is_object)
+    {
+        return Err(PlannerResultPairError::Invalid("/result/discharge"));
+    }
+    let request_slots = request
+        .get("slots")
+        .and_then(Value::as_array)
+        .ok_or(PlannerResultPairError::Invalid("/request/slots"))?;
+    let result_item = object(
+        result
+            .get("item")
+            .ok_or(PlannerResultPairError::Invalid("/result/item"))?,
+        "/result/item",
+    )?;
+    exact_members(result_item, &["role", "node"], "/result/item")?;
+    if result.get("item") != request.get("item") {
+        return Err(PlannerResultPairError::Invalid("/result/item"));
+    }
+    if !result.get("value").is_some_and(Value::is_string)
+        || !result.get("basis").is_some_and(Value::is_string)
+    {
+        return Err(PlannerResultPairError::Invalid("/result"));
+    }
+    let result_slots = result
+        .get("slots")
+        .and_then(Value::as_array)
+        .ok_or(PlannerResultPairError::Invalid("/result/slots"))?;
+    if result_slots.len() != request_slots.len() {
+        return Err(PlannerResultPairError::Invalid("/result/slots"));
+    }
+    for (index, (request_slot, result_slot)) in request_slots.iter().zip(result_slots).enumerate() {
+        let request_slot = object(request_slot, "/request/slots")?;
+        let result_slot = object(result_slot, "/result/slots")?;
+        let role = request_slot
+            .get("role")
+            .and_then(Value::as_str)
+            .ok_or(PlannerResultPairError::Invalid("/request/slots"))?;
+        if result_slot.get("slot").and_then(Value::as_u64) != u64::try_from(index).ok()
+            || result_slot.get("role").and_then(Value::as_str) != Some(role)
+            || !result_slot.get("value").is_some_and(Value::is_string)
+        {
+            return Err(PlannerResultPairError::Invalid("/result/slots"));
+        }
+    }
+    Ok(())
 }
 
 #[implements("FR-530-AC-16")]
@@ -196,16 +266,15 @@ fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), Plann
         .ok_or(PlannerResultPairError::Invalid(
             "/result/discharge/discharges",
         ))?;
-    let request_entries = match request.get("discharges") {
-        None => &[][..],
-        Some(Value::Array(entries)) => entries.as_slice(),
-        Some(_) => return Err(PlannerResultPairError::Invalid("/request/discharges")),
-    };
     let guarantees = match request.get("guarantees") {
         None => &[][..],
         Some(Value::Array(entries)) => entries.as_slice(),
         Some(_) => return Err(PlannerResultPairError::Invalid("/request/guarantees")),
     };
+    let slots = request
+        .get("slots")
+        .and_then(Value::as_array)
+        .ok_or(PlannerResultPairError::Invalid("/request/slots"))?;
     let mut seen_result_slots = BTreeSet::new();
     for entry in result_entries {
         let pointer = "/result/discharge/discharges";
@@ -227,21 +296,53 @@ fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), Plann
                 .as_u64()
                 .and_then(|value| usize::try_from(value).ok())
                 .ok_or(PlannerResultPairError::Invalid(pointer))?;
-            if guarantees.get(guarantee).is_none() {
-                return Err(PlannerResultPairError::Invalid(pointer));
-            }
-            let mut slot_links = request_entries
-                .iter()
-                .filter(|candidate| candidate.get("slot").and_then(Value::as_u64) == Some(slot));
-            let Some(link) = slot_links.next() else {
+            let slot_index =
+                usize::try_from(slot).map_err(|_| PlannerResultPairError::Invalid(pointer))?;
+            let Some(request_slot) = slots.get(slot_index) else {
                 return Err(PlannerResultPairError::Invalid(pointer));
             };
-            if slot_links.next().is_some()
-                || link.get("guarantee").and_then(Value::as_u64) != u64::try_from(guarantee).ok()
+            let request_role = request_slot.get("role").and_then(Value::as_str);
+            if guarantees.get(guarantee).is_none()
+                || !matches!(request_role, Some("rely" | "liveness-dependency"))
+                || entry.get("role").and_then(Value::as_str) != request_role
             {
                 return Err(PlannerResultPairError::Invalid(pointer));
             }
         }
+    }
+    Ok(())
+}
+
+#[implements("FR-530-AC-16")]
+fn validate_selected_guarantee_links(
+    retained: &Value,
+    selected: &Value,
+) -> Result<(), PlannerResultPairError> {
+    fn links(result: &Value) -> Result<Vec<(u64, u64)>, PlannerResultPairError> {
+        let Some(discharge) = result.get("discharge") else {
+            return Ok(Vec::new());
+        };
+        let discharge = object(discharge, "/result/discharge")?;
+        let entries = discharge
+            .get("discharges")
+            .and_then(Value::as_array)
+            .ok_or(PlannerResultPairError::Invalid(
+                "/result/discharge/discharges",
+            ))?;
+        entries
+            .iter()
+            .filter_map(|entry| {
+                let by = entry.get("by")?;
+                let guarantee = by.get("guarantee")?.as_u64()?;
+                let slot = entry.get("slot")?.as_u64()?;
+                Some(Ok((slot, guarantee)))
+            })
+            .collect()
+    }
+    if links(retained)? != links(selected)? {
+        return Err(PlannerResultPairError::Invalid(
+            "/result/discharge/discharges",
+        ));
     }
     Ok(())
 }

@@ -12,7 +12,10 @@ use fsl_package::{
     emit_checked, read_import_view, AdmittedPackages, CheckedPackage, EmitLimits, Import,
     V2ReadLimits,
 };
-use fsl_replay::planner::{dependency_graphs, Budget, PlannerResultPair, ReadLimits, FORMAT};
+use fsl_replay::planner::{
+    dependency_graphs, read_settlement_request_with_budget, settle, Budget, PlannerResultPair,
+    ReadLimits, FORMAT,
+};
 use fsl_replay::CertificationPolicy;
 use fsl_route::declaration::ItemPremise;
 use fsl_route::request::{RequestItem, RequestWriter};
@@ -41,6 +44,8 @@ const COMPONENTS: &str = "component Producer from P using M; component Consumer 
 const MEMBERS: &str = "guarantee Producer::Sends; guarantee Consumer::Done; \
     guarantee Producer::Counted; rely Consumer::Done on Producer::Counted; \
     depends Consumer::Done on Producer::Sends; supplies fair weak each M::Producer::send; ";
+const ABSENT_MEMBERS: &str = "guarantee Producer::Sends; guarantee Consumer::Done; \
+    rely Consumer::Done on Producer::Counted; supplies fair weak each M::Producer::send; ";
 
 struct Dependency {
     package: Arc<CheckedPackage>,
@@ -109,14 +114,14 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
     }
 }
 
-fn composition(producer: &Dependency, consumer: &Dependency) -> CheckedPackage {
+fn composition(producer: &Dependency, consumer: &Dependency, members: &str) -> CheckedPackage {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          profile q = \"filament.value.complete/v1\";\n\
          import \"test/producer\" as P; import \"test/consumer\" as Q;\n\
          function marker using q(): Boolean pure {{ true }}\n\
-         compose Sys rule assume-guarantee {{ {COMPONENTS}{MEMBERS}}}\n"
+         compose Sys rule assume-guarantee {{ {COMPONENTS}{members}}}\n"
     );
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -287,7 +292,21 @@ fn unsupported_entry(item: &RequestItem) -> Value {
     })
 }
 
-fn request(package: &CheckedPackage) -> (Vec<u8>, fsl_replay::planner::DependencyGraphs) {
+fn proved_entry(item: &RequestItem) -> Value {
+    json!({
+        "request_index": item.index().get(),
+        "backend": "verus",
+        "kind": item.kind().to_wire(),
+        "result": "proved",
+        "basis": {"type": "inductive", "depth": 1},
+        "certification": "certified",
+    })
+}
+
+fn request(
+    package: &CheckedPackage,
+    include_proved_pool: bool,
+) -> (Vec<u8>, fsl_replay::planner::DependencyGraphs) {
     let composition = &package.graph().compositions()[0];
     let declaration =
         fsl_replay::planner::PlannerDeclaration::from_package(package, composition.node())
@@ -307,17 +326,48 @@ fn request(package: &CheckedPackage) -> (Vec<u8>, fsl_replay::planner::Dependenc
                 let CompositionSlotKey::ComponentGuarantee(_) = key;
                 let route = items.iter().find(|item| item.declaration == *composition.node() && item.slot == Some(index)).expect("route writes each guarantee item");
                 let item_wire = request_item_wire(&route.item, Some(key), &slots);
-                slot["result"] = json!({"request": item_wire, "result": unsupported_entry(&route.item)});
+                let result = if include_proved_pool {
+                    proved_entry(&route.item)
+                } else {
+                    unsupported_entry(&route.item)
+                };
+                slot["result"] = json!({"request": item_wire, "result": result});
             }
             slot
         })
         .collect();
-    let wire = json!({
+    let mut wire = json!({
         "format": FORMAT,
         "package": package.graph().package_name(),
         "item": {"role": declaration.role().as_str(), "node": node_wire(declaration.node())},
         "slots": slot_values,
     });
+    if include_proved_pool {
+        let guarantees: Vec<Value> = [2_usize, 0]
+            .into_iter()
+            .map(|index| {
+                let route = items
+                    .iter()
+                    .find(|item| {
+                        item.declaration == *composition.node() && item.slot == Some(index)
+                    })
+                    .expect("the component guarantee has a route item");
+                let key = slots
+                    .get(index)
+                    .and_then(|slot| slot.key.as_ref())
+                    .expect("the component guarantee has a slot key");
+                json!({
+                    "request": request_item_wire(&route.item, Some(key), &slots),
+                    "result": proved_entry(&route.item),
+                })
+            })
+            .collect();
+        wire["guarantees"] = Value::Array(guarantees);
+        wire["discharges"] = json!([
+            {"slot": 3, "guarantee": 0},
+            {"slot": 4, "guarantee": 1}
+        ]);
+    }
     let dependencies = dependency_graphs(package, EmitLimits::new(1 << 26))
         .expect("the checked dependency graphs are available");
     (
@@ -328,11 +378,43 @@ fn request(package: &CheckedPackage) -> (Vec<u8>, fsl_replay::planner::Dependenc
 
 #[implements("FR-530-AC-14")]
 pub fn produce() -> Result<Value, Box<dyn std::error::Error>> {
-    let producer = dependency("test/producer", PRODUCER);
-    let consumer = dependency("test/consumer", CONSUMER);
-    let package = composition(&producer, &consumer);
-    let (request_bytes, dependencies) = request(&package);
-    let pair: PlannerResultPair = PlannerResultPair::settle_pair(
+    Ok(produce_with_reference()?.0)
+}
+
+/// Emit a supported producer result and an independently settled FR-492
+/// result for integration assertions.
+pub fn produce_with_reference() -> Result<(Value, Value), Box<dyn std::error::Error>> {
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let admitted = read_settlement_request_with_budget(
+        &package,
+        &dependencies,
+        &request_bytes,
+        &ReadLimits::default(),
+        Budget::default(),
+    )?;
+    let reference = settle(
+        &package,
+        &admitted,
+        Budget::default(),
+        CertificationPolicy::AdmitAny,
+    )?
+    .to_wire()?;
+    let pair = PlannerResultPair::settle_pair(
+        &package,
+        &dependencies,
+        &request_bytes,
+        &ReadLimits::default(),
+        Budget::default(),
+        CertificationPolicy::AdmitAny,
+    )?;
+    Ok((pair.to_wire(), reference))
+}
+
+/// Keep an unsupported-premise composition path available alongside the
+/// supported pool-backed example.
+pub fn produce_unsupported() -> Result<Value, Box<dyn std::error::Error>> {
+    let (package, request_bytes, dependencies) = producer_input(false, MEMBERS)?;
+    let pair = PlannerResultPair::settle_pair(
         &package,
         &dependencies,
         &request_bytes,
@@ -341,6 +423,67 @@ pub fn produce() -> Result<Value, Box<dyn std::error::Error>> {
         CertificationPolicy::AdmitAny,
     )?;
     Ok(pair.to_wire())
+}
+
+/// Emit a refuted composition with its real interface counterexample and an
+/// independently settled FR-492 result for preservation assertions.
+pub fn produce_refuted_with_reference() -> Result<(Value, Value), Box<dyn std::error::Error>> {
+    let (package, request_bytes, dependencies) = producer_input(false, ABSENT_MEMBERS)?;
+    let admitted = read_settlement_request_with_budget(
+        &package,
+        &dependencies,
+        &request_bytes,
+        &ReadLimits::default(),
+        Budget::default(),
+    )?;
+    let reference = settle(
+        &package,
+        &admitted,
+        Budget::default(),
+        CertificationPolicy::AdmitAny,
+    )?
+    .to_wire()?;
+    let pair = PlannerResultPair::settle_pair(
+        &package,
+        &dependencies,
+        &request_bytes,
+        &ReadLimits::default(),
+        Budget::default(),
+        CertificationPolicy::AdmitAny,
+    )?;
+    Ok((pair.to_wire(), reference))
+}
+
+/// Admit a consumer-supplied pair against the producer package and the
+/// planner's selected FR-489 guarantee evidence.
+pub fn validate_pair(document: Value) -> Result<(), Box<dyn std::error::Error>> {
+    let (package, _, dependencies) = producer_input(true, MEMBERS)?;
+    let pair = PlannerResultPair::read(document)?;
+    pair.admit_request(
+        &package,
+        &dependencies,
+        &ReadLimits::default(),
+        Budget::default(),
+    )?;
+    Ok(())
+}
+
+fn producer_input(
+    include_proved_pool: bool,
+    members: &str,
+) -> Result<
+    (
+        CheckedPackage,
+        Vec<u8>,
+        fsl_replay::planner::DependencyGraphs,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let producer = dependency("test/producer", PRODUCER);
+    let consumer = dependency("test/consumer", CONSUMER);
+    let package = composition(&producer, &consumer, members);
+    let (request_bytes, dependencies) = request(&package, include_proved_pool);
+    Ok((package, request_bytes, dependencies))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
