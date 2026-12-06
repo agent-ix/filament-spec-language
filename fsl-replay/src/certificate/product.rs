@@ -339,9 +339,6 @@ pub enum ProductClosureRefusal {
         /// The original typed owner denial.
         failure: OutputAdmissionFailure,
     },
-    /// Request-owned settlement could not retain a replay or terminal value.
-    #[error("model-check settlement failed: {0}")]
-    Settlement(#[from] crate::model_check::settle::ModelCheckSettlementError),
     /// The product could not be constructed or expanded.
     #[error("hyper certificate recomputation failed: {0}")]
     Recompute(&'static str),
@@ -359,7 +356,6 @@ impl ProductClosureRefusal {
             | Self::FamilyIncomplete(_)
             | Self::Input(_)
             | Self::OutputAdmission { .. }
-            | Self::Settlement(_)
             | Self::Recompute(_) => None,
         }
     }

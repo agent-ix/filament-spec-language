@@ -1138,8 +1138,8 @@ impl Run<'_, '_> {
             &certificate,
             output_owner,
             cancel,
-            |payload, _output_owner| {
-                allocation.capture(replay_protocol_over(&inputs, shape, payload))
+            |payload, output_owner| {
+                allocation.capture(replay_protocol_over(&inputs, shape, payload, output_owner))
             },
         );
         if let Some(record) = allocation.take() {
@@ -1576,7 +1576,7 @@ impl<'a> PackageFiniteReplay<'a> {
             &certificate,
             output_owner,
             cancel,
-            |payload, _output_owner| {
+            |payload, output_owner| {
                 allocation.capture((|| {
                     let (wire, envelope) = request_and_envelope(
                         WireParts {
@@ -1590,6 +1590,7 @@ impl<'a> PackageFiniteReplay<'a> {
                         },
                         shape,
                         payload,
+                        output_owner,
                     )?;
                     fsl_replay::replay_protocol_trace_from_package(
                         wire,

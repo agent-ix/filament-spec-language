@@ -1652,8 +1652,12 @@ pub struct TimedRefinementItem<'a, S> {
 }
 
 /// The replay of a timed refinement counterexample (FR-145).
-pub type RefinementReplayFn<'a> =
-    dyn FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal> + 'a;
+pub type RefinementReplayFn<'a> = dyn FnOnce(
+        &TemporalCounterexample,
+        &Cancel,
+        &mut OutputAdmission,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>
+    + 'a;
 
 /// The `temporal-satisfaction` refinement item over a `time dense`
 /// concrete subject, run on EN-6 and settled by `settle_timed_refinement`.
@@ -1719,7 +1723,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                             cancel,
                         )
                     },
-                    replay,
+                    |payload, output_owner| replay(payload, cancel, output_owner),
                 );
                 let record = match record {
                     Ok(record) => record,
