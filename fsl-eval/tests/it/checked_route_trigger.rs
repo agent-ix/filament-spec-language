@@ -380,21 +380,29 @@ fn a_delivery_has_no_member_that_could_stand_for_identity_and_order_is_not_ident
         let mut asked = request(&env, at_t0(&[]));
         asked.deliveries = deliveries;
         asked.trigger = Some(ident(IDA));
-        let mut seen: Vec<_> = assess(&env, &asked, &[])
-            .result()
+        assess(&env, &asked, &[])
+    };
+    fn seen(
+        result: &EvidenceResult,
+    ) -> Vec<(
+        Vec<u8>,
+        usize,
+        &fsl_eval::temporal::evidence::CaptureEnvironment,
+    )> {
+        let mut seen: Vec<_> = result
             .instances
-            .into_iter()
+            .iter()
             .map(|instance| {
                 (
                     instance.identity.as_bytes().to_vec(),
                     instance.receipts.len(),
-                    instance.environment,
+                    &instance.environment,
                 )
             })
             .collect();
         seen.sort_by(|left, right| left.0.cmp(&right.0));
         seen
-    };
+    }
     let forward = in_order(vec![
         arrival(IDA, "r1", "p", "5"),
         arrival(IDB, "r1", "p", "5"),
@@ -405,8 +413,10 @@ fn a_delivery_has_no_member_that_could_stand_for_identity_and_order_is_not_ident
         arrival(IDB, "r1", "p", "5"),
         arrival(IDA, "r1", "p", "5"),
     ]);
-    assert_eq!(forward.len(), 3);
-    assert_eq!(forward, backward);
+    let forward_seen = seen(forward.result());
+    let backward_seen = seen(backward.result());
+    assert_eq!(forward_seen.len(), 3);
+    assert_eq!(forward_seen, backward_seen);
 }
 
 fn env_with_two_controls() -> Env {
@@ -470,8 +480,9 @@ fn refusals_leave_no_state_and_the_identity_then_activates() {
         let mut seed = request(&env, at_t0(&[]));
         seed.deliveries = vec![arrival(IDB, "r1", "p", "5")];
         seed.trigger = Some(ident(IDB));
-        assess(&env, &seed, &[]).result()
+        assess(&env, &seed, &[])
     };
+    let seed = seed.result();
     let before = seed.ledger.clone();
     let mut absent = request(&env, at_t0(&[]));
     absent.deliveries = vec![arrival(IDA, "r1", "p", "5")];
