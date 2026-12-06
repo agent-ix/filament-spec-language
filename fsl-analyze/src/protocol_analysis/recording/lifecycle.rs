@@ -13,6 +13,8 @@ use super::{Observation, ObservationKind, RecordingRefusal};
 /// Closure and decided rows remain owned by the same RecordingAssessment.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AdmittedRecording {
+    pub(super) original_indices: Option<Vec<usize>>,
+    pub(super) original_count: usize,
     pub(super) join_tables: Option<super::JoinTables>,
     pub(super) input_bytes: usize,
     pub(super) recording_identity: Option<fsl_semantics::model::observation::DocumentRef>,
@@ -29,7 +31,6 @@ pub(crate) struct AdmittedRecording {
 #[derive(Debug, Eq, PartialEq)]
 pub struct RecordingNativeFacts {
     admitted: Option<AdmittedRecording>,
-    original_indices: Option<Vec<usize>>,
     original_count: usize,
     selected: Option<SelectedWorkflow>,
     authority: NativeAuthority,
@@ -75,7 +76,9 @@ impl RecordingNativeFacts {
         self.admitted.as_ref()
     }
     pub(super) fn original_observation_indices(&self) -> Option<&[usize]> {
-        self.original_indices.as_deref()
+        self.admitted
+            .as_ref()
+            .and_then(|admitted| admitted.original_indices.as_deref())
     }
     pub(super) fn original_observation_count(&self) -> usize {
         self.original_count
@@ -473,7 +476,7 @@ pub(super) fn first_difference(left: &Observation, right: &Observation) -> Optio
     match (&left.occurrence, &right.occurrence) {
         (Some(a), Some(b)) if a.path != b.path => return Some("occurrence/path".to_owned()),
         (Some(a), Some(b)) if a.ordinal != b.ordinal => {
-            return Some("occurrence/ordinal".to_owned())
+            return Some("occurrence/ordinal".to_owned());
         }
         (None, Some(_)) | (Some(_), None) => return Some("occurrence".to_owned()),
         _ => {}
@@ -610,6 +613,8 @@ mod tests {
         let mut document: super::super::RecordingDocument = serde_json::from_slice(&bytes).unwrap();
         super::super::bind_evidence_ranges(&mut document, &bytes).unwrap();
         AdmittedRecording {
+            original_indices: None,
+            original_count: document.observations.len(),
             join_tables: match document.join_tables {
                 std::borrow::Cow::Owned(tables) => Some(tables),
                 std::borrow::Cow::Borrowed(_) => None,
@@ -1223,7 +1228,7 @@ fn evidence_with(
                 ))
             } else {
                 Ok(None)
-            }
+            };
         }
     };
     let Some(raw) = observation.evidence.as_ref() else {
@@ -1817,7 +1822,14 @@ fn inspect_origin<'p, M: MemoryModel>(
         prefix.reserve_items(&mut by_step[step], 1)?;
         by_step[step].push(position);
     }
-    if let Some(authority) = inspect_communications(prefix, document, original_indices, prepared)? {
+    if let Some(authority) = inspect_communications(
+        system,
+        prefix,
+        instance,
+        document,
+        original_indices,
+        prepared,
+    )? {
         return Ok(authority);
     }
     if let Some(authority) = inspect_effect_sources(
@@ -1847,15 +1859,23 @@ fn inspect_origin<'p, M: MemoryModel>(
                 | StepKind::Recommend
                 | StepKind::Spawn
                 | StepKind::Retire
-                | StepKind::Duplicate
                 | StepKind::Lose
                 | StepKind::Timeout
         ) {
             return Ok(incomplete());
         }
-        if by_step[step]
-            .iter()
-            .all(|position| document.observations[*position].kind == ObservationKind::Activate)
+        let covered_copy = if transition.kind() == StepKind::Duplicate {
+            duplicate_covered(prefix, document, original_indices, prepared, step)?
+        } else {
+            false
+        };
+        if transition.kind() == StepKind::Duplicate && !covered_copy {
+            return Ok(incomplete());
+        }
+        if !covered_copy
+            && by_step[step]
+                .iter()
+                .all(|position| document.observations[*position].kind == ObservationKind::Activate)
         {
             return Ok(incomplete());
         }
@@ -2691,17 +2711,22 @@ fn same_message<M: MemoryModel>(
         && a.node() == b.node()
         && same_path(prefix, a.path(), b.path())?)
 }
-
-/// Opaque recording keys associate actual native occurrences; their bytes are
-/// never interpreted as the native key encoding or generated from its ordinal.
+/// Bind opaque supplied message/delivery labels to actual occurrences without
+/// requiring distinct copies of one message to reuse the original delivery.
 fn inspect_communications<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
     prefix: &NativeProtocolPrefixView<'_, M>,
+    instance: u64,
     document: &AdmittedRecording,
     indices: &[usize],
     prepared: &PreparedLifecycle,
 ) -> Result<Option<NativeAuthority>, NativeProtocolPrefixRefusal> {
-    for (position, observation) in document.observations.iter().enumerate() {
+    let mut observations = document.observations.iter().enumerate();
+    loop {
         prefix.admit_work(1)?;
+        let Some((position, observation)) = observations.next() else {
+            break;
+        };
         if !matches!(
             observation.kind,
             ObservationKind::Send | ObservationKind::Receive
@@ -2711,23 +2736,15 @@ fn inspect_communications<M: MemoryModel>(
         let Some(step) = prepared.by_observation[indices[position]] else {
             return Ok(Some(incomplete()));
         };
-        let transition = prefix
-            .transition(step)
-            .ok_or(NativeProtocolPrefixRefusal::Fault(
-                "admitted communication transition",
-            ))?;
-        let Some(message) = transition
-            .message()
-            .or_else(|| transition.delivery().map(|key| key.message()))
-        else {
+        let Some((message, delivery)) = native_delivery(system, prefix, step, instance)? else {
             return Ok(Some(incomplete()));
         };
-        prefix.admit_work(document.input_bytes as u128 + 1)?;
-        let Some(label) = observation.keys.get("message") else {
-            return Ok(Some(incomplete()));
-        };
-        for (previous_position, previous) in document.observations[..position].iter().enumerate() {
-            prefix.admit_work(document.input_bytes as u128 + 1)?;
+        let mut previous = document.observations[..position].iter().enumerate();
+        loop {
+            prefix.admit_work(1)?;
+            let Some((previous_position, previous)) = previous.next() else {
+                break;
+            };
             if !matches!(
                 previous.kind,
                 ObservationKind::Send | ObservationKind::Receive
@@ -2737,21 +2754,15 @@ fn inspect_communications<M: MemoryModel>(
             let Some(previous_step) = prepared.by_observation[indices[previous_position]] else {
                 return Ok(Some(incomplete()));
             };
-            let previous_step =
-                prefix
-                    .transition(previous_step)
-                    .ok_or(NativeProtocolPrefixRefusal::Fault(
-                        "admitted communication transition",
-                    ))?;
-            let Some(previous_message) = previous_step
-                .message()
-                .or_else(|| previous_step.delivery().map(|key| key.message()))
+            let Some((previous_message, previous_delivery)) =
+                native_delivery(system, prefix, previous_step, instance)?
             else {
                 return Ok(Some(incomplete()));
             };
-            if (previous.keys.get("message") == Some(label))
-                != same_message(prefix, message, previous_message)?
-            {
+            let same_message = same_message(prefix, message, previous_message)?;
+            // Original admitted input bytes bound both JSON key comparisons.
+            prefix.admit_work(document.input_bytes as u128 * 2 + 1)?;
+            if (observation.keys.get("message") == previous.keys.get("message")) != same_message {
                 return Ok(Some(evidence_invalid_at(
                     prefix,
                     "/observations",
@@ -2759,65 +2770,47 @@ fn inspect_communications<M: MemoryModel>(
                     "keys/message",
                 )?));
             }
-            if let (Some(a), Some(b)) = (transition.delivery(), previous_step.delivery()) {
-                prefix.admit_work(document.input_bytes as u128 + 1)?;
-                let same_delivery =
-                    a.index() == b.index() && same_message(prefix, a.message(), b.message())?;
-                if (observation.keys.get("delivery") == previous.keys.get("delivery"))
-                    != same_delivery
-                {
-                    return Ok(Some(evidence_invalid_at(
-                        prefix,
-                        "/observations",
-                        indices[position],
-                        "keys/delivery",
-                    )?));
-                }
+            if (observation.keys.get("delivery") == previous.keys.get("delivery"))
+                != (same_message && delivery == previous_delivery)
+            {
+                return Ok(Some(evidence_invalid_at(
+                    prefix,
+                    "/observations",
+                    indices[position],
+                    "keys/delivery",
+                )?));
             }
         }
-        if observation.kind == ObservationKind::Send {
-            // A Send exposes its message occurrence, not a DeliveryIdentity.
-            // Only an actual correlated receive authenticates that offered label.
-            let mut matched = false;
-            for correlation in &document.correlations {
-                prefix.admit_work(1)?;
-                if correlation.send != position {
-                    continue;
-                }
-                let Some(receive) = document.observations.get(correlation.receive) else {
-                    continue;
-                };
-                let Some(receive_step) = prepared.by_observation[indices[correlation.receive]]
-                else {
-                    continue;
-                };
-                let Some(delivery) = prefix
-                    .transition(receive_step)
-                    .and_then(|step| step.delivery())
-                else {
-                    continue;
-                };
-                prefix.admit_work(document.input_bytes as u128 + 1)?;
-                if !same_message(prefix, message, delivery.message())?
-                    || observation.keys.get("delivery") != receive.keys.get("delivery")
-                {
-                    return Ok(Some(evidence_invalid_at(
-                        prefix,
-                        "/observations",
-                        indices[position],
-                        "keys/delivery",
-                    )?));
-                }
-                matched = true;
-            }
-            if !matched {
-                return Ok(Some(incomplete()));
-            }
+    }
+    let mut correlations = document.correlations.iter();
+    loop {
+        prefix.admit_work(1)?;
+        let Some(correlation) = correlations.next() else {
+            break;
+        };
+        let (Some(send_step), Some(receive_step)) = (
+            prepared.by_observation[indices[correlation.send]],
+            prepared.by_observation[indices[correlation.receive]],
+        ) else {
+            return Ok(Some(incomplete()));
+        };
+        let (Some((send_message, _)), Some((receive_message, _))) = (
+            native_delivery(system, prefix, send_step, instance)?,
+            native_delivery(system, prefix, receive_step, instance)?,
+        ) else {
+            return Ok(Some(incomplete()));
+        };
+        if !same_message(prefix, send_message, receive_message)? {
+            return Ok(Some(evidence_invalid_at(
+                prefix,
+                "/observations",
+                indices[correlation.receive],
+                "keys/message",
+            )?));
         }
     }
     Ok(None)
 }
-
 fn inspect_effect_sources<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &NativeProtocolPrefixView<'_, M>,
@@ -3275,14 +3268,90 @@ fn deciding_key<'a>(
     Ok(Some(key))
 }
 
+/// Remap original assessment references in place once, before its funded safe view.
+/// The admitted document's relations remain local to its compact input owner.
+fn remap_assessment_to_original(
+    assessment: &mut super::RecordingAssessment,
+    indices: &[usize],
+    charge: &mut MetadataCharge<'_>,
+) -> Result<(), RecordingRefusal> {
+    let index = |value: &mut usize, charge: &mut MetadataCharge<'_>| {
+        charge(ChargeKind::Work, 1)?;
+        *value = *indices.get(*value).ok_or_else(|| {
+            RecordingRefusal::fault(
+                "recording-original-indices",
+                "an assessment reference has its admitted observation",
+            )
+        })?;
+        Ok::<(), RecordingRefusal>(())
+    };
+    let mut rows = assessment.obligations.iter_mut();
+    loop {
+        charge(ChargeKind::Work, 1)?;
+        let Some(row) = rows.next() else {
+            break;
+        };
+        let mut witness = row.witness.iter_mut();
+        loop {
+            charge(ChargeKind::Work, 1)?;
+            let Some(value) = witness.next() else {
+                break;
+            };
+            index(value, charge)?;
+        }
+        if let Some(attempts) = row.attempt_outcomes.as_mut() {
+            let mut attempts = attempts.iter_mut();
+            loop {
+                charge(ChargeKind::Work, 1)?;
+                let Some(attempt) = attempts.next() else {
+                    break;
+                };
+                index(&mut attempt.observation, charge)?;
+            }
+        }
+        match &mut row.publication_key.occurrence {
+            super::Occurrence::Observed(value) => index(value, charge)?,
+            super::Occurrence::Communication { send, receive } => {
+                index(send, charge)?;
+                index(receive, charge)?;
+            }
+            super::Occurrence::EdgeObserved { source, target } => {
+                index(source, charge)?;
+                index(target, charge)?;
+            }
+            super::Occurrence::Static | super::Occurrence::NoObservation => {}
+        }
+    }
+    if let Some(position) = assessment.trace_position.as_mut() {
+        index(position, charge)?;
+    }
+    let mut facts = assessment.facts.iter_mut();
+    loop {
+        charge(ChargeKind::Work, 1)?;
+        let Some(fact) = facts.next() else {
+            break;
+        };
+        match fact {
+            super::RecordingFact::AttemptOutcome { observation, .. }
+            | super::RecordingFact::Recovery { observation, .. } => index(observation, charge)?,
+            super::RecordingFact::DuplicateBusinessEffect { .. }
+            | super::RecordingFact::ReplayedObservation { .. }
+            | super::RecordingFact::DuplicateDelivery { .. } => {}
+        }
+    }
+    // The kept map is strictly increasing; publication ordering and the retained
+    // decisive-row index therefore keep the same stable permutation.
+    Ok(())
+}
+
 /// Prepare the settled safe owner before any native/evidence phase can refuse.
 /// Admission fields remain absent until their actual retained storage is paid.
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     input: &super::CheckedPackage<'a, '_>,
     protocol: &super::CheckedProtocol<'a>,
     mut assessment: super::RecordingAssessment,
-    document: AdmittedRecording,
-    original_indices: Option<(&[usize], usize)>,
+    mut document: AdmittedRecording,
+    original_indices: Option<(Vec<usize>, usize)>,
     selected_execution: Option<&fsl_foundation::WorkflowInstanceKey>,
     selected_carrier: Option<&super::RecordingWorkflowBindings>,
     system: &ProtocolSystem<'a, M>,
@@ -3314,12 +3383,28 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             + std::mem::size_of::<RecordingNativeFacts>()
             + 4 * std::mem::size_of::<usize>()) as u128,
     )?;
+    let count = original_indices
+        .as_ref()
+        .map_or(document.observations.len(), |(_, count)| *count);
+    document.original_count = count;
+    if let Some((indices, _)) = original_indices {
+        charge(ChargeKind::Work, indices.len() as u128 * 2 + 1)?;
+        if indices.len() != document.observations.len()
+            || indices.iter().any(|index| *index >= count)
+            || indices.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(RecordingRefusal::fault(
+                "recording-original-indices",
+                "the original owner supplies sorted unique in-range indices",
+            ));
+        }
+        remap_assessment_to_original(&mut assessment, &indices, &mut charge)?;
+        document.original_indices = Some(indices);
+    }
     let deciding_key = deciding_key(&assessment, protocol, &mut charge)?;
     assessment.safe_output = Some(before_prefix(&assessment, &document, deciding_key)?);
-    let count = original_indices.map_or(document.observations.len(), |(_, count)| count);
     assessment.native = Some(Arc::new(RecordingNativeFacts {
         admitted: None,
-        original_indices: None,
         original_count: count,
         selected: None,
         authority: incomplete(),
@@ -3345,20 +3430,19 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             selected_carrier,
             protocol.on_each,
         )?;
-        let mut indices = Vec::new();
-        let length =
-            original_indices.map_or(document.observations.len(), |(indices, _)| indices.len());
-        metadata_reserve(&mut indices, length, &mut charge)?;
-        match original_indices {
-            Some((given, _)) => indices.extend_from_slice(given),
-            None => indices.extend(0..length),
+        if document.original_indices.is_none() {
+            let length = document.observations.len();
+            let mut indices = Vec::new();
+            metadata_reserve(&mut indices, length, &mut charge)?;
+            charge(ChargeKind::Work, length as u128)?;
+            indices.extend(0..length);
+            document.original_indices = Some(indices);
         }
-        Ok((selected, indices))
+        Ok(selected)
     })();
     match retained {
-        Ok((selected, indices)) => {
+        Ok(selected) => {
             facts.admitted = Some(document);
-            facts.original_indices = Some(indices);
             facts.selected = Some(selected);
         }
         Err(error) => facts.authority = NativeAuthority::OwnerRefused(error),
@@ -3417,14 +3501,46 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
     if !matches!(facts.authority, NativeAuthority::Incomplete { .. }) {
         return Ok(());
     }
-    let (Some(document), Some(indices)) =
-        (facts.admitted.as_mut(), facts.original_indices.as_ref())
-    else {
+    let Some(mut document) = facts.admitted.take() else {
         return Err(RecordingRefusal::fault(
             "recording-admitted-native-owner",
-            "retention completed with original admitted fields",
+            "retained original fields",
         ));
     };
+    let Some(indices) = document.original_indices.take() else {
+        facts.admitted = Some(document);
+        return Err(RecordingRefusal::fault(
+            "recording-admitted-native-owner",
+            "retained actual original indices",
+        ));
+    };
+    let result = qualify_native_document(
+        facts,
+        protocol,
+        bytes,
+        system,
+        original,
+        cancel,
+        locus,
+        &mut document,
+        &indices,
+    );
+    document.original_indices = Some(indices);
+    facts.admitted = Some(document);
+    result
+}
+
+fn qualify_native_document<'a, M: MemoryModel + 'static>(
+    facts: &mut RecordingNativeFacts,
+    protocol: &super::CheckedProtocol<'a>,
+    bytes: &[u8],
+    system: &ProtocolSystem<'a, M>,
+    original: &ReferenceBudget,
+    cancel: &Cancel,
+    locus: NativeJoinLocus,
+    document: &mut AdmittedRecording,
+    indices: &[usize],
+) -> Result<(), RecordingRefusal> {
     // Full N/final L is the only authority scope. A cut folded step does not
     // become a new native step, nor expose a future observation relationship.
     if document.observations.len() != facts.original_count {
@@ -3494,7 +3610,7 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
             return Err(RecordingRefusal::fault(
                 "recording-selected-native-owner",
                 "retained original selection",
-            ))
+            ));
         }
     };
     if let Err(error) = admit_carrier_with(
@@ -3539,4 +3655,135 @@ pub(super) fn qualify_native<'a, M: MemoryModel + 'static>(
         Ok(Err(error)) | Err(error) => classify_prefix(error, prepared),
     };
     Ok(())
+}
+/// Borrow the actual delivery occurrence. A Send obtains its appended entry
+/// from the original post-state; its supplied opaque label never names a slot.
+fn native_delivery<'p, M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    prefix: &NativeProtocolPrefixView<'p, M>,
+    step: usize,
+    instance: u64,
+) -> Result<
+    Option<(&'p fsl_eval::simulation::protocol::MessageOccurrence, u64)>,
+    NativeProtocolPrefixRefusal,
+> {
+    prefix.admit_work(1)?;
+    let transition = prefix
+        .transition(step)
+        .ok_or(NativeProtocolPrefixRefusal::Fault(
+            "original delivery transition",
+        ))?;
+    if let Some(delivery) = transition.delivery() {
+        return Ok(Some((delivery.message(), delivery.index())));
+    }
+    if transition.kind() != StepKind::Send {
+        return Ok(None);
+    }
+    let (Some(message), Some(flow)) = (transition.message(), transition.queue_flow()) else {
+        return Ok(None);
+    };
+    let Some(after) = prefix.checkpoint(step + 1) else {
+        return Err(NativeProtocolPrefixRefusal::Fault(
+            "original delivery post-state",
+        ));
+    };
+    let Some(instance_upper) = system.recording_instances(after).size_hint().1 else {
+        return Err(NativeProtocolPrefixRefusal::Fault(
+            "original instance lookup bound",
+        ));
+    };
+    // Fund each actual fixed-width instance lookup before the count/view call.
+    prefix.admit_work(instance_upper as u128 + 1)?;
+    let Some(queue_count) = system.recording_queue_count(after, instance) else {
+        return Ok(None);
+    };
+    prefix.admit_work(instance_upper as u128 + 1)?;
+    let Some(mut queues) = system.recording_queued_entries(after, instance) else {
+        return Ok(None);
+    };
+    // The exact upper includes empty queue containers. Each inner iterator's
+    // original length then covers its own entries before any next operation.
+    prefix.admit_work(queue_count as u128 + 1)?;
+    let mut found = None;
+    while let Some(mut entries) = queues.next() {
+        prefix.admit_work(entries.len() as u128 + 1)?;
+        while let Some((actual_message, delivery, bytes)) = entries.next() {
+            prefix.admit_work(bytes.len() as u128 + flow.entry.len() as u128 + 1)?;
+            if bytes == flow.entry && same_message(prefix, actual_message, message)? {
+                if found.is_some() {
+                    // Ambiguous retained entry ownership cannot authenticate a
+                    // supplied delivery label, even when its bytes are equal.
+                    return Ok(None);
+                }
+                found = Some((actual_message, delivery));
+            }
+        }
+    }
+    Ok(found)
+}
+/// Internal copies are covered through a genuine later correlated receive of
+/// the actual new delivery, rather than a new offered recording fact arm.
+fn duplicate_covered<M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    document: &AdmittedRecording,
+    indices: &[usize],
+    prepared: &PreparedLifecycle,
+    step: usize,
+) -> Result<bool, NativeProtocolPrefixRefusal> {
+    prefix.admit_work(1)?;
+    let transition = prefix
+        .transition(step)
+        .ok_or(NativeProtocolPrefixRefusal::Fault(
+            "original duplicate transition",
+        ))?;
+    if transition.kind() != StepKind::Duplicate {
+        return Ok(false);
+    }
+    let Some(copy) = transition.delivery() else {
+        return Ok(false);
+    };
+    let mut correlations = document.correlations.iter();
+    loop {
+        prefix.admit_work(1)?;
+        let Some(correlation) = correlations.next() else {
+            break;
+        };
+        let (Some(send), Some(receive)) = (
+            document.observations.get(correlation.send),
+            document.observations.get(correlation.receive),
+        ) else {
+            return Err(NativeProtocolPrefixRefusal::Fault(
+                "original correlated observations",
+            ));
+        };
+        if send.kind != ObservationKind::Send || receive.kind != ObservationKind::Receive {
+            continue;
+        }
+        let (Some(send_step), Some(receive_step)) = (
+            prepared.by_observation[indices[correlation.send]],
+            prepared.by_observation[indices[correlation.receive]],
+        ) else {
+            continue;
+        };
+        if send_step >= step || receive_step <= step {
+            continue;
+        }
+        let Some(send_message) = prefix.transition(send_step).and_then(|send| send.message())
+        else {
+            continue;
+        };
+        let Some(received) = prefix
+            .transition(receive_step)
+            .and_then(|receive| receive.delivery())
+        else {
+            continue;
+        };
+        if copy.index() == received.index()
+            && same_message(prefix, copy.message(), received.message())?
+            && same_message(prefix, copy.message(), send_message)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

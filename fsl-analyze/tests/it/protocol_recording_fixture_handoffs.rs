@@ -2,6 +2,7 @@
 //! Genuine compiler/package inputs for origin recording lifecycle fixtures.
 
 mod lifecycle;
+mod transport;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

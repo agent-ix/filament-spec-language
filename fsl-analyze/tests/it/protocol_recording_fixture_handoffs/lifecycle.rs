@@ -787,3 +787,106 @@ fn genuine_source_and_package_unique_applicable_definition_omission_and_wrong_ef
         },
     );
 }
+#[test]
+#[trace("FR-895-AC-58", "FR-895-AC-61", "FSpec-FR-737-AC-10")]
+fn genuine_source_and_package_incremental_preserves_permuted_original_indices() {
+    with_fixture_routes(|route, _, system, budget, cancel, definition| {
+        let mut recording = super::authored_retry_checkpoint(system, budget, cancel, definition);
+        // Forward, effect, event, activation, failed, retry, recovery remain in
+        // actual causal order; only their authored array positions change.
+        let old_to_original = [4usize, 1, 6, 2, 5, 0, 3];
+        let observations = recording["observations"].as_array_mut().unwrap();
+        let old = std::mem::take(observations);
+        let mut placed = vec![serde_json::Value::Null; old.len()];
+        for (position, mut observation) in old.into_iter().enumerate() {
+            if observation["kind"] == "activate" {
+                observation["evidence"]["trigger"] = serde_json::json!(old_to_original[2]);
+            }
+            placed[old_to_original[position]] = observation;
+        }
+        *observations = placed;
+        recording["local_order"]["w"] = serde_json::json!(old_to_original);
+        for binding in recording["lifecycle"]["bindings"].as_array_mut().unwrap() {
+            let old = usize::try_from(binding["observation"].as_u64().unwrap()).unwrap();
+            binding["observation"] = serde_json::json!(old_to_original[old]);
+        }
+        let selected =
+            WorkflowInstanceKey::try_new("test/workflow".into(), b"w-1".to_vec()).unwrap();
+        let (settled, prefixes) =
+            fsl_analyze::protocol_analysis::recording::recording_assessment_native_prefixes(
+                system,
+                &serde_json::to_vec(&recording).unwrap(),
+                &fsl_semantics::model::observation::DocumentRef {
+                    authority: "test".into(),
+                    identity: "permuted-recording".into(),
+                },
+                &Default::default(),
+                Some(&selected),
+                None,
+                budget,
+                cancel,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::PreparationOutput(0),
+                    form: "recording-permuted-incremental-fixture",
+                },
+            )
+            .unwrap_or_else(|error| panic!("{route}: {error}"));
+        let facts = settled.native_facts().unwrap();
+        assert!(
+            facts.owner_refusal().is_none(),
+            "{route}: {}",
+            diagnostic(facts)
+        );
+        assert!(
+            facts.evidence_refusal().is_none(),
+            "{route}: {}",
+            diagnostic(facts)
+        );
+        assert_eq!(
+            facts.instance_recovery().unwrap()[0].outcome,
+            ConformanceRecoveryOutcome::Recovered
+        );
+        let prefixes = prefixes.expect("all requested original prefix owners prepared");
+        assert_eq!(prefixes.len(), 7, "{route}");
+        assert!(std::sync::Arc::ptr_eq(&prefixes[6], &settled));
+        fn compensation(
+            assessment: &fsl_analyze::protocol_analysis::recording::RecordingAssessment,
+        ) -> &fsl_analyze::protocol_analysis::recording::RecordingObligation {
+            assessment
+                .obligations
+                .iter()
+                .find(|row| row.obligation.kind == "compensation")
+                .unwrap()
+        }
+        let failed = compensation(&prefixes[4]);
+        assert_eq!(
+            failed.witness,
+            [1, 5],
+            "original positions, not compact [0,3]: {route}"
+        );
+        assert_eq!(
+            failed.attempt_outcomes.as_ref().unwrap()[0].observation,
+            5,
+            "{route}"
+        );
+        let retry = compensation(&prefixes[5]);
+        assert_eq!(
+            retry.witness,
+            [1, 0, 5],
+            "effect first, then ORIGINAL array order: {route}"
+        );
+        let attempts = retry.attempt_outcomes.as_ref().unwrap();
+        assert_eq!(
+            (attempts[0].observation, attempts[0].outcome.as_str()),
+            (0, "successful")
+        );
+        assert_eq!(
+            (attempts[1].observation, attempts[1].outcome.as_str()),
+            (5, "failed")
+        );
+        assert_eq!(compensation(&settled).witness, [1, 0, 3, 5], "{route}");
+        for prefix in &prefixes[..6] {
+            assert!(prefix.native_facts().unwrap().instance_recovery().is_none());
+        }
+    });
+}

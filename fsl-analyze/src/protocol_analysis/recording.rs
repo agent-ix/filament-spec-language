@@ -1493,12 +1493,27 @@ pub(crate) fn assess_selected_recording_native<
         cancel,
         locus,
     )?;
+    let retained_indices = if let Some((indices, count)) = original_indices {
+        let mut charge = |kind, amount| {
+            fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)
+        };
+        let mut owned = causal_storage::<usize>(indices.len(), &mut charge)?;
+        charge(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            indices.len() as u128,
+        )?;
+        owned.extend_from_slice(indices);
+        Some((owned, count))
+    } else {
+        None
+    };
     let mut owner = lifecycle::retain_native(
         input,
         &protocol,
         assessment,
         document,
-        original_indices,
+        retained_indices,
         selected_execution_instance,
         selected_workflow_bindings,
         system,
@@ -1612,24 +1627,31 @@ pub(crate) fn assess_selected_recording_native_prefixes<
             RecordingRefusal::fault("recording-prefix-owner", "settled original predicate joins")
         })?;
         let order = causal_prefix_order_admitted(admitted, &mut charge)?;
-        let mut kept = causal_storage::<usize>(count, &mut charge)?;
         let mut ordered = order.iter().copied().enumerate();
         loop {
             charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
-            let Some((rank, original_index)) = ordered.next() else {
+            let Some((rank, _)) = ordered.next() else {
                 break;
             };
             if rank + 1 == count {
                 break;
             }
-            // Reserve happened once for the full actual capacity. Fixed-key
-            // insertion preserves compact array order, not physical step order.
-            charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                kept.len() as u128 + 1,
-            )?;
-            let at = kept.binary_search(&original_index).unwrap_or_else(|at| at);
-            kept.insert(at, original_index);
+            // Each prefix owns its actual map. Retain that map by move after
+            // ordinary admission; do not copy another map after the hook.
+            let mut kept = causal_storage::<usize>(rank + 1, &mut charge)?;
+            let mut included = order[..=rank].iter().copied();
+            loop {
+                charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+                let Some(index) = included.next() else {
+                    break;
+                };
+                charge(
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    kept.len() as u128 + 1,
+                )?;
+                let at = kept.binary_search(&index).unwrap_or_else(|at| at);
+                kept.insert(at, index);
+            }
             let filtered = prefix_population_funded(
                 population, admitted, &kept, system, original, cancel, locus,
             )?;
@@ -1657,7 +1679,7 @@ pub(crate) fn assess_selected_recording_native_prefixes<
                 &partial_protocol,
                 raw,
                 document,
-                Some((&kept, count)),
+                Some((kept, count)),
                 selected_execution_instance,
                 selected_workflow_bindings,
                 system,
@@ -2225,6 +2247,8 @@ fn assess_admitted_input<'tables>(
     sort_for_publication(&mut obligations);
     let facts = recording_facts(protocol, &document);
     let admitted = lifecycle::AdmittedRecording {
+        original_indices: None,
+        original_count: document.observations.len(),
         join_tables: match document.join_tables {
             Cow::Owned(tables) => Some(tables),
             Cow::Borrowed(_) => None,
