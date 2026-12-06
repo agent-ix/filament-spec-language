@@ -412,6 +412,9 @@ fn paid_urgency_retains_the_original_undefined_predicate_stop() {
         )
         .expect("sufficient original admission")
         .expect_err("a semantic undefined read remains a timed predicate stop");
+    let (TimedStop::Undecided(paid), TimedStop::Undecided(original)) = (paid, original) else {
+        panic!("both paths must retain the original undefined predicate stop");
+    };
     assert_eq!(
         paid, original,
         "site, object, cause and location survive admission adapters"
