@@ -264,7 +264,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     PredicateReading::False => truths.push(false),
                     PredicateReading::Refused(outcome) => {
                         return Err(ProbabilityWitnessError::Build(Box::new(
-                            crate::ExactProbBuildIssue::Predicate(outcome),
+                            crate::ExactProbBuildIssue::PredicateShared(outcome),
                         )));
                     }
                     PredicateReading::Undefined { cause, .. } => {

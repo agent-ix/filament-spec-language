@@ -532,7 +532,7 @@ fn holds<P: StatePredicate>(
             Err(ProbabilityDocumentError::UndefinedPredicate(cause))
         }
         PredicateReading::Refused(outcome) => Err(ProbabilityDocumentError::Build(Box::new(
-            crate::ExactProbBuildIssue::Predicate(outcome),
+            crate::ExactProbBuildIssue::PredicateShared(outcome),
         ))),
     }
 }

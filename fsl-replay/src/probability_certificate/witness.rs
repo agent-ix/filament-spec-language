@@ -445,7 +445,7 @@ mod randomized_entry_tests {
 }
 
 /// A replay could not complete; none of these outcomes contains a token.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ProbabilityWitnessError {
     /// Independent original-subject admission retained its native cause.
     Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
@@ -1558,7 +1558,7 @@ fn observes(
         Some(PredicateReading::True) => Ok(true),
         Some(PredicateReading::False) => Ok(false),
         Some(PredicateReading::Refused(outcome)) => Err(ProbabilityWitnessError::Build(Box::new(
-            crate::ExactProbBuildIssue::Predicate(outcome.clone()),
+            crate::ExactProbBuildIssue::PredicateShared(std::sync::Arc::clone(outcome)),
         ))),
         _ => Err(ExactProbabilityGraphError::ExpansionRefused.into()),
     }

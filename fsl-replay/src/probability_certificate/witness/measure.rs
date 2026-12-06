@@ -33,7 +33,7 @@ fn read(
             PredicateReading::True => Ok(true),
             PredicateReading::False => Ok(false),
             PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(Box::new(
-                crate::ExactProbBuildIssue::Predicate(outcome),
+                crate::ExactProbBuildIssue::PredicateShared(outcome),
             ))),
             PredicateReading::Undefined { .. } => Err(ProbabilityWitnessError::Refused),
         })
@@ -758,7 +758,7 @@ pub(super) fn replay_undefined(
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Refused(outcome) => {
                     return Err(ProbabilityWitnessError::Build(Box::new(
-                        crate::ExactProbBuildIssue::Predicate(outcome),
+                        crate::ExactProbBuildIssue::PredicateShared(outcome),
                     )))
                 }
                 PredicateReading::Undefined { cause, .. } => {

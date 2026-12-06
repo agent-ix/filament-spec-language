@@ -167,7 +167,7 @@ pub enum SampledWitnessReplay {
 }
 
 /// Why a witness is refused before it settles (FR-193 "Replay").
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum SampledWitnessRefusal {
     /// The original native initial-domain construction failed physically.
     #[error("{0:?}")]

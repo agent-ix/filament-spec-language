@@ -1312,7 +1312,7 @@ fn read_held(
         }
         [fsl_eval::simulation::model::PredicateReading::Refused(outcome)] => {
             Err(ProbabilityDocumentError::Build(Box::new(
-                crate::ExactProbBuildIssue::Predicate(outcome.clone()),
+                crate::ExactProbBuildIssue::PredicateShared(std::sync::Arc::clone(outcome)),
             )))
         }
         _ => Err(ProbabilityDocumentError::Malformed),
@@ -3149,7 +3149,9 @@ pub(super) fn refused_finding(
         return ProbabilityDocumentError::Cancelled(cause);
     }
     ProbabilityDocumentError::Build(Box::new(match finding.refused_evaluation() {
-        Some(evaluation) => crate::ExactProbBuildIssue::Predicate(evaluation.clone()),
+        Some(evaluation) => {
+            crate::ExactProbBuildIssue::PredicateShared(std::sync::Arc::clone(evaluation))
+        }
         None => crate::ExactProbBuildIssue::BrokenInvariant,
     }))
 }
@@ -4377,7 +4379,7 @@ mod tests {
                 assert_eq!(
                     refused_finding(&finding, &Cancel::new()),
                     ProbabilityDocumentError::Build(Box::new(
-                        crate::ExactProbBuildIssue::Predicate(evaluation.clone())
+                        crate::ExactProbBuildIssue::PredicateShared(std::sync::Arc::clone(evaluation))
                     ))
                 );
                 let cancel = Cancel::new();

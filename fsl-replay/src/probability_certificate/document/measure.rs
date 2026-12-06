@@ -882,7 +882,7 @@ fn enumerate(
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause))
                 }
                 PredicateReading::Refused(outcome) => Err(ProbabilityDocumentError::Build(
-                    Box::new(crate::ExactProbBuildIssue::Predicate(outcome)),
+                    Box::new(crate::ExactProbBuildIssue::PredicateShared(outcome)),
                 )),
             })
             .collect()
@@ -3047,7 +3047,7 @@ impl MeasurePayoffKind {
                 PredicateReading::True => Ok(true),
                 PredicateReading::False => Ok(false),
                 PredicateReading::Refused(outcome) => Err(ProbabilityDocumentError::Build(
-                    Box::new(crate::ExactProbBuildIssue::Predicate(outcome)),
+                    Box::new(crate::ExactProbBuildIssue::PredicateShared(outcome)),
                 )),
                 PredicateReading::Undefined { cause, .. } => {
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause))
