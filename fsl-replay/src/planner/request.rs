@@ -180,7 +180,7 @@ impl EnvironmentRecord {
 }
 
 /// What fills a slot.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum SlotFill {
     /// Nothing: the slot is unfilled, or settled by the planner.
     Unfilled,
@@ -192,7 +192,7 @@ pub enum SlotFill {
 
 /// One slot of a request, after admission equal to the derived slot of the
 /// same index in role and key.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RequestSlot {
     /// The slot's role.
     pub(crate) role: SlotRole,
