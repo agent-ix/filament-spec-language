@@ -304,6 +304,7 @@ struct ReadItem {
 }
 
 impl<'a> AnalyzeReadContext<'a> {
+    #[implements("FR-621-AC-35", "FR-621-AC-36")]
     pub(super) fn recording_result_error(&self, error: AnalyzeReadError) -> Box<RunError> {
         Box::new(RunError {
             cause: RunCause::RecordingResultRead(error),
