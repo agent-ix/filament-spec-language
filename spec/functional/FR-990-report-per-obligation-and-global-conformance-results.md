@@ -425,7 +425,22 @@ another item's failure to them. The original terminal and typed accounting,
 including an accounting error, remain privately unchanged. An originally Complete
 execution SHALL NOT be relabeled incomplete-input or replaced by this acquisition
 disposition; original partial owners keep their actual terminal and accounting
-applicability. Byte admission is shape-only and SHALL reject additional
+applicability. Only within the actual carrying contextual acquisition-failure
+display, an original partial/native-stop/lifecycle-evidence-refused owner whose
+privately retained accounting is `Err` SHALL omit the entire public accounting
+member while retaining that exact error privately and its actual terminal,
+category, cause and typed sources publicly. Original `Ok` accounting remains
+exact; an originally Complete acquisition display retains the two-field
+disposition accounting even when its private original accounting is `Err`.
+The shared reader SHALL admit only the corresponding finite partial failure
+shape with its carrying failure context; the original contextual reader SHALL
+also verify the original partial owner, stop/evidence provenance, actual Err and
+item/session association. A naked entry, original `Ok`, Complete execution or
+foreign context grants no omission. Present accounting retains its strict member,
+identity and settlement rules. No null, empty object, from-terminal reconstruction,
+successful accounting replacement or zero count repairs Err. Normal fresh result
+writing remains fail-closed on accounting error. This exception introduces no
+general non-proof accounting omission. Byte admission is shape-only and SHALL reject additional
 accounting members, backend/proof/result/summary members and mismatched identities
 or indices, without empty-array, zero or default repairs. A candidate acquisition
 display SHALL NOT substitute for the original native completion.
@@ -483,7 +498,7 @@ native stop, terminal and accounting before admitting a recording reference.
 | FR-990-AC-18 | Each `attempt_outcomes` child requires exactly `observation` and `outcome`: a nonnegative integer index and one of `successful`, `failed`, `timed-out`, `pending`. Missing or unknown child members, negative/fractional/string indices, null labels and aggregate recovery labels are rejected. Writers reject an unrecognized outcome instead of emitting a label the shared reader rejects. | Test |
 | FR-990-AC-19 | Complete recording items and complete incremental prefixes carry typed `instance_recovery` facts in exact workflow-instance-key order. A prefix whose original native terminal is declined/incomplete-input carries label `declined`, that terminal's existing typed `cause` and closed `{code,cause,detail}` diagnostic, retains its raw obligations, and omits the whole summary. A complete prefix cannot inherit another prefix's incomplete authority; a generic invalid-input diagnostic supplies no omission exception. | Test |
 
-| FR-990-AC-20 | Original source and genuine-package lifecycle-evidence refusals retain exact ordered independently admitted rows without global, summary or proofs. Recording evidence requires a matching typed Document diagnostic with the equal original recording reference, actual recording path or none and actual evidence pointer; selection evidence requires no document reference, the actual invocation path or none and fully attributed request pointer equal to terminal detail.member, preserving its disposition without result/cause and prefix without label/cause. Item, duplicated-terminal and prefix readers agree. Missing/mismatched document, catalog, details, malformed pointer and supplied global/summary reject; byte admission grants only shape. Same-session standalone and wrapper reads reject forged matching diagnostics over ordinary raw refusals or foreign original selections. Acquisition safe items retain exactly two identity accounting fields and actual pointer/outer locus; extra accounting/backend/proof/result/summary members reject. Actual cancellation, native-join denial, Key or Expansion::Key codec limit, allocation, overflow and poison retain the finite terminal/category/accounting/source forms above; completed missing-summary results reject. No native fact, terminal, zero, empty array or provenance is inferred from candidate JSON. | Test |
+| FR-990-AC-20 | Original source and genuine-package lifecycle-evidence refusals retain exact ordered independently admitted rows without global, summary or proofs. Recording evidence requires a matching typed Document diagnostic with the equal original recording reference, actual recording path or none and actual evidence pointer; selection evidence requires no document reference, the actual invocation path or none and fully attributed request pointer equal to terminal detail.member, preserving its disposition without result/cause and prefix without label/cause. Item, duplicated-terminal and prefix readers agree. Missing/mismatched document, catalog, details, malformed pointer and supplied global/summary reject; byte admission grants only shape. Same-session standalone and wrapper reads reject forged matching diagnostics over ordinary raw refusals or foreign original selections. Complete-owner acquisition safe items retain exactly two identity accounting fields even with private original accounting Err and retain actual pointer/outer locus; extra accounting/backend/proof/result/summary members reject. Actual cancellation, native-join denial, Key or Expansion::Key codec limit, allocation, overflow and poison retain the finite terminal/category/accounting/source forms above. Only an actual carrying acquisition failure display of an original partial/native-stop/lifecycle-evidence-refused owner with original accounting Err omits the entire public accounting member, preserving that Err privately and the actual terminal/category/cause/sources; original Ok stays exact and native/legacy items agree. Contextual reading rejects omission over original Ok, Complete execution, foreign item/session or a naked entry; null, empty object, successful replacement, from-terminal reconstruction and invented counters never repair Err. Normal writing remains fail-closed on accounting error; completed missing-summary results reject. No native fact, terminal, zero, empty array or provenance is inferred from candidate JSON. | Test |
 
 ## Dependencies
 
