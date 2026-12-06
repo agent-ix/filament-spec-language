@@ -718,6 +718,7 @@ fn settle_hyper_check_with(
 
 /// Whether the native verdict permits retaining its checked certificates.
 #[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
+#[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
 fn is_certified_proof(value: &TerminalValue) -> bool {
     matches!(value.proof_view(), Some((_, Certification::Certified)))
 }
