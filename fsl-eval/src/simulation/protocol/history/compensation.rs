@@ -476,6 +476,7 @@ mod tests {
                     modifies: vec!["v"],
                 }],
                 body: r#"
+record AttemptValue { ok: Boolean; }
 post Put using v on M::Cell::set { self.v = n }
 protocol Undoable using p over (c: M::Cell) on origin {
   role R on M::Cell;
@@ -485,15 +486,15 @@ protocol Undoable using p over (c: M::Cell) on origin {
     activate first (trigger: Boolean) when { trigger and saved } {
       capture flagged: Boolean = saved;
     }
-    within [0,10]; attempts 2 of Boolean;
-    retry (earlier: Boolean, later: Boolean) { earlier = later };
+    within [0,10]; attempts 2 of AttemptValue;
+    retry (earlier: AttemptValue, later: AttemptValue) { earlier.ok = later.ok };
     commit Main::Triggered;
     recover (recovered: Boolean) { recovered = saved and flagged };
   }
   run sequence Main {
     attempt Tried by R on M::Cell::set contracts [] as (tried: Boolean) { true };
     effect Applied of Main::Tried as (applied: Boolean) { applied };
-    event Triggered as (triggered: Boolean) { triggered };
+    commit Triggered by R as (confirmed: Boolean) { confirmed };
   }
   finish End as (finished: Boolean) { true };
 }

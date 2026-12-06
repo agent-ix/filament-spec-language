@@ -103,7 +103,7 @@ mod tests {
 protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
   capture saved: Boolean = opened;
   role R on M::Cell;
-  run sequence Main { event Observed as (record: Boolean) { record }; }
+  run sequence Main { event Observed by R as (reported: Boolean) { reported }; }
   finish End as (finished: Boolean) { true };
 }
 "#
