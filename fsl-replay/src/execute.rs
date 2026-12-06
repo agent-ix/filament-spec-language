@@ -846,6 +846,16 @@ impl ReplayRefusal {
             Self::OutputAdmission(failure) | Self::CertificateRetention { failure, .. } => {
                 Some(failure)
             }
+            Self::RuntimeValuePathComparison(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
+                    failure,
+                ),
+            ) => Some(failure),
+            Self::RuntimeValuePathComparison(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
+                    filament_exact::ValueFundingError::Policy(failure),
+                ),
+            ) => Some(failure),
             Self::ValueMaterialization(filament_exact::ValueFundingError::Policy(failure)) => {
                 Some(failure)
             }
@@ -859,6 +869,12 @@ impl ReplayRefusal {
     #[implements("FR-286-AC-43")]
     pub fn native_allocation_requested(&self) -> Option<usize> {
         match self {
+            Self::RuntimeValuePathComparison(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
+                    filament_exact::ValueFundingError::Allocation { requested },
+                ),
+            )
+            | Self::ReplayMaterializationHostAllocationFailed { requested } => Some(*requested),
             Self::WitnessCodec(error) => error.native_allocation_requested(),
             Self::ValueMaterialization(filament_exact::ValueFundingError::Allocation {
                 requested,
