@@ -1150,9 +1150,9 @@ fn an_instance_bound_atom_reads_only_its_own_instance() {
             also_held_by,
             ..
         } => {
-            assert_eq!(atom, p);
-            assert_eq!(instance, Some(id("t1")));
-            assert_eq!(also_held_by, [id("t2")]);
+            assert_eq!(*atom, p);
+            assert_eq!(instance.as_ref(), Some(&id("t1")));
+            assert_eq!(also_held_by.as_slice(), &[id("t2")]);
         }
         other => panic!("a missing valuation, not {other:?}"),
     }
