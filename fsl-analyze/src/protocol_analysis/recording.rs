@@ -1442,6 +1442,7 @@ pub(super) fn assess_selected_recording(
 
 /// Assess raw recording rows, retain their safe projection, then qualify against
 /// the same original native subject exactly once. Native facts never enter from a caller.
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(crate) fn assess_selected_recording_native<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,
@@ -1531,7 +1532,12 @@ pub(crate) fn assess_selected_recording_native<
 /// Retain every requested raw prefix before the one settled native qualification.
 /// None for prefixes means preparation refused; the retained settled owner carries
 /// that actual refusal and must not publish a successful empty incremental list.
-#[implements("FR-895-AC-58", "FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
+#[implements(
+    "FR-895-AC-58",
+    "FR-895-AC-61",
+    "FSpec-FR-737-AC-10",
+    "FSpec-FR-737-AC-11"
+)]
 pub(crate) fn assess_selected_recording_native_prefixes<
     'a,
     M: fsl_eval::simulation::protocol::MemoryModel + 'static,

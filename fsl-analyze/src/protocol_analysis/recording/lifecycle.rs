@@ -2713,6 +2713,7 @@ fn same_message<M: MemoryModel>(
 }
 /// Bind opaque supplied message/delivery labels to actual occurrences without
 /// requiring distinct copies of one message to reuse the original delivery.
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
 fn inspect_communications<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &NativeProtocolPrefixView<'_, M>,
@@ -3270,6 +3271,7 @@ fn deciding_key<'a>(
 
 /// Remap original assessment references in place once, before its funded safe view.
 /// The admitted document's relations remain local to its compact input owner.
+#[implements("FR-895-AC-61", "FR-895-AC-58")]
 fn remap_assessment_to_original(
     assessment: &mut super::RecordingAssessment,
     indices: &[usize],
@@ -3346,6 +3348,7 @@ fn remap_assessment_to_original(
 
 /// Prepare the settled safe owner before any native/evidence phase can refuse.
 /// Admission fields remain absent until their actual retained storage is paid.
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     input: &super::CheckedPackage<'a, '_>,
     protocol: &super::CheckedProtocol<'a>,
@@ -3658,6 +3661,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
 }
 /// Borrow the actual delivery occurrence. A Send obtains its appended entry
 /// from the original post-state; its supplied opaque label never names a slot.
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
 fn native_delivery<'p, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &NativeProtocolPrefixView<'p, M>,
@@ -3723,6 +3727,7 @@ fn native_delivery<'p, M: MemoryModel>(
 }
 /// Internal copies are covered through a genuine later correlated receive of
 /// the actual new delivery, rather than a new offered recording fact arm.
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
 fn duplicate_covered<M: MemoryModel>(
     prefix: &NativeProtocolPrefixView<'_, M>,
     document: &AdmittedRecording,

@@ -102,6 +102,7 @@ pub(crate) fn recording_counterexample_indices_funded<
     Ok((kept, compact_position))
 }
 
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn causal_local_position(
     original_position: Option<usize>,
     admitted: &AdmittedRecording,
@@ -136,6 +137,7 @@ fn causal_local_position(
         .transpose()
 }
 
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn causal_original_indices(
     kept: &mut [usize],
     admitted: &AdmittedRecording,
