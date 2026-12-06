@@ -367,6 +367,10 @@ fn settle_existential_read(
             ..
         } => Row::stopped_run(cause, limit),
         ExistentialOutcome::NoDecision {
+            end: RunEnd::StoppedShared { cause, limit },
+            ..
+        } => Row::stopped_shared_run(&cause, limit),
+        ExistentialOutcome::NoDecision {
             end: RunEnd::Completed,
             open,
         } => {
