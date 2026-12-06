@@ -204,6 +204,10 @@ struct DeclaringCase {
 }
 
 impl ProtocolOrderKeys {
+    pub fn control_subjects(&self) -> &BTreeMap<ProtocolNodeId, NodeSubject> {
+        &self.controls
+    }
+
     pub fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
         self.controls.get(&node).cloned().ok_or_else(missing_key)
     }

@@ -25,6 +25,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 mod lifecycle;
+pub(crate) use lifecycle::AdmittedRecording;
 pub use lifecycle::RecordingNativeFacts;
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::ProtocolRecording.as_str();
@@ -223,6 +224,8 @@ pub struct RecordingAssessment {
     /// The observation index of the first violating observation, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trace_position: Option<usize>,
+    #[serde(skip)]
+    pub(super) decisive_obligation: Option<usize>,
     /// Original admission and native coverage; wire output cannot supply or replace it.
     #[serde(skip)]
     pub(crate) native: Option<std::sync::Arc<RecordingNativeFacts>>,
@@ -231,6 +234,11 @@ pub struct RecordingAssessment {
 }
 
 impl RecordingAssessment {
+    pub(super) fn decisive_obligation(&self) -> Option<&RecordingObligation> {
+        self.decisive_obligation
+            .and_then(|index| self.obligations.get(index))
+    }
+
     /// Original operation facts retained before serialization, absent for raw-only direct calls.
     pub fn native_facts(&self) -> Option<&RecordingNativeFacts> {
         self.native.as_deref()
@@ -1453,6 +1461,8 @@ pub(crate) fn assess_selected_recording_native<
     locus: filament_contract_model::NativeJoinLocus,
     before_prefix: impl FnOnce(
         &RecordingAssessment,
+        &AdmittedRecording,
+        Option<&filament_exact::NodeKey>,
     )
         -> Result<Arc<fsl_replay::ProtocolConformanceOutput>, RecordingRefusal>,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
@@ -1520,6 +1530,8 @@ pub(crate) fn assess_selected_recording_native_prefixes<
     locus: filament_contract_model::NativeJoinLocus,
     mut before_prefix: impl FnMut(
         &RecordingAssessment,
+        &AdmittedRecording,
+        Option<&filament_exact::NodeKey>,
     ) -> Result<
         Arc<fsl_replay::ProtocolConformanceOutput>,
         RecordingRefusal,
@@ -1929,29 +1941,9 @@ fn assess_admitted_input(
         closure_scope_complete,
     )?;
     add_fanout_control_obligations(protocol, &document, population, &mut obligations)?;
-    let trace_position = obligations
-        .iter()
-        .find(|entry| {
-            entry.obligation.kind == "causal-edge"
-                && entry.verdict == RecordingVerdict::Violated
-                && entry.cause == Some(RecordingCause::Misordered)
-        })
-        .and_then(|entry| entry.witness.first().copied())
-        .or_else(|| {
-            obligations
-                .iter()
-                .find(|entry| {
-                    entry.obligation.kind == "causal-order"
-                        && entry.verdict == RecordingVerdict::Violated
-                })
-                .and_then(|entry| entry.witness.first().copied())
-        })
-        .or_else(|| {
-            obligations
-                .iter()
-                .find(|entry| entry.verdict == RecordingVerdict::Violated)
-                .and_then(|entry| entry.witness.first().copied())
-        });
+    let decisive = decisive_obligation_before_publication(&obligations);
+    let trace_position = decisive.and_then(|index| obligations[index].witness.first().copied());
+    let decisive_obligation = decisive.map(|index| publication_position(&obligations, index));
     let any_violated = obligations
         .iter()
         .any(|entry| entry.verdict == RecordingVerdict::Violated);
@@ -2005,6 +1997,7 @@ fn assess_admitted_input(
             cause: cause.map(str::to_owned),
         },
         trace_position,
+        decisive_obligation,
         native: None,
         safe_output: None,
     };
@@ -2140,18 +2133,57 @@ fn check_recording_compensation_limits(
     Ok(())
 }
 
+/// Select in assessment order; publication order never chooses the deciding row.
+fn decisive_obligation_before_publication(obligations: &[RecordingObligation]) -> Option<usize> {
+    let first_with_observation = |kind: &str, cause: Option<RecordingCause>| {
+        obligations
+            .iter()
+            .position(|entry| {
+                entry.obligation.kind == kind
+                    && entry.verdict == RecordingVerdict::Violated
+                    && cause.is_none_or(|cause| entry.cause == Some(cause))
+            })
+            .filter(|index| !obligations[*index].witness.is_empty())
+    };
+    first_with_observation("causal-edge", Some(RecordingCause::Misordered))
+        .or_else(|| first_with_observation("causal-order", None))
+        .or_else(|| {
+            obligations
+                .iter()
+                .position(|entry| entry.verdict == RecordingVerdict::Violated)
+        })
+}
+
+fn publication_compare(
+    left: &RecordingObligation,
+    right: &RecordingObligation,
+) -> std::cmp::Ordering {
+    left.publication_key.compare(
+        left.obligation.instance.as_ref(),
+        left.obligation.role_instance.as_ref(),
+        &right.publication_key,
+        right.obligation.instance.as_ref(),
+        right.obligation.role_instance.as_ref(),
+    )
+}
+
+/// Locate the actual selected row in the stable publication permutation without
+/// copying its checked identity or allocating a second row owner.
+fn publication_position(obligations: &[RecordingObligation], selected: usize) -> usize {
+    obligations
+        .iter()
+        .enumerate()
+        .filter(|(index, entry)| {
+            let order = publication_compare(entry, &obligations[selected]);
+            order.is_lt() || (order.is_eq() && *index < selected)
+        })
+        .count()
+}
+
 /// Order obligations by their checked publication key; equal rows are all kept.
 #[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 pub(super) fn sort_for_publication(obligations: &mut [RecordingObligation]) {
-    obligations.sort_by(|left, right| {
-        left.publication_key.compare(
-            left.obligation.instance.as_ref(),
-            left.obligation.role_instance.as_ref(),
-            &right.publication_key,
-            right.obligation.instance.as_ref(),
-            right.obligation.role_instance.as_ref(),
-        )
-    });
+    obligations.sort_by(publication_compare);
 }
 
 fn recording_member(member: &ActivatedRoleMember) -> RecordingRoleInstance {
@@ -5651,7 +5683,7 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
         original,
         cancel,
         locus,
-        |assessment| {
+        |assessment, _admitted, _deciding_key| {
             super::conformance::recording_output_funded(
                 assessment,
                 recording_identity,
@@ -7380,6 +7412,7 @@ mod tests {
                             cause: None,
                         },
                         trace_position: None,
+                        decisive_obligation: None,
                         native: None,
                         safe_output: None,
                     })
@@ -7406,6 +7439,63 @@ mod walk_tests {
     use filament_semantic_value::protocol::ProtocolNodeKind;
     use fsl_semantics::check::{CheckedControl, CheckedControlTree};
     use ix_trace_rs::trace;
+
+    #[trace("FR-990-AC-12")]
+    #[test]
+    fn decisive_obligation_preserves_causal_precedence_and_absence_across_publication() {
+        let row = |anchor: &str, kind: &str, cause, witness: Vec<usize>| RecordingObligation {
+            publication_key: PublicationKey::new(
+                Subject::Control(super::super::obligation_order::NodeSubject {
+                    anchor: NodeKey::new("fixture", vec![PathSegment::Text(anchor.into())], 0)
+                        .unwrap(),
+                    member: None,
+                }),
+                Occurrence::Static,
+            ),
+            obligation: RecordingObligationId {
+                kind: kind.into(),
+                node: None,
+                instance: None,
+                role_instance: None,
+            },
+            verdict: RecordingVerdict::Violated,
+            cause: Some(cause),
+            witness,
+            attempt_outcomes: None,
+            violations: Vec::new(),
+            awaiting: Vec::new(),
+        };
+        let mut rows = vec![
+            row("a", "control", RecordingCause::Unexpected, vec![1]),
+            row("z", "causal-edge", RecordingCause::Misordered, vec![3, 2]),
+            row("a", "control", RecordingCause::Unexpected, vec![0]),
+        ];
+        let selected = decisive_obligation_before_publication(&rows).unwrap();
+        assert_eq!(selected, 1, "causal violation keeps assessment precedence");
+        let retained = publication_position(&rows, selected);
+        sort_for_publication(&mut rows);
+        assert_eq!(
+            retained, 2,
+            "publication independently orders checked subjects"
+        );
+        assert_eq!(rows[retained].witness, [3, 2]);
+        assert_eq!(rows[0].witness, [1], "equal-key rows preserve stable order");
+        assert_eq!(rows[1].witness, [0]);
+
+        let mut absent = vec![
+            row("z", "closure", RecordingCause::Missing, Vec::new()),
+            row("a", "control", RecordingCause::Unexpected, vec![4]),
+        ];
+        let selected = decisive_obligation_before_publication(&absent).unwrap();
+        let retained = publication_position(&absent, selected);
+        sort_for_publication(&mut absent);
+        assert_eq!(retained, 1);
+        assert!(
+            absent[retained].witness.first().is_none(),
+            "absence acquires no observation sentinel"
+        );
+        assert_eq!(absent[retained].cause, Some(RecordingCause::Missing));
+    }
 
     const SMALL_STACK: usize = 512 * 1024;
 
