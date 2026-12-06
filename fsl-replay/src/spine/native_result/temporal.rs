@@ -2585,6 +2585,24 @@ mod shared_family_projection_tests {
         ));
         assert_eq!(denied.work_units(), 2);
         assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        let cached_visits = Arc::new(AtomicUsize::new(0));
+        let mut cached = source(&cached_visits, true);
+        cached.fields = IncompleteFields::Unavailable;
+        assert!(matches!(
+            retained_family_wire(&cached, Some(&mut owner(1_000_000))),
+            Err(CauseCodecError::IncompleteProjection(
+                IncompleteProjectionState::Unavailable
+            ))
+        ));
+        assert_eq!(cached_visits.load(Ordering::SeqCst), 0);
+        let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);
+        pending.source = None;
+        assert!(matches!(
+            retained_family_wire(&pending, Some(&mut owner(1_000_000))),
+            Err(CauseCodecError::IncompleteProjection(
+                IncompleteProjectionState::Pending
+            ))
+        ));
         let unavailable_visits = Arc::new(AtomicUsize::new(0));
         let unavailable = source(&unavailable_visits, false);
         assert!(matches!(
