@@ -5414,6 +5414,10 @@ impl OutcomeDocument {
             return Self::native_allocation(Operation::Replay, *requested, location.as_ref())
                 .with_last_stage(replay_stage(refusal));
         }
+        if let ReplayRefusal::WitnessCodec(error) = refusal {
+            return Self::new(Operation::Replay, replay_stage(refusal), error.catalog().0.category())
+                .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(error)]);
+        }
         if let Some(failure) = refusal.output_admission_failure() {
             let (code, cause) = crate::execute::output_admission_catalog(failure);
             return Self::new(Operation::Replay, replay_stage(refusal), code.category())
@@ -5840,6 +5844,10 @@ fn replay_row_output_failure(
 
 fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
     match refusal {
+        ReplayRefusal::WitnessCodec(error) => match error.catalog().0 {
+            Code::OutputFailure | Code::RuntimeInvariant => None,
+            _ => Some(OutcomeStage::S8),
+        },
         ReplayRefusal::Recompile { refusal, .. } => Some(refusal.stage().into()),
         ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
         | ReplayRefusal::RefinementInternals { refusal, .. } => Some(refusal.stage().into()),
