@@ -44,6 +44,7 @@ mod cross_check;
 mod plugin;
 mod plugin_read;
 mod plugin_replay;
+mod retention;
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
@@ -1860,6 +1861,9 @@ pub enum DeclineCode {
 /// filament:canonical
 #[derive(Debug)]
 pub enum TerminalValue {
+    /// Storage-only sharing of one request-admitted original native value.
+    /// This never introduces a distinct result or cause on the wire.
+    Shared(std::sync::Arc<TerminalValue>),
     /// A proof carrying its strength and exactly one certification.
     /// A zero-check `Checks` basis is vacuous (category `inconclusive`);
     /// every other basis maps to `success`, with any certification.
@@ -1930,9 +1934,18 @@ impl ReportedInconclusiveCause<'_> {
 }
 
 impl TerminalValue {
+    /// Borrow the original verdict through any storage-only shared handles.
+    pub fn native_value(&self) -> &Self {
+        let mut value = self;
+        while let Self::Shared(original) = value {
+            value = original.as_ref();
+        }
+        value
+    }
+
     fn invalid_not_markov(&self) -> bool {
         matches!(
-            self,
+            self.native_value(),
             Self::Unsupported(UnavailabilityCause::NotMarkov(cause))
                 if cause.post_states == 1
                     || u64::try_from(cause.post_state_examples.len()).ok()
@@ -1948,7 +1961,7 @@ impl TerminalValue {
     #[implements("FR-338-AC-13")]
     pub fn is_unlisted_certificate_rejection(&self) -> bool {
         matches!(
-            self,
+            self.native_value(),
             Self::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
                 if !rule.listed_at(at.as_locus())
         )
@@ -1960,6 +1973,7 @@ impl TerminalValue {
     /// Behavior: "one exhaustive function with no `_` fallback arm").
     pub fn category(&self) -> Category {
         match self {
+            Self::Shared(original) => original.category(),
             Self::Inconclusive(InconclusiveCause::TemporalPending) => Category::Pending,
             Self::Inconclusive(InconclusiveCause::TemporalIndeterminate) => Category::Indeterminate,
             Self::Proved {
@@ -2004,7 +2018,7 @@ impl TerminalValue {
     /// The typed cause of a vacuous proof, if this value is one.
     #[implements("FR-069-AC-1")]
     pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
-        match self {
+        match self.native_value() {
             Self::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
                 ..
@@ -2019,6 +2033,7 @@ impl TerminalValue {
     #[implements("FR-069-AC-1")]
     pub fn inconclusive_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
         match self {
+            Self::Shared(original) => original.inconclusive_cause(),
             Self::Inconclusive(InconclusiveCause::KaniVacuousProof) => {
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             }
@@ -2040,7 +2055,7 @@ impl TerminalValue {
     /// Borrow the incomplete cause regardless of whether this terminal row
     /// owns it or shares a request-funded cause with sibling rows.
     pub fn incomplete_cause(&self) -> Option<&IncompleteCause> {
-        match self {
+        match self.native_value() {
             Self::Incomplete(cause) => Some(cause),
             Self::IncompleteShared(cause) => Some(cause),
             _ => None,
@@ -2095,6 +2110,7 @@ impl TerminalValue {
     /// Bytes this value adds to an encoded record beyond its fixed size.
     fn measured_bytes(&self) -> usize {
         match self {
+            Self::Shared(original) => original.measured_bytes(),
             Self::Inconclusive(cause) => cause.measured_bytes(),
             Self::Proved { .. }
             | Self::Tested
@@ -3398,7 +3414,7 @@ impl TerminalRecord {
 
     /// The FR-331 result value this record carries.
     pub fn value(&self) -> &TerminalValue {
-        &self.value
+        self.value.native_value()
     }
 
     /// Move the terminal value out after reading any other required evidence.

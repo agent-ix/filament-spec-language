@@ -236,6 +236,7 @@ impl ItemLabel {
     /// never `proved`.
     pub fn of(value: &TerminalValue) -> Self {
         match value {
+            TerminalValue::Shared(original) => Self::of(original.native_value()),
             TerminalValue::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
                 ..
@@ -1812,6 +1813,7 @@ impl OutcomeItem {
         let value = record.value();
         let result = ItemLabel::of(value);
         let cause = match value {
+            TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
                 ..
@@ -2027,6 +2029,7 @@ impl OutcomeItem {
             TerminalValue::Measured(verdict) => measured(verdict).1,
         };
         let (basis, certification) = match value {
+            TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Proved {
                 basis,
                 certification,
@@ -2056,6 +2059,7 @@ impl OutcomeItem {
             | TerminalValue::Measured(_) => (None, None),
         };
         let measured = match value {
+            TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Measured(verdict) => Some(measured(verdict).0),
             TerminalValue::Proved { .. }
             | TerminalValue::Tested
