@@ -2987,6 +2987,14 @@ pub(crate) enum Refusal {
     /// `incomplete`: the request's subject exhausted a resource bound before
     /// the engine ran.
     Incomplete(fsl_replay::IncompleteCause),
+    /// `incomplete` after request output admission refused, with the original
+    /// native catalog pair and counters retained as diagnostic detail.
+    IncompleteWithDiagnostic {
+        /// The output owner's code and cause.
+        catalog: CatalogCode,
+        /// The original limit, consumed amount, request, and source locus.
+        detail: Box<serde_json::Map<String, serde_json::Value>>,
+    },
     /// `unsupported` with the refusal's own diagnostic.
     Unsupported(CatalogCode),
     /// `unsupported` with structured details naming the unavailable package fact.
@@ -3230,14 +3238,49 @@ impl<'a> AnalyzeItem<'a> {
         backend: &str,
         work: impl FnOnce(&Cancel, &Engine) -> EngineReport + 'a,
     ) -> Self {
-        Self::new_with_diagnostic_context(
+        Self::new_with_engine_and_output_admission(
             index,
             kind,
             family,
             mode,
             backend,
-            move |cancel, engine, _| work(cancel, engine),
+            move |cancel, engine, _output_owner| work(cancel, engine),
         )
+    }
+
+    /// Engine work borrowing the one actual request output owner.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub(crate) fn new_with_engine_and_output_admission(
+        index: RequestIndex,
+        kind: Capability,
+        family: Option<DeclarationFamily>,
+        mode: Mode,
+        backend: &str,
+        work: impl FnOnce(
+                &Cancel,
+                &Engine,
+                &mut fsl_foundation::budget::OutputAdmission,
+            ) -> EngineReport
+            + 'a,
+    ) -> Self {
+        Self {
+            index,
+            kind,
+            family,
+            mode,
+            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            diagnostic: None,
+            work: Some(ItemWork::Engine(Box::new(
+                move |cancel, engine, _claim, _diagnostic, output_owner| {
+                    Ok(work(cancel, engine, output_owner))
+                },
+            ))),
+            required: false,
+            claim: None,
+            hybrid: false,
+            operation_contract_finite_bound_available: None,
+            diagnostic_grant_required: false,
+        }
     }
 
     /// Engine work borrowing the one actual request diagnostic owner.
@@ -5484,6 +5527,18 @@ fn settle(
         }
         EngineReport::Refused(Refusal::Incomplete(cause)) => record(
             terminal(TerminalRecord::incomplete(index, backend, cause)),
+            None,
+        ),
+        EngineReport::Refused(Refusal::IncompleteWithDiagnostic { catalog, detail }) => record(
+            terminal(
+                TerminalRecord::incomplete(
+                    index,
+                    backend,
+                    IncompleteCause::ResourceExhausted,
+                )
+                .with_diagnostic(Some(catalog))
+                .with_diagnostic_detail(*detail),
+            ),
             None,
         ),
         EngineReport::Refused(Refusal::Allocation {
