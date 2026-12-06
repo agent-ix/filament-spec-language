@@ -1343,6 +1343,7 @@ impl NativeProtocolPrefixScope<'_> {
         }
     }
 
+    #[implements("FR-895-AC-57")]
     fn joined_pointer(
         &self,
         parts: &[&str],
@@ -2041,6 +2042,7 @@ pub fn clone_recording_read_json(
 /// # Errors
 /// Preserves the original canonical byte-wire cause, exact hint mismatch
 /// pointer and original resource/cancellation failure.
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 pub fn materialize_recording_read_json(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
