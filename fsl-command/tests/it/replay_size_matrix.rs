@@ -203,6 +203,10 @@ fn request_wire(
             revision_namespace: "commits".to_owned(),
             revision: "fixture".to_owned(),
         }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/replay-size-matrix-observation".to_owned(),
+        }),
         source_invocation: None,
         obligation_identity: site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
