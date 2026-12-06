@@ -84,12 +84,11 @@ pub(crate) fn refused_on(
         subject,
         asked,
         &mut meter,
-    )
-    .map(|issued| issued.result().clone());
+    );
     let Err(CallFailure::Admission(failure)) = result else {
         panic!(
             "an admission refusal `{cause}`, not {:?}",
-            result.map(|r| r.activation)
+            result.map(|r| r.result().activation)
         );
     };
     let CallAdmissionFailure::Refused(record) = *failure else {
