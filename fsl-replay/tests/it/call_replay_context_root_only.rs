@@ -126,7 +126,10 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         }
     );
     let record = refusal.record(index, plugin.clone());
-    assert_eq!(record.value(), &TerminalValue::Failed);
+    assert!(matches!(
+        record.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(record.backend(), Some(&plugin));
 }
 
