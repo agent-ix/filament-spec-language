@@ -122,11 +122,14 @@ impl NotStatisticalRequest {
 }
 
 /// A refusal FR-192 settles with no terminal record.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum UnsettledRefusal {
     /// The original native resource failure has no statistical verdict row.
     #[error("native model construction stopped: {0:?}")]
     NativeConstruction(ExpansionStop),
+    /// An original shared predicate stop has no statistical verdict row.
+    #[error("shared predicate construction stopped: {0:?}")]
+    PredicateShared(std::sync::Arc<ClauseOutcome>),
     /// FR-191's `Workers` refusal: invalid request input reported by EN-4's
     /// caller, not a terminal statistical outcome.
     #[error("statistical.workers must be greater than zero")]
@@ -277,7 +280,7 @@ fn expansion_stop(
 ///
 /// [`UnsettledRefusal`] for a `NotStatistical`, `RequiresBound`,
 /// `Admission`, `Symmetry` or `Workers` refusal, which settles no terminal record.
-#[implements("FR-192-AC-1", "FR-875-AC-5")]
+#[implements("FR-192-AC-1", "FR-192-AC-7", "FR-875-AC-5")]
 pub fn settle_statistical_refusal(
     refusal: StatisticalRefusal,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
@@ -300,6 +303,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::Admission(_) => return Err(UnsettledRefusal::Admission),
         StatisticalRefusal::Symmetry(_) => return Err(UnsettledRefusal::Symmetry),
         StatisticalRefusal::PredicateRefused(outcome) => predicate_refused(outcome)?,
+        StatisticalRefusal::PredicateShared(outcome) => predicate_shared(outcome)?,
         StatisticalRefusal::GeneratorMismatch { .. } => {
             request(StatisticalRequestRefusal::GeneratorMismatch)
         }
@@ -388,19 +392,51 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
 /// `failed` with the refusal's own code and cause; an exhausted accounting
 /// counter is `incomplete` naming the counter and its configured bound
 /// (FR-255 Behavior 9); every other outcome is a broken invariant.
+#[implements("FR-192-AC-7", "FR-090-AC-27")]
 fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, UnsettledRefusal> {
-    Ok(match outcome {
-        ClauseOutcome::Allocation { requested, .. } => {
-            return Err(UnsettledRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(requested),
-            ))
-        }
+    if let Some(record) = predicate_record(&outcome) {
+        return Ok(record);
+    }
+    match outcome {
+        ClauseOutcome::Allocation { requested, .. } => Err(UnsettledRefusal::NativeConstruction(
+            fsl_eval::simulation::ExpansionStop::allocation(requested),
+        )),
+        ClauseOutcome::FamilyIncomplete(cause) => Ok(StatisticalRecord::of(
+            TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(cause))),
+        )),
+        _ => unreachable!("the borrowed classifier settled every other predicate outcome"),
+    }
+}
+
+/// Settle through the same classification while retaining the authentic source.
+#[implements("FR-192-AC-7", "FR-090-AC-27", "FSpec-FR-331-AC-87")]
+fn predicate_shared(
+    outcome: std::sync::Arc<ClauseOutcome>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    if let Some(record) = predicate_record(outcome.as_ref()) {
+        return Ok(record);
+    }
+    if matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_)) {
+        let retained = crate::proof_result::RetainedClauseSemanticIncomplete::new(outcome)
+            .map_err(UnsettledRefusal::PredicateShared)?;
+        return Ok(StatisticalRecord::of(TerminalValue::Incomplete(
+            IncompleteCause::RetainedFamilySemanticIncomplete(retained),
+        )));
+    }
+    Err(UnsettledRefusal::PredicateShared(outcome))
+}
+
+/// Classification needs no payload copy; the two native cases retain custody above.
+#[implements("FR-192-AC-7")]
+fn predicate_record(outcome: &ClauseOutcome) -> Option<StatisticalRecord> {
+    Some(match outcome {
+        ClauseOutcome::Allocation { .. } | ClauseOutcome::FamilyIncomplete(_) => return None,
         ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
             (Some(code), Some(cause)) => StatisticalRecord::failed(CatalogCode::new(code, cause)),
             _ => StatisticalRecord::failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
-            StatisticalRecord::failed(code)
+            StatisticalRecord::failed(*code)
         }
         ClauseOutcome::Incomplete(incomplete) => {
             StatisticalRecord::of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -411,9 +447,6 @@ fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, Unsett
                 required: None,
             }))
         }
-        ClauseOutcome::FamilyIncomplete(cause) => StatisticalRecord::of(TerminalValue::Incomplete(
-            IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
-        )),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => StatisticalRecord::failed(BROKEN),
@@ -845,10 +878,10 @@ mod tests {
         let settled = |refusal: StatisticalRefusal| {
             settle_statistical_refusal(refusal).expect("a terminal record")
         };
-        assert_eq!(
+        assert!(matches!(
             settle_statistical_refusal(StatisticalRefusal::Workers),
             Err(UnsettledRefusal::Workers)
-        );
+        ));
         assert!(matches!(
             settled(StatisticalRefusal::NoTest).value,
             TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
@@ -950,15 +983,127 @@ mod tests {
                 "admits",
             )),
         ));
-        assert_eq!(
+        assert!(matches!(
             settle_statistical_refusal(refused),
             Err(UnsettledRefusal::Admission)
-        );
+        ));
     }
 
     fn predicate(outcome: ClauseOutcome) -> StatisticalRecord {
         settle_statistical_refusal(StatisticalRefusal::PredicateRefused(outcome))
             .expect("a refused predicate read settles a record")
+    }
+
+    #[trace("FR-192-AC-7", "FR-090-AC-27", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn shared_predicate_settlement_retains_the_original_family_cause() {
+        use std::sync::Arc;
+        let source = Arc::new(ClauseOutcome::FamilyIncomplete(
+            fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                code: "unavailable_observation".into(),
+                cause: "missing-required-valuation".into(),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                occurrence_index: Some(3),
+                value_path: None,
+                source: None,
+            },
+        ));
+        let ClauseOutcome::FamilyIncomplete(original) = source.as_ref() else {
+            unreachable!("the fixture carries a family incomplete cause");
+        };
+        let record =
+            settle_statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)))
+                .unwrap();
+        let TerminalValue::Incomplete(IncompleteCause::RetainedFamilySemanticIncomplete(retained)) =
+            &record.value
+        else {
+            panic!("a shared family cause must remain a typed incomplete result");
+        };
+        assert!(std::ptr::eq(retained.cause(), original));
+        assert_eq!(retained.cause().code, "unavailable_observation");
+        assert_eq!(retained.cause().cause, "missing-required-valuation");
+        assert_eq!(retained.cause().occurrence_index, Some(3));
+        assert_eq!(record.diagnostic, None);
+    }
+
+    #[trace("FR-192-AC-7", "FSpec-FR-331-AC-74")]
+    #[test]
+    fn shared_predicate_allocation_returns_the_original_source_and_location() {
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        use std::sync::Arc;
+        let source = Arc::new(ClauseOutcome::Allocation {
+            requested: 37,
+            location: Some(ExpressionLocation::at(ExpressionOwner::Expression, &[2, 4])),
+        });
+        let refusal =
+            settle_statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)))
+                .expect_err("a physical allocation failure has no statistical verdict");
+        let UnsettledRefusal::PredicateShared(actual) = refusal else {
+            panic!("the original shared allocation source must be returned");
+        };
+        assert!(Arc::ptr_eq(&actual, &source));
+        let ClauseOutcome::Allocation {
+            requested,
+            location,
+        } = actual.as_ref()
+        else {
+            unreachable!("the original source was retained");
+        };
+        assert_eq!(*requested, 37);
+        let ClauseOutcome::Allocation {
+            location: original, ..
+        } = source.as_ref()
+        else {
+            unreachable!("the fixture is an allocation source");
+        };
+        assert!(std::ptr::eq(
+            location.as_ref().unwrap(),
+            original.as_ref().unwrap()
+        ));
+    }
+
+    #[trace("FR-192-AC-7")]
+    #[test]
+    fn shared_predicate_scalar_outcomes_use_the_owned_classification() {
+        let cases: [fn() -> ClauseOutcome; 4] = [
+            || ClauseOutcome::NotBoolean,
+            || ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero),
+            || {
+                ClauseOutcome::FamilyRefused(CatalogCode::new(
+                    "invalid_runtime_input",
+                    "invalid-value",
+                ))
+            },
+            || ClauseOutcome::Stopped(BROKEN),
+        ];
+        for source in cases {
+            let owned = predicate(source());
+            let shared = settle_statistical_refusal(StatisticalRefusal::PredicateShared(
+                std::sync::Arc::new(source()),
+            ))
+            .unwrap();
+            assert!(matches!(owned.value, TerminalValue::Failed));
+            assert!(matches!(shared.value, TerminalValue::Failed));
+            assert_eq!(shared.diagnostic, owned.diagnostic);
+        }
+        let record = settle_statistical_refusal(StatisticalRefusal::PredicateShared(
+            std::sync::Arc::new(ClauseOutcome::Incomplete(filament_exact::Incomplete {
+                limit_kind: filament_exact::LimitKind::WorkUnits,
+                limit: 9,
+                consumed: 9,
+                next_charge: Integer::from(1_i64),
+                charge_point: filament_exact::ChargePoint::TextInputBytes,
+            })),
+        ))
+        .unwrap();
+        assert_limit(
+            &record.value,
+            ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            },
+            9,
+        );
+        assert_eq!(record.diagnostic, None);
     }
 
     /// FR-192-AC-7 (TC-1166): a refused predicate read settles as EN-5
