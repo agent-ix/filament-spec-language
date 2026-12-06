@@ -673,7 +673,7 @@ pub enum FieldsView<'a> {
     /// The fields of a refusal record.
     Refusal(&'a BTreeMap<String, FieldValue>),
     /// The fields of a refused outcome.
-    Outcome(&'a serde_json::Value),
+    Outcome(&'a serde_json::Map<String, serde_json::Value>),
 }
 
 impl<'a> FieldsView<'a> {
@@ -693,7 +693,7 @@ impl<'a> FieldsView<'a> {
     pub fn len(&self) -> usize {
         match *self {
             Self::Refusal(fields) => fields.len(),
-            Self::Outcome(fields) => fields.as_object().map_or(0, serde_json::Map::len),
+            Self::Outcome(fields) => fields.len(),
         }
     }
 
@@ -707,11 +707,7 @@ impl<'a> FieldsView<'a> {
         let view = *self;
         let names: Vec<&'a str> = match view {
             Self::Refusal(fields) => fields.keys().map(String::as_str).collect(),
-            Self::Outcome(fields) => fields
-                .as_object()
-                .into_iter()
-                .flat_map(|fields| fields.keys().map(String::as_str))
-                .collect(),
+            Self::Outcome(fields) => fields.keys().map(String::as_str).collect(),
         };
         names
             .into_iter()

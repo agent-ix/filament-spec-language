@@ -401,7 +401,10 @@ impl ClauseRunRecord {
             .and_then(|r| r.fields.as_ref())
             .map(FieldsView::Refusal)
             .or(match self.0.disposition.outcome.as_ref() {
-                Some(Outcome::Refused { fields, .. }) => fields.as_ref().map(FieldsView::Outcome),
+                Some(Outcome::Refused { fields, .. }) => fields
+                    .as_ref()
+                    .and_then(serde_json::Value::as_object)
+                    .map(FieldsView::Outcome),
                 _ => None,
             })
     }
