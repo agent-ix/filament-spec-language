@@ -347,18 +347,25 @@ fn a_subject_that_alone_exceeds_max_states_stops_before_the_product_is_built() {
     let outcome = world
         .run(limits, &Cancel::new())
         .expect("the run is not refused");
+    let HyperOutcome::Stopped {
+        cause,
+        limit,
+        count,
+        stats,
+    } = outcome
+    else {
+        panic!("the state bound stops the run");
+    };
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        outcome,
-        HyperOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 3
-            }),
-            count: None,
-            stats: fsl_replay::RunStats::default(),
-        }
+        limit,
+        Some(ReachedLimit {
+            limit: ModelCheckLimit::MaxStates,
+            value: 3
+        })
     );
+    assert_eq!(count, None);
+    assert_eq!(stats, fsl_replay::RunStats::default());
 }
 
 /// a possibly-zero divisor in a declared hyper `match` is refused by
@@ -526,7 +533,7 @@ fn the_products_limits_and_cancellation_stop_the_run() {
     else {
         panic!("expected the product to stop");
     };
-    assert_eq!(cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         limit,
         Some(ReachedLimit {
@@ -562,12 +569,12 @@ fn the_products_limits_and_cancellation_stop_the_run() {
     else {
         panic!("expected the run to be cancelled");
     };
-    assert_eq!(
+    assert!(matches!(
         cause,
         IncompleteCause::Cancelled {
             source: CancelCause::Requested
         }
-    );
+    ));
     assert_eq!(limit, None);
 }
 
@@ -1071,7 +1078,7 @@ fn the_products_edges_are_counted_against_max_transitions() {
     else {
         panic!("expected the product to stop");
     };
-    assert_eq!(cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         limit,
         Some(ReachedLimit {
