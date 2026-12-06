@@ -31,7 +31,7 @@ use fsl_eval::value::ClauseEvaluation;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
-fn records_equal(
+pub(super) fn records_equal(
     actual: Option<&SeparatingWitnessRecord>,
     expected: Option<&SeparatingWitnessRecord>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -44,6 +44,46 @@ fn records_equal(
         }
         _ => false,
     }
+}
+
+pub(super) fn assert_replay_witness_fields(
+    actual: &ReplayResult,
+    expected: &ReplayResult,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    let (ReplayResult::Witness(actual), ReplayResult::Witness(expected)) = (actual, expected)
+    else {
+        panic!("both fixture replays use their witness arm");
+    };
+    assert_eq!(actual.settlement(), expected.settlement());
+    assert_eq!(actual.category(), expected.category());
+    assert_eq!(actual.value(), expected.value());
+    assert_eq!(actual.resolved_regions(), expected.resolved_regions());
+    assert_eq!(actual.charges(), expected.charges());
+    assert_eq!(actual.limit(), expected.limit());
+    assert_eq!(actual.pre_call_limit(), expected.pre_call_limit());
+    assert_eq!(
+        actual.function_parameter_paths().len(),
+        expected.function_parameter_paths().len()
+    );
+    for (actual, expected) in actual
+        .function_parameter_paths()
+        .iter()
+        .zip(expected.function_parameter_paths())
+    {
+        assert!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                actual, expected, owner
+            )
+            .expect("fixture parameter paths compare within the supplied owner")
+        );
+    }
+    assert!(records_equal(actual.record(), expected.record(), owner));
+    assert!(disagreements_equal(
+        actual.disagreement(),
+        expected.disagreement(),
+        owner
+    ));
 }
 
 fn assert_derived_fields(
@@ -65,7 +105,7 @@ fn assert_derived_fields(
     }
 }
 
-fn disagreements_equal(
+pub(super) fn disagreements_equal(
     actual: Option<&DisagreementCause>,
     expected: Option<&DisagreementCause>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -3917,7 +3957,6 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
         frame_depth: 0,
         peak_live_occurrences: 0,
     };
-    let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
     let reason = stopped_reason(
         evaluation,
         unit.compiled.package.graph(),
@@ -4084,7 +4123,6 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
     let DisagreementCause::Witness {
         proved,
         replayed,
-        given,
         failure,
         ..
     } = &cause
