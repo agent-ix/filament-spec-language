@@ -856,7 +856,30 @@ fn each_mistyped_use_of_a_variant_type_refuses_with_its_cause() {
                    cause: CheckCause,
                    label: &str| {
         let refusal = c.check(parameters, &expression, expected).expect_err(label);
-        assert_eq!(*refusal.cause, cause, "{label}: {refusal:?}");
+        match (refusal.cause.as_ref(), &cause) {
+            (CheckCause::IllTyped(found), CheckCause::IllTyped(expected)) => {
+                assert_eq!(found, expected, "{label}: {refusal:?}")
+            }
+            (CheckCause::MissingName(found), CheckCause::MissingName(expected)) => {
+                assert_eq!(found, expected, "{label}: {refusal:?}")
+            }
+            (
+                CheckCause::MissingQualifiedName(found),
+                CheckCause::MissingQualifiedName(expected),
+            ) => assert_eq!(found, expected, "{label}: {refusal:?}"),
+            (
+                CheckCause::UndeclaredVariantCase { owner, case },
+                CheckCause::UndeclaredVariantCase {
+                    owner: expected_owner,
+                    case: expected_case,
+                },
+            ) => assert_eq!(
+                (owner, case),
+                (expected_owner, expected_case),
+                "{label}: {refusal:?}"
+            ),
+            _ => panic!("{label}: expected {cause:?}, got {refusal:?}"),
+        }
     };
     refuses(
         &[],
@@ -975,16 +998,10 @@ fn unknown_record_field_names_its_owner_and_keeps_a_token_only_span() {
         .iter()
         .find(|refusal| matches!(refusal.cause.as_ref(), CheckCause::UnknownField { owner, .. } if owner.ends_with("Settings")))
         .expect("the absent record field is refused");
-    assert_eq!(
-        record.cause.as_ref(),
-        &CheckCause::UnknownField {
-            owner: "Config::Settings".into(),
-            field: "paid".into(),
-            span: Some(fsl_foundation::Span {
-                start: record_start,
-                end: record_start + "paid".len(),
-            }),
-        }
+    assert!(
+        matches!(record.cause.as_ref(), CheckCause::UnknownField { owner, field, span }
+        if owner.as_ref() == "Config::Settings" && field.as_ref() == "paid"
+            && *span == Some(fsl_foundation::Span { start: record_start, end: record_start + "paid".len() }))
     );
     assert_eq!(record.location.path(), [0]);
     assert_eq!(
@@ -1746,7 +1763,8 @@ fn refused_in_body(
     cause: &CheckCause,
 ) -> bool {
     refusals.iter().any(|refusal| {
-        refusal.cause.as_ref() == cause
+        matches!((refusal.cause.as_ref(), cause),
+            (CheckCause::IllTyped(found), CheckCause::IllTyped(expected)) if found == expected)
             && matches!(&refusal.location.origin,
                 filament_semantic_value::location::ExpressionOwner::Body { function: found, .. }
                     if found == function)
@@ -2024,13 +2042,17 @@ fn a_string_literal_at_a_variant_slot_is_refused_by_the_checker() {
     let refusal = c
         .check(&[], &Expression::string("Gold"), Some(&c.tier))
         .expect_err("a String literal is not a Tier");
-    assert_eq!(*refusal.cause, mismatch());
+    assert!(matches!(
+        refusal.cause.as_ref(),
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    ));
     let refusals =
         check_refusals("function f using v(t: Config::Tier): Boolean pure { t = \"Gold\" }");
     assert!(
-        refusals
-            .iter()
-            .any(|refusal| refusal.cause.as_ref() == &mismatch()),
+        refusals.iter().any(|refusal| matches!(
+            refusal.cause.as_ref(),
+            CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+        )),
         "the comparison refuses: {refusals:?}"
     );
 }
@@ -2332,9 +2354,11 @@ fn equality_is_allowed_and_ordering_is_refused_over_non_identifier_cases() {
             "function ranks using v(a: Config::Odd, b: Config::Odd): Boolean pure {{ a {operator} b }}"
         ));
         assert_eq!(refused.len(), 1, "{operator}: {refused:?}");
-        assert_eq!(
-            refused[0].cause.as_ref(),
-            &CheckCause::IllTyped(IllTypedCause::OperatorIneligible),
+        assert!(
+            matches!(
+                refused[0].cause.as_ref(),
+                CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
+            ),
             "{operator}"
         );
     }
@@ -2525,9 +2549,8 @@ fn describe_refusals(clause: &str) -> Vec<SemanticCheckRefusal> {
 #[trace("TC-1009", "FR-360-AC-12")]
 #[test]
 fn a_payload_variant_parameter_is_a_union_scrutinee_and_a_nullary_one_is_not() {
-    assert_eq!(
-        describe_refusals("case s { Empty: true; Circle(r): r > 0; }"),
-        vec![],
+    assert!(
+        describe_refusals("case s { Empty: true; Circle(r): r > 0; }").is_empty(),
         "the union parameter is cased"
     );
     let missing = describe_refusals("case s { Circle(r): r > 0; }");
@@ -2545,7 +2568,10 @@ fn a_payload_variant_parameter_is_a_union_scrutinee_and_a_nullary_one_is_not() {
     );
     let nullary = describe_refusals("case t { Gold: true; Standard: false; }");
     assert_eq!(nullary.len(), 1, "{nullary:?}");
-    assert_eq!(nullary[0].cause.as_ref(), &mismatch());
+    assert!(matches!(
+        nullary[0].cause.as_ref(),
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    ));
     assert_eq!(
         nullary[0].cause.code(),
         fsl_foundation::diagnostic::Code::IllTyped
