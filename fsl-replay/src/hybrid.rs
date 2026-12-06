@@ -718,7 +718,7 @@ impl HybridSettlement {
         counterexample: HybridCounterexample,
         meter: &mut HybridReplayMeter,
     ) -> Result<Self, HybridReplayRefusal> {
-        Self::from_provider_certified(graph, claim, counterexample, None, meter)
+        Self::from_provider_certified_inner(graph, claim, counterexample, None, None, meter)
     }
 
     /// [`Self::from_provider_counterexample`] with the entry's
@@ -735,6 +735,25 @@ impl HybridSettlement {
         claim: &CheckedHybridClaim,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        meter: &mut HybridReplayMeter,
+    ) -> Result<Self, HybridReplayRefusal> {
+        Self::from_provider_certified_inner(
+            graph,
+            claim,
+            counterexample,
+            certificate,
+            Some(output_owner),
+            meter,
+        )
+    }
+
+    fn from_provider_certified_inner(
+        graph: &CheckedGraph,
+        claim: &CheckedHybridClaim,
+        counterexample: HybridCounterexample,
+        certificate: Option<&HybridCertificate>,
+        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
         meter: &mut HybridReplayMeter,
     ) -> Result<Self, HybridReplayRefusal> {
         let exhausted = |meter: &HybridReplayMeter| Self::without_counterexample(work_stop(meter));
@@ -787,15 +806,35 @@ impl HybridSettlement {
                             Ok(settle(not_exact(counterexample), record))
                         }
                     }
-                    Witnessed::Rejected(at, rule) => Ok(settle(
-                        not_exact(counterexample),
-                        certificate.map(|c| CertificateRecord::rejected(c, rule, at)),
-                    )),
+                    Witnessed::Rejected(at, rule) => {
+                        let record = certificate
+                            .map(|certificate| {
+                                rejected_certificate_record(
+                                    certificate,
+                                    rule,
+                                    at,
+                                    output_owner
+                                        .as_deref_mut()
+                                        .expect("a certificate record retains through its request owner"),
+                                )
+                            })
+                            .transpose()?;
+                        Ok(settle(not_exact(counterexample), record))
+                    }
                     Witnessed::WorkLimit(at) => {
                         let mut settled = exhausted(meter);
-                        settled.certificate = certificate.map(|c| {
-                            CertificateRecord::rejected(c, HybridCertificateRule::WorkLimit, at)
-                        });
+                        settled.certificate = certificate
+                            .map(|certificate| {
+                                rejected_certificate_record(
+                                    certificate,
+                                    HybridCertificateRule::WorkLimit,
+                                    at,
+                                    output_owner
+                                        .as_deref_mut()
+                                        .expect("a certificate record retains through its request owner"),
+                                )
+                            })
+                            .transpose()?;
                         Ok(settled)
                     }
                 }
@@ -808,6 +847,32 @@ impl HybridSettlement {
             Err(refusal) => Err(refusal),
         }
     }
+}
+
+/// Retain a rejected certificate pointer through the request's admitted locus.
+fn rejected_certificate_record(
+    certificate: &HybridCertificate,
+    rule: HybridCertificateRule,
+    at: String,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<CertificateRecord, HybridReplayRefusal> {
+    let locus = CertificateLocus::CertificatePointer(at);
+    let shared = match SharedCertificateLocus::try_new(locus, output_owner) {
+        Ok(shared) => shared,
+        Err((locus, failure)) => {
+            let CertificateLocus::CertificatePointer(at) = locus else {
+                unreachable!("the rejected locus was built as a certificate pointer")
+            };
+            return Err(HybridReplayRefusal::CertificateRetention {
+                rejection: crate::hybrid_replay::Rejection { rule, at },
+                failure,
+            });
+        }
+    };
+    let CertificateLocus::CertificatePointer(at) = shared.as_locus() else {
+        unreachable!("the shared rejected locus is a certificate pointer")
+    };
+    Ok(CertificateRecord::rejected(certificate, rule, at.clone()))
 }
 
 /// FSpec FR-652 "Settlement": a provider's claimed kind agrees with the kind
