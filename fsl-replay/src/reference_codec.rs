@@ -4342,6 +4342,7 @@ pub(crate) fn written_native_json_with_budget(
 }
 
 /// Clone an already-owned original result through the same admitted JSON walker.
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 pub(crate) fn clone_recording_json_with_budget(
     value: &Value,
     budget: &mut dyn IntegerDecimalBudget,

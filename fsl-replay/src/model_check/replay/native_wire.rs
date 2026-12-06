@@ -1910,6 +1910,7 @@ pub fn admit_recording_read_charge(
 /// Clone an immutable original recording result under its private read owner's
 /// existing controls. The caller retains session/completion association proof;
 /// this function grants no native, codec or recording-origin authority.
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 pub fn clone_recording_read_json(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
