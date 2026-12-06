@@ -45,7 +45,6 @@ use serde_json::json;
 use crate::analyze_cli_support::{analyze as analyze_source, request_over, Workspace};
 use crate::prob_world::{self, World};
 
-<<<<<<< Updated upstream
 fn assert_incomplete_terminal_fields(actual: &TerminalValue, expected: &TerminalValue) {
     match (actual.incomplete_cause(), expected.incomplete_cause()) {
         (
@@ -59,47 +58,12 @@ fn assert_incomplete_terminal_fields(actual: &TerminalValue, expected: &Terminal
                 value: ev,
                 required: er,
             }),
-=======
-fn assert_terminal_fields(
-    actual: &TerminalValue,
-    expected: &TerminalValue,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) {
-    let (Some(actual), Some(expected)) = (actual.incomplete_cause(), expected.incomplete_cause())
-    else {
-        panic!("both terminal values must carry an incomplete cause");
-    };
-    if let (Some(actual), Some(expected)) = (actual.semantic_cause(), expected.semantic_cause()) {
-        assert!(
-            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
-                actual,
-                expected,
-                output_owner,
-            )
-            .expect("the fixture owner funds exact incomplete-cause comparison")
-        );
-        return;
-    }
-    match (actual, expected) {
-        (
-            IncompleteCause::LimitReached {
-                limit: al,
-                value: av,
-                required: ar,
-            },
-            IncompleteCause::LimitReached {
-                limit: el,
-                value: ev,
-                required: er,
-            },
->>>>>>> Stashed changes
         ) => {
             assert_eq!(al, el);
             assert_eq!(av, ev);
             assert_eq!(ar, er);
         }
         (
-<<<<<<< Updated upstream
             Some(IncompleteCause::Cancelled { source: actual }),
             Some(IncompleteCause::Cancelled { source: expected }),
         ) => assert_eq!(actual, expected),
@@ -108,18 +72,6 @@ fn assert_terminal_fields(
             Some(IncompleteCause::RouteUnavailableRegionMdp),
         ) => {}
         _ => panic!("the native incomplete cause and all its fields must match"),
-=======
-            IncompleteCause::Cancelled { source: actual },
-            IncompleteCause::Cancelled { source: expected },
-        ) => {
-            assert_eq!(actual, expected);
-        }
-        (
-            IncompleteCause::RouteUnavailableRegionMdp,
-            IncompleteCause::RouteUnavailableRegionMdp,
-        ) => {}
-        _ => panic!("incomplete cause variants differ"),
->>>>>>> Stashed changes
     }
 }
 
@@ -751,11 +703,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     };
     let local_record = settle_statistical(local_candidate, local_limits)
         .expect("the fixture native construction succeeds");
-<<<<<<< Updated upstream
     assert_incomplete_terminal_fields(
-=======
-    assert_terminal_fields(
->>>>>>> Stashed changes
         &(local_record.value),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxCandidates,
@@ -799,11 +747,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     ));
     let cancelled_record =
         settle_statistical(cancelled, limits).expect("the fixture native construction succeeds");
-<<<<<<< Updated upstream
     assert_incomplete_terminal_fields(
-=======
-    assert_terminal_fields(
->>>>>>> Stashed changes
         &(cancelled_record.value),
         &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested,
@@ -6473,11 +6417,7 @@ mod time_window_exact {
             ),
         ] {
             let (record, mut _record_output_owner) = settle(&world);
-<<<<<<< Updated upstream
             assert_incomplete_terminal_fields(
-=======
-            assert_terminal_fields(
->>>>>>> Stashed changes
                 (record.terminal().map(|terminal| terminal.value()))
                     .expect("the item settles a terminal value"),
                 &(TerminalValue::Incomplete(
@@ -6501,11 +6441,7 @@ mod time_window_exact {
                 fsl_foundation::RequestIndex::new(0),
                 request_with(&world, limits),
             ));
-<<<<<<< Updated upstream
         assert_incomplete_terminal_fields(
-=======
-        assert_terminal_fields(
->>>>>>> Stashed changes
             (record.terminal().map(|terminal| terminal.value()))
                 .expect("the item settles a terminal value"),
             &(TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
