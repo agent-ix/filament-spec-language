@@ -330,7 +330,7 @@ fn analyze_case_items(
             )
             .expect("the protocol item names its package"),
             engines: Default::default(),
-            replay: Box::new(move |payload| {
+            replay: Box::new(move |payload, _| {
                 let CounterexampleKind::LoopProof(proof) = &payload.kind else {
                     panic!(
                         "a loop-proof counterexample, not a guard failure: {:?}",
@@ -374,7 +374,7 @@ fn analyze_case_items(
         "each requested loop item settles"
     );
     terminals
-        .iter()
+        .into_iter()
         .map(|terminal| {
             let item_kind = indexes
                 .iter()
@@ -382,13 +382,10 @@ fn analyze_case_items(
                 .unwrap_or_else(|| {
                     panic!("unexpected item index {}", terminal.request_index().get())
                 });
-            (
-                item_kind,
-                terminal.value().clone(),
-                counterexamples
-                    .iter()
-                    .any(|found| found.request_index == terminal.request_index()),
-            )
+            let has_counterexample = counterexamples
+                .iter()
+                .any(|found| found.request_index == terminal.request_index());
+            (item_kind, terminal.into_value(), has_counterexample)
         })
         .collect()
 }
