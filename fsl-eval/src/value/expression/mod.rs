@@ -22,12 +22,18 @@ mod bare;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_state_clause_with_types;
 pub(crate) use bare::{
-    evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_relation_tuple,
+    evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_holds_for_use_with_types,
+    evaluate_model_holds_with_types, evaluate_model_relation_tuple,
 };
 pub(crate) use evaluate::reader_source::package_node_reads_diagnostic;
 pub(crate) use evaluate::reader_source::package_operation_footprint_diagnostic;
 pub(crate) use evaluate::reader_source::package_operation_footprint_diagnostic_selecting;
 mod causes;
+pub use causes::{
+    ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
+    NavigationRefusal, NonintegralNarrowing, ObjectFieldIllTyped, OnlyNotOneCause,
+    UnsupportedConstruct,
+};
 #[cfg(feature = "test-support")]
 pub mod chain_oracle;
 mod clause_set;
