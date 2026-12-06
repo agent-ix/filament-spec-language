@@ -3959,40 +3959,39 @@ mod tests {
             (31, StorageUnit::AdditionalElements, "additional-elements"),
         ] {
             let request = StorageRequest::new(amount, unit);
-            for (cause, field, tag) in [
-                (
-                    CheckCause::TypeCheckAllocation(request),
-                    "requested",
-                    "allocation-failed",
-                ),
-                (
-                    CheckCause::TypeCheckCapacity(request),
-                    "upstream",
-                    "reservation-size-overflow",
-                ),
+            for (capacity, field, tag) in [
+                (false, "requested", "allocation-failed"),
+                (true, "upstream", "reservation-size-overflow"),
             ] {
+                let cause = || {
+                    if capacity {
+                        CheckCause::TypeCheckCapacity(request)
+                    } else {
+                        CheckCause::TypeCheckAllocation(request)
+                    }
+                };
                 let span = Span { start: 2, end: 5 };
                 let wrapped = [
-                    cause.clone(),
+                    cause(),
                     CheckCause::StateModel(Edge::new(StateModelRefusal {
-                        cause: cause.clone(),
+                        cause: cause(),
                         absent_dereferenced_model_field: false,
                         receiver: None,
                     })),
                     CheckCause::StateGraph(Edge::new(StateGraphCause::Predicate {
                         role: PredicateRole::Target,
                         span,
-                        cause: Box::new(cause.clone()),
+                        cause: Box::new(cause()),
                     })),
                     CheckCause::Temporal(Edge::new(TemporalCause::TimedPredicate {
                         span,
-                        cause: Box::new(cause.clone()),
+                        cause: Box::new(cause()),
                     })),
                     CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
                         causes: vec![
                             TemporalCause::TimedPredicate {
                                 span,
-                                cause: Box::new(cause.clone()),
+                                cause: Box::new(cause()),
                             },
                             TemporalCause::TimedPredicate {
                                 span,
@@ -4005,13 +4004,13 @@ mod tests {
                     CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::KeyClause {
                         channel: "channel".to_owned(),
                         span,
-                        cause: Box::new(cause.clone()),
+                        cause: Box::new(cause()),
                     })),
                     CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::SlotClause {
                         node: "slot".to_owned(),
                         slot: SlotKind::Condition,
                         span,
-                        cause: Box::new(cause),
+                        cause: Box::new(cause()),
                     })),
                 ];
                 for cause in wrapped {
