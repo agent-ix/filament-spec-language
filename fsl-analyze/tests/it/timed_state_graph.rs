@@ -1772,7 +1772,7 @@ fn the_checker_rejects_a_node_level_closure() {
         rule(check_listing("false", ALWAYS_DONE, &[2], u64::MAX)),
         CertificateRule::SuccessorMissing
     );
-    assert_eq!(
+    assert!(matches!(
         check_listing(
             "self.y >= 2 ms and self.x < 2 ms",
             ALWAYS_DONE,
@@ -1780,7 +1780,7 @@ fn the_checker_rejects_a_node_level_closure() {
             u64::MAX
         ),
         fsl_replay::ZoneCertificateVerdict::Accepted
-    );
+    ));
 }
 
 /// The coverage checks reject under the rule a violated form also reports, so
@@ -1822,7 +1822,7 @@ fn the_checker_decides_unique_path_and_possible_on_valuations() {
         )),
         CertificateRule::CountBroken
     );
-    assert_eq!(
+    assert!(matches!(
         check_listing(
             "self.y >= 2 ms and self.x < 2 ms",
             UNIQUE_DONE,
@@ -1830,7 +1830,7 @@ fn the_checker_decides_unique_path_and_possible_on_valuations() {
             u64::MAX
         ),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
     assert_eq!(
         rule(check_listing("false", POSSIBLE_THREE, &[], u64::MAX)),
         CertificateRule::InitialMissing
@@ -1965,10 +1965,10 @@ fn a_budget_the_graph_fills_stops_the_decision() {
         assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
         let decided =
             decide_timed_state_graph(&timed, &graph, claim, Some(&over), limits, &Cancel::new());
-        assert_eq!(
+        assert!(matches!(
             decided,
-            Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(limit)))
-        );
+            Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(actual))) if actual == limit
+        ));
     }
     let run = timed_run(
         "timed-sg-decision-budget",
@@ -2027,12 +2027,12 @@ fn the_producer_charges_each_pair_a_subtraction_reads() {
         decide_timed_state_graph(&timed, &graph, claim, Some(&over), limits, &Cancel::new())
     };
     assert!(decide(TOTAL).is_ok());
-    assert_eq!(
+    assert!(matches!(
         decide(TOTAL - 1),
         Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(
-            ZoneCheckLimit::MaxSymbolicTransitions(TOTAL - 1)
-        )))
-    );
+            ZoneCheckLimit::MaxSymbolicTransitions(actual)
+        ))) if actual == TOTAL - 1
+    ));
 }
 
 /// The subject of the trap-before-pair order: phase 0 has two steps, `a` and
