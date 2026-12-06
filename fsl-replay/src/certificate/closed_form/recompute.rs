@@ -147,7 +147,7 @@ pub fn recompute(
 fn verify(subject: &ScheduleSubject, outcome: &ClosedFormOutcome, cancel: &Cancel) -> Checked<()> {
     let analysis = subject.analysis();
     match (outcome, analysis) {
-        (ClosedFormOutcome::Stopped(..), _) => Ok(()),
+        (ClosedFormOutcome::Stopped(..) | ClosedFormOutcome::StoppedShared(..), _) => Ok(()),
         (
             ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(listed)),
             ClosedFormAnalysis::FixedPriorityRta,

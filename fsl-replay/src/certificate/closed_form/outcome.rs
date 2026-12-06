@@ -125,4 +125,17 @@ pub enum ClosedFormOutcome {
     SufficientTestFailed(ClosedFormEvidence),
     /// A budget or the caller stopped the analysis.
     Stopped(IncompleteCause),
+    /// The same admitted native stop cause shared with its terminal value.
+    StoppedShared(std::sync::Arc<IncompleteCause>),
+}
+
+impl ClosedFormOutcome {
+    /// Borrow the original cause from either stop storage form.
+    pub fn stopped_cause(&self) -> Option<&IncompleteCause> {
+        match self {
+            Self::Stopped(cause) => Some(cause),
+            Self::StoppedShared(cause) => Some(cause.as_ref()),
+            Self::Schedulable(_) | Self::Miss(_) | Self::SufficientTestFailed(_) => None,
+        }
+    }
 }
