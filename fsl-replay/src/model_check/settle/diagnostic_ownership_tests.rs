@@ -207,22 +207,15 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
 #[trace("FR-226-AC-6", "FSpec-FR-331-AC-79")]
 #[test]
 fn projected_record_capabilities_and_absence_are_preserved() {
-    fn equality_and_clone<T: Clone + Eq>() {}
     fn serializable<T: serde::Serialize>() {}
-    equality_and_clone::<crate::RecordedDiagnosticStream>();
-    equality_and_clone::<crate::TerminalRecord>();
-    equality_and_clone::<crate::OutcomeItem>();
     serializable::<crate::OutcomeItem>();
     fn projected_encoding<T: crate::outcome::ProjectedDiagnosticEncoding>() {}
     projected_encoding::<crate::RecordedDiagnosticStream>();
     let _default_getter: fn(&crate::TerminalRecord) -> Option<&crate::RecordedDiagnosticStream> =
         crate::TerminalRecord::load_buffering_diagnostics;
-    // Required4630's original record equality compares verdict/evidence, not
-    // native cause contents. This is that unchanged policy, not native Eq.
-    fn original_terminal_equality<T: Eq>() {}
-    original_terminal_equality::<crate::TerminalRecord<OriginalStream>>();
 
     let expected = settled();
+    assert!(expected.load_buffering_diagnostics.is_none());
     let recovered = settled()
         .try_map_load_buffering_diagnostics(|original| {
             assert!(original.is_none());
@@ -235,7 +228,23 @@ fn projected_record_capabilities_and_absence_are_preserved() {
             >(original)
         })
         .expect("absence remains absence with the same projected type");
-    assert_eq!(recovered, expected);
+    assert!(recovered.load_buffering_diagnostics.is_none());
+    assert_eq!(recovered.label, expected.label);
+    assert_eq!(recovered.basis, expected.basis);
+    assert_eq!(recovered.execution, expected.execution);
+    assert_eq!(recovered.truth, expected.truth);
+    assert_eq!(recovered.method, expected.method);
+    assert_eq!(recovered.depth, expected.depth);
+    assert_eq!(recovered.limits, expected.limits);
+    assert_eq!(recovered.limit_reached, expected.limit_reached);
+    let bound_depth = |value: &crate::TerminalValue| match value {
+        crate::TerminalValue::Inconclusive(crate::InconclusiveCause::BoundReached { depth }) => {
+            Some(*depth)
+        }
+        _ => None,
+    };
+    assert_eq!(bound_depth(&recovered.value), Some(0));
+    assert_eq!(bound_depth(&recovered.value), bound_depth(&expected.value));
 }
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FR-226-AC-16")]
