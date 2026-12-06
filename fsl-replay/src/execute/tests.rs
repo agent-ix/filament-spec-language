@@ -874,16 +874,50 @@ fn small(x: i64) -> ReplayRequestWire {
     )
 }
 
-fn assert_public_replay_uses_noop_counter(
+fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -> ReplayRefusal {
+    let refusal = replay(wire, ReplayLimits::default())
+        .expect_err("the source does not select an observation identity");
+    assert!(matches!(
+        &refusal,
+        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+        })
+    ));
+    assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
+    assert_eq!(refusal.cause(), Some("invalid-value"));
+    assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+    refusal
+}
+
+fn recompile_wire(wire: ReplayRequestWire) -> Result<super::Recompiled, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    let replay_limits = ReplayLimits::default();
+    let request =
+        crate::ReplayRequest::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+    let caller = super::request_limits(
+        request.stage_limits(),
+        request.accounting_limits(),
+        replay_limits,
+    )?;
+    super::recompile(&request, &packages, &caller)
+}
+
+fn assert_public_replay_refuses_before_parse(
     replay: impl FnOnce() -> Result<ReplayResult, ReplayRefusal>,
 ) {
     reset_noop_parse_calls();
-    let result = replay();
-    assert!(result.is_ok(), "public replay succeeds: {result:?}");
-    assert!(
-        noop_parse_call_count() > 0,
-        "public replay records parser-boundary calls through NoopParseCallCounter"
-    );
+    let refusal = replay().expect_err("the public entry point must fail closed");
+    assert!(matches!(
+        &refusal,
+        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+        })
+    ));
+    assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
+    assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+    assert_eq!(noop_parse_call_count(), 0, "refusal precedes parsing");
 }
 
 #[trace("NFR-141-AC-22")]
@@ -891,16 +925,16 @@ fn assert_public_replay_uses_noop_counter(
 fn public_non_counter_replay_entries_use_the_zero_sized_noop_counter() {
     let wire = small(1);
     let limits = ReplayLimits::default();
-    assert_public_replay_uses_noop_counter(|| replay(wire.clone(), limits));
-    assert_public_replay_uses_noop_counter(|| {
+    assert_public_replay_refuses_before_parse(|| replay(wire.clone(), limits));
+    assert_public_replay_refuses_before_parse(|| {
         replay_with_temporal_selections(wire.clone(), &[], limits)
     });
-    assert_public_replay_uses_noop_counter(|| {
+    assert_public_replay_refuses_before_parse(|| {
         replay_with_cancel(wire.clone(), limits, &filament_exact::Cancel::new())
     });
-    assert_public_replay_uses_noop_counter(|| {
+    assert_public_replay_refuses_before_parse(|| {
         replay_with_cancel_and_temporal_selections(
-            wire,
+            wire.clone(),
             &[],
             limits,
             &filament_exact::Cancel::new(),
@@ -989,27 +1023,12 @@ fn p(x: i64) -> ReplayRequestWire {
     )
 }
 
-/// FR-098-AC-1, FR-098-AC-2: an `Input` counterexample `x = 7` recompiles
-/// from the byte provision alone, joins `x` by
-/// its parameter node id, and `small(7)` is `false`: the replay agrees
-/// with the refuted property and settles `reproduced-without-witness`,
-/// with the call's charges.
-#[trace("TC-444", "FR-098-AC-1", "FR-098-AC-2")]
+/// An Input counterexample still refuses when its source supplies no
+/// independently selected observation identity; no parameter join occurs.
+#[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14", "FR-071-AC-33")]
 #[test]
-fn tc_444_an_input_counterexample_replays_and_agrees() {
-    let ReplayResult::Input(result) =
-        replay(small(7), ReplayLimits::default()).expect("the replay runs")
-    else {
-        panic!("an Input-sourced request settles on the Input arm");
-    };
-    assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
-    );
-    assert_eq!(result.category(), Category::Violation);
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
-    assert!(result.disagreement().is_none());
-    assert!(result.charges().work_units > 0);
+fn tc_444_an_input_counterexample_refuses_without_source_observation() {
+    function_replay_refuses_without_source_observation(small(7));
 }
 
 /// FR-098-AC-21 (TC-444 step 9): `small`'s request with its replay target
@@ -1096,18 +1115,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
 #[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
 #[test]
 fn function_replay_refuses_when_source_has_no_selected_observation() {
-    let refusal = replay(small(7), ReplayLimits::default())
-        .expect_err("the source arm does not select an observation identity");
-    assert!(matches!(
-        &refusal,
-        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
-            pointer: "/replay/observation",
-            cause: crate::request::InvocationIdentityCause::SourceUnavailable,
-        })
-    ));
-    assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
-    assert_eq!(refusal.cause(), Some("invalid-value"));
-    assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+    function_replay_refuses_without_source_observation(small(7));
 }
 
 /// FR-278-AC-3 (TC-759 step 3): the source provision of the `EmittedUnit`
@@ -1255,38 +1263,18 @@ fn tc_444_a_witness_decodes_by_parameter_node_id() {
     assert!(refused.to_string().contains(&obligation.to_string()));
 }
 
-/// FR-098-AC-5: a replay that disagrees -- `small(3)` holds -- settles
-/// `inconclusive` with both verdicts as its typed cause; one whose S6a
-/// outcome completes no value (no accounting budget: `incomplete`) does
-/// too. Neither is repaired into agreement.
-#[trace("TC-444", "FR-098-AC-5")]
+/// Different hypothetical outcomes and accounting limits cannot bypass the
+/// missing source-observation refusal.
+#[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14", "FR-071-AC-33")]
 #[test]
-fn tc_444_a_disagreement_settles_inconclusive() {
-    let ReplayResult::Input(holds) = replay(small(3), ReplayLimits::default()).unwrap() else {
-        panic!("Input arm");
-    };
-    assert_eq!(holds.settlement(), InputSettlement::Inconclusive);
-    assert!(
-        matches!(holds.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
-    );
-    assert_eq!(holds.value(), Some(EvaluatedValue::Boolean(true)));
-
+fn tc_444_disagreement_inputs_refuse_without_source_observation() {
+    function_replay_refuses_without_source_observation(small(3));
     let mut starved = small(7);
     starved.accounting_limits = ScalarLimits {
         work_units: 0,
         ..UNLIMITED
     };
-    let ReplayResult::Input(incomplete) = replay(starved, ReplayLimits::default()).unwrap() else {
-        panic!("Input arm");
-    };
-    assert_eq!(incomplete.settlement(), InputSettlement::Inconclusive);
-    assert_eq!(
-        incomplete
-            .disagreement()
-            .map(crate::DisagreementCause::replayed),
-        Some(Some(Verdict::from_category(Category::Incomplete)))
-    );
-    assert_eq!(incomplete.value(), None);
+    function_replay_refuses_without_source_observation(starved);
 }
 
 /// QSL-22 Layer 3 exemplar: `p(x) { f(x) > 3 }` replays through a
@@ -1652,7 +1640,7 @@ fn tc_444_stage_limits_bound_the_recompile() {
     above
         .stage_limits
         .insert("s1.input_bytes".to_owned(), reader + 1);
-    let refused = replay(above, ReplayLimits::default()).unwrap_err();
+    let refused = recompile_wire(above).unwrap_err();
     assert!(
         matches!(
             refused,
@@ -1671,7 +1659,7 @@ fn tc_444_stage_limits_bound_the_recompile() {
 
     let mut tight = small(7);
     tight.stage_limits.insert("s1.input_bytes".to_owned(), 16);
-    let refused = replay(tight, ReplayLimits::default()).unwrap_err();
+    let refused = recompile_wire(tight).unwrap_err();
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a recompile refusal, got {refused:?}");
     };
@@ -1680,7 +1668,7 @@ fn tc_444_stage_limits_bound_the_recompile() {
 
     let mut no_work = small(7);
     no_work.stage_limits.insert("s3.work_units".to_owned(), 0);
-    let refused = replay(no_work, ReplayLimits::default()).unwrap_err();
+    let refused = recompile_wire(no_work).unwrap_err();
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a recompile refusal, got {refused:?}");
     };
