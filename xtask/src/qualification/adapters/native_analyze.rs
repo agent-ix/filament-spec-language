@@ -77,3 +77,114 @@ pub(super) fn command_limits(operands: &[String]) -> Result<CommandLimits, Failu
     }
     Ok(limits)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, path::Path};
+
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Host {
+        calls: Cell<usize>,
+    }
+
+    struct Refuse;
+
+    impl fsl_analyze::analyze::document::Negotiate for Refuse {
+        fn negotiate(
+            &self,
+            _item: &fsl_analyze::analyze::ClaimItem,
+            _candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::Disposition,
+            Option<fsl_analyze::analyze::Diagnostic>,
+        ) {
+            panic!("missing package file refuses before item negotiation")
+        }
+    }
+
+    impl crate::qualify::NativeAnalysis for Host {
+        fn classify_expected(
+            &self,
+            _subject: &crate::qualification::Subject,
+            _expected: &crate::qualification::Expected,
+        ) -> Option<bool> {
+            None
+        }
+
+        fn analyze(
+            &self,
+            path: &Path,
+            limits: RunLimits,
+            caller: &CommandLimits,
+            cancel: &fsl_replay::Cancel,
+        ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+            self.calls.set(self.calls.get() + 1);
+            assert_eq!(
+                std::fs::read(path.parent().unwrap().join("handoff/marker")).unwrap(),
+                b"listed-package-input"
+            );
+            fsl_command::command::analyze_with_providers_and_limits(
+                path,
+                limits,
+                caller,
+                &Refuse,
+                Vec::new(),
+                &fsl_analyze::provider::ProviderOptions::default(),
+                cancel,
+            )
+        }
+
+        fn run_specialized(
+            &self,
+            _path: &Path,
+            _limits: RunLimits,
+            _overrides: &fsl_command::command::RequestOverrides<'_>,
+            _cancel: &fsl_replay::Cancel,
+        ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
+            panic!("native analyze never selects specialized run")
+        }
+    }
+
+    #[test]
+    #[trace("FR-350-AC-27", "FR-567-AC-12")]
+    fn package_request_reaches_public_analyze_with_its_listed_handoff_files() {
+        let bytes = serde_json::to_vec(&json!({
+            "format":"native-analyze/1",
+            "request":{"package":{"directory":"handoff"},"items":[]}
+        }))
+        .unwrap();
+        let request_file = InputFile {
+            kind: crate::qualification::InputKind::Input,
+            path: "request.json".into(),
+        };
+        let marker = InputFile {
+            kind: crate::qualification::InputKind::Bytes,
+            path: "handoff/marker".into(),
+        };
+        let inputs = Inputs {
+            files: vec![
+                (&request_file, bytes.clone()),
+                (&marker, b"listed-package-input".to_vec()),
+            ],
+            unreadable_bytes: vec![],
+        };
+        let host = Host::default();
+        let execution = execute(&inputs, &request_file, &bytes, &[], Some(&host))
+            .expect("the corpus adapter delegates package admission to public analyze");
+        assert_eq!(host.calls.get(), 1);
+        assert_eq!(execution.actual["category"], "refusal");
+        assert_eq!(
+            execution.actual["diagnostics"][0]["code"],
+            "invalid_package"
+        );
+        assert_eq!(execution.actual["diagnostics"][0]["cause"], "missing-file");
+        let retained: serde_json::Value =
+            serde_json::from_slice(execution.bytes.as_ref().unwrap()).unwrap();
+        assert_eq!(&retained, &*execution.actual);
+    }
+}
