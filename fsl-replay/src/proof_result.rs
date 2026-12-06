@@ -5613,19 +5613,13 @@ mod tests {
         ));
     }
 
-    /// FR-069-AC-3 (TC-179): a positive envelope's construct -> serialize ->
-    /// read round trip -- construct via [`read_backend_provider_envelope`],
-    /// serialize via [`ProofResultEnvelope::to_source`] (#231 builds no
-    /// byte-level wire serializer for the backend envelope, so this is the
-    /// in-process shape that stands in for one), read via
-    /// [`read_backend_provider_envelope`] again -- preserves the `backend`
-    /// member and every per-item disposition byte for byte, with
-    /// no re-derivation of the identity. N2: this is a real
-    /// construct/serialize/read round trip through `to_source`, not two
-    /// reads of the same untouched source.
+    /// FR-069-AC-3 (TC-179), native retention: returning the original provider
+    /// source preserves its backend identity and complete per-item dispositions
+    /// across repeated reads. `to_source` borrows that source; this control does
+    /// not exercise byte serialization or establish a wire round trip.
     #[trace("TC-179", "FR-069-AC-3")]
     #[test]
-    fn tc_179_round_trip_preserves_backend_and_dispositions() {
+    fn tc_179_source_transport_preserves_backend_and_dispositions() {
         let items = vec![
             TerminalRecord::from_value(
                 RequestIndex::new(0),
@@ -5649,9 +5643,10 @@ mod tests {
         let original = source(items);
         let first =
             read_backend_provider_envelope(&original, crate::ReplayLimits::default()).unwrap();
-        let serialized = ProofResultEnvelope::to_source(&first).unwrap();
+        let retained = ProofResultEnvelope::to_source(&first).unwrap();
+        assert!(std::ptr::eq(retained, &original));
         let second =
-            read_backend_provider_envelope(&serialized, crate::ReplayLimits::default()).unwrap();
+            read_backend_provider_envelope(retained, crate::ReplayLimits::default()).unwrap();
         assert_eq!(first.len(), second.len());
         for (left, right) in first.iter().zip(&second) {
             assert!(std::ptr::eq(left.record(), right.record()));
