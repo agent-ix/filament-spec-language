@@ -232,10 +232,27 @@ fn a_lasso_reproduces_with_its_formula_false_on_the_unrolled_trace() {
     let stutter = counter(document(false), "", "always eventually holds(c.value = 0)");
     let payload = found(&stutter, is_zero);
     assert_eq!(reproduced(replay_with(&stutter, payload.clone())), Some(0));
+    let first = replay_with(&stutter, payload.clone()).expect("replays");
+    let second = replay_with(&stutter, payload).expect("replays");
+    let (
+        ModelTraceSettlement::Reproduced {
+            value: ModelTraceValue::Truth(first_value),
+            trace_position: first_position,
+        },
+        ModelTraceSettlement::Reproduced {
+            value: ModelTraceValue::Truth(second_value),
+            trace_position: second_position,
+        },
+    ) = (first.settlement, second.settlement)
+    else {
+        panic!("both replay requests must reproduce the same false formula");
+    };
     assert_eq!(
-        replay_with(&stutter, payload.clone()).expect("replays"),
-        replay_with(&stutter, payload).expect("replays")
+        (first_value, first_position),
+        (second_value, second_position)
     );
+    assert_eq!(first.hints, second.hints);
+    assert_eq!(first.terminals, second.terminals);
 
     let fair = counter(
         document_with_ranged_parameter(),
@@ -355,13 +372,13 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         &filament_exact::Cancel::new(),
     )
     .expect("the lasso replays");
-    assert_eq!(
+    assert!(matches!(
         result.settlement,
         ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: Some(3),
         }
-    );
+    ));
 }
 
 /// Verifies part of FR-128-AC-1: a finite prefix of a safety clause
@@ -573,12 +590,17 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
 #[trace("TC-523")]
 #[test]
 fn a_liveness_violation_settles_refuted_through_replay() {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let fixture = counter(document_with_ranged_parameter(), "", FORMULA);
     let outcome = fixture.decide(is_three).expect("checked");
     let (node, occurrence) = clause_identity(&fixture);
     let letters = Letters { atom: is_three };
     let record = settle_model_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             &subject(
@@ -599,8 +621,9 @@ fn a_liveness_violation_settles_refuted_through_replay() {
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause"),
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| {
+        |counterexample, _| {
             crate::model_intake_support::replay_model_trace_with_temporal_selections(
                 request(
                     &fixture.package,
@@ -619,12 +642,17 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         },
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(
+        (record.value).native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert!(record.counterexample.is_some());
 
     let stale = settle_model_check(
-        &outcome,
+        fixture
+            .decide(is_three)
+            .expect("the same item is checked for the tampered replay"),
         &ModelCheckLimits::default(),
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             &subject(
@@ -645,8 +673,9 @@ fn a_liveness_violation_settles_refuted_through_replay() {
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause"),
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| {
+        |counterexample, _| {
             let mut open = counterexample.clone();
             open.prefix.pop();
             crate::model_intake_support::replay_model_trace_with_temporal_selections(
@@ -718,13 +747,15 @@ fn an_authored_clauses_undefined_evaluation_replays() {
     };
     assert_eq!(claimed.site.position, 2);
     let result = replay_with(&fixture, payload.clone()).expect("replays");
-    assert_eq!(
-        result.settlement,
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Undefined(claimed.clone()),
-            trace_position: payload.trace_position(),
-        }
-    );
+    let ModelTraceSettlement::Reproduced {
+        value: ModelTraceValue::Undefined(actual),
+        trace_position,
+    } = result.settlement
+    else {
+        panic!("replay must reproduce the original undefined evaluation");
+    };
+    assert_eq!(actual, claimed);
+    assert_eq!(trace_position, payload.trace_position());
 
     let parity = |payload: TemporalCounterexample| match replay_with(&fixture, payload)
         .expect("replays")
@@ -811,13 +842,15 @@ fn an_authored_clauses_letter_is_read_before_its_contract_conjunctions() {
     };
     let reproduces =
         |fixture: &Fixture, payload: &TemporalCounterexample, evaluation: &UndefinedEvaluation| {
-            assert_eq!(
-                settle(fixture, payload),
-                ModelTraceSettlement::Reproduced {
-                    value: ModelTraceValue::Undefined(evaluation.clone()),
-                    trace_position: Some(0),
-                }
-            );
+            let ModelTraceSettlement::Reproduced {
+                value: ModelTraceValue::Undefined(actual),
+                trace_position,
+            } = settle(fixture, payload)
+            else {
+                panic!("replay must reproduce the original undefined evaluation");
+            };
+            assert_eq!(&actual, evaluation);
+            assert_eq!(trace_position, Some(0));
         };
     let disagrees = |fixture: &Fixture, payload: &TemporalCounterexample| {
         assert!(matches!(
