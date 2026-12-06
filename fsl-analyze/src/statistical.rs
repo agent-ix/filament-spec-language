@@ -693,7 +693,7 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
             TestEnd::Stopped(StatisticalStop::FamilyIncomplete(cause))
         }
         SampleHalt::FamilyIncompleteShared(cause) => {
-            TestEnd::Stopped(StatisticalStop::SharedFamilyIncomplete(cause))
+            TestEnd::Stopped(StatisticalStop::FamilyIncompleteShared(cause))
         }
         SampleHalt::Cancelled(cause) => TestEnd::Stopped(StatisticalStop::Cancelled(cause)),
         SampleHalt::AutomatonStates { value } => {

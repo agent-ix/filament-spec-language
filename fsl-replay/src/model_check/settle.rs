@@ -515,10 +515,8 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         backend: BackendId,
         output_owner: &mut OutputAdmission,
         diagnostic_link: impl FnOnce(Option<&crate::RecordedDiagnosticStream>) -> Option<DLink>,
-    ) -> Result<
-        (TerminalRecord, ModelCheckRecord<T, DLink>),
-        ModelCheckTerminalRetentionError<T>,
-    > {
+    ) -> Result<(TerminalRecord, ModelCheckRecord<T, DLink>), ModelCheckTerminalRetentionError<T>>
+    {
         if matches!(self.value.native_value(), TerminalValue::Refuted)
             && self.counterexample.is_none()
         {
@@ -646,6 +644,36 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             })
             .collect();
         Ok(terminal.with_warnings(warnings))
+    }
+}
+
+impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
+    /// Split this record's terminal value under the request owner and return
+    /// the admitted handle for its terminal row. The native record keeps the
+    /// sibling handle and all of its replay evidence.
+    ///
+    /// # Errors
+    /// Returns the original owner refusal without changing this record.
+    pub fn to_terminal_with_owner(
+        &mut self,
+        request_index: RequestIndex,
+        backend: BackendId,
+        output_owner: &mut OutputAdmission,
+    ) -> Result<TerminalRecord, OutputAdmissionFailure> {
+        let original = std::mem::replace(&mut self.value, TerminalValue::Failed);
+        let (terminal_value, record_value) = match original.try_split_for_retention(output_owner) {
+            Ok(values) => values,
+            Err((value, failure)) => {
+                self.value = value;
+                return Err(failure);
+            }
+        };
+        self.value = record_value;
+        let mut terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
+        if let Some(snapshot) = self.verdict_cancellation {
+            terminal = terminal.with_verdict_cancellation(snapshot);
+        }
+        Ok(terminal)
     }
 }
 
@@ -1380,10 +1408,7 @@ fn settle<T: SubjectTransition>(
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
                 ..
-            }) => Row::stopped_run(
-                IncompleteCause::SharedFamilySemanticIncomplete(cause),
-                None,
-            ),
+            }) => Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None),
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..
@@ -1581,9 +1606,7 @@ impl Row {
 
     /// A refused replay: `ReplayRefused` with its code, or `failed` for a
     /// fault.
-    pub(super) fn refused(
-        refusal: ReplayRefusal,
-    ) -> Result<Self, ModelCheckSettlementError> {
+    pub(super) fn refused(refusal: ReplayRefusal) -> Result<Self, ModelCheckSettlementError> {
         if refusal.output_admission_failure().is_some()
             || matches!(
                 &refusal,
@@ -1876,9 +1899,9 @@ mod replay_materialization_settlement_tests {
             consumed: 8,
             requested: 5,
         };
-        let Err(ModelCheckSettlementError::ReplayMaterialization(
-            ReplayRefusal::OutputAdmission(actual),
-        )) = Row::refused(ReplayRefusal::OutputAdmission(failure))
+        let Err(ModelCheckSettlementError::ReplayMaterialization(ReplayRefusal::OutputAdmission(
+            actual,
+        ))) = Row::refused(ReplayRefusal::OutputAdmission(failure))
         else {
             panic!("output admission must retain the original replay refusal")
         };
@@ -1889,9 +1912,7 @@ mod replay_materialization_settlement_tests {
                 requested: 4096,
             }),
             Err(ModelCheckSettlementError::ReplayMaterialization(
-                ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-                    requested: 4096,
-                }
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 }
             ))
         ));
         assert!(matches!(
@@ -2440,7 +2461,10 @@ mod retained_terminal_tests {
                 source: CancelCause::Requested
             })
         ));
-        assert!(matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, .. }));
+        assert!(matches!(
+            failure,
+            OutputAdmissionFailure::OutputBytes { limit: 0, .. }
+        ));
         assert_eq!(denied_owner.output_bytes(), 0);
 
         let mut invalid_owner = OutputAdmission::new(OutputAdmissionLimits {

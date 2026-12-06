@@ -2261,6 +2261,11 @@ impl AnalyzeRefusal {
                                 self.to_string(),
                             )])
                     }
+                    fsl_replay::ModelCheckSettlementError::ReplayMaterialization(refusal) => {
+                        let native = OutcomeDocument::from_replay_refusal(refusal);
+                        OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
+                            .with_diagnostics(native.diagnostics().to_vec())
+                    }
                 }
             }
             Self::ZoneSourceKey { original, code } => {

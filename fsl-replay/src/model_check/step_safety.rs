@@ -25,7 +25,7 @@ use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::certificate::{CertificateLocus, CertificateRule, QueryPart};
 use crate::execute::ReplayRefusal;
 use crate::model_check::refinement_replay::RefinementTraceSettlement;
-use crate::model_check::settle::Row;
+use crate::model_check::settle::{ModelCheckSettlementError, Row};
 use crate::model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
@@ -83,9 +83,9 @@ impl StepRecordVerdict {
         let kind = match value.native_value() {
             TerminalValue::Proved { .. } => BackendTerminalKind::Holds,
             TerminalValue::Refuted => BackendTerminalKind::Counterexample,
-            TerminalValue::Tested
-            | TerminalValue::Measured(_)
-            | TerminalValue::Declined { .. } => BackendTerminalKind::NotBackendResult,
+            TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Declined { .. } => {
+                BackendTerminalKind::NotBackendResult
+            }
             TerminalValue::Inconclusive(_)
             | TerminalValue::Incomplete(_)
             | TerminalValue::IncompleteShared(_)
@@ -268,7 +268,7 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
 /// `steps` has `rows` rows; no certificate leaves every record `Uncertified`.
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
+/// Returns the original replay or output-retention refusal before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn certify_step_records(
     request: &RefinementSmtRequest<'_>,
@@ -409,7 +409,7 @@ pub fn settle_step_records(
     certification: StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepRecordsSettlement, fsl_eval::simulation::ExpansionStop> {
+) -> Result<StepRecordsSettlement, ModelCheckSettlementError> {
     let records: Vec<_> = verdicts
         .into_iter()
         .enumerate()
@@ -484,7 +484,7 @@ fn safety_of(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepSafety, fsl_eval::simulation::ExpansionStop> {
+) -> Result<StepSafety, ModelCheckSettlementError> {
     if let Some(row) = decisive_row(records, certification, hypotheses, replay_initial)? {
         return Ok(StepSafety::Settlement(settled(row)));
     }
@@ -494,9 +494,7 @@ fn safety_of(
     Ok(
         match records
             .iter()
-            .position(|record| {
-                !matches!(record.value.native_value(), TerminalValue::Proved { .. })
-            })
+            .position(|record| !matches!(record.value.native_value(), TerminalValue::Proved { .. }))
         {
             Some(index) => StepSafety::Record(index),
             None => StepSafety::Settlement(settled(proof_row(records, hypotheses))),
@@ -510,7 +508,7 @@ fn decisive_row(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<Option<Row>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Option<Row>, ModelCheckSettlementError> {
     if records
         .first()
         .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Refuted))

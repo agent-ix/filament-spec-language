@@ -131,6 +131,12 @@ fn settle(world: &timed_world::World) -> AnalyzeRecord {
         limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
     fsl_analyze::analyze::analyze_items(
         &engines,
         vec![fsl_analyze::analyze::exact_probabilistic_item(
@@ -139,7 +145,9 @@ fn settle(world: &timed_world::World) -> AnalyzeRecord {
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_owner,
     )
+    .expect("the item settles")
     .remove(0)
 }
 
@@ -163,8 +171,10 @@ fn settled_record(record: &AnalyzeRecord, context: &str) -> (String, Option<Rati
     let Some(terminal) = record.terminal() else {
         panic!("{context}: expected a terminal result for this exact route: {record:#?}");
     };
-    let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
-        .expect("the outcome serializes");
+    let outcome = serde_json::to_value(
+        fsl_replay::OutcomeItem::from_terminal(terminal).expect("terminal projects"),
+    )
+    .expect("the outcome serializes");
     let word = outcome["result"]
         .as_str()
         .expect("a result word")
@@ -344,8 +354,10 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("expected terminal analysis: {record:#?}"));
-    let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
-        .expect("the outcome serializes");
+    let outcome = serde_json::to_value(
+        fsl_replay::OutcomeItem::from_terminal(terminal).expect("terminal projects"),
+    )
+    .expect("the outcome serializes");
     assert_eq!(outcome["result"], "refuted", "{record:#?}");
     let document = record
         .probabilistic_counterexample

@@ -4783,6 +4783,19 @@ impl FiniteWindowReportView {
         }
     }
 
+    /// Source regions of the checked atoms named by this report.
+    pub fn atom_regions(
+        &self,
+    ) -> &BTreeMap<
+        fsl_semantics::check::FormulaNodeId,
+        fsl_foundation::source::provenance::SourceRegion,
+    > {
+        match self {
+            Self::Owned(report) => &report.atom_regions,
+            Self::Shared(report) => &report.atom_regions,
+        }
+    }
+
     /// The obligation instance of this report.
     pub fn key(&self) -> &super::correction::EvidenceKey {
         match self {

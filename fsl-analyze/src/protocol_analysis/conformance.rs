@@ -10,6 +10,7 @@ use fsl_eval::simulation::protocol::{
     SubjectMemory, Tso,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::TemporalCounterexample;
 use fsl_replay::{
@@ -1510,7 +1511,8 @@ fn every_behavior_result(
         },
         None => outcome,
     };
-    let replay = |counterexample: &TemporalCounterexample<ProtocolTransition>| {
+    let replay = |counterexample: &TemporalCounterexample<ProtocolTransition>,
+                  _output_owner: &mut OutputAdmission| {
         match replay_protocol_counterexample_in(
             &replay_subject,
             counterexample,

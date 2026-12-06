@@ -451,6 +451,7 @@ pub(crate) fn zero_diagnostic_grant() -> fsl_foundation::budget::DiagnosticGrant
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         },
         max_candidates: 0,
     }

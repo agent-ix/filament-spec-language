@@ -136,6 +136,8 @@ impl StepSimulationRecords {
 pub enum StepSimulationRefusal {
     /// The original native certificate query construction failed physically.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    /// Replay materialization or request-owned settlement was refused.
+    Settlement(fsl_replay::ModelCheckSettlementError),
     /// Certificate checking or owner-funded cause retention was refused.
     Certification(StepCertificationError),
     /// The request names no refinement of its package, or one that writes
@@ -239,7 +241,7 @@ pub fn settle_step_simulations(
     )
     .map_err(StepSimulationRefusal::Certification)?;
     let settled = settle_step_records(verdicts, certification, &hypotheses, replay_initial)
-        .map_err(StepSimulationRefusal::NativeConstruction)?;
+        .map_err(StepSimulationRefusal::Settlement)?;
     let safety_basis = settled.safety().basis;
     let safety_truth = settled.safety().truth;
     let fsl_replay::StepRecordsSettlement {

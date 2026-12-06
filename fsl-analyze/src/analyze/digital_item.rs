@@ -150,7 +150,7 @@ pub(super) fn digital_clause_item<'a>(
                     &certificate,
                     owner,
                     cancel,
-                    |payload| {
+                    |payload, _output_owner| {
                         replay_over(
                             &inputs,
                             ReplayShape {

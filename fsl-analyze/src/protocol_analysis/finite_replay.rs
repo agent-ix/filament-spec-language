@@ -1138,7 +1138,9 @@ impl Run<'_, '_> {
             &certificate,
             output_owner,
             cancel,
-            |payload| allocation.capture(replay_protocol_over(&inputs, shape, payload)),
+            |payload, _output_owner| {
+                allocation.capture(replay_protocol_over(&inputs, shape, payload))
+            },
         );
         if let Some(record) = allocation.take() {
             return Err((ReplayFault::Admission(Box::new(
@@ -1574,7 +1576,7 @@ impl<'a> PackageFiniteReplay<'a> {
             &certificate,
             output_owner,
             cancel,
-            |payload| {
+            |payload, _output_owner| {
                 allocation.capture((|| {
                     let (wire, envelope) = request_and_envelope(
                         WireParts {

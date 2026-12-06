@@ -277,8 +277,10 @@ fn settle_model_item_inner(
         Ok(match checked {
             Ok((outcome, system)) => {
                 let allocation = super::document::effect_decision::ReplayAllocation::default();
-                let replay =
-                    |payload: &TemporalCounterexample| allocation.capture(replay(payload, cancel));
+                let replay = |payload: &TemporalCounterexample,
+                              _output_owner: &mut OutputAdmission| {
+                    allocation.capture(replay(payload, cancel))
+                };
                 let record = if stutter_closure {
                     fsl_replay::settle_model_check_over_stutter_closure(
                         outcome,
@@ -563,7 +565,7 @@ where
                         &certificate,
                         owner,
                         cancel,
-                        |payload| allocation.capture(replay(payload)),
+                        |payload, _output_owner| allocation.capture(replay(payload)),
                     )
                 } else {
                     fsl_replay::settle_protocol_verdict_before_diagnostics(
@@ -572,7 +574,7 @@ where
                         &certificate,
                         owner,
                         cancel,
-                        |payload| allocation.capture(replay(payload)),
+                        |payload, _output_owner| allocation.capture(replay(payload)),
                     )
                 };
                 if let Some(report) = allocation.report() {

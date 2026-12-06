@@ -285,7 +285,7 @@ pub fn settle_zone_check<S>(
                 cause,
             ))),
             Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::SharedFamilyIncomplete(cause),
+                settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
                 ..
             }) => {
                 ZoneCheckRecord::incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
