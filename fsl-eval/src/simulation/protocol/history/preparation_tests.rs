@@ -545,8 +545,8 @@ fn paid_clock_place_preparation_keeps_original_place_and_nonempty_selector_slots
     fields.push(field);
     fields.push(scalar);
     let bytes = serde_json::to_vec(&document).expect("the authored native model input");
-    let models = fsl_model_intake::package_input([bytes.as_slice()])
-        .expect("actual Clock model intake");
+    let models =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("actual Clock model intake");
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile t = "filament.temporal.complete/v1";
