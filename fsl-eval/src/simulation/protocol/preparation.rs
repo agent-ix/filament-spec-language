@@ -51,6 +51,8 @@ pub(super) struct Execution<'a> {
     pub(super) over_values: BoundedDomain,
     pub(super) selected_over_population: Option<usize>,
     pub(super) roles: Vec<(String, String)>,
+    /// The constructor's explicit whole-model role selections, a subset of roles.
+    pub(super) whole_model_roles: Vec<(String, String)>,
 }
 
 /// Borrow the original validated population selection from its actual model
