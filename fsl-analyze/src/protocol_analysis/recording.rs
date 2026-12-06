@@ -593,6 +593,38 @@ impl RecordingRefusal {
             }
         }
         match failure {
+            P::NumberHintMismatch { .. } => (
+                RefusalKind::LifecycleRecording,
+                CatalogCode::new("invalid_result", "invalid-value"),
+            ),
+            P::JsonRead(error) => match error {
+                filament_canonical::ReadError::Limit(_) => (
+                    RefusalKind::Limit,
+                    CatalogCode::new(
+                        "stage_limit_exceeded",
+                        fsl_foundation::diagnostic::LimitKind::InputBytes.catalog_cause(),
+                    ),
+                ),
+                filament_canonical::ReadError::Allocation { .. } => (
+                    RefusalKind::Native,
+                    fsl_foundation::diagnostic::ALLOCATION_FAILED,
+                ),
+                filament_canonical::ReadError::ReservationDenied { .. }
+                | filament_canonical::ReadError::AdmissionDenied { .. } => (
+                    RefusalKind::Native,
+                    CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+                ),
+                filament_canonical::ReadError::Malformed { .. }
+                | filament_canonical::ReadError::NumberOutOfRange { .. }
+                | filament_canonical::ReadError::DuplicateName { .. } => (
+                    RefusalKind::LifecycleRecording,
+                    CatalogCode::new("invalid_result", "invalid-value"),
+                ),
+                _ => (
+                    RefusalKind::Fault,
+                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                ),
+            },
             P::Cancelled(_) => (
                 RefusalKind::Native,
                 CatalogCode::new("cancelled", "caller-cancelled"),

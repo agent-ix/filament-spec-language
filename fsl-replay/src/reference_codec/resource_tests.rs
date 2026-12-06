@@ -532,3 +532,123 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
         );
     }
 }
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
+fn recording_number_hints_preserve_exact_original_families_and_safe_new_integer() {
+    let text = r#"{"numbers":[9007199254740993,1.50,-0,1e+40,-2.125e-30],"new":2}"#;
+    let original: Value = serde_json::from_str(text).expect("owned original numbers");
+    // serde's original owned integer Number normalizes authored -0 to 0.
+    // Candidate wire must follow that immutable owner's actual serialization.
+    let serialized = serde_json::to_string(&original).expect("original produced serialization");
+    assert_eq!(original["numbers"][2].as_number().unwrap().as_str(), "0");
+    let candidate = serialized.replace("\"new\":2", "\"new\":3");
+    let document = filament_canonical::read(candidate.as_bytes(), u64::MAX)
+        .expect("one original canonical document");
+    let cancel = Cancel::new();
+    let mut budget = Budget::new(1_000_000, 1_000_000);
+    let actual = super::materialize_recording_document_with_budget(
+        &document,
+        &original,
+        &mut budget,
+        &cancel,
+    )
+    .unwrap_or_else(|error| panic!("exact original lexical number hints: {error:?}"));
+    for (index, expected) in ["9007199254740993", "1.50", "0", "1e+40", "-2.125e-30"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(
+            actual["numbers"][index]
+                .as_number()
+                .expect("owned number")
+                .as_str(),
+            *expected
+        );
+    }
+    assert_eq!(
+        actual["new"]
+            .as_number()
+            .expect("safe independently materialized integer")
+            .as_str(),
+        "3"
+    );
+    let authored = filament_canonical::read(text.as_bytes(), u64::MAX).unwrap();
+    assert!(
+        matches!(
+            super::materialize_recording_document_with_budget(&authored, &original, &mut budget, &cancel),
+            Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) if pointer == "/numbers/2"
+        ),
+        "raw -0 cannot borrow the original owner's normalized 0 token"
+    );
+}
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
+fn recording_number_hints_reject_lexical_changes_and_foreign_array_positions() {
+    let original: Value = serde_json::from_str(r#"{"a/b~c":[1.50,2.50]}"#).unwrap();
+    let cancel = Cancel::new();
+    for candidate in [r#"{"a/b~c":[1.50,2.5]}"#, r#"{"a/b~c":[2.50,1.50]}"#] {
+        let document = filament_canonical::read(candidate.as_bytes(), u64::MAX).unwrap();
+        let mut budget = Budget::new(1_000_000, 1_000_000);
+        match super::materialize_recording_document_with_budget(
+            &document,
+            &original,
+            &mut budget,
+            &cancel,
+        ) {
+            Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) => assert_eq!(
+                pointer,
+                if candidate.contains("2.5]") {
+                    "/a~1b~0c/1"
+                } else {
+                    "/a~1b~0c/0"
+                }
+            ),
+            _ => panic!("a numeric token at another position never lends its owner"),
+        }
+    }
+    let rounded = filament_canonical::read(b"9007199254740993", u64::MAX).unwrap();
+    let mut budget = Budget::new(1_000_000, 1_000_000);
+    assert!(
+        matches!(super::materialize_recording_document_with_budget(&rounded, &json!(0), &mut budget, &cancel),
+        Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) if pointer.is_empty())
+    );
+}
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
+fn recording_number_hints_keep_exact_work_storage_and_cancellation() {
+    let original: Value =
+        serde_json::from_str(r#"{"value":[12345678901234567890.125e+30]}"#).unwrap();
+    let document =
+        filament_canonical::read(br#"{"value":[12345678901234567890.125e+30]}"#, u64::MAX).unwrap();
+    let cancel = Cancel::new();
+    let mut measure = Budget::new(1_000_000, 1_000_000);
+    super::materialize_recording_document_with_budget(&document, &original, &mut measure, &cancel)
+        .unwrap_or_else(|_| panic!("measure original materializer"));
+    let (work, storage) = (measure.spent_work, measure.spent_storage);
+    let mut exact = Budget::new(work, storage);
+    super::materialize_recording_document_with_budget(&document, &original, &mut exact, &cancel)
+        .unwrap_or_else(|_| panic!("exact allowance has no duplicate ownership charge"));
+    assert_eq!((exact.work, exact.storage), (0, 0));
+    for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
+        let mut short = Budget::new(work, storage);
+        assert!(matches!(
+            super::materialize_recording_document_with_budget(
+                &document, &original, &mut short, &cancel
+            ),
+            Err(super::RecordingJsonBuildError::Key(ModelKeyError::Denied))
+        ));
+    }
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let mut unspent = Budget::new(1_000_000, 1_000_000);
+        assert!(
+            matches!(super::materialize_recording_document_with_budget(&document, &original, &mut unspent, &cancel),
+            Err(super::RecordingJsonBuildError::Key(ModelKeyError::Cancelled(actual))) if actual == cause)
+        );
+        assert_eq!((unspent.spent_work, unspent.spent_storage), (0, 0));
+    }
+}

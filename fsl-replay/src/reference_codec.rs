@@ -4352,3 +4352,21 @@ pub(crate) fn clone_recording_json_with_budget(
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }
+
+pub(crate) use json::RecordingJsonBuildError;
+
+/// Materialize one already-admitted canonical document with privately held
+/// original number ownership hints. Hints confer no result/native authority.
+pub(crate) fn materialize_recording_document_with_budget(
+    document: &filament_canonical::Document,
+    original: &Value,
+    budget: &mut dyn IntegerDecimalBudget,
+    cancel: &Cancel,
+) -> Result<Value, RecordingJsonBuildError> {
+    let admission = Admission::new(budget, cancel, None);
+    let result = admission.recording_json_document(document, original);
+    if let Some(error) = admission.failure.into_inner() {
+        return Err(RecordingJsonBuildError::Key(error));
+    }
+    result
+}
