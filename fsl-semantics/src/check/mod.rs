@@ -87,6 +87,7 @@ mod guarantee;
 mod induction;
 mod numeric_conversion;
 mod rust_syntax;
+mod type_environment_owner;
 pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
     CheckedBinding, CheckedFrameBinding, CheckedOperationContractReferences,

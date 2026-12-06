@@ -917,7 +917,7 @@ impl PackageRewards {
 /// lends them as a [`ModelCheckInput`].
 pub struct PackageModelInput<'p> {
     package: &'p BarePackage<'p>,
-    world: fsl_package::BareWorld,
+    world: std::sync::Arc<fsl_package::BareWorld>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
@@ -948,6 +948,13 @@ impl<'p> PackageModelInput<'p> {
     /// Borrow the world constructed by this input's original admission.
     /// No declaration, type environment or budget is rebuilt for mapping rows.
     pub fn refinement_world(&self) -> &fsl_package::BareWorld {
+        &self.world
+    }
+
+    /// Retain the original immutable package world as the model's real type
+    /// environment owner.
+    #[implements("FR-533-AC-6")]
+    pub fn refinement_world_owner(&self) -> &std::sync::Arc<fsl_package::BareWorld> {
         &self.world
     }
 
@@ -1239,7 +1246,7 @@ impl<'p> PackageModelInput<'p> {
             .map_err(PendingPackageForm::World)?;
         Ok(Self {
             package,
-            world,
+            world: std::sync::Arc::new(world),
             model,
             model_selections,
             operations,
@@ -2065,7 +2072,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &CheckedTemporalClause,
         key: &NodeKey,
-    ) -> Vec<(EffectiveId, Vec<u8>)>;
+    ) -> (
+        Vec<(EffectiveId, Vec<u8>)>,
+        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+    );
 
     /// FR-940: `invocation` against the operation frame `frame`, keyed by
     /// its node, on either route. The package route reads the frame's
@@ -2356,6 +2366,59 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault>;
 
+    /// Evaluate the same source slot while retaining its original native
+    /// result, explicit origins and diagnostic stop.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn evaluate_protocol_slot_diagnostic(
+        &self,
+        _body: &CheckedBody,
+        _frame: fsl_foundation::diagnostic::ProtocolFrame<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        _current: &ObjectEnvironment,
+        _session: filament_eval::SessionLimits,
+        _identity: filament_semantic_value::identity_limits::IdentityLimits,
+        _owner: &fsl_foundation::budget::DiagnosticBudget,
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        InternalFault,
+    > {
+        Err(SOURCE_FORM)
+    }
+
+    /// Evaluate a source slot with the caller's authenticated diagnostic
+    /// point products and retain their original native result.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn evaluate_protocol_slot_with_points_diagnostic(
+        &self,
+        _body: &CheckedBody,
+        _frame: fsl_foundation::diagnostic::ProtocolFrame<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        _current: &ObjectEnvironment,
+        _invocation: (
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        _owner: &fsl_foundation::budget::DiagnosticBudget,
+        points: (
+            &crate::value::PreparedDiagnosticPoints<'_>,
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        ),
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        fsl_foundation::diagnostic::DiagnosticFrameError,
+    > {
+        points.0.clear_invocation();
+        Err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault(
+            SOURCE_FORM,
+        ))
+    }
+
     /// FR-940: evaluate a package protocol slot from its admitted node
     /// descriptor and internally generated package binders. This trusted
     /// model-engine entry retains unavailable population origins as absent;
@@ -2422,6 +2485,34 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         arguments: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault>;
+
+    /// Evaluate a pure join with the caller's authenticated diagnostic point
+    /// products and retain its original native result.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn evaluate_join_predicate_with_points_diagnostic(
+        &self,
+        _function: &NodeKey,
+        _arguments: Vec<Value>,
+        _invocation: (
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        _owner: &fsl_foundation::budget::DiagnosticBudget,
+        points: (
+            &crate::value::PreparedDiagnosticPoints<'_>,
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        ),
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        fsl_foundation::diagnostic::DiagnosticFrameError,
+    > {
+        points.0.clear_invocation();
+        Err(fsl_foundation::diagnostic::DiagnosticFrameError::Fault(
+            SOURCE_FORM,
+        ))
+    }
 
     /// [`crate::value::evaluate_reward`].
     ///
@@ -2493,6 +2584,26 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
             ))
             .into(),
         )
+    }
+
+    /// Derive package protocol-node reads with the original diagnostic
+    /// budget. Selection and native derivation refusals remain distinct.
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-226-AC-13")]
+    fn package_protocol_node_reads_diagnostic(
+        &self,
+        _model: &StateModel,
+        _name: &str,
+        _world: &fsl_package::BareWorld,
+        _slot: &fsl_package::BareSlot,
+        _projection: &fsl_package::ReaderProtocolProjection,
+        _over: &NodeKey,
+        _budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+    ) -> Result<
+        Result<BodyReads, fsl_semantics::source::footprint::FootprintDerivationError>,
+        InternalFault,
+    > {
+        Err(PACKAGE_FORM)
     }
 
     /// FR-216-AC-6: an admitted protocol predicate's model reads over
@@ -2989,11 +3100,15 @@ impl ModelEvaluator for CheckedPackage {
         )
     }
 
+    #[implements("FR-337-AC-11")]
     fn temporal_reference_literals(
         &self,
         clause: &CheckedTemporalClause,
         key: &NodeKey,
-    ) -> Vec<(EffectiveId, Vec<u8>)> {
+    ) -> (
+        Vec<(EffectiveId, Vec<u8>)>,
+        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+    ) {
         let mut literals = BTreeSet::new();
         if let Some(node) = self
             .graph()
@@ -3021,10 +3136,13 @@ impl ModelEvaluator for CheckedPackage {
                 super::reference_bindings::collect_literals(self.graph(), guard, &mut literals);
             }
         }
-        literals
-            .into_iter()
-            .map(|literal| (literal.object_type, literal.identity))
-            .collect()
+        (
+            literals
+                .into_iter()
+                .map(|literal| (literal.object_type, literal.identity))
+                .collect(),
+            BTreeSet::new(),
+        )
     }
 
     fn evaluate_frame(
@@ -3296,6 +3414,56 @@ impl ModelEvaluator for CheckedPackage {
         crate::value::evaluate_protocol_slot(self, body, frame, current, meter)
     }
 
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn evaluate_protocol_slot_diagnostic(
+        &self,
+        body: &CheckedBody,
+        frame: fsl_foundation::diagnostic::ProtocolFrame<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        current: &ObjectEnvironment,
+        session: filament_eval::SessionLimits,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        owner: &fsl_foundation::budget::DiagnosticBudget,
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        InternalFault,
+    > {
+        crate::value::evaluate_protocol_slot_diagnostic(
+            self, body, frame, current, session, identity, owner,
+        )
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn evaluate_protocol_slot_with_points_diagnostic(
+        &self,
+        body: &CheckedBody,
+        frame: fsl_foundation::diagnostic::ProtocolFrame<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        current: &ObjectEnvironment,
+        invocation: (
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        owner: &fsl_foundation::budget::DiagnosticBudget,
+        points: (
+            &crate::value::PreparedDiagnosticPoints<'_>,
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        ),
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        fsl_foundation::diagnostic::DiagnosticFrameError,
+    > {
+        crate::value::evaluate_protocol_slot_with_points_diagnostic(
+            self, body, frame, current, invocation, owner, points,
+        )
+    }
+
     fn evaluate_join_predicate(
         &self,
         function: &NodeKey,
@@ -3303,6 +3471,31 @@ impl ModelEvaluator for CheckedPackage {
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_join_predicate(self, function, arguments, meter)
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn evaluate_join_predicate_with_points_diagnostic(
+        &self,
+        function: &NodeKey,
+        arguments: Vec<Value>,
+        invocation: (
+            filament_eval::SessionLimits,
+            filament_semantic_value::identity_limits::IdentityLimits,
+        ),
+        owner: &fsl_foundation::budget::DiagnosticBudget,
+        points: (
+            &crate::value::PreparedDiagnosticPoints<'_>,
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        ),
+    ) -> Result<
+        fsl_foundation::diagnostic::DiagnosticEvaluation<
+            fsl_semantics::model::object_environment::ReferenceOrigins,
+        >,
+        fsl_foundation::diagnostic::DiagnosticFrameError,
+    > {
+        crate::value::evaluate_join_predicate_with_points_diagnostic(
+            self, function, arguments, invocation, owner, points,
+        )
     }
 
     fn evaluate_reward(
@@ -3533,6 +3726,25 @@ fn package_hyper_literal_restrictions(
         }
     }
     Ok((literals.into_iter().collect(), barred))
+}
+
+#[implements("FR-337-AC-11")]
+fn collect_bare_temporal_literals(
+    term: &fsl_package::BareClauseTerm,
+    literals: &mut BTreeSet<(EffectiveId, Vec<u8>)>,
+) {
+    let projection = term.projection();
+    let mut index = 0;
+    while let Some(kind) = projection.kind(index) {
+        if let filament_checked::node::NodeKind::ReferenceLiteral {
+            object_type,
+            identity,
+        } = kind
+        {
+            literals.insert((object_type.clone(), identity.clone()));
+        }
+        index += 1;
+    }
 }
 
 impl ModelEvaluator for BarePackage<'_> {
@@ -3842,20 +4054,13 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &CheckedTemporalClause,
         key: &NodeKey,
-    ) -> Vec<(EffectiveId, Vec<u8>)> {
+    ) -> (
+        Vec<(EffectiveId, Vec<u8>)>,
+        BTreeSet<super::reference_bindings::ReferenceLiteralKey>,
+    ) {
         let mut literals = BTreeSet::new();
-        let mut collect = |projection: &fsl_package::ReaderProtocolProjection| {
-            let mut index = 0;
-            while let Some(kind) = projection.kind(index) {
-                if let filament_checked::node::NodeKind::ReferenceLiteral {
-                    object_type,
-                    identity,
-                } = kind
-                {
-                    literals.insert((object_type.clone(), identity.clone()));
-                }
-                index += 1;
-            }
+        let mut collect = |term: &fsl_package::BareClauseTerm| {
+            collect_bare_temporal_literals(term, &mut literals);
         };
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if matches!(
@@ -3863,19 +4068,21 @@ impl ModelEvaluator for BarePackage<'_> {
                 filament_checked::model::temporal::FormulaNode::Holds
             ) {
                 if let Ok(term) = self.project_holds(key, index) {
-                    collect(term.projection());
+                    collect(&term);
                 }
             }
         }
         if let Ok(Some(term)) = self.project_guard(key) {
-            collect(term.projection());
+            collect(&term);
         }
         for index in 0..clause.captures().len() {
             if let Ok(term) = self.project_capture(key, index) {
-                collect(term.projection());
+                collect(&term);
             }
         }
-        literals.into_iter().collect()
+        // Temporal clause terms have no component selector; unlike hyper
+        // atoms, none of these roots is barred by the package projection.
+        (literals.into_iter().collect(), BTreeSet::new())
     }
 
     fn evaluate_frame(
@@ -4353,6 +4560,85 @@ impl ModelEvaluator for BarePackage<'_> {
             &receivers,
         )
         .map_err(ProtocolNodeReadError::Footprint)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-226-AC-13")]
+    fn package_protocol_node_reads_diagnostic(
+        &self,
+        model: &StateModel,
+        name: &str,
+        world: &fsl_package::BareWorld,
+        slot: &fsl_package::BareSlot,
+        projection: &fsl_package::ReaderProtocolProjection,
+        over: &NodeKey,
+        budget: &mut dyn fsl_semantics::source::footprint::FootprintBudget,
+    ) -> Result<
+        Result<BodyReads, fsl_semantics::source::footprint::FootprintDerivationError>,
+        InternalFault,
+    > {
+        use fsl_semantics::source::footprint::FootprintDerivationError;
+
+        if budget.reserve(8).is_err() {
+            return Ok(Err(FootprintDerivationError::Denied));
+        }
+        if !world.belongs_to(self) {
+            return Err(InternalFault::new(
+                "FR-533",
+                "native-footprint-world-is-owned-by-admitted-package",
+            ));
+        }
+
+        let mut prepare = || -> Result<_, FootprintDerivationError> {
+            let mut parameters = Vec::new();
+            let mut receivers = Vec::new();
+            for source in slot.sources() {
+                budget
+                    .work(1)
+                    .map_err(|_| FootprintDerivationError::Denied)?;
+                budget
+                    .reserve(std::mem::size_of::<(&str, &ValueType)>())
+                    .map_err(|_| FootprintDerivationError::Denied)?;
+                let requested = parameters
+                    .len()
+                    .checked_add(1)
+                    .and_then(|length| {
+                        length.checked_mul(std::mem::size_of::<(&str, &ValueType)>())
+                    })
+                    .ok_or(FootprintDerivationError::SizeOverflow)?;
+                parameters
+                    .try_reserve_exact(1)
+                    .map_err(|_| FootprintDerivationError::Allocation { requested })?;
+                parameters.push((source.name(), source.value_type()));
+                budget
+                    .admit_node_comparisons(source.binder(), over, 1)
+                    .map_err(|_| FootprintDerivationError::Denied)?;
+                if source.binder() == over {
+                    budget
+                        .reserve(std::mem::size_of::<usize>())
+                        .map_err(|_| FootprintDerivationError::Denied)?;
+                    let requested = receivers
+                        .len()
+                        .checked_add(1)
+                        .and_then(|length| length.checked_mul(std::mem::size_of::<usize>()))
+                        .ok_or(FootprintDerivationError::SizeOverflow)?;
+                    receivers
+                        .try_reserve_exact(1)
+                        .map_err(|_| FootprintDerivationError::Allocation { requested })?;
+                    receivers.push(source.index());
+                }
+            }
+            crate::value::package_node_reads_diagnostic(
+                projection,
+                world.types(),
+                model,
+                name,
+                &parameters,
+                &receivers,
+                budget,
+            )
+        };
+        Ok(prepare())
     }
 
     #[implements("FR-216-AC-6")]

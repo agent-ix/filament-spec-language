@@ -419,25 +419,31 @@ impl<'a> ModelSystem<'a> {
                 )
                 .map_err(LettersRefusal::ReferenceBindingsAdmission)?
             }
-            (ClauseSource::Package { clause, key, .. }, _) => self
-                .reference_bindings
-                .with_literals(
-                    self.evaluator()
-                        .temporal_reference_literals(&clause.evaluator_view(), key),
-                    &self.model,
-                    self.types,
-                    &self.populations,
-                    &self.universes,
-                    &self.initial_base,
-                )
-                .map_err(LettersRefusal::ReferenceBindingsAdmission)?,
+            (ClauseSource::Package { clause, key, .. }, _) => {
+                let (literals, barred) = self
+                    .evaluator()
+                    .temporal_reference_literals(&clause.evaluator_view(), key);
+                self.reference_bindings
+                    .with_literals(
+                        literals,
+                        barred,
+                        &self.model,
+                        self.types,
+                        &self.populations,
+                        &self.universes,
+                        &self.initial_base,
+                    )
+                    .map_err(LettersRefusal::ReferenceBindingsAdmission)?
+            }
             (ClauseSource::Source(_), None) => self.reference_bindings.clone(),
         };
         let first_capture_read = match node {
             ClauseSource::Source(_) => None,
             ClauseSource::Package { clause, key, .. } if clause.captures().len() > 0 => self
                 .evaluator()
-                .package_captured_read(&clause.evaluator_view(), key)?,
+                .package_captured_reads(&clause.evaluator_view(), key)?
+                .into_iter()
+                .next(),
             ClauseSource::Package { .. } => None,
         };
         Ok(ClauseLetters::from_preparation(Preparation::Owned(
@@ -565,6 +571,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
+                            self.preparation.system.types,
                             meter,
                             claim,
                             &mut budget,
@@ -584,6 +591,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
+                            self.preparation.system.types,
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?
