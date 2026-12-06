@@ -116,8 +116,24 @@ mod qsl4250_transport_probe {
         )
         .expect("the original field projection is funded")
         .expect("the concrete family supports projection");
+        let semantic_location = filament_semantic_value::location::ExpressionLocation::root(
+            filament_semantic_value::location::ExpressionOwner::Expression,
+        )
+        .child(index);
+        let value_path = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::project(
+            original.value_path().unwrap(),
+            &mut |request| owner.admit_value_funding(request),
+        )
+        .expect("the original path projection is funded");
+        let location = fsl_foundation::expression_location_wire::ExpressionLocationWire::project(
+            &semantic_location,
+            &mut |request| owner.admit_value_funding(request),
+        )
+        .expect("the actual semantic location is funded");
         DiagnosticCause::from_native(
             DiagnosticStop::ProjectedFamilyIncomplete {
+                value_path,
+                location,
                 code: original.catalog_code(),
                 fields,
                 occurrence_index: Some(index),
@@ -146,7 +162,14 @@ mod qsl4250_transport_probe {
     fn semantic_incomplete_transport_probe_retains_the_original_typed_path() {
         for index in [0, 1, 3] {
             let wire = serde_json::to_value(semantic_incomplete_transport_probe(index)).unwrap();
-            assert_eq!(wire["occurrence_index"], index);
+            assert_eq!(
+                wire["value_path"]["steps"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()["index"],
+                index
+            );
             assert!(
                 wire.get("value_path").is_some(),
                 "source index {index}: original SDK path is absent: {wire}"
@@ -163,5 +186,97 @@ mod qsl4250_transport_probe {
             .unwrap_or_else(|error| panic!("source index {index}: writer output refuses in its own reader: {error}; {wire}"));
             assert_eq!(serde_json::to_value(read).unwrap(), wire);
         }
+    }
+
+    #[trace("FSpec-FR-331-AC-87")]
+    #[test]
+    fn semantic_incomplete_reader_refuses_missing_forged_or_malformed_payloads() {
+        let valid = serde_json::to_value(semantic_incomplete_transport_probe(3)).unwrap();
+        for member in ["code", "cause", "fields", "location", "value_path"] {
+            let mut malformed = valid.clone();
+            malformed.as_object_mut().unwrap().remove(member);
+            assert!(
+                serde_json::from_value::<DiagnosticCause<serde_json::Value>>(malformed).is_err(),
+                "missing {member}"
+            );
+        }
+        for (pointer, replacement) in [
+            ("/code", json!("other")),
+            ("/cause", json!("other")),
+            ("/fields", json!([])),
+            ("/value_path/steps", json!([])),
+            (
+                "/value_path/steps/1",
+                json!({"tag":"member","name":"not-an-index"}),
+            ),
+            ("/value_path/steps/1/index", json!("3")),
+            (
+                "/value_path/steps/1/index",
+                json!(9_007_199_254_740_992_u64),
+            ),
+            ("/value_path/root/observation/identity", json!("")),
+            ("/value_path/root/subject", json!({"tag":"invocation"})),
+            ("/location/path", json!(["3"])),
+        ] {
+            let mut malformed = valid.clone();
+            *malformed.pointer_mut(pointer).unwrap() = replacement;
+            assert!(
+                serde_json::from_value::<DiagnosticCause<serde_json::Value>>(malformed.clone())
+                    .is_err(),
+                "accepted {pointer}: {malformed}"
+            );
+        }
+        for pointer in [
+            "",
+            "/value_path",
+            "/value_path/root",
+            "/value_path/steps/1",
+            "/location",
+        ] {
+            let mut malformed = valid.clone();
+            malformed
+                .pointer_mut(pointer)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("extra".into(), json!(true));
+            assert!(
+                serde_json::from_value::<DiagnosticCause<serde_json::Value>>(malformed).is_err(),
+                "extra member at {pointer}"
+            );
+        }
+    }
+
+    #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    #[test]
+    fn semantic_incomplete_preserves_independent_roots_location_and_large_index() {
+        let index = usize::try_from(9_007_199_254_740_992_u64).unwrap();
+        let wire = serde_json::to_value(semantic_incomplete_transport_probe(index)).unwrap();
+        assert_eq!(
+            wire["value_path"]["root"]["observation"]["identity"],
+            "selected-observation"
+        );
+        assert_eq!(
+            wire["value_path"]["root"]["subject"]["invocation"]["identity"],
+            "independent-invocation"
+        );
+        assert_eq!(
+            wire["value_path"]["steps"],
+            json!([
+                {"tag":"member","name":"items"},
+                {"tag":"index","index":"9007199254740992"}
+            ])
+        );
+        assert_eq!(
+            wire["location"],
+            json!({"declaration":{"kind":"expression"},"path":["9007199254740992"]})
+        );
+        assert_eq!(
+            wire["where"],
+            json!({"native":"independent-diagnostic-point"})
+        );
+        let read =
+            serde_json::from_value::<DiagnosticCause<serde_json::Value>>(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), wire);
     }
 }

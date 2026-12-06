@@ -63,6 +63,10 @@ pub enum DiagnosticStop {
     },
     /// Owner-funded fields for an original semantic-incomplete cause.
     ProjectedFamilyIncomplete {
+        /// The original source location prepared under this owner.
+        location: crate::expression_location_wire::ExpressionLocationWire,
+        /// The complete original path prepared under this owner.
+        value_path: crate::runtime_value_path_wire::RuntimeValuePathWire,
         /// The original family's allocation-free catalog pair.
         code: CatalogCode,
         /// The original native controlled projection, borrowed by consumers.
