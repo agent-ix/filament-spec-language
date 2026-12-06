@@ -812,8 +812,31 @@ pub enum NativeProtocolPrefixRefusal {
 pub struct NativeProtocolPrefixView<'p, M: MemoryModel> {
     positions: &'p [Position<ProtocolState<M>>],
     transitions: &'p [ProtocolTransition],
+    scope: &'p NativeProtocolPrefixScope<'p>,
 }
 impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
+    /// Compare an original business effect's actual thread path with its
+    /// supplied raw JSON, using the same prefix's ledger, token and ceiling.
+    /// None means the selected transition has no business effect. A false
+    /// comparison grants no occurrence binding; typed stops remain latched
+    /// on the original scope even if the callback ignores this Result.
+    pub fn business_effect_path_matches(
+        &self,
+        step: usize,
+        supplied: &Json,
+    ) -> Result<Option<bool>, NativeProtocolPrefixRefusal> {
+        self.scope.work(1)?;
+        let Some(effect) = self
+            .transitions
+            .get(step)
+            .and_then(ProtocolTransition::business_effect)
+        else {
+            return Ok(None);
+        };
+        let written = self.scope.thread_path_bytes(effect.path())?;
+        self.scope.same_wire(&written, supplied).map(Some)
+    }
+
     /// Number of genuinely matched transitions.
     pub fn len(&self) -> usize {
         self.transitions.len()
@@ -1027,6 +1050,46 @@ impl NativeProtocolPrefixScope<'_> {
             other => NativeProtocolPrefixRefusal::Expansion(other),
         })
     }
+    fn thread_path_bytes(
+        &self,
+        path: &fsl_eval::simulation::protocol::ThreadPath,
+    ) -> Result<Vec<u8>, NativeProtocolPrefixRefusal> {
+        self.poll()?;
+        let mut output = NativeProtocolPrefixOutput {
+            scope: self,
+            bytes: Vec::new(),
+        };
+        let result = filament_canonical::encode_with_reservation(
+            &mut output,
+            path,
+            filament_canonical::Limits::new(self.original.1.input_bytes),
+            &mut NativeProtocolPrefixReservation(self),
+        );
+        if let Some(first) = self.refused.borrow().as_ref() {
+            return Err(first.clone());
+        }
+        match result {
+            Ok(_) => {
+                self.poll()?;
+                Ok(output.bytes)
+            }
+            Err(error) => self.remember(Err(match error {
+                filament_canonical::Error::Allocation { .. }
+                | filament_canonical::Error::Limit(_) => NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::of(&error, self.original.1),
+                    ),
+                ),
+                filament_canonical::Error::ReservationDenied { .. } => {
+                    NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::Denied,
+                    )
+                }
+                _ => NativeProtocolPrefixRefusal::Fault("the original ThreadPath codec encodes"),
+            })),
+        }
+    }
+
     fn same_key(
         &self,
         written: &StateKey,
@@ -1135,6 +1198,28 @@ impl NativeProtocolPrefixScope<'_> {
         }
         self.poll()?;
         Ok(true)
+    }
+}
+
+// The existing ThreadPath encoder writes through the original prefix's
+// admission; it contains only coordinates/text, so the shared wire's
+// reference/collection respelling is inapplicable to every PathStep variant.
+struct NativeProtocolPrefixOutput<'s, 'a> {
+    scope: &'s NativeProtocolPrefixScope<'a>,
+    bytes: Vec<u8>,
+}
+impl filament_canonical::Sink for NativeProtocolPrefixOutput<'_, '_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+        let result = self
+            .scope
+            .work(bytes.len())
+            .and_then(|()| self.scope.reserve(&mut self.bytes, bytes.len()));
+        if let Err(error) = result {
+            let _ = self.scope.remember::<()>(Err(error));
+            return Err(filament_canonical::Error::ReservationDenied { requested: 0 });
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
     }
 }
 
@@ -1390,6 +1475,7 @@ pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
     let result = visit(NativeProtocolPrefixView {
         positions: &positions,
         transitions: &transitions,
+        scope: &scope,
     });
     scope.poll()?;
     Ok(result)

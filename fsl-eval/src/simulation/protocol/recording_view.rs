@@ -6,13 +6,14 @@
 //! verified prefix and retains its own workflow and observation bindings.
 
 use filament_canonical::Encode;
-use filament_exact::Value;
+use filament_exact::{NodeKey, Value, ValueType};
 use ix_trace_rs::implements;
 
 use super::program::Template;
 use super::{
     AttemptFact, Bound, Compensating, Disposition, Instance, MemoryModel, ProtocolRefusal,
-    ProtocolState, ProtocolSystem, Registered, Registration, Status, Thread, ThreadPath,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Registered, Registration, Status, StepKind,
+    Thread, ThreadPath,
 };
 
 /// A registration borrowed from one native instance and its admitted template.
@@ -22,9 +23,28 @@ pub struct RecordingRegistrationView<'view> {
     registration: &'view Registration,
     instance: &'view Instance,
     template: &'view Template<'view>,
+    effect_node: &'view str,
 }
 
 impl<'view> RecordingRegistrationView<'view> {
+    /// The template slot in this original native execution program.
+    /// Registration ordinals reuse non-live slots; this does not identify a
+    /// business-effect occurrence or an external workflow identity.
+    pub fn template_index(&self) -> usize {
+        self.key.template
+    }
+
+    /// The actual static effect path bound by this admitted template, in
+    /// the same original convention as BusinessEffectOccurrence::node.
+    pub fn effect_node(&self) -> &'view str {
+        self.effect_node
+    }
+
+    /// The original checked template root when this program retains one.
+    pub fn template_identity(&self) -> Option<&'view NodeKey> {
+        self.template.identity.as_ref()
+    }
+
     /// The qualified name from the original admitted template.
     pub fn template(&self) -> &'view str {
         &self.template.name
@@ -177,6 +197,59 @@ impl<'view> RecordingCompensationThreadView<'view> {
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// Native instance slots actually present in this authentic state.
+    /// Iterator consumption is admitted by the original caller's scope.
+    /// No external workflow identity is synthesized from these coordinates.
+    pub fn recording_instances<'state>(
+        &self,
+        state: &'state ProtocolState<M>,
+    ) -> impl Iterator<Item = u64> + 'state {
+        state.instances.keys().copied()
+    }
+
+    /// The applicable declared record type in this original native program.
+    /// This is metadata, not a claim that a transition retains a Value:
+    /// unread recovery records and encoded-only attempt/activation records
+    /// keep their existing absence and ownership contracts.
+    pub fn recording_record_type(&self, transition: &ProtocolTransition) -> Option<&ValueType> {
+        match transition.kind() {
+            StepKind::Activate => self
+                .program
+                .activation
+                .as_ref()
+                .map(|activation| &activation.record_type),
+            StepKind::CAttempt | StepKind::CFail | StepKind::CTimeout | StepKind::CEnd => {
+                let name = transition.template()?;
+                let template = self
+                    .program
+                    .templates
+                    .iter()
+                    .find(|template| template.name == name)?;
+                Some(if transition.kind() == StepKind::CEnd {
+                    &template.recovery_type
+                } else {
+                    &template.attempt_type
+                })
+            }
+            StepKind::Finish => Some(&self.program.finish.binder.1),
+            StepKind::Attempt | StepKind::Event | StepKind::Send | StepKind::Receive => {
+                let node = self.program.node_of_text(transition.node()?)?;
+                self.program.binder_type(node)
+            }
+            StepKind::Recommend
+            | StepKind::Duplicate
+            | StepKind::Lose
+            | StepKind::Fork
+            | StepKind::Join
+            | StepKind::Timeout
+            | StepKind::Memory
+            | StepKind::Fence
+            | StepKind::CExpire
+            | StepKind::Spawn
+            | StepKind::Retire => None,
+        }
+    }
+
     /// Borrow the registrations of one native instance in the supplied state.
     ///
     /// `None` means the native instance is absent. A known instance with no
@@ -203,11 +276,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .iter()
                 .map(move |(key, registration)| {
                     let template = self.program.template(key.template)?;
+                    let effect_node = self.program.text(template.effect)?;
                     Ok(RecordingRegistrationView {
                         key,
                         registration,
                         instance,
                         template,
+                        effect_node,
                     })
                 }),
         )
