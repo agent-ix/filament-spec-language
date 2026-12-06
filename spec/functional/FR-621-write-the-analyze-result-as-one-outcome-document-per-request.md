@@ -450,6 +450,64 @@ The command library SHALL read a persisted analyze document through the authorit
 
 Fresh completion SHALL expose the original native terminal records, the owner's typed category and each record's admitted provider origin before persistence admission. A record without an admitted producer SHALL retain an absent origin. Unsupported persistence SHALL leave that fresh completion and its typed cancellation, time-limit, internal-failure and evidence facts available without executing again or reconstructing facts from diagnostic text.
 
+### Retained recording rows after contextual acquisition refusal
+
+When the original admitted computation has retained an independently admitted
+recording assessment and its matching opaque native facts, but that operation's
+subsequent contextual result acquisition fails, the command SHALL retain the
+original computation terminal and original typed `AnalyzeRecord.accounting`
+value privately. The actual `Result<ItemAccounting, AccountingError>` SHALL move
+unchanged, before JSON rendering, beside the original terminal, assessment,
+native facts and item scope through `SettledRun`, `AnalyzeFacts`, the original
+session and the private command failure owner. Neither candidate JSON nor a
+terminal label reconstructs that accounting or establishes recording provenance.
+An original accounting error remains that error.
+
+Before acquisition can deny further work, the original cumulative budget SHALL
+fund a safe typed view of the independently admitted recording rows, closure and
+recording identity in original request order and scope. The failure handler
+moves that view; it SHALL NOT clone rows after denial, refill a ledger, execute
+again, substitute empty evidence or reconstruct facts from candidate bytes.
+Preparation or encoding refusal retains its original typed cause and resource
+bounds; retention grants no unbounded output fallback. Ordinary original
+recording admission or identity refusal gains no partial-row exception.
+
+The failure view SHALL omit `global`, `instance_recovery`, global or summary
+prefix/projection conclusions, certificates, counterexamples and other proof
+conclusions, even if original native coverage was complete. Merely withholding
+proved labels is insufficient. Originally incomplete or lifecycle-evidence-refused
+owners retain their actual non-proof terminal and original accounting
+applicability, including genuine pending distinctions. For an originally complete
+owner, its original terminal and executed-producer accounting remain private;
+the exposed item instead carries the actual contextual acquisition disposition,
+with no producing backend or assertion that engine execution failed. Acquisition
+accounting contains exactly `request_index` and `settled_by: disposition`; it
+copies no executed counters or producer metadata and invents no zero counts.
+An acquisition refusal SHALL NOT relabel the original computation
+`incomplete-input`.
+
+The native failure document SHALL carry the actual acquisition category and
+diagnostic, and the safe existing typed items for all originally selected
+recordings with independently admitted raw assessments. Non-recording items
+and items without such assessments SHALL NOT be reissued as failed executions.
+An entry-attributed acquisition disposition uses the contextual reader's actual
+original-scope item association and exact outer locus. Other retained recording
+entries carry document-level acquisition dispositions and root locus; they SHALL
+NOT inherit the failing entry's attribution. Envelope, meaning, canonical and
+whole-batch resource refusals are document-level. Existing incomplete or refused
+terminals remain unchanged. The diagnostic preserves its exact escaped
+entry-relative pointer separately from its outer locus, original typed source,
+cancellation kind and native first-denial fields; no display parsing supplies
+classification or attribution.
+
+The legacy failure retains its existing `Stage::Output` and closed failure
+fields. Its open `details` object SHALL carry `recording`, when nonempty,
+containing the same safe typed item array as native `items`. Exact acquisition
+pointer, locus and resource or cancellation details remain sibling detail
+members. There is no root `items` member or separate partial-result format in
+the legacy failure. When no independently admitted recording rows are eligible,
+`details.recording` is absent rather than an empty-array repair.
+
 ## Acceptance Criteria
 
 The Counter fixture is FR-620's.
@@ -497,6 +555,8 @@ The Counter fixture is FR-620's.
 | FR-621-AC-39 | A native request selecting `examples/hybrid-braking/braking.native`’s `TooSlow` with `hybrid.limits` `max_solver_steps` 1000000 and `max_solver_time` 60 and options `precision_bits` `"64"`, `refine_depth` `"32"` and `step` `"1/16"`, served by the real reference hybrid provider, retains those admitted limits and options in its item `request` and writes `requirements` `["hybrid-dynamics"]`. Its actual result accounting retains the consumed solver limits and the reproduced start-only refutation. An ordinary temporal item writes neither a hybrid requirement nor a hybrid budget. | Test |
 | FR-621-AC-40 | When a temporal model or zone counterexample has no wire spelling, the failed item retains its original `runtime_invariant` / `established-invariant-broken` catalog and names the unavailable `member` in its existing diagnostic detail. A cross-model counterexample refusal retains its original ordered `models` detail. Statistical output uses the same conversion-refusal projection. A temporal counterexample that does have a wire spelling retains its existing result, replay and counterexample. | Test |
 | FR-621-AC-41 | An item an engine refused after negotiation chose it, settled `unsupported` (an EN-5 or EN-1 `RequiresBound` or unsupported-with-detail refusal) or `invalid-request` (an engine's invalid option value), writes `record.settled_by` `disposition` and `record.backend` naming that engine (`en-5` or `en-1`); the `invalid-request` item of an unknown claim and a negotiation `unsupported` that no candidate met write `settled_by` `disposition` and no `backend` member. The record constructors and `producer` carry the engine now; the `into_terminal` wiring and the item-level test land in QSL-4178 round 2. | Test |
+
+| FR-621-AC-42 | Original source and genuine-package recordings retain exact ordered independently admitted rows, witnesses, attempts, closure and recording identity when actual contextual result acquisition fails. Native items and legacy `details.recording` contain the same safe typed items, with global, recovery summaries and proof conclusions absent. Original terminal and typed `AnalyzeRecord.accounting`, including an original accounting error, remain private and unchanged through settlement, facts, original session and failure ownership; an originally complete owner exposes an acquisition disposition with accounting exactly `{request_index, settled_by: disposition}`, no executed counters or producer metadata and no invented zeros. Originally incomplete or lifecycle-evidence-refused owners preserve actual terminal/accounting applicability. Exact escaped entry pointer and separate outer locus distinguish real entry attribution from document-level acquisition failure without relabeling unrelated engine executions. Mutated candidate rows or conclusions supply no retained evidence; real first-denial and Requested/Deadline stops preserve typed causes and bounds without late copying, refill, empty repair or rerun. Ordinary original raw admission/identity refusal gains no partial-row exception. | Test |
 
 ## Dependencies
 
