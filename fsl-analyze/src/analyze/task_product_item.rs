@@ -76,6 +76,13 @@ pub enum ProofVerdict {
     StoppedShared(std::sync::Arc<fsl_replay::IncompleteCause>),
     /// The original checker stop retained with its terminal settlement.
     CheckedStoppedShared(std::sync::Arc<fsl_replay::IncompleteCause>),
+    /// The original checker rejection and its admitted shared locus.
+    CheckedRejectedShared {
+        /// The failed checker rule.
+        rule: fsl_replay::CertificateRule,
+        /// The original typed locus retained beside terminal output.
+        at: fsl_replay::SharedCertificateLocus,
+    },
     /// The engine or the checker could not run: a tool fault, never a verdict.
     Fault,
 }
@@ -113,6 +120,7 @@ impl TaskProof {
             )
             | ProofVerdict::Stopped(_)
             | ProofVerdict::StoppedShared(_)
+            | ProofVerdict::CheckedRejectedShared { .. }
             | ProofVerdict::Uncertified
             | ProofVerdict::Fault => None,
         };
@@ -138,14 +146,42 @@ impl TaskProof {
                 }),
             ),
             ProofVerdict::Checked(ZoneCertificateVerdict::Rejected(rejection)) => {
+                let rule = rejection.rule;
+                let at = match fsl_replay::SharedCertificateLocus::try_new(rejection.at, owner) {
+                    Ok(at) => at,
+                    Err((at, failure)) => {
+                        return Err((
+                            Self {
+                                verdict: ProofVerdict::Checked(ZoneCertificateVerdict::Rejected(
+                                    fsl_replay::CertificateRejection { rule, at },
+                                )),
+                                certificate,
+                                native_certificate,
+                            },
+                            failure,
+                        ));
+                    }
+                };
                 let value = TerminalValue::Inconclusive(
                     fsl_replay::InconclusiveCause::CertificateRejected {
-                        rule: rejection.rule,
-                        at: rejection.at.clone(),
+                        rule,
+                        at: at.clone(),
                     },
                 );
                 (
-                    ProofVerdict::Checked(ZoneCertificateVerdict::Rejected(rejection)),
+                    ProofVerdict::CheckedRejectedShared { rule, at },
+                    Some(value),
+                )
+            }
+            ProofVerdict::CheckedRejectedShared { rule, at } => {
+                let value = TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CertificateRejected {
+                        rule,
+                        at: at.clone(),
+                    },
+                );
+                (
+                    ProofVerdict::CheckedRejectedShared { rule, at },
                     Some(value),
                 )
             }
@@ -185,8 +221,15 @@ impl TaskProof {
 }
 
 fn shared_stop_bytes() -> usize {
-    std::mem::size_of::<fsl_replay::IncompleteCause>()
-        + 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>()
+    std::alloc::Layout::new::<(
+        std::sync::atomic::AtomicUsize,
+        std::sync::atomic::AtomicUsize,
+    )>()
+    .extend(std::alloc::Layout::new::<fsl_replay::IncompleteCause>())
+    .expect("the shared counters and fixed cause cell fit address space")
+    .0
+    .pad_to_align()
+    .size()
         + 2 * std::mem::size_of::<std::sync::Arc<fsl_replay::IncompleteCause>>()
 }
 

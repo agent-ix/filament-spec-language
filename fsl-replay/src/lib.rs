@@ -664,10 +664,10 @@ pub use proof_result::{
     MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
     PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
     ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
-    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
-    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
-    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
-    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    SharedCertificateLocus, SmtCrossCheckTool, SpillStorageFailure, StaleIdentity,
+    StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
+    SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure,
+    TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

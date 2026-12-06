@@ -2024,6 +2024,11 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-520-AC-11")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
+            Self::ProtocolComparison(refusal) => {
+                let native = OutcomeDocument::from_replay_refusal(refusal);
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
+                    .with_diagnostics(native.diagnostics().to_vec())
+            }
             Self::EffectDecision(refusal) => {
                 OutcomeDocument::new(operation, None, Category::Refusal)
                     .with_diagnostics(vec![refusal.diagnostic()])
@@ -7963,7 +7968,10 @@ mod proof_value_tests {
                 panic!("the original checker rejection must settle");
             };
             assert_eq!(rule, CertificateRule::SuccessorMissing);
-            assert!(matches!(at, CertificateLocus::ZoneNode { node: 3 }));
+            assert!(matches!(
+                at.as_locus(),
+                CertificateLocus::ZoneNode { node: 3 }
+            ));
             let value = proof_value(
                 proof(ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(
                     limit(),
