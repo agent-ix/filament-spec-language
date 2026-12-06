@@ -3483,35 +3483,10 @@ impl OutcomeDiagnostic {
         if let Some(failure) = error.output_admission_failure() {
             return diagnostic.with_output_admission_details(failure);
         }
-        if let Some(requested) = error.native_requested_bytes() {
+        if let Some(requested) = error.native_allocation_requested() {
             return diagnostic.with_details(Some(native_allocation_details(requested, None)));
         }
-        use filament_semantic_value::declaration::{EnvironmentFailure, EnvironmentLimitKind, StorageUnit};
-        let storage = match error {
-            crate::CauseCodecError::Storage { failure, .. }
-            | crate::CauseCodecError::ValueWire(fsl_foundation::value_wire::ValueWireError::Storage { failure, .. }) => Some(failure),
-            _ => None,
-        };
-        let details = match storage {
-            Some(EnvironmentFailure::Allocation(request) | EnvironmentFailure::Capacity(request)) => {
-                let mut details = native_allocation_details(request.amount(), None);
-                details.insert("unit".to_owned(), match request.unit() {
-                    StorageUnit::Bytes => "bytes",
-                    StorageUnit::AdditionalElements => "additional-elements",
-                }.into());
-                Some(details)
-            }
-            Some(EnvironmentFailure::Limit(limit)) => Some(serde_json::Map::from_iter([
-                ("limit_kind".to_owned(), match limit.kind() {
-                    EnvironmentLimitKind::AncestorSteps => "ancestor_steps",
-                    EnvironmentLimitKind::WorkUnits => "work_units",
-                }.into()),
-                ("limit".to_owned(), limit.configured_bound().to_string().into()),
-                ("required".to_owned(), limit.actual().to_string().into()),
-            ])),
-            Some(EnvironmentFailure::Refused(_)) | None => None,
-        };
-        diagnostic.with_details(details)
+        diagnostic
     }
 
     /// Attach the original request output owner's counters without changing
@@ -3524,23 +3499,22 @@ impl OutcomeDiagnostic {
     ) -> Self {
         use fsl_foundation::budget::OutputAdmissionFailure;
 
-        let (kind, limit, consumed, requested) = match failure {
+        let (kind, limit, consumed) = match failure {
             OutputAdmissionFailure::Work {
                 limit,
                 consumed,
-                requested,
-            } => ("work", limit, consumed, requested),
+                ..
+            } => ("work", limit, consumed),
             OutputAdmissionFailure::OutputBytes {
                 limit,
                 consumed,
-                requested,
-            } => ("output_bytes", limit, consumed, requested),
+                ..
+            } => ("output_bytes", limit, consumed),
         };
         self.with_details(Some(serde_json::Map::from_iter([
             ("limit_kind".to_owned(), kind.into()),
             ("limit".to_owned(), (*limit).into()),
             ("consumed".to_owned(), (*consumed).into()),
-            ("requested".to_owned(), (*requested).into()),
         ])))
     }
 
@@ -9369,14 +9343,24 @@ mod tests {
                 document["diagnostics"][0]["details"],
                 json!({
                     "limit_kind": kind, "limit": limit,
-                    "consumed": consumed, "requested": requested,
+                    "consumed": consumed,
                 })
+            );
+            assert_eq!(
+                document["diagnostics"][0]["details"].as_object().unwrap()
+                    .keys().map(String::as_str).collect::<Vec<_>>(),
+                ["consumed", "limit", "limit_kind"],
             );
             let after = refusal
                 .output_admission_failure()
                 .expect("same native denial");
             assert_eq!(std::ptr::from_ref(after), original_pointer);
             assert_eq!(after, &failure);
+            assert!(matches!(after,
+                OutputAdmissionFailure::Work { requested: actual, .. }
+                | OutputAdmissionFailure::OutputBytes { requested: actual, .. }
+                if *actual == requested
+            ));
         }
     }
 
