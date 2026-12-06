@@ -457,13 +457,7 @@ fn settle_hyper_check_with(
                     SettlementBasis::ClosedScope,
                 )
             });
-            if matches!(
-                &row.value,
-                TerminalValue::Proved {
-                    certification: Certification::Certified,
-                    ..
-                }
-            ) {
+            if is_certified_proof(&row.value) {
                 retained_certificates = certificates.clone();
             }
             row
@@ -569,6 +563,17 @@ fn settle_hyper_check_with(
         count,
         counterexample,
     })
+}
+
+/// Whether the native verdict permits retaining its checked certificates.
+fn is_certified_proof(value: &TerminalValue) -> bool {
+    matches!(
+        value.native_value(),
+        TerminalValue::Proved {
+            certification: Certification::Certified,
+            ..
+        }
+    )
 }
 
 /// Each limit of the run with its value and origin, in member order.
@@ -887,6 +892,42 @@ fn with_hyper_replay<T>(
         cancel,
     };
     Ok(run(&replay))
+}
+
+#[cfg(test)]
+mod certified_proof_tests {
+    use super::*;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
+    fn certificate_retention_observes_original_certification_through_shared_storage() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 4096,
+        });
+        for certification in [Certification::Certified, Certification::Uncertified] {
+            let original = TerminalValue::Proved {
+                basis: ProofBasis::Reduced {
+                    reductions: Vec::new(),
+                },
+                certification,
+            };
+            let expected = certification == Certification::Certified;
+            assert_eq!(is_certified_proof(&original), expected);
+            let (retained, terminal) = original
+                .try_split_for_retention(&mut output)
+                .expect("the request funds both original noncopy proof sources");
+            assert!(matches!(&retained, TerminalValue::Shared(_)));
+            assert!(std::ptr::eq(
+                retained.native_value(),
+                terminal.native_value()
+            ));
+            assert_eq!(is_certified_proof(&retained), expected);
+            assert_eq!(is_certified_proof(&terminal), expected);
+        }
+    }
 }
 
 #[cfg(test)]
