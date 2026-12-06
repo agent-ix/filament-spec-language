@@ -340,11 +340,97 @@ fn check(
     .expect("the request is checked")
 }
 
+fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 16_777_216,
+    })
+}
+
 fn rejected(rule: CertificateRule, at: ProductStateRef) -> TemporalCertificateCheck {
     TemporalCertificateCheck::Rejected(CertificateRejection {
         rule,
         at: CertificateLocus::ProductState(at),
     })
+}
+
+fn assert_certificate_locus(actual: &CertificateLocus, expected: &CertificateLocus) {
+    match (actual, expected) {
+        (CertificateLocus::ProductState(actual), CertificateLocus::ProductState(expected)) => {
+            assert_eq!(actual.model_state, expected.model_state);
+            assert_eq!(actual.automaton_state, expected.automaton_state);
+        }
+        (
+            CertificateLocus::HyperProductState(actual),
+            CertificateLocus::HyperProductState(expected),
+        ) => assert_eq!(actual, expected),
+        (
+            CertificateLocus::CertificateMember(actual),
+            CertificateLocus::CertificateMember(expected),
+        ) => assert_eq!(actual, expected),
+        _ => panic!(
+            "the fixture requires the exact authored locus variant: {actual:?}, {expected:?}"
+        ),
+    }
+}
+
+fn assert_fixed_check_stop(actual: &IncompleteCause, expected: &IncompleteCause) {
+    match (actual, expected) {
+        (
+            IncompleteCause::LimitReached {
+                limit,
+                value,
+                required,
+            },
+            IncompleteCause::LimitReached {
+                limit: expected_limit,
+                value: expected_value,
+                required: expected_required,
+            },
+        ) => {
+            assert_eq!(limit, expected_limit);
+            assert_eq!(value, expected_value);
+            assert_eq!(required, expected_required);
+        }
+        (
+            IncompleteCause::Cancelled { source },
+            IncompleteCause::Cancelled {
+                source: expected_source,
+            },
+        ) => assert_eq!(source, expected_source),
+        _ => panic!("the fixture requires its exact fixed native stop: {actual:?}, {expected:?}"),
+    }
+}
+
+fn assert_temporal_check_values(
+    actual: TemporalCertificateCheck,
+    expected: TemporalCertificateCheck,
+    context: std::fmt::Arguments<'_>,
+) {
+    match (actual, expected) {
+        (TemporalCertificateCheck::Accepted, TemporalCertificateCheck::Accepted) => {}
+        (
+            TemporalCertificateCheck::Rejected(actual),
+            TemporalCertificateCheck::Rejected(expected),
+        ) => {
+            assert_eq!(actual.rule, expected.rule, "{context}");
+            assert_certificate_locus(&actual.at, &expected.at);
+        }
+        (
+            TemporalCertificateCheck::Stopped(actual),
+            TemporalCertificateCheck::Stopped(expected),
+        ) => assert_fixed_check_stop(&actual, &expected),
+        _ => panic!("the checker must return the fixture's exact native variant: {context}"),
+    }
+}
+
+macro_rules! assert_temporal_check {
+    ($actual:expr, $expected:expr $(,)?) => {
+        assert_temporal_check_values($actual, $expected, format_args!(""))
+    };
+    ($actual:expr, $expected:expr, $context:literal $(,)?) => {
+        assert_temporal_check_values($actual, $expected, format_args!($context))
+    };
 }
 
 /// FR-338-AC-6: `eventually[0,1] holds(c.value >= 1)` from `c = 0` reads p
@@ -365,14 +451,16 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
     ]);
     assert_eq!(certificate(&outcome), expected);
     let request = clause.request();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &expected),
         TemporalCertificateCheck::Accepted
     );
+    let mut output_owner = fixture_output_admission();
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
     )
@@ -408,12 +496,12 @@ fn a_bounded_certificate_missing_a_reached_state_is_rejected_at_it() {
         (certificate, at)
     };
     let (successor, at) = without(2, BoundedState::Accept);
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &successor),
         rejected(CertificateRule::SuccessorMissing, at)
     );
     let (initial, at) = without(0, open(1));
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &initial),
         rejected(CertificateRule::InitialMissing, at)
     );
@@ -422,7 +510,7 @@ fn a_bounded_certificate_missing_a_reached_state_is_rejected_at_it() {
         .states
         .retain(|held| *held != clause.at(1, BoundedState::Accept));
     renamed.states.push(clause.at(1, open(0)));
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &renamed),
         rejected(
             CertificateRule::SuccessorMissing,
@@ -445,7 +533,7 @@ fn the_terminal_false_extension_closes_the_last_region() {
     let outcome = closes.run();
     let expected = closes.certificate_of(&[(0, open(3)), (1, open(2)), (2, open(1)), (3, open(0))]);
     assert_eq!(certificate(&outcome), expected);
-    assert_eq!(
+    assert_temporal_check!(
         check(&closes.request(), &expected),
         TemporalCertificateCheck::Accepted
     );
@@ -457,7 +545,7 @@ fn the_terminal_false_extension_closes_the_last_region() {
     ));
     let held =
         open_at_end.certificate_of(&[(0, open(4)), (1, open(3)), (2, open(2)), (3, open(1))]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&open_at_end.request(), &held),
         rejected(CertificateRule::BadState, open_at_end.at(3, open(1)))
     );
@@ -482,7 +570,7 @@ fn the_positions_of_the_horizon_are_read_after_the_monitor_accepts() {
         |_| Some(true),
     );
     let proof = certificate(&unread.run());
-    assert_eq!(
+    assert_temporal_check!(
         check(&unread.request(), &proof),
         TemporalCertificateCheck::Accepted
     );
@@ -500,7 +588,7 @@ fn the_positions_of_the_horizon_are_read_after_the_monitor_accepts() {
         (2, BoundedState::Accept),
         (3, BoundedState::Accept),
     ]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&read.request(), &held),
         rejected(CertificateRule::BadState, read.at(2, BoundedState::Reject))
     );
@@ -531,7 +619,7 @@ fn a_stopped_bounded_check_names_what_stopped_it() {
         (states, stop(ModelCheckLimit::MaxStates, 2)),
         (transitions, stop(ModelCheckLimit::MaxTransitions, 1)),
     ] {
-        assert_eq!(
+        assert_temporal_check!(
             check_closure(&request, &proof, &limits, &Cancel::new()).expect("checked"),
             expected
         );
@@ -632,14 +720,16 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
     ]);
     assert_eq!(certificate(&outcome), expected);
     let request = clause.request();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &expected),
         TemporalCertificateCheck::Accepted
     );
+    let mut output_owner = fixture_output_admission();
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
     )
@@ -662,13 +752,13 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
         } else {
             CertificateRule::SuccessorMissing
         };
-        assert_eq!(check(&request, &without), rejected(rule, at));
+        assert_temporal_check!(check(&request, &without), rejected(rule, at));
     }
     let mut renamed = expected.clone();
     let accepted = clause.at(3, BoundedState::Accept);
     renamed.states.retain(|held| *held != accepted);
     renamed.states.push(clause.at(3, open(2)));
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &renamed),
         rejected(CertificateRule::SuccessorMissing, accepted)
     );
@@ -692,7 +782,7 @@ fn an_infinite_eventually_the_stutter_never_meets_has_no_accepted_certificate() 
         (3, open(0)),
         (3, BoundedState::Reject),
     ]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&clause.request(), &held),
         rejected(
             CertificateRule::BadState,
@@ -732,14 +822,16 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
     let expected = clause.certificate_of(expected);
     assert_eq!(certificate(&outcome), expected);
     let request = clause.request();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &expected),
         TemporalCertificateCheck::Accepted
     );
+    let mut output_owner = fixture_output_admission();
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
     )
@@ -779,14 +871,14 @@ fn an_each_eventually_idles_once_its_debt_is_discharged() {
         assert_eq!(certificate.states.len(), full.states.len() - 1);
         certificate
     };
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &without(1, BoundedState::Idle)),
         rejected(
             CertificateRule::SuccessorMissing,
             clause.at(1, BoundedState::Idle)
         )
     );
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &without(0, open(1))),
         rejected(CertificateRule::InitialMissing, clause.at(0, open(1)))
     );
@@ -795,14 +887,14 @@ fn an_each_eventually_idles_once_its_debt_is_discharged() {
     let mut shifted = without(0, open(1));
     shifted.states.push(clause.at(0, open(0)));
     shifted.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &shifted),
         rejected(CertificateRule::InitialMissing, clause.at(0, open(1)))
     );
     let mut owing = without(2, BoundedState::Idle);
     owing.states.push(clause.at(2, open(1)));
     owing.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &owing),
         rejected(
             CertificateRule::SuccessorMissing,
@@ -823,7 +915,7 @@ fn an_each_eventually_idles_once_its_debt_is_discharged() {
         let mut certificate = without(2, BoundedState::Idle);
         certificate.states.push(bad.clone());
         certificate.states.sort();
-        assert_eq!(
+        assert_temporal_check!(
             check(&request, &certificate),
             rejected(CertificateRule::ShapeMismatch, bad),
             "{from} to {to}"
@@ -835,7 +927,7 @@ fn an_each_eventually_idles_once_its_debt_is_discharged() {
     let mut certificate = without(0, open(1));
     certificate.states.push(stray.clone());
     certificate.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &certificate),
         rejected(CertificateRule::ShapeMismatch, stray)
     );
@@ -859,7 +951,7 @@ fn an_each_debt_the_window_closes_on_is_a_rejecting_state() {
         (2, BoundedState::Idle),
         (3, BoundedState::Idle),
     ]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&missed.request(), &held),
         rejected(
             CertificateRule::BadState,
@@ -875,7 +967,7 @@ fn an_each_debt_the_window_closes_on_is_a_rejecting_state() {
         (2, BoundedState::Idle),
         (3, BoundedState::Idle),
     ]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&outlasting.request(), &held),
         TemporalCertificateCheck::Accepted
     );
@@ -886,14 +978,14 @@ fn an_each_debt_the_window_closes_on_is_a_rejecting_state() {
         (2, BoundedState::Idle),
         (3, BoundedState::Idle),
     ]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&late.request(), &held),
         TemporalCertificateCheck::Accepted
     );
     let never = each("eventually[0,1] holds(c.value = 3)", is_three);
     assert!(matches!(never.run(), ModelCheckOutcome::Violated { .. }));
     let held = never.certificate_of(&[(0, open(1)), (1, open(0)), (2, open(0)), (3, open(0))]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&never.request(), &held),
         rejected(CertificateRule::BadState, never.at(2, BoundedState::Reject))
     );
@@ -921,7 +1013,7 @@ fn overlapping_each_activations_keep_the_earlier_deadline() {
     later.states.retain(|held| *held != clause.at(1, open(1)));
     later.states.push(clause.at(1, open(2)));
     later.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&clause.request(), &later),
         rejected(CertificateRule::SuccessorMissing, clause.at(1, open(1)))
     );
@@ -948,7 +1040,7 @@ fn an_each_key_that_duplicates_its_window_entry_is_rejected() {
     twice.states.retain(|held| *held != clause.at(1, open(1)));
     twice.states.push(clause.edited(1, open(1), doubled));
     twice.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&clause.request(), &twice),
         rejected(
             CertificateRule::ShapeMismatch,
@@ -976,7 +1068,7 @@ fn an_each_always_keeps_the_furthest_extent_and_rejects_a_failing_letter() {
     idle.states.retain(|held| *held != clause.at(3, open(0)));
     idle.states.push(clause.at(3, BoundedState::Idle));
     idle.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &idle),
         rejected(CertificateRule::SuccessorMissing, clause.at(3, open(0)))
     );
@@ -987,7 +1079,7 @@ fn an_each_always_keeps_the_furthest_extent_and_rejects_a_failing_letter() {
     }));
     extent.states.sort();
     // An extent past the clause's horizon is no state of its translation.
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &extent),
         rejected(
             CertificateRule::ShapeMismatch,
@@ -999,7 +1091,7 @@ fn an_each_always_keeps_the_furthest_extent_and_rejects_a_failing_letter() {
     let long = each("always[0,1] holds(c.value <= 3)", is_at_most_three);
     assert!(matches!(long.run(), ModelCheckOutcome::Violated { .. }));
     let held = long.certificate_of(&[(0, open(1)), (1, open(1)), (2, open(1)), (3, open(1))]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&long.request(), &held),
         rejected(CertificateRule::BadState, long.at(3, open(1)))
     );
@@ -1007,7 +1099,7 @@ fn an_each_always_keeps_the_furthest_extent_and_rejects_a_failing_letter() {
     let failing = each("always[0,1] holds(c.value <= 1)", is_at_most_one);
     assert!(matches!(failing.run(), ModelCheckOutcome::Violated { .. }));
     let held = failing.certificate_of(&[(0, open(1)), (1, open(1)), (2, open(0))]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&failing.request(), &held),
         rejected(
             CertificateRule::BadState,
@@ -1047,14 +1139,14 @@ fn a_guarded_each_reads_its_condition_through_the_seam() {
     misread.states.retain(|held| *held != clause.at(2, open(1)));
     misread.states.push(clause.at(2, BoundedState::Idle));
     misread.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &misread),
         rejected(CertificateRule::SuccessorMissing, clause.at(2, open(1)))
     );
     let mut beside = full.clone();
     beside.states.push(clause.at(2, BoundedState::Idle));
     beside.states.sort();
-    assert_eq!(check(&request, &beside), TemporalCertificateCheck::Accepted);
+    assert_temporal_check!(check(&request, &beside), TemporalCertificateCheck::Accepted);
     let each_keys: Vec<ProductStateRef> = [
         (0, BoundedState::Idle),
         (1, BoundedState::Idle),
@@ -1077,7 +1169,7 @@ fn a_guarded_each_reads_its_condition_through_the_seam() {
     let renamed = ClosureCertificate {
         states: each_keys.clone(),
     };
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &renamed),
         rejected(CertificateRule::ShapeMismatch, least)
     );
@@ -1101,7 +1193,7 @@ fn a_guarded_each_condition_that_reads_undefined_is_rejected() {
     );
     assert!(matches!(clause.run(), ModelCheckOutcome::Violated { .. }));
     let held = clause.certificate_of(&[(0, BoundedState::Idle), (1, BoundedState::Idle)]);
-    assert_eq!(
+    assert_temporal_check!(
         check(&clause.request(), &held),
         rejected(
             CertificateRule::BadState,
@@ -1138,7 +1230,7 @@ fn a_guarded_each_extent_discharges_at_its_boundary() {
     longer.states.retain(|held| *held != clause.at(1, open(0)));
     longer.states.push(clause.at(1, open(1)));
     longer.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &longer),
         rejected(CertificateRule::SuccessorMissing, clause.at(1, open(0)))
     );
@@ -1148,7 +1240,7 @@ fn a_guarded_each_extent_discharges_at_its_boundary() {
         .retain(|held| *held != clause.at(2, BoundedState::Idle));
     owing.states.push(clause.at(2, open(0)));
     owing.states.sort();
-    assert_eq!(
+    assert_temporal_check!(
         check(&request, &owing),
         rejected(
             CertificateRule::SuccessorMissing,
@@ -1189,11 +1281,13 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
     let outcome = clause.run();
     let held = certificate(&outcome);
     let request = clause.request();
-    assert_eq!(check(&request, &held), TemporalCertificateCheck::Accepted);
+    assert_temporal_check!(check(&request, &held), TemporalCertificateCheck::Accepted);
+    let mut output_owner = fixture_output_admission();
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
     )
