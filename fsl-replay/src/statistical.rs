@@ -629,6 +629,9 @@ pub enum StatisticalRefusal {
     /// EN-5 returns for the same read).
     #[error("a claim predicate's read was refused: {0:?}")]
     PredicateRefused(ClauseOutcome),
+    /// A refused read retained by its original predicate owner.
+    #[error("a claim predicate's shared read was refused: {0:?}")]
+    PredicateShared(std::sync::Arc<ClauseOutcome>),
     /// FR-120's admission of the subject's `ModelSystem` failed.
     #[error("the subject's model system did not admit: {0:?}")]
     Admission(Box<AdmissionFailure>),
