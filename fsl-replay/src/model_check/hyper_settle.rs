@@ -111,6 +111,7 @@ impl HyperRecord {
     /// # Errors
     /// Returns this record unchanged if it is not a native certified holding
     /// proof with exploration counts, or its proof basis and scope disagree.
+    #[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     pub fn try_into_holding_outcome(
         self,
         reduced_scope: Option<super::hyper_outcome::HyperReducedScope>,
