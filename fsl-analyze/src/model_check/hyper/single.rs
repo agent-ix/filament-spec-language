@@ -1797,6 +1797,13 @@ fn decide_closed(
                         });
                         break 'initials;
                     }
+                    ClosedVerdict::FamilyIncompleteShared(cause) => {
+                        stopped = Some(RunEnd::Stopped {
+                            cause: IncompleteCause::SharedFamilySemanticIncomplete(cause),
+                            limit: None,
+                        });
+                        break 'initials;
+                    }
                     ClosedVerdict::MatchUndetermined { .. } => {
                         stopped = Some(RunEnd::Stopped {
                             cause: IncompleteCause::ResourceExhausted,

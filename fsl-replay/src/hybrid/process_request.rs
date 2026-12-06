@@ -543,7 +543,7 @@ impl AdmittedHybridProcessRequest {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
         TerminalRecord::from_plugin_inconclusive(item.request_index, backend, cause)
-            .map_err(HybridProcessRequestRefusal::ResultCause)
+            .map_err(|refusal| HybridProcessRequestRefusal::ResultCause(refusal.refusal))
     }
 }
 

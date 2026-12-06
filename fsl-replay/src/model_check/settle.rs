@@ -432,7 +432,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     ) -> TerminalRecord {
         let mut terminal = TerminalRecord::incomplete(
             request_index,
-            backend,
+            backend.clone(),
             IncompleteCause::Cancelled { source },
         );
         if let Some(snapshot) = self.verdict_cancellation {
@@ -471,7 +471,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         } = self;
         let terminal = TerminalRecord::of_model_settlement(
             request_index,
-            backend,
+            backend.clone(),
             value,
             counterexample.as_ref(),
         )?;
@@ -494,6 +494,54 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             })
             .collect();
         Ok(terminal.with_warnings(warnings))
+    }
+
+    /// Retain a terminal sibling under the caller's output owner while
+    /// preserving the native record and its warning metadata.
+    #[implements("FSpec-FR-331-AC-87")]
+    pub fn to_terminal_with_owner(
+        &mut self,
+        request_index: RequestIndex,
+        backend: BackendId,
+        owner: &mut OutputAdmission,
+    ) -> Result<TerminalRecord, OutputAdmissionFailure> {
+        let original = std::mem::replace(&mut self.value, TerminalValue::Failed);
+        let (native, terminal_value) = match original.try_split_for_retention(owner) {
+            Ok(values) => values,
+            Err((original, failure)) => {
+                self.value = original;
+                return Err(failure);
+            }
+        };
+        self.value = native;
+        let terminal = TerminalRecord::of_model_settlement(
+            request_index,
+            backend.clone(),
+            terminal_value,
+            self.counterexample.as_ref(),
+        )
+        .unwrap_or_else(|_| TerminalRecord::failed(request_index, backend));
+        let terminal = match self.verdict_cancellation {
+            Some(snapshot) => terminal.with_verdict_cancellation(snapshot),
+            None => terminal,
+        };
+        let warnings = self
+            .warnings
+            .iter()
+            .map(|warning| match warning {
+                RecordWarning::LoadBufferingShape { load, store } => {
+                    crate::RecordedWarning::LoadBufferingShape {
+                        load: crate::shared_wire::TransitionIdentity::owned(load.clone()),
+                        store: crate::shared_wire::TransitionIdentity::owned(store.clone()),
+                    }
+                }
+            })
+            .collect();
+        let terminal = terminal.with_warnings(warnings);
+        match self.load_buffering_diagnostics.take() {
+            Some(stream) => Ok(terminal.with_load_buffering_diagnostics(stream)),
+            None => Ok(terminal),
+        }
     }
 }
 
@@ -1206,6 +1254,10 @@ fn settle<T: SubjectTransition>(
                 IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 None,
             ),
+            Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::SharedFamilyIncomplete(cause),
+                ..
+            }) => Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None),
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Stopped { reached, .. },
                 ..

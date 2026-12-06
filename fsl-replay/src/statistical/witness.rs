@@ -63,6 +63,8 @@ pub enum WitnessReadStop {
     Sample(Box<SampleStop>),
     /// A semantic family stopped while reading the recomputed claim.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// A retained semantic family stop while reading the recomputed claim.
+    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The bounded event's automaton would exceed its state limit, at the
     /// value it was set to (FR-126 `ResourceExhausted`).
     AutomatonStates {
@@ -243,6 +245,7 @@ impl SampledWitnessRefusal {
             // This cause can carry a dynamic catalog code and fields. Callers
             // must preserve the typed stop instead of narrowing it to a code.
             Self::Read(WitnessReadStop::FamilyIncomplete(_)) => return None,
+            Self::Read(WitnessReadStop::SharedFamilyIncomplete(_)) => return None,
             // The source may carry native fields or a physical allocation point.
             Self::Read(WitnessReadStop::PredicateShared(_)) => return None,
             Self::Read(WitnessReadStop::AutomatonStates { .. }) => AUTOMATON_STATES,

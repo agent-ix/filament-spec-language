@@ -1115,6 +1115,9 @@ impl Shared<'_, '_, '_> {
             TemporalOutcome::FamilyIncomplete(cause) => {
                 return Err(SampleHalt::FamilyIncomplete(cause));
             }
+            TemporalOutcome::FamilyIncompleteShared(cause) => {
+                return Err(SampleHalt::FamilyIncompleteShared(cause));
+            }
         })
     }
 }

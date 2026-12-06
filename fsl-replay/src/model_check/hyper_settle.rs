@@ -531,6 +531,9 @@ fn settle_hyper_check_with(
                 IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 None,
             ),
+            Ok(ModelTraceSettlement::SharedFamilyIncomplete(cause)) => {
+                Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
+            }
             Ok(ModelTraceSettlement::Stopped {
                 reached,
                 count: held,
@@ -705,6 +708,12 @@ pub fn settle_hyper_smt(
                             IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                             None,
                         ),
+                        Ok(ModelTraceSettlement::SharedFamilyIncomplete(cause)) => {
+                            Row::stopped_run(
+                                IncompleteCause::SharedFamilySemanticIncomplete(cause),
+                                None,
+                            )
+                        }
                         Ok(ModelTraceSettlement::Stopped { reached, count }) => {
                             replay_count = count;
                             Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))

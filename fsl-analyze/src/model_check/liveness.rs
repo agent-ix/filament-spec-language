@@ -3822,10 +3822,16 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut instance_limited = StateKeySet::default();
         for state in run.graph.states() {
             for (finding, set) in [
-                (&Finding::BoundLimited, &mut limited),
-                (&Finding::MessagesBoundLimited, &mut message_limited),
-                (&Finding::ConstraintBoundary, &mut constrained),
-                (&Finding::InstanceBoundLimited, &mut instance_limited),
+                (&Finding::<Tr<S>>::BoundLimited, &mut limited),
+                (
+                    &Finding::<Tr<S>>::MessagesBoundLimited,
+                    &mut message_limited,
+                ),
+                (&Finding::<Tr<S>>::ConstraintBoundary, &mut constrained),
+                (
+                    &Finding::<Tr<S>>::InstanceBoundLimited,
+                    &mut instance_limited,
+                ),
             ] {
                 if state.findings.iter().any(|actual| {
                     matches!(

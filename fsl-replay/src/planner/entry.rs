@@ -306,6 +306,12 @@ impl From<PluginResultRefusal> for Defect {
     }
 }
 
+impl From<crate::proof_result::PluginInconclusiveRefused> for Defect {
+    fn from(refusal: crate::proof_result::PluginInconclusiveRefused) -> Self {
+        refusal.refusal.into()
+    }
+}
+
 /// The nine FR-331 result values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ResultValue {

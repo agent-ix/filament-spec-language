@@ -242,6 +242,9 @@ pub fn settle_statistical(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 ))
             }
+            StatisticalStop::SharedFamilyIncomplete(cause) => StatisticalRecord::of(
+                TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause)),
+            ),
             StatisticalStop::Expansion(stop) => expansion_stop(&stop, subject)?,
             StatisticalStop::IdleTailUndecided(stop) => StatisticalRecord::of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop)),

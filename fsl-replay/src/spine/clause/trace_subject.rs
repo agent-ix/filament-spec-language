@@ -1041,6 +1041,9 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
         TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
+        TemporalOutcome::FamilyIncompleteShared(cause) => {
+            TemporalVerdict::SharedFamilyIncomplete(cause)
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,

@@ -1301,6 +1301,9 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::ProtocolComparison(_)
         | crate::analyze::AnalyzeRefusal::TaskProofRetention { .. }
         | crate::analyze::AnalyzeRefusal::ModelSettlement(_)
+        | crate::analyze::AnalyzeRefusal::ModelValueRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ProtocolValueRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HyperValueRetention { .. }
         | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificateRetention { .. }
         | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }

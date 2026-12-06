@@ -2481,6 +2481,9 @@ impl From<SampleHalt> for WitnessReadStop {
             SampleHalt::FamilyIncomplete(cause) => {
                 return Self::FamilyIncomplete(cause);
             }
+            SampleHalt::FamilyIncompleteShared(cause) => {
+                return Self::SharedFamilyIncomplete(cause);
+            }
             SampleHalt::GeneratorMismatch { supplied } => {
                 SampleStop::GeneratorMismatch { supplied }
             }

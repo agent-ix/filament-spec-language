@@ -51,7 +51,10 @@ pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
     RecordedWarning, SmtCrossCheckTool,
 };
-pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
+pub use plugin::{
+    read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
+    ValueFault,
+};
 pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
     read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
@@ -1218,6 +1221,7 @@ impl UnavailabilityCause {
             | TemporalOutcome::Pending
             | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::FamilyIncomplete(_)
+            | TemporalOutcome::FamilyIncompleteShared(_)
             | TemporalOutcome::WindowLimitReached(_) => None,
         }
     }
@@ -5828,6 +5832,20 @@ mod tests {
                     Vec::new(),
                     crate::spine::default_accounting(0),
                 ))
+            }
+
+            /// The terminal half of a hyper record whose value was retained for its
+            /// native report under the caller's output owner.
+            pub fn of_hyper_value(
+                request_index: RequestIndex,
+                backend: BackendId,
+                value: TerminalValue,
+                has_counterexample: bool,
+            ) -> Result<Self, TerminalRecordRefusal> {
+                if matches!(value.native_value(), TerminalValue::Refuted) && !has_counterexample {
+                    return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
+                }
+                Ok(Self::with_backend(request_index, backend, value))
             }
         };
         for (name, is_witness) in [

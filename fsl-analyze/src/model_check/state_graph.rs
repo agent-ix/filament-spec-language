@@ -1203,7 +1203,7 @@ fn check_and_settle_state_graph_until(
                 &temporal_clock_selections,
                 output_owner,
                 cancel,
-                |instance| {
+                |instance, _output_owner| {
                     let result = replay(instance);
                     if let Err(ReplayRefusal::Admission(
                         AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),

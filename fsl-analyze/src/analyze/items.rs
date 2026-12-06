@@ -2154,7 +2154,6 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         | ModelCheckRefusal::SpillMemoryCeiling
         | ModelCheckRefusal::SearchOptionsUnsupported
         | ModelCheckRefusal::LoopProofOverModel
-        | ModelCheckRefusal::StepReadInstanceScope { .. }
         | ModelCheckRefusal::InvariantOverProtocol
         | ModelCheckRefusal::Liveness(LivenessRefusal::UnknownOperation { .. })
         | ModelCheckRefusal::Hyper(

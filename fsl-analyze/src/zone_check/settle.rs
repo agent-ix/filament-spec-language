@@ -284,6 +284,12 @@ pub fn settle_zone_check<S>(
             }) => ZoneCheckRecord::incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(
                 cause,
             ))),
+            Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::SharedFamilyIncomplete(cause),
+                ..
+            }) => {
+                ZoneCheckRecord::incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
+            }
             // A fault stays a tool failure (ADR-013 C-09).
             Err(refusal) => return replay_refusal(refusal),
         },

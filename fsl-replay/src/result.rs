@@ -1346,6 +1346,16 @@ impl ObservedTemporalResult {
                         })
                     })
                 })),
+            TemporalOutcome::FamilyIncompleteShared(cause) => std::mem::size_of_val(cause.as_ref())
+                .saturating_add(cause.code.len())
+                .saturating_add(cause.cause.len())
+                .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
+                    fields.map_or(0, |fields| {
+                        fields.iter().fold(0usize, |bytes, (key, value)| {
+                            bytes.saturating_add(key.len()).saturating_add(value.len())
+                        })
+                    })
+                })),
             TemporalOutcome::MissingFairnessPremise { constraint } => {
                 constraint.operation().name().len()
             }

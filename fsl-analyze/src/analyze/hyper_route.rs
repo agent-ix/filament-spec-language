@@ -234,7 +234,7 @@ pub(super) fn hyper_item<'a>(
                         Some(&certificate),
                         output_admission,
                         cancel,
-                        |payload| {
+                        |payload, _output_owner| {
                             replay_hyper_trace_tuple(
                                 &HyperReplayRequest {
                                     subject: fsl_replay::CheckedProductSubject {
@@ -825,7 +825,7 @@ fn run_relation(
             &certificate,
             output_admission,
             cancel,
-            |payload| {
+            |payload, _output_owner| {
                 fsl_replay::replay_model_relation_tuple(
                     &HyperReplayRequest {
                         subject: fsl_replay::CheckedProductSubject {

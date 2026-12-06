@@ -242,7 +242,7 @@ impl<'a> PackageHyperSubject<'a> {
                 &certificate,
                 output_admission,
                 cancel,
-                |payload| {
+                |payload, _output_owner| {
                     fsl_replay::replay_hyper_trace_tuple(
                         &fsl_replay::HyperReplayRequest {
                             subject: fsl_replay::CheckedProductSubject {

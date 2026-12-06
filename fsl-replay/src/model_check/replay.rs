@@ -807,6 +807,8 @@ pub enum ModelTraceSettlement {
     Inconclusive(DisagreementCause),
     /// Replay stopped on a semantic family incomplete result.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// Replay stopped on a retained semantic family incomplete result.
+    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A limit stopped the replay before it settled (FR-183 "WitnessExhausted"
     /// names `max_witness_set`): no result, which FR-182 settles V-7.
     Stopped {
