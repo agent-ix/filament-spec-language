@@ -4870,7 +4870,7 @@ pub enum OutcomeReadError {
 #[implements("FSpec-FR-331-AC-81")]
 #[implements("FR-621-AC-38")]
 #[implements("FR-630-AC-14")]
-#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FR-990-AC-19")]
+#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FR-990-AC-19", "FR-990-AC-20")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     read_outcome_document_in_context(bytes, None, None)
 }
@@ -4923,6 +4923,7 @@ fn read_outcome_document_in_context(
 ///
 /// # Errors
 /// Returns the same typed shape and member errors as [`read_outcome_document`].
+#[implements("FR-621-AC-38", "FR-621-AC-42", "FR-990-AC-20")]
 pub fn read_outcome_document_owned(
     wire: serde_json::Value,
 ) -> Result<OutcomeDocumentRead, OutcomeReadError> {

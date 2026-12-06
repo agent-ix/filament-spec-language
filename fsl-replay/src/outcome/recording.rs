@@ -83,6 +83,7 @@ fn failure(cause: RecordingResultCause, pointer: &str) -> OutcomeReadError {
     }
 }
 
+#[implements("FR-990-AC-20", "FR-621-AC-42")]
 pub(super) fn read_in_document(
     value: &Value,
     carrying: &Value,
@@ -188,12 +189,14 @@ fn key(value: &Value, pointer: &str) -> Result<WorkflowInstanceKey, OutcomeReadE
     "FSpec-FR-059-AC-17",
     "FR-990-AC-16",
     "FR-990-AC-17",
-    "FR-990-AC-18"
+    "FR-990-AC-18",
+    "FR-990-AC-20"
 )]
 pub fn read_recording_result_entry(value: &Value) -> Result<(), OutcomeReadError> {
     read_with_context(value, value, None)
 }
 
+#[implements("FR-990-AC-20", "FR-621-AC-42")]
 fn read_with_context(
     value: &Value,
     carrying: &Value,
@@ -305,7 +308,13 @@ pub(crate) fn is_recording_result_member(name: &str) -> bool {
     )
 }
 
-#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FSpec-FR-059-AC-17")]
+#[implements(
+    "FR-990-AC-16",
+    "FR-990-AC-17",
+    "FR-990-AC-18",
+    "FR-990-AC-20",
+    "FSpec-FR-059-AC-17"
+)]
 fn read_payload(
     entry: &Map<String, Value>,
     pointer: &str,
@@ -376,6 +385,7 @@ fn read_payload(
     Ok(())
 }
 
+#[implements("FR-990-AC-20")]
 fn terminal<'a>(
     entry: &'a Map<String, Value>,
     pointer: &str,
@@ -397,6 +407,7 @@ fn terminal<'a>(
     (entry, pointer.to_owned())
 }
 
+#[implements("FR-990-AC-19", "FR-990-AC-20")]
 fn closed_diagnostic<'a>(
     terminal: &'a Map<String, Value>,
     pointer: &str,
@@ -411,6 +422,7 @@ fn closed_diagnostic<'a>(
     Ok(diagnostic)
 }
 
+#[implements("FR-990-AC-19", "FR-990-AC-20", "FR-621-AC-42")]
 fn classify_payload(
     entry: &Map<String, Value>,
     pointer: &str,
@@ -521,6 +533,7 @@ fn classify_payload(
     Ok(false)
 }
 
+#[implements("FR-990-AC-20")]
 fn valid_pointer(pointer: &str) -> bool {
     if !pointer.is_empty() && !pointer.starts_with('/') {
         return false;
@@ -534,6 +547,7 @@ fn valid_pointer(pointer: &str) -> bool {
     true
 }
 
+#[implements("FR-990-AC-20")]
 fn evidence_diagnostic(
     carrying: &Value,
     terminal: &Map<String, Value>,
@@ -640,6 +654,7 @@ fn evidence_diagnostic(
     Ok(false)
 }
 
+#[implements("FR-621-AC-42", "FR-990-AC-20")]
 fn failure_frame(document: &Value) -> bool {
     if document.get("operation").and_then(Value::as_str) != Some("analyze")
         || document.get("last_stage") != Some(&Value::Null)
@@ -698,6 +713,7 @@ fn failure_frame(document: &Value) -> bool {
     admitted && document.get("category").and_then(Value::as_str) == Some(code.category().as_str())
 }
 
+#[implements("FR-621-AC-42", "FR-990-AC-20")]
 fn acquisition_display(
     carrying: &Value,
     document: Option<&Value>,
@@ -763,6 +779,7 @@ fn acquisition_display(
     Ok(true)
 }
 
+#[implements("FR-621-AC-42", "FR-990-AC-20")]
 fn acquisition_detail(detail: &Map<String, Value>, outer: &Value) -> Result<(), OutcomeReadError> {
     let at = "/diagnostic/detail";
     let outer = object(outer, at)?;
@@ -804,6 +821,7 @@ fn acquisition_detail(detail: &Map<String, Value>, outer: &Value) -> Result<(), 
 }
 
 /// Shape applicability only; the original session must verify its retained Err.
+#[implements("FR-621-AC-37", "FR-621-AC-38", "FR-621-AC-42", "FR-990-AC-20")]
 pub(super) fn accounting_may_be_absent(
     item: &Value,
     document: &Value,
