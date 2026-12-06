@@ -8502,9 +8502,8 @@ mod tests {
             expected["record"] = json!({"settled_by": "result"});
             expected["accounting"] = json!({"request_index": 1, "settled_by": "result"});
             assert_eq!(
-                serde_json::to_value(record(1, value.clone())).expect("serializes"),
+                serde_json::to_value(record(1, value)).expect("serializes"),
                 expected,
-                "{value:?}"
             );
         }
     }
@@ -8931,17 +8930,20 @@ mod tests {
             Category::Inconclusive
         );
         // An indeterminate item exits 11: above a pending one, below a violation.
-        let mut indeterminate = record(2, TerminalValue::Refuted);
-        indeterminate.category = Category::Indeterminate;
+        let indeterminate = || {
+            let mut item = record(2, TerminalValue::Refuted);
+            item.category = Category::Indeterminate;
+            item
+        };
         let ranked = |items: Vec<OutcomeItem>| {
             OutcomeDocument::settled(Operation::Monitor, None, items).category()
         };
         assert_eq!(
-            ranked(vec![pending().remove(0), indeterminate.clone()]),
+            ranked(vec![pending().remove(0), indeterminate()]),
             Category::Indeterminate
         );
         assert_eq!(
-            ranked(vec![indeterminate, record(1, TerminalValue::Refuted)]),
+            ranked(vec![indeterminate(), record(1, TerminalValue::Refuted)]),
             Category::Violation
         );
         assert_eq!(
@@ -9055,14 +9057,11 @@ mod tests {
             Vec::new(),
             charges,
         );
-        let row: Value = serde_json::from_str(
-            &ReplayResult::Input(arm.clone())
-                .to_function_json(None)
-                .expect("a row"),
-        )
-        .expect("the row is JSON");
+        let replay = ReplayResult::Input(arm);
+        let row: Value = serde_json::from_str(&replay.to_function_json(None).expect("a row"))
+            .expect("the row is JSON");
         assert_eq!(
-            json_of(&OutcomeDocument::from_replay(&Ok(ReplayResult::Input(arm)))),
+            json_of(&OutcomeDocument::from_replay(&Ok(replay))),
             json!({
                 "format": "filament-outcome/1",
                 "operation": "replay",
