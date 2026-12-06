@@ -1697,7 +1697,10 @@ fn a_nested_window_is_read_by_the_timed_claim_automaton() {
         "{settlement:?}"
     );
     let punctual = going_late(2, "eventually[0 ms, 3 ms] always[1 ms, 1 ms] holds(c.late)");
-    assert!(matches!(request(&punctual), Err(ZoneCheckRefusal::UnsupportedForm)));
+    assert!(matches!(
+        request(&punctual),
+        Err(ZoneCheckRefusal::UnsupportedForm)
+    ));
 }
 
 /// FR-242: a claim needing more automaton clocks than the construction
@@ -1708,7 +1711,10 @@ fn a_nested_window_is_read_by_the_timed_claim_automaton() {
 #[test]
 fn a_claim_past_the_clock_limit_is_refused_alike() {
     let wide = going_late(2, "eventually always[32 ms, 33 ms] holds(c.late)");
-    assert!(matches!(request(&wide), Err(ZoneCheckRefusal::UnsupportedForm)));
+    assert!(matches!(
+        request(&wide),
+        Err(ZoneCheckRefusal::UnsupportedForm)
+    ));
     // A certificate of another claim, renamed to the wide claim's
     // obligation so that the checker rebuilds its automaton.
     let mut certificate = proved(claim(
