@@ -831,8 +831,9 @@ pub enum ReplayRefusal {
 }
 
 impl ReplayRefusal {
-    /// Return the original output-owner refusal, when output materialization
-    /// was denied directly or while retaining a hybrid certificate pointer.
+    /// Return the original output-owner refusal, including one retained by a
+    /// protocol witness cause codec.
+    #[implements("FR-286-AC-21")]
     pub fn output_admission_failure(
         &self,
     ) -> Option<&fsl_foundation::budget::OutputAdmissionFailure> {
@@ -845,11 +846,12 @@ impl ReplayRefusal {
         }
     }
 
-    /// Borrow the original native construction's physical allocator request.
-    /// Transport admission records retain their separate typed payloads.
+    /// Borrow the original native or codec physical allocation request.
+    /// Output-owner denials retain their separate typed payloads.
+    #[implements("FR-286-AC-43")]
     pub fn native_allocation_requested(&self) -> Option<usize> {
         match self {
-            Self::WitnessCodec(error) => error.native_requested_bytes(),
+            Self::WitnessCodec(error) => error.native_allocation_requested(),
             Self::Admission(failure) => failure.allocation_requested(),
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
                 .allocation_stop()
