@@ -206,6 +206,7 @@ pub(super) fn hybrid_item<'a>(
                                 checked,
                                 *claimed,
                                 certificate.as_ref(),
+                                output_owner,
                                 &mut meter,
                             )
                         }
