@@ -250,6 +250,7 @@ impl<'a> ClauseSubject<'a> {
     }
 
     /// The original checked formula selected by the clause arm.
+    #[implements("FR-968-AC-5")]
     pub fn clause(&self) -> &fsl_semantics::check::CheckedTemporalClause {
         self.node.clause()
     }
@@ -418,6 +419,7 @@ impl<'a> ClauseSubject<'a> {
     }
 
     /// The clause arm's original model input, snapshots, universes and proof bounds.
+    #[implements("FR-968-AC-5")]
     pub fn model_subject(&self) -> fsl_eval::model_subject::ModelSubject<'a> {
         fsl_eval::model_subject::ModelSubject {
             simulation: self.simulation(),

@@ -878,7 +878,9 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 engines,
                 limits,
                 None,
-                subjects.and_then(|subjects| subjects.get(&item.item.request_index)),
+                subjects
+                    .as_ref()
+                    .and_then(|subjects| subjects.get(&item.item.request_index)),
             ),
             None => work(
                 &own_run,
@@ -888,7 +890,9 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 engines,
                 limits,
                 shared,
-                subjects.and_then(|subjects| subjects.get(&item.item.request_index)),
+                subjects
+                    .as_ref()
+                    .and_then(|subjects| subjects.get(&item.item.request_index)),
             ),
         })
         .collect::<Vec<_>>();
@@ -986,7 +990,7 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
     /// Original native selections; absence never invents initial-state or universe labels.
-    pub(crate) subjects: Option<&'a BTreeMap<RequestIndex, super::document::SubjectSelection>>,
+    pub(crate) subjects: Option<BTreeMap<RequestIndex, super::document::SubjectSelection>>,
     /// The original acquisition when document reduction admission needed it
     /// before negotiation; no reader or allowance is restarted for execution.
     pub(crate) source_read: Option<(

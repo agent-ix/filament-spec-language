@@ -5485,7 +5485,7 @@ fn with_settlement<'a, R>(
             cancel,
             certification,
             source_read: Some(source_read),
-            subjects: Some(&subjects),
+            subjects: Some(subjects),
         },
         |emission, source_input, analyze| {
             let execute = Box::new(move || {
