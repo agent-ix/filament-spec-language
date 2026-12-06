@@ -211,6 +211,10 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "refinement-replay-observation".to_owned(),
+        }),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "actual-refinement-replay".into(),
         state_environment: StateEnvironment::default(),
