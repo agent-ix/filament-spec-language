@@ -909,7 +909,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
         self.scope.work(1)?;
         let bytes = self.scope.native_wire_bytes(node)?;
         self.scope
-            .key(crate::reference_codec::native_json_with_budget(
+            .key(crate::reference_codec::written_native_json_with_budget(
                 &bytes,
                 &mut NativeProtocolPrefixModelBudget(self.scope),
                 self.scope.cancel,
@@ -1705,6 +1705,8 @@ pub fn admit_native_protocol_charge<M: MemoryModel>(
 /// Project a plain, derived fixed-shape output representation under the original
 /// controls. This is not the sealed native identity boundary or provenance proof.
 /// Callers retain responsibility for using actual plain derived output owners.
+/// Numeric values use the original writer's exact integral magnitude bound
+/// through 2^53 inclusive; other numeric representations are unavailable here.
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn project_native_protocol_output<
     M: MemoryModel,
@@ -1727,7 +1729,7 @@ pub fn project_native_protocol_output<
     };
     scope.work(1)?;
     let bytes = scope.encoded(|writer| filament_canonical::Encode::encode_into(value, writer))?;
-    scope.key(crate::reference_codec::native_json_with_budget(
+    scope.key(crate::reference_codec::written_native_json_with_budget(
         &bytes,
         &mut NativeProtocolPrefixModelBudget(&scope),
         &actual_cancel,
@@ -1901,4 +1903,28 @@ pub fn admit_recording_read_charge(
         refused: std::cell::RefCell::new(None),
     };
     scope.charge_at(kind, amount, locus)
+}
+
+/// Clone an immutable original recording result under its private read owner's
+/// existing controls. The caller retains session/completion association proof;
+/// this function grants no native, codec or recording-origin authority.
+pub fn clone_recording_read_json(
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    value: &Json,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<Json, NativeProtocolPrefixRefusal> {
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.key(crate::reference_codec::clone_recording_json_with_budget(
+        value,
+        &mut NativeProtocolPrefixModelBudget(&scope),
+        cancel,
+    ))
 }

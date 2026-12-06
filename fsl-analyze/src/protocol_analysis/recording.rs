@@ -483,9 +483,69 @@ impl RecordingRefusal {
         }
     }
 
-    /// Preserve the original typed native failure and its catalog category.
-    /// Lifecycle member attribution remains with the post-admission caller.
-    pub(crate) fn native_prefix_failure(failure: fsl_replay::NativeProtocolPrefixRefusal) -> Self {
+    /// Classify an original prefix failure without moving or cloning its owner.
+    pub fn native_prefix_code(failure: &fsl_replay::NativeProtocolPrefixRefusal) -> CatalogCode {
+        Self::native_prefix_classification(failure).1
+    }
+
+    /// Original first unpaid amount, consumed count, configured ceiling and locus.
+    /// The tuple starts with the existing setting that owns the denied resource.
+    pub fn native_prefix_limit(
+        failure: &fsl_replay::NativeProtocolPrefixRefusal,
+    ) -> Option<(
+        fsl_foundation::Setting,
+        u128,
+        u128,
+        u128,
+        Option<filament_contract_model::NativeJoinLocus>,
+    )> {
+        use filament_contract_model::NativeJoinChargeKind as Kind;
+        match failure {
+            fsl_replay::NativeProtocolPrefixRefusal::Budget {
+                denied,
+                consumed,
+                limits,
+                locus,
+            } => {
+                let (setting, consumed, limit) = match denied.kind {
+                    Kind::Work => (
+                        fsl_foundation::Setting::I2WorkUnits,
+                        consumed.work,
+                        limits.work,
+                    ),
+                    Kind::Storage => (
+                        fsl_foundation::Setting::I2NativeJoinStorage,
+                        consumed.storage,
+                        limits.storage,
+                    ),
+                };
+                Some((
+                    setting,
+                    denied.amount,
+                    u128::from(consumed),
+                    u128::from(limit),
+                    *locus,
+                ))
+            }
+            fsl_replay::NativeProtocolPrefixRefusal::ReadStorage {
+                attempted,
+                consumed,
+                limit,
+                locus,
+            } => Some((
+                fsl_foundation::Setting::I2ReadStorageBytes,
+                *attempted,
+                u128::from(*consumed),
+                u128::from(*limit),
+                *locus,
+            )),
+            _ => None,
+        }
+    }
+
+    fn native_prefix_classification(
+        failure: &fsl_replay::NativeProtocolPrefixRefusal,
+    ) -> (RefusalKind, CatalogCode) {
         use fsl_eval::simulation::model::{ModelKeyError as K, ModelKeyExpansionError as X};
         use fsl_eval::simulation::EncodingRefusal as E;
         use fsl_replay::NativeProtocolPrefixRefusal as P;
@@ -510,7 +570,7 @@ impl RecordingRefusal {
                 ),
             }
         }
-        let (kind, catalog) = match &failure {
+        match failure {
             P::Cancelled(_) => (
                 RefusalKind::Native,
                 CatalogCode::new("cancelled", "caller-cancelled"),
@@ -608,7 +668,13 @@ impl RecordingRefusal {
                 RefusalKind::Fault,
                 CatalogCode::new("runtime_invariant", "established-invariant-broken"),
             ),
-        };
+        }
+    }
+
+    /// Preserve the original typed native failure and its catalog category.
+    /// Lifecycle member attribution remains with the post-admission caller.
+    pub(crate) fn native_prefix_failure(failure: fsl_replay::NativeProtocolPrefixRefusal) -> Self {
+        let (kind, catalog) = Self::native_prefix_classification(&failure);
         let mut refusal = Self::new("native-prefix", String::new(), None);
         refusal.kind = kind;
         refusal.native_catalog = Some(catalog);
