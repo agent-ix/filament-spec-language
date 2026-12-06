@@ -241,11 +241,13 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
         "probability <= 0.6 [ eventually holds(c.late) ]",
     ));
     let (record, mut _record_output_owner) = settle(&world, "Overtake");
-    assert_eq!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Incomplete(
-            IncompleteCause::RouteUnavailableRegionMdp
-        )),
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(
+                IncompleteCause::RouteUnavailableRegionMdp
+            ))
+        ),
         "{record:#?}"
     );
     assert_eq!(record.region_cause, Some(RegionCause::MixedDelays));
@@ -305,10 +307,10 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     let mut empty_initial = world.request();
     empty_initial.initial.clear();
     let record = run(&world, empty_initial, &Cancel::new());
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("no initial record").value(),
-        &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
-    );
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
+    ));
     assert_eq!(record.region_cause, None);
     let mut missing_universe = world.request();
     missing_universe.initial.clear();
@@ -340,12 +342,12 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let record = run(&world, world.request(), &cancel);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("cancellation record").value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Deadline
         })
-    );
+    ));
     assert_eq!(record.region_cause, None);
     // Keep a real initial snapshot but remove every instance of Call.
     for bytes in world.snapshots.values_mut() {
@@ -356,10 +358,10 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     let mut simulation = world.request();
     simulation.universes[0].keys.clear();
     let record = run(&world, simulation, &Cancel::new());
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("no instance record").value(),
-        &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
-    );
+        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    ));
     assert_eq!(record.region_cause, None);
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
@@ -430,11 +432,13 @@ fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Inconclusive(
-            fsl_replay::InconclusiveCause::NoInitialState
-        )),
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::NoInitialState
+            ))
+        ),
         "{record:#?}"
     );
     assert_eq!(record.region_cause, None, "{record:#?}");
@@ -655,11 +659,13 @@ fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
         .remove(0)
     };
     let record = settle(true);
-    assert_eq!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Inconclusive(
-            fsl_replay::InconclusiveCause::NoInitialState
-        )),
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::NoInitialState
+            ))
+        ),
         "{record:#?}"
     );
     let record = settle(false);
