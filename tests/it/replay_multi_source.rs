@@ -164,6 +164,10 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         dependencies: Vec::new(),
         replay_target: target,
         source: ReplaySource::Input(Vec::new()),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "replay-multi-source".to_owned(),
+        }),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -506,6 +510,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::state_clause(target),
         source: ReplaySource::Input(Vec::new()),
+        observation: None,
         invocation: None,
         source_invocation: None,
         obligation_identity: envelope.obligation_identity(),
@@ -596,6 +601,10 @@ fn multi_source_dependency_request(
         dependencies: vec![dependency],
         replay_target: target,
         source: ReplaySource::Input(Vec::new()),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "replay-multi-source-dependency".to_owned(),
+        }),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
