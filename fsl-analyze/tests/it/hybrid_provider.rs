@@ -771,15 +771,49 @@ fn assert_disagreement(
             },
         ) => {
             assert_eq!(
-                (proved, replayed, given, derived, failure),
-                (
-                    expected_proved,
-                    expected_replayed,
-                    expected_given,
-                    expected_derived,
-                    expected_failure
-                )
+                (proved, replayed, failure),
+                (expected_proved, expected_replayed, expected_failure)
             );
+            assert!(derived.is_none() && expected_derived.is_none());
+            let (Some(actual), Some(expected)) = (given, expected_given) else {
+                panic!(
+                    "the existing witness fixture carries the original given record on both routes"
+                );
+            };
+            assert_eq!(actual.quantifier, expected.quantifier);
+            assert_eq!(actual.deciding_comparison, expected.deciding_comparison);
+            assert!(actual.operands.is_none() && expected.operands.is_none());
+            assert_eq!(actual.decision_path, expected.decision_path);
+            assert!(matches!(
+                (&actual.deciding_element, &expected.deciding_element),
+                (
+                    fsl_replay::DecidingElement::Value(filament_exact::Value::Boolean(false)),
+                    fsl_replay::DecidingElement::Value(filament_exact::Value::Boolean(false))
+                )
+            ));
+            assert_eq!(actual.index, expected.index);
+            assert_eq!(actual.trace_position, expected.trace_position);
+            assert_eq!(
+                actual.value_path.observation,
+                expected.value_path.observation
+            );
+            use fsl_replay::{InvocationIdentity, ValuePathSubject};
+            let (
+                ValuePathSubject::Invocation {
+                    invocation: InvocationIdentity::Observation(actual_invocation),
+                    binding: actual_binding,
+                },
+                ValuePathSubject::Invocation {
+                    invocation: InvocationIdentity::Observation(expected_invocation),
+                    binding: expected_binding,
+                },
+            ) = (&actual.value_path.subject, &expected.value_path.subject)
+            else {
+                panic!("the original witness names its observed invocation");
+            };
+            assert_eq!(actual_invocation, expected_invocation);
+            assert_eq!(actual_binding, expected_binding);
+            assert!(actual.value_path.steps.is_empty() && expected.value_path.steps.is_empty());
         }
         _ => panic!("disagreement differs: actual={actual:?}, expected={expected:?}"),
     }
