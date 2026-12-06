@@ -684,15 +684,15 @@ fn analyze_cell_over_a_task_set_proves_on_en7() {
     let [record] = outcome.records() else {
         panic!("one record: {:?}", outcome.records());
     };
-    assert_eq!(
+    assert!(matches!(
         record.value(),
-        &fsl_replay::TerminalValue::Proved {
+        fsl_replay::TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::ClosedForm {
                 analysis: fsl_replay::ClosedFormAnalysis::FixedPriorityRta,
             },
             certification: fsl_replay::Certification::Certified,
         }
-    );
+    ));
     assert_eq!(written(&outcome)["items"][0]["result"], "proved");
     assert_no_counterexample(&outcome);
 }
