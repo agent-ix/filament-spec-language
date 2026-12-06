@@ -1146,10 +1146,47 @@ pub(super) enum OperationNames {
 /// takes it.
 const RESULT_PARAMETER: &str = "result";
 
+/// Refuse a repeated declaration identity at its second authored position,
+/// before reading members that could obscure the collision.
+#[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-30", "FR-512-AC-4", "FR-512-AC-7", "FSpec-FR-142-AC-20")]
+fn refuse_repeated_identity(
+    package: &str,
+    arrays: &[(&[Value], &str)],
+    member_name: Option<&str>,
+) -> Result<(), ModelRefusal> {
+    let mut seen = HashMap::new();
+    for &(values, array_at) in arrays {
+        for (position, value) in values.iter().enumerate() {
+            let Some(identity) = value.get("identity").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some((first_array, first)) = seen.insert(identity, (array_at, position)) {
+                let at = format!("{array_at}[{position}]");
+                let member = MemberPath::from_document_location(&at);
+                let member = match member_name {
+                    Some(name) => member.child(name),
+                    None => member,
+                };
+                return Err(ModelRefusal {
+                    code: Code::InvalidModelBinding,
+                    cause: ModelRefusalCause::ConflictingBinding {
+                        key: declaration_key(package, identity),
+                        member: Some(member),
+                    },
+                    detail: format!("{at}: identity {identity:?} repeats {first_array}[{first}]"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Refuses the second of two operations of one owner that share a `name`
-/// under distinct identities (a repeated identity is refused before the
-/// reader runs), naming both. Runs before any operation is read so the
+/// under distinct identities, naming both, after checking repeated identities.
+/// Runs before any operation is read so the
 /// name refusal precedes every refusal inside the later operation.
+#[implements("FR-512-AC-5")]
 fn refuse_repeated_operation_name(
     package: &str,
     operations: &[Value],
@@ -1362,7 +1399,7 @@ fn frame_entries(
         .collect()
 }
 
-#[implements("FR-103-AC-13")]
+#[implements("FR-103-AC-13", "FR-512-AC-7", "FR-512-AC-15")]
 pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
@@ -1382,8 +1419,9 @@ pub(super) fn read_operation_member(
         ));
     }
     let params_at = format!("{at}.params");
-    let parameters = ctx
-        .array_field("params")?
+    let parameters = ctx.array_field("params")?;
+    refuse_repeated_identity(package, &[(parameters, &params_at)], None)?;
+    let parameters = parameters
         .iter()
         .enumerate()
         .map(|(position, param)| {
@@ -1624,6 +1662,7 @@ fn read_contract_clauses(
 /// normal operation records for signature checking.
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-208-AC-7")]
+#[implements("FR-512-AC-4")]
 pub(super) fn read_persistence_interface(
     package: &str,
     node: &str,
@@ -1681,7 +1720,9 @@ pub(super) fn read_persistence_interface(
             "a persistence interface declares one or more operations",
         ));
     }
-    refuse_repeated_operation_name(package, operations, &format!("{}.operations", ctx.at))?;
+    let operations_at = format!("{}.operations", ctx.at);
+    refuse_repeated_identity(package, &[(operations, &operations_at)], None)?;
+    refuse_repeated_operation_name(package, operations, &operations_at)?;
     for (position, operation) in operations.iter().enumerate() {
         let operation_at = format!("{}.operations[{position}]", ctx.at);
         if let Some(pre) = operation.get("pre").and_then(Value::as_array) {
@@ -2300,6 +2341,7 @@ fn read_field_member(
 /// per declared field/operation and one [`RelationshipRecord`] per declared
 /// inline relationship, appending all of them to `records` in the type's
 /// own field-then-operation-then-relationship order.
+#[implements("FR-056-AC-30", "FR-512-AC-4")]
 pub(super) fn read_object_type(
     package: &str,
     type_value: &Value,
@@ -2334,7 +2376,15 @@ pub(super) fn read_object_type(
         supertypes,
     }));
     let fields_at = format!("{at}.fields");
-    for (position, field) in ctx.array_field("fields")?.iter().enumerate() {
+    let fields = ctx.array_field("fields")?;
+    let operations_at = format!("{at}.operations");
+    let operations = ctx.array_field("operations")?;
+    refuse_repeated_identity(
+        package,
+        &[(fields, &fields_at), (operations, &operations_at)],
+        None,
+    )?;
+    for (position, field) in fields.iter().enumerate() {
         records.push(DomainPackageRecord::FieldMember(read_field_member(
             package,
             node,
@@ -2343,8 +2393,6 @@ pub(super) fn read_object_type(
             position,
         )?));
     }
-    let operations_at = format!("{at}.operations");
-    let operations = ctx.array_field("operations")?;
     refuse_repeated_operation_name(package, operations, &operations_at)?;
     for (position, operation) in operations.iter().enumerate() {
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
@@ -2395,6 +2443,7 @@ pub(super) fn read_object_type(
     clippy::too_many_arguments,
     reason = "record intake shares the document's identity context and distinct output collections"
 )]
+#[implements("FR-512-AC-4")]
 pub(super) fn read_record_value_type(
     package: &str,
     type_value: &Value,
@@ -2454,6 +2503,7 @@ pub(super) fn read_record_value_type(
     let operations_at = format!("{at}.operations");
     let operations = ctx.array_field("operations")?;
     if names == OperationNames::Validated {
+        refuse_repeated_identity(package, &[(operations, &operations_at)], None)?;
         refuse_repeated_operation_name(package, operations, &operations_at)?;
     }
     for (position, operation) in operations.iter().enumerate() {
@@ -3489,6 +3539,7 @@ fn meaning_index(document: &Value) -> Result<HashMap<(String, String), String>, 
 /// are emitted in ascending case-name byte order, so the document's
 /// `variants` order changes no record.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-26", "FR-056-AC-30")]
 pub(super) fn read_variant_type(
     package: &str,
     type_value: &Value,
@@ -3508,6 +3559,7 @@ pub(super) fn read_variant_type(
         refusals.push(ctx.malformed_in("kind", "a variant type's construct has shape enumeration"));
     }
     let variants = ctx.array_field("variants")?;
+    refuse_repeated_identity(package, &[(variants, &format!("{at}.variants"))], None)?;
     if variants.is_empty() {
         refusals.push(ctx.malformed_in("variants", "a variant type declares one or more cases"));
     }
@@ -3519,7 +3571,7 @@ pub(super) fn read_variant_type(
         ));
     };
     let mut cases = Vec::with_capacity(variants.len());
-    let mut first_of: HashMap<&str, (usize, &str)> = HashMap::new();
+    let mut first_of: HashMap<&str, usize> = HashMap::new();
     for (position, case) in variants.iter().enumerate() {
         let case_at = format!("{at}.variants[{position}]");
         let case_ctx = NodeCtx::new(case, case_at.clone());
@@ -3531,13 +3583,7 @@ pub(super) fn read_variant_type(
                 continue;
             }
         };
-        if let Some(&(first, first_identity)) = first_of.get(name) {
-            if identity == first_identity {
-                // One identity declared twice: the reader's own
-                // `duplicate_identities` diagnostic is retained for it
-                // (FR-056's reader-first rule), so no second case is read.
-                continue;
-            }
+        if let Some(&first) = first_of.get(name) {
             refusals.push(ModelRefusal {
                 code: Code::InvalidModelBinding,
                 cause: ModelRefusalCause::ConflictingBinding {
@@ -3555,7 +3601,7 @@ pub(super) fn read_variant_type(
             });
             continue;
         } else {
-            first_of.insert(name, (position, identity));
+            first_of.insert(name, position);
         }
         let minted = variant_case_identity(package, artifact, name)
             .is_some_and(|expected| identity == expected);
@@ -5076,7 +5122,7 @@ pub fn read_records(
 /// charged all source records, as FR-154 requires. A shared reader refusal
 /// ends intake before those declaration checks, retaining the reader's order.
 #[ix_trace_rs::string_edge]
-#[implements("FR-056-AC-2")]
+#[implements("FR-056-AC-2", "FSpec-FR-142-AC-20")]
 pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
@@ -5287,7 +5333,17 @@ pub fn read_domain_package(
         }
     }
     intake_refusals.sort_by(|left, right| refusal_node(left).cmp(&refusal_node(right)));
-    // FCD validates these graph declarations at I1. Keep their authored
+    let declared_dimensions = document.tree.get("dimensions").and_then(Value::as_array);
+    if let Some(dimensions) = declared_dimensions {
+        if let Err(refusal) = refuse_repeated_identity(
+            &selection.identity,
+            &[(dimensions, "$.dimensions")],
+            Some("identity"),
+        ) {
+            intake_refusals.push(refusal);
+        }
+    }
+    // Keep these graph declarations' authored
     // identities and exact coefficients so S3 can resolve an owner-qualified
     // time unit without inventing an unqualified source unit.
     let dimensions = document

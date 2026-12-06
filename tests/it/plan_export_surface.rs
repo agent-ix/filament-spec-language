@@ -5080,7 +5080,10 @@ fn a_rational_result_outside_the_producer_vocabulary_refuses_before_planning() {
     assert!(
         matches!(
             &refused.cause,
-            fsl_semantics::model::refusal::ModelRefusalCause::MalformedDeclaration
+            fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration {
+                node, member, ..
+            } if node == "ix://example/config-version/Reply/constraints/minNumerator"
+                && member.to_string() == "TypeDefinition.constraints[0]"
         ),
         "{refused:?}"
     );

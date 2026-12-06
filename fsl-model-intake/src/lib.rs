@@ -175,8 +175,12 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
     )
     .map_err(|error| {
         match filament_canonical::read(bytes, u64::try_from(bytes.len()).unwrap_or(u64::MAX)) {
-            Err(shared) => reader_refusal(shared, bytes.len()),
-            Ok(_) => refusal(format!(
+            Err(
+                shared @ (filament_canonical::ReadError::NumberOutOfRange { .. }
+                | filament_canonical::ReadError::Allocation { .. }
+                | filament_canonical::ReadError::Limit(_)),
+            ) => reader_refusal(shared, bytes.len()),
+            _ => refusal(format!(
                 "package document is malformed JSON at byte {}: {}",
                 error.offset, error.message
             )),
@@ -438,7 +442,13 @@ fn located_span(
     (artifact, span)
 }
 
-#[implements("FR-056-AC-19")]
+#[implements(
+    "FR-056-AC-19",
+    "FR-056-AC-30",
+    "FR-260-AC-6",
+    "FR-512-AC-4",
+    "FR-512-AC-7"
+)]
 fn fcd_refusal(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostic: &agent_ix_semantic_ir::diag::Located,
@@ -477,6 +487,22 @@ fn fcd_refusal(
     );
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
+        // FR-056/FR-512 locate a repeated member at the declaration's
+        // second array entry. FCD's diagnostic still names its identity leaf.
+        let member = match tokens.as_slice() {
+            [.., collection, index, identity]
+                if matches!(
+                    collection.as_str(),
+                    "fields" | "operations" | "params" | "variants"
+                ) && index.parse::<usize>().is_ok()
+                    && identity == "identity" =>
+            {
+                MemberPath::from_document_location(
+                    location.strip_suffix(".identity").unwrap_or(&location),
+                )
+            }
+            _ => member,
+        };
         (
             fsl_foundation::Code::InvalidModelBinding,
             ModelRefusalCause::ConflictingBinding {
@@ -504,10 +530,8 @@ fn fcd_refusal(
             },
         )
     } else {
-        (
-            fsl_foundation::Code::InvalidModelBinding,
-            ModelRefusalCause::MalformedDeclaration,
-        )
+        let located = fcd_validation_refusal(std::slice::from_ref(diagnostic));
+        (located.code, located.cause)
     };
 
     ModelRefusal {

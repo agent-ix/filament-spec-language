@@ -8,6 +8,67 @@ use fsl_model_intake::package_input;
 use fsl_semantics::model::intake::admit;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 
+/// Producer validation keeps the actual first erroneous member and its source
+/// origin, while retaining every validation diagnostic in the detail.
+#[trace("FR-260-AC-6")]
+#[test]
+fn producer_validation_preserves_the_first_member_origin_and_all_diagnostics() {
+    use fsl_foundation::IntakeLimits;
+    use serde_json::json;
+
+    let mut document: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../tests/fixtures/spine-model.semantic-ir.json"
+    ))
+    .expect("the existing authored fixture is JSON");
+    let field = &mut document["types"][0]["fields"][0];
+    field["origin"] = json!({"source": {
+        "sourceIdentity": "ix://acme/orders/spec", "path": "orders.fspec",
+        "startLine": 23, "startColumn": 7
+    }});
+    fsl_model_intake::parse_document(
+        &serde_json::to_vec(&document).unwrap(),
+        IntakeLimits::default(),
+    )
+    .expect("the actual producer accepts the located base before mutation");
+    document["types"][0]["fields"][0]["multiplicity"]["lower"] = json!(-1);
+    document["types"][0]["fields"][0]["multiplicity"]["upper"] = json!(-1);
+    let refused = fsl_model_intake::parse_document(
+        &serde_json::to_vec(&document).unwrap(),
+        IntakeLimits::default(),
+    )
+    .expect_err("invalid multiplicities refuse at the outer adapter");
+    assert_eq!(refused.code.as_str(), "invalid_model_binding");
+    let ModelRefusalCause::IntakeMalformedDeclaration {
+        node,
+        artifact,
+        span,
+        member,
+    } = &refused.cause
+    else {
+        panic!("the producer must preserve its typed location: {refused:?}");
+    };
+    assert_eq!(node, "ix://acme/orders/Widget/code");
+    assert_eq!(artifact.as_deref(), Some("ix://acme/orders/spec"));
+    let span = span.as_ref().expect("the actual source locus is retained");
+    assert_eq!((span.start.line, span.start.column), (23, 7));
+    assert_eq!(
+        member.to_string(),
+        "TypeDefinition.fields[0].multiplicity.lower"
+    );
+    assert!(
+        refused
+            .detail
+            .contains("/ir/types/0/fields/0/multiplicity/lower"),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .detail
+            .contains("/ir/types/0/fields/0/multiplicity/upper"),
+        "{refused:?}"
+    );
+}
+
 /// Admit `raw`: refused with the refusal, or `None` when `raw` admits.
 fn refusal_of(raw: &str) -> Option<ModelRefusal> {
     let packages = package_input([raw.as_bytes()]).map_err(Some);

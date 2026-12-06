@@ -33,7 +33,7 @@ fn fcd_validation_refusal_does_not_create_a_core_package_input() {
     assert!(result.is_err(), "FCD rejects the incomplete IR document");
 }
 
-#[trace("FR-056-AC-19")]
+#[trace("FR-056-AC-19", "FR-260-AC-6")]
 #[test]
 fn byte_intake_retains_every_fcd_validation_diagnostic() {
     let mut document: serde_json::Value = serde_json::from_slice(include_bytes!(
@@ -48,10 +48,15 @@ fn byte_intake_retains_every_fcd_validation_diagnostic() {
         .expect_err("FCD refuses both unknown schema members");
 
     assert_eq!(refusal.code, Code::InvalidModelBinding);
-    assert!(matches!(
-        &refusal.cause,
-        ModelRefusalCause::MalformedDeclaration
-    ));
+    assert!(
+        matches!(
+            &refusal.cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+                if node == "ix://acme/orders/Widget"
+                    && member.to_string() == "TypeDefinition"
+        ),
+        "{refusal:?}"
+    );
     assert_eq!(
         refusal
             .detail

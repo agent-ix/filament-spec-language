@@ -27,7 +27,6 @@
 
 use super::*;
 use fsl_foundation::diagnostic::Code;
-use fsl_semantics::model::intake::UnitIntakeCause;
 
 /// The document of [`rpc_document`] with `send` taking one parameter `x`:
 /// `param_type` names its type, `presence` its presence, and `types` are
@@ -69,65 +68,53 @@ fn alias_type(suffix: &str, target: &str) -> Json {
 
 /// FR-356-AC-11 (E18): the argument types a public entry reaches have one
 /// `Option` layer.
-#[trace("TC-902")]
+#[trace("TC-902", "FR-356-AC-11")]
 #[test]
 fn stack_safe_step_value_has_no_public_route_past_one_layer() {
     let integer = "ix://filament/native/Integer";
     let one = option_type("One", integer);
     // Admitted: the parameter is `Option<Integer>`.
     let admitted = document_with_parameter(&ident("One"), "required", vec![one.clone()]);
-    let refused = |document: Vec<u8>| {
-        let packages =
-            fsl_model_intake::package_input([document.as_slice()]).expect("the package reads");
-        let unit = format!(
-            "language \"ix:native\" edition \"1-draft\";\n\
+    let packages = fsl_model_intake::package_input([admitted.as_slice()])
+        .expect("the one-layer producer document reads");
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n\
              model M = \"{PACKAGE}\";\n"
-        );
-        let parsed = fsl_cst::parse(
-            &fsl_cst::ParserContext::new(),
-            fsl_foundation::SourceIdentity::new("test", "step-value"),
-            "step-value.native",
-            unit.as_bytes(),
-            fsl_cst::Limits::default(),
-        )
-        .expect("S1 parses the unit");
-        let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        admit_unit(
-            &built.selections().models,
-            &packages,
-            ModelNormalizationLimits::default(),
-        )
-        .err()
-    };
+    );
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "step-value"),
+        "step-value.native",
+        unit.as_bytes(),
+        fsl_cst::Limits::default(),
+    )
+    .expect("S1 parses the unit");
+    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    admit_unit(
+        &built.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the one-layer parameter admits through the actual model selection");
     // The refusal is the `malformed-declaration` of `InvalidModelBinding`, and
     // its detail names the IR rule that refused, so a fixture the schema
     // refuses for another reason does not pass.
     let assert_refused_by = |spelling: &str, document: Vec<u8>, rule: &str| {
-        let refusal = refused(document).unwrap_or_else(|| panic!("{spelling} is refused"));
+        let refusal = fsl_model_intake::package_input([document.as_slice()])
+            .expect_err("nested Option spellings refuse at the outer producer adapter");
+        assert_eq!(refusal.code, Code::InvalidModelBinding, "{spelling}");
         assert_eq!(
-            refusal.cause.code(),
-            Code::InvalidModelBinding,
+            refusal.cause.as_str(),
+            "malformed-declaration",
             "{spelling}"
         );
-        assert_eq!(
-            refusal.cause.cause(),
-            Some("malformed-declaration"),
-            "{spelling}"
-        );
-        let UnitIntakeCause::Refused(refusals) = &refusal.cause else {
-            panic!("{spelling}: a refusal, not a limit");
-        };
         assert!(
-            refusals[0].detail.contains(rule),
+            refusal.detail.contains(rule),
             "{spelling} is refused by {rule}: {}",
-            refusals[0].detail
+            refusal.detail
         );
     };
-    assert!(
-        refused(admitted).is_none(),
-        "a parameter of one Option layer is admitted"
-    );
     // Refused: the same, one layer deeper, spelled each way a document can.
     assert_refused_by(
         "an option of an option",
