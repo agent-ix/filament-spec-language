@@ -52,14 +52,7 @@ pub(super) fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError
 fn receipt_failure(
     error: fsl_analyze::analyze::document::effect_decision::ReceiptError,
 ) -> RunCause {
-    match error.into_analyze_error() {
-        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-        AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
-        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
-        AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
-        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
-    }
+    analyze_document_cause(error.into_analyze_error())
 }
 
 fn receipt_identity(
@@ -132,6 +125,47 @@ mod dependency_join_cause_tests {
 mod receipt_failure_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1040-AC-13", "FR-262-AC-14")]
+    fn shared_native_allocation_keeps_the_original_source_and_rejects_wrong_shapes() {
+        use fsl_eval::simulation::model::ClauseOutcome;
+        use std::sync::Arc;
+
+        let source = Arc::new(ClauseOutcome::Allocation {
+            requested: 8193,
+            location: None,
+        });
+        let error = RunError {
+            cause: native_construction_shared_cause(Arc::clone(&source)),
+            sources: crate::Sources::default(),
+        };
+        let RunCause::NativeConstructionShared(retained) = &error.cause else {
+            panic!("the original shared source must remain retained");
+        };
+        assert!(Arc::ptr_eq(retained, &source));
+        let document = serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze))
+            .expect("the original allocation has its native diagnostic");
+        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
+        assert_eq!(
+            document["diagnostics"][0]["details"],
+            serde_json::json!({"requested": "8193"})
+        );
+        assert!(super::super::output::error(&error, true).is_ok());
+
+        let source = Arc::new(ClauseOutcome::NotBoolean);
+        let error = RunError {
+            cause: native_construction_shared_cause(Arc::clone(&source)),
+            sources: crate::Sources::default(),
+        };
+        let RunCause::NativeConstructionShared(retained) = &error.cause else {
+            panic!("invalid storage must still retain its exact original source");
+        };
+        assert!(Arc::ptr_eq(retained, &source));
+        assert_eq!(error.cause.code(), fsl_foundation::Code::RuntimeInvariant);
+        assert!(super::super::output::error(&error, true).is_err());
+    }
 
     #[test]
     #[trace("FR-1046-AC-7")]
@@ -624,24 +658,9 @@ fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
             detail: pending.detail(),
             locus: pending.locus(),
         },
-        PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) => {
-            admission_cause(refusal)
-        }
-        PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => {
-            reference_output_cause(error)
-        }
-        PackageRunError::Document(AnalyzeDocumentError::NativeConstruction(outcome)) => {
-            native_construction_cause(outcome)
-        }
-        PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
-        PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
-            RunCause::AnalyzeFault
-        }
+        PackageRunError::Document(error) => document_cause(error),
         PackageRunError::Composition { node, refusal } => {
             package_composition_cause(&node, &refusal)
-        }
-        PackageRunError::Document(AnalyzeDocumentError::Identity(error)) => {
-            super::identity_cause(error)
         }
     }
 }
@@ -2770,12 +2789,7 @@ fn with_settled_items<'u, R>(
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
-        AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
-        AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
-            RunCause::AnalyzeFault
-        }
-        AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        other => analyze_document_cause(other),
     }
 }
 
@@ -3609,6 +3623,53 @@ mod diagnostic_grant_intake_tests {
             }
         }
     }
+}
+
+/// Preserve the native error from the same semantic projection boundary.
+#[implements("FSpec-FR-331-AC-87")]
+pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
+    use fsl_replay::spine::NativeRunResultError;
+    use fsl_replay::{CauseCodecError, IncompleteProjectionNativeFailure};
+    match error {
+        AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
+        AnalyzeDocumentError::NativeConstructionShared(outcome) => {
+            native_construction_shared_cause(outcome)
+        }
+        AnalyzeDocumentError::CauseCodec(error) => {
+            RunCause::ClauseOutput(NativeRunResultError::Witness(error))
+        }
+        AnalyzeDocumentError::OutputAdmission(failure) => RunCause::ClauseOutput(
+            NativeRunResultError::Witness(CauseCodecError::IncompleteProjectionAdmission(failure)),
+        ),
+        AnalyzeDocumentError::IncompleteProjection(state) => {
+            RunCause::ClauseOutput(NativeRunResultError::IncompleteProjection(state))
+        }
+        AnalyzeDocumentError::IncompleteProjectionAllocation { requested } => {
+            RunCause::ClauseOutput(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjectionNative(
+                    IncompleteProjectionNativeFailure::Allocation { requested },
+                ),
+            ))
+        }
+        AnalyzeDocumentError::IncompleteProjectionCapacity { requested } => RunCause::ClauseOutput(
+            NativeRunResultError::Witness(CauseCodecError::IncompleteProjectionNative(
+                IncompleteProjectionNativeFailure::Capacity { requested },
+            )),
+        ),
+        AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
+            RunCause::AnalyzeFault
+        }
+        AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+    }
+}
+
+#[implements("FR-262-AC-14")]
+pub(super) fn native_construction_shared_cause(
+    outcome: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
+) -> RunCause {
+    RunCause::NativeConstructionShared(outcome)
 }
 
 pub(super) fn native_construction_cause(

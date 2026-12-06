@@ -37,22 +37,14 @@ pub enum ProtocolAnalysisArtifact {
 }
 
 impl ProtocolAnalysisArtifact {
-    /// The decisive counterexample, retaining the native decisive evidence.
+    /// Move out the decisive counterexample, retaining the original native evidence.
     #[must_use]
-    pub fn has_counterexample(&self) -> bool {
-        match self {
-            Self::Projection(result) => matches!(&result.outcome, AnalysisOutcome::Refuted(_)),
-            Self::Realizability(result) => matches!(&result.outcome, AnalysisOutcome::Refuted(_)),
-        }
-    }
-
-    /// Move the original native counterexample out of this result.
     pub fn into_counterexample(self) -> Option<ProtocolAnalysisCounterexample> {
         match self {
             Self::Projection(result) => match result.outcome {
-                AnalysisOutcome::Refuted(found) => Some(
-                    ProtocolAnalysisCounterexample::Projection(Box::new(found)),
-                ),
+                AnalysisOutcome::Refuted(found) => {
+                    Some(ProtocolAnalysisCounterexample::Projection(Box::new(found)))
+                }
                 _ => None,
             },
             Self::Realizability(result) => match result.outcome {

@@ -353,7 +353,9 @@ fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
         ) => Some(*at),
         ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(window)) => {
             match &window.verdict {
-                fsl_eval::temporal::WindowVerdict::Undefined(undefined) => Some(undefined.at.index()),
+                fsl_eval::temporal::WindowVerdict::Undefined(undefined) => {
+                    Some(undefined.at.index())
+                }
                 _ => None,
             }
         }

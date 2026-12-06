@@ -843,6 +843,9 @@ pub enum RunCause {
         /// The original checked expression point, when retained by evaluation.
         location: Option<filament_semantic_value::location::ExpressionLocation>,
     },
+    /// The original native outcome retained by an existing shared finding.
+    #[error("native construction failed: {0:?}")]
+    NativeConstructionShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
     /// Local file could not be opened, read or written.
     #[error("cannot access {path}: {error}")]
     Io {
@@ -1476,6 +1479,12 @@ impl RunCause {
     pub fn code(&self) -> Code {
         match self {
             Self::NativeConstruction { .. } => Code::ResourceExhausted,
+            Self::NativeConstructionShared(source) => match source.as_ref() {
+                fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => {
+                    Code::ResourceExhausted
+                }
+                _ => Code::RuntimeInvariant,
+            },
             Self::Io { .. } => Code::IoError,
             Self::Json(_) => Code::InvalidRequest,
             Self::ClauseRequest { .. }
@@ -1695,6 +1704,23 @@ impl RunError {
                 requested,
                 location,
             } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
+            RunCause::NativeConstructionShared(source) => match source.as_ref() {
+                fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location,
+                } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
+                _ => OutcomeDocument::new(
+                    operation,
+                    None,
+                    filament_semantic_value::catalog::Category::InternalFailure,
+                )
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("established-invariant-broken"),
+                    Code::RuntimeInvariant.as_str(),
+                    None,
+                    self.cause.to_string(),
+                )]),
+            },
             RunCause::Spine(failure) => OutcomeDocument::new(
                 operation,
                 Some(failure.refusal.stage().into()),

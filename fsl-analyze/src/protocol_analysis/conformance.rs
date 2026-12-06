@@ -1142,9 +1142,26 @@ fn behavior_report(
     let counterexample = refuted.then(|| {
         reported_counterexample.unwrap_or_else(|| serde_json::json!({"kind": "deadlock"}))
     });
-    let memory_bound = record.memory_bound;
-    let exploration = record.exploration;
-    let limit_reached = record.limit_reached;
+    let message_bound = record
+        .memory_bound
+        .filter(|bound| bound.bound.member == fsl_replay::MemoryBoundMember::MaxMessages)
+        .map(|bound| fsl_replay::ConformanceMessageBoundOutput {
+            value: bound.bound.value,
+            reached: bound.reached
+                || record
+                    .exploration
+                    .is_some_and(|stats| stats.message_bound_limited > 0),
+        })
+        .or_else(|| {
+            (!protocol.channels.is_empty()).then_some(fsl_replay::ConformanceMessageBoundOutput {
+                value: max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
+                reached: record.limit_reached.is_some_and(|limit| {
+                    limit.limit == fsl_replay::ModelCheckLimit::ProtocolMaxMessages
+                }) || record
+                    .exploration
+                    .is_some_and(|stats| stats.message_bound_limited > 0),
+            })
+        });
     let terminal = record
         .into_terminal(
             index,
@@ -1220,25 +1237,7 @@ fn behavior_report(
                     None
                 },
             },
-            max_messages: memory_bound
-                .filter(|bound| bound.bound.member == fsl_replay::MemoryBoundMember::MaxMessages)
-                .map(|bound| fsl_replay::ConformanceMessageBoundOutput {
-                    value: bound.bound.value,
-                    reached: bound.reached
-                        || exploration.is_some_and(|stats| stats.message_bound_limited > 0),
-                })
-                .or_else(|| {
-                    (!protocol.channels.is_empty()).then_some(
-                        fsl_replay::ConformanceMessageBoundOutput {
-                            value: max_messages
-                                .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-                            reached: limit_reached.is_some_and(|limit| {
-                                limit.limit == fsl_replay::ModelCheckLimit::ProtocolMaxMessages
-                            }) || exploration
-                                .is_some_and(|stats| stats.message_bound_limited > 0),
-                        },
-                    )
-                }),
+            max_messages: message_bound,
             projections: Some(
                 protocol
                     .roles
@@ -1498,7 +1497,7 @@ fn every_behavior_result(
     });
     let outcome = match crate::model_check::check_protocol(request, cancel) {
         Ok(outcome) => outcome,
-        Err(_) => return internal_fault(),
+        Err(_) => return Ok(internal_fault()),
     };
     let run_stats = outcome.stats();
     let pending_delivery = pending_finish_counterexample(

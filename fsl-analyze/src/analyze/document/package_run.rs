@@ -1397,6 +1397,9 @@ fn with_package_settlement<R>(
                     Err(super::super::simulation_item::SimulationFault::NativeConstruction(
                         outcome,
                     )) => return Err(AnalyzeDocumentError::NativeConstruction(outcome).into()),
+                    Err(super::super::simulation_item::SimulationFault::NativeConstructionShared(
+                        outcome,
+                    )) => return Err(AnalyzeDocumentError::NativeConstructionShared(outcome).into()),
                     Err(super::super::simulation_item::SimulationFault::Binding(failure)) => {
                         return Err(AnalyzeDocumentError::Refused(
                             super::super::AnalyzeRefusal::Binding(failure),
@@ -4712,9 +4715,12 @@ impl<'a> WorkInputs<'_, 'a> {
                 built.diagnostic_grant_required = false;
                 built.work = Some(super::super::ItemWork::Engine(Box::new(
                     move |_, _, _, _, _| {
-                        Ok(super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
-                            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                        )))
+                        Ok(super::super::EngineReport::Refused(
+                            super::super::Refusal::Unsupported(
+                                fsl_route::NegotiationOutcome::UnsupportedRequestedCapability
+                                    .code(),
+                            ),
+                        ))
                     },
                 )));
             }

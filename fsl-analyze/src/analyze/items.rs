@@ -1306,6 +1306,7 @@ fn join_terminals<'p>(
 /// recompiled package it replayed over declares other terminal states than
 /// `expected` (FR-411 "Deadlock-freedom verdict join"), so a refutation
 /// found under one declaration never settles the item under another.
+#[implements("FR-411-AC-8")]
 pub(super) fn joined_replay<'a>(
     replay: Box<CounterexampleReplayFn<'a>>,
     expected: TerminalKeys,
@@ -1743,6 +1744,9 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 #[implements("FSpec-FR-331-AC-87")]
 pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, AnalyzeRefusal> {
     Ok(match refusal {
+        ZoneCheckRefusal::SourceKey { original, code } => {
+            return Err(AnalyzeRefusal::ZoneSourceKey { original, code })
+        }
         ZoneCheckRefusal::CertificateRetention { rejection, failure } => {
             return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
         }
@@ -2148,6 +2152,7 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         | ModelCheckRefusal::SpillMemoryCeiling
         | ModelCheckRefusal::SearchOptionsUnsupported
         | ModelCheckRefusal::LoopProofOverModel
+        | ModelCheckRefusal::StepReadInstanceScope { .. }
         | ModelCheckRefusal::InvariantOverProtocol
         | ModelCheckRefusal::Liveness(LivenessRefusal::UnknownOperation { .. })
         | ModelCheckRefusal::Hyper(
@@ -2221,7 +2226,6 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         | ModelCheckRefusal::Extent(_)
         | ModelCheckRefusal::Protocol(_)
         | ModelCheckRefusal::Key(_)
-        | ModelCheckRefusal::StepReadInstanceScope { .. }
         | ModelCheckRefusal::Item(_) => Refusal::Failed(BROKEN),
     }
 }
@@ -2943,25 +2947,18 @@ pub(crate) fn model_settlement_refusal(
     }
 }
 
-/// Preserve product reconstruction's source failure and request-owner refusal.
-pub(crate) fn product_closure_refusal(
-    error: fsl_replay::ProductClosureRefusal,
+/// Keep product construction refusals distinct from request-owned retention denial.
+#[implements("FR-262-AC-14", "FSpec-FR-331-AC-87")]
+pub(super) fn product_settlement_refusal(
+    original: fsl_replay::ProductClosureRefusal,
 ) -> Result<Refusal, AnalyzeRefusal> {
-    match error {
-        fsl_replay::ProductClosureRefusal::NativeConstruction(stop) => {
-            Ok(native_construction(stop))
-        }
-        fsl_replay::ProductClosureRefusal::Stopped(cause) => Ok(Refusal::Incomplete(cause)),
-        fsl_replay::ProductClosureRefusal::FamilyIncomplete(cause) => Ok(Refusal::Incomplete(
-            fsl_replay::IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
-        )),
-        fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } => {
-            Err(AnalyzeRefusal::CertificateRetention { rejection, failure })
-        }
-        fsl_replay::ProductClosureRefusal::Input(_)
-        | fsl_replay::ProductClosureRefusal::Admission(_)
-        | fsl_replay::ProductClosureRefusal::Recompute(_) => Ok(Refusal::Failed(BROKEN)),
+    if let fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } = original {
+        return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
     }
+    if original.allocation_requested().is_some() {
+        return Ok(Refusal::NativeProduct(original));
+    }
+    Ok(Refusal::Failed(BROKEN))
 }
 
 /// Retain the original exact-product construction source through settlement.

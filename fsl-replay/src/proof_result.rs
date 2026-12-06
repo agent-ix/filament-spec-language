@@ -45,6 +45,7 @@ mod plugin;
 mod plugin_read;
 mod plugin_replay;
 mod retention;
+pub use retention::RetainedUncertifiedProof;
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
@@ -1559,6 +1560,8 @@ pub enum InconclusiveCause {
         /// Who stands behind the proof.
         certification: Certification,
     },
+    /// The original shared proof withheld by the certified-proof policy.
+    RetainedProofNotCertified(retention::RetainedUncertifiedProof),
     /// ADR-036 PA-20 (FSL FR-573): a protocol analysis that settled
     /// `inconclusive` for a cause other than its horizon, which settles
     /// `bound-reached`.
@@ -1749,7 +1752,9 @@ impl InconclusiveCause {
             Self::PremiseUnproved { .. } => PREMISE_UNPROVED_KIND,
             Self::TransferNotPreserving { .. } => TRANSFER_NOT_PRESERVING_KIND,
             Self::ProviderAnswerUnconfirmed { .. } => PROVIDER_ANSWER_UNCONFIRMED_KIND,
-            Self::ProofNotCertified { .. } => PROOF_NOT_CERTIFIED_KIND,
+            Self::ProofNotCertified { .. } | Self::RetainedProofNotCertified(_) => {
+                PROOF_NOT_CERTIFIED_KIND
+            }
             Self::ProtocolAnalysis(cause) => cause.as_str(),
         }
     }
@@ -1794,6 +1799,7 @@ impl InconclusiveCause {
             | Self::TransferNotPreserving { .. }
             | Self::ProviderAnswerUnconfirmed { .. }
             | Self::ProofNotCertified { .. }
+            | Self::RetainedProofNotCertified(_)
             | Self::ProtocolAnalysis(_) => 0,
             Self::SymmetryBroken { population, cause } => {
                 let SymmetryBrokenCause::InitialStatesNotClosed { generator, .. } = cause;
@@ -2777,19 +2783,30 @@ impl TerminalRecord {
         "FR-1052-AC-4",
         "FR-1052-AC-5"
     )]
-    pub fn require_certified(&mut self) {
-        let TerminalValue::Proved {
-            basis,
-            certification,
-        } = &self.value
-        else {
-            return;
+    pub fn require_certified(
+        mut self: Box<Self>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Box<Self>, (Box<Self>, fsl_foundation::budget::OutputAdmissionFailure)> {
+        let TerminalValue::Proved { certification, .. } = self.value.native_value() else {
+            return Ok(self);
         };
-        if CertificationPolicy::RequireCertified.withholds(*certification) {
-            self.value = TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
-                basis: Some(Box::new(basis.clone())),
-                certification: *certification,
-            });
+        if !CertificationPolicy::RequireCertified.withholds(*certification) {
+            return Ok(self);
+        }
+        // Moving this field out of its Box and restoring it on both paths
+        // preserves the original record allocation and all other fields.
+        let value = self.value;
+        match retention::RetainedUncertifiedProof::retain_checked(value, owner) {
+            Ok(proof) => {
+                self.value = TerminalValue::Inconclusive(
+                    InconclusiveCause::RetainedProofNotCertified(proof),
+                );
+                Ok(self)
+            }
+            Err((original, failure)) => {
+                self.value = original;
+                Err((self, failure))
+            }
         }
     }
 
@@ -3440,6 +3457,11 @@ impl TerminalRecord {
     #[implements("FR-069-AC-1", "FSpec-FR-331-AC-87")]
     pub fn value(&self) -> &TerminalValue {
         self.value.native_value()
+    }
+
+    /// Borrow storage for a codec view that retains the same admitted source.
+    pub(crate) fn storage_value(&self) -> &TerminalValue {
+        &self.value
     }
 
     /// Move the terminal value out after reading any other required evidence.

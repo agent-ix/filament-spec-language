@@ -1263,7 +1263,8 @@ fn first_refuted_instance<'a>(
             | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
             | ModelCheckOutcome::BoundReached { .. }
             | ModelCheckOutcome::Undecided { .. }
-            | ModelCheckOutcome::Stopped { .. } => None,
+            | ModelCheckOutcome::Stopped { .. }
+            | ModelCheckOutcome::StoppedShared { .. } => None,
         };
         if let (
             Some(position),
@@ -1337,6 +1338,14 @@ fn combine_runs_with_earlier<'a>(
             outcome: earlier,
             cancel: true,
         },
+        ModelCheckOutcome::StoppedShared { cause, .. }
+            if matches!(cause.as_ref(), IncompleteCause::Cancelled { .. }) =>
+        {
+            InstanceVerdict::RunStop {
+                outcome: earlier,
+                cancel: true,
+            }
+        }
         // A limit here is not a run stop: the later refutation is already
         // found.
         ModelCheckOutcome::FingerprintComplete { .. }
@@ -1346,7 +1355,8 @@ fn combine_runs_with_earlier<'a>(
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         | ModelCheckOutcome::BoundReached { .. }
         | ModelCheckOutcome::Undecided { .. }
-        | ModelCheckOutcome::Stopped { .. } => InstanceVerdict::NotProved(earlier),
+        | ModelCheckOutcome::Stopped { .. }
+        | ModelCheckOutcome::StoppedShared { .. } => InstanceVerdict::NotProved(earlier),
     };
     let both = NonZeroUsize::MIN.saturating_add(1);
     let mut fold = InstanceFold::new(both);
@@ -1437,6 +1447,13 @@ fn restat(
             limit,
             stats: change(stats),
         },
+        ModelCheckOutcome::StoppedShared { cause, limit, stats } => {
+            ModelCheckOutcome::StoppedShared {
+                cause,
+                limit,
+                stats: change(stats),
+            }
+        }
     }
 }
 

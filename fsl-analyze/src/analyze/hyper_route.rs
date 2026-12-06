@@ -356,6 +356,7 @@ fn single(
             meter: limits.accounting,
             output_owner,
         },
+        output_owner,
         cancel,
         &mut |seed, samples, max_walk_steps| {
             super::accounting::update(accounting, |core| {
@@ -412,7 +413,7 @@ fn single(
                 Ok(settled) => settled,
                 Err(refusal) => {
                     return Ok(EngineReport::Refused(
-                        super::items::product_closure_refusal(refusal)?,
+                        super::items::product_settlement_refusal(refusal)?,
                     ));
                 }
             };
@@ -481,8 +482,8 @@ fn single(
         }
         let refuted = matches!(settled.record.value, TerminalValue::Refuted);
         let proved = matches!(settled.record.value, TerminalValue::Proved { .. });
-        // FSpec FR-390: a non-proved record names its instance, in the one
-        // typed form of the state-graph items (FR-621-AC-24).
+        // FSpec FR-390: a non-proved record names its instance,
+        // in the one typed form of the state-graph items (FR-621-AC-24).
         let named = if proved { None } else { named };
         let report = super::GraphReport {
             backend_instance: None,
@@ -525,12 +526,12 @@ fn single(
 fn item_binding(
     clause: &fsl_semantics::check::CheckedHyperClause,
     system: &ModelSystem<'_>,
-    instance: &fsl_replay::ExistentialInstanceOutcome,
+    instance: &[(String, String)],
 ) -> Option<Option<fsl_replay::StateGraphInstance>> {
     let (Some(parameter), Some(declared), Some((_, key))) = (
         clause.parameters().first(),
         clause.parameter_object_type(0),
-        instance.instance.first(),
+        instance.first(),
     ) else {
         return Some(None);
     };

@@ -229,6 +229,24 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 location.as_ref(),
             )),
         ),
+        RunCause::NativeConstructionShared(source) => {
+            let fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            } = source.as_ref()
+            else {
+                return Err(serde::ser::Error::custom(
+                    "the retained native construction source is not an allocation outcome",
+                ));
+            };
+            (
+                types::Stage::Native(fsl_foundation::Phase::Evaluate),
+                types::Details::Object(fsl_replay::outcome::native_allocation_details(
+                    *requested,
+                    location.as_ref(),
+                )),
+            )
+        }
         RunCause::Json(error) => (
             types::Stage::Request,
             types::Details::Json {
@@ -739,6 +757,12 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             | RunCause::SynthesisRequest { cause, .. }
             | RunCause::ModelBasedTestRequest { cause, .. } => Some(*cause),
             RunCause::NativeConstruction { .. } => Some("allocation-failed"),
+            RunCause::NativeConstructionShared(source) => match source.as_ref() {
+                fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => {
+                    Some("allocation-failed")
+                }
+                _ => Some("established-invariant-broken"),
+            },
             RunCause::SynthesisUnsupported { .. } => Some("not-yet-implemented"),
             RunCause::ExportOutput { .. } => Some("output-failure"),
             RunCause::TransferSelection { cause, .. } => Some(cause),

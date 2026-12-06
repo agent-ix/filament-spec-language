@@ -4876,6 +4876,9 @@ pub enum AnalyzeDocumentError {
     /// Original native physical failure, retaining its available expression point.
     #[error("native construction failed: {0:?}")]
     NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    /// Original native physical failure retained by a shared simulation finding.
+    #[error("native construction failed: {0:?}")]
+    NativeConstructionShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
@@ -5087,6 +5090,7 @@ pub struct SettledRun {
     pub category: Category,
     /// The most severe item's FR-285 exit code; 0 with no item.
     pub exit_code: u8,
+    output_admission: fsl_foundation::budget::OutputAdmission,
     replay: fsl_replay::ReplayLimits,
     diagnostic_grant: Option<fsl_foundation::budget::DiagnosticGrant>,
     diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
@@ -5774,6 +5778,11 @@ fn with_settlement<'a, R>(
                             outcome,
                         )) => {
                             return Err(AnalyzeDocumentError::NativeConstruction(outcome));
+                        }
+                        Err(super::simulation_item::SimulationFault::NativeConstructionShared(
+                            outcome,
+                        )) => {
+                            return Err(AnalyzeDocumentError::NativeConstructionShared(outcome));
                         }
                         Err(super::simulation_item::SimulationFault::Binding(failure)) => {
                             return Err(AnalyzeDocumentError::Refused(
@@ -6605,6 +6614,7 @@ fn write_run(
         document,
         category,
         exit_code,
+        output_admission,
         replay: limits.replay,
         diagnostic_grant: limits.diagnostics,
         diagnostic_items,

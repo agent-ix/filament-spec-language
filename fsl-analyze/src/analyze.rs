@@ -729,6 +729,26 @@ impl<'a> RunInput<'a> {
 /// model system before running any item.
 pub use fsl_replay::SubjectBinding;
 
+/// The package and model snapshots that formal replay can read, excluding
+/// descriptive receipt documents that are bound at the item layer.
+fn replay_documents(
+    binding: &SubjectBinding<'_>,
+) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
+    let mut documents: Vec<Vec<u8>> = binding
+        .packages
+        .values()
+        .map(|document| document.to_json_bytes())
+        .collect();
+    for bytes in binding.snapshots.values() {
+        if !document::effect_decision::is_receipt(bytes)
+            .map_err(document::effect_decision::ReceiptError::into_replay_error)?
+        {
+            documents.push(bytes.clone());
+        }
+    }
+    Ok(documents)
+}
+
 /// The run-side builders of a checked subject: one mapping from a run's
 /// simulation request to the checker's plain-data subject (QSL-3501).
 pub use fsl_replay::{checked_subject, subject_binding, subject_run_limits};
@@ -749,26 +769,6 @@ pub fn checked_model_subject<'a>(
     subject: &fsl_eval::model_subject::ModelSubject<'a>,
 ) -> Option<fsl_replay::CheckedSubject<'a>> {
     checked_subject(&subject.simulation, subject.proof_bounds.clone())
-}
-
-/// Formal replay premises exclude descriptive effect-decision receipts.
-/// The original provision remains available for item-local receipt binding.
-fn replay_documents(
-    binding: &SubjectBinding<'_>,
-) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-    let mut documents: Vec<Vec<u8>> = binding
-        .packages
-        .values()
-        .map(|document| document.to_json_bytes())
-        .collect();
-    for bytes in binding.snapshots.values() {
-        if !document::effect_decision::is_receipt(bytes)
-            .map_err(document::effect_decision::ReceiptError::into_replay_error)?
-        {
-            documents.push(bytes.clone());
-        }
-    }
-    Ok(documents)
 }
 
 /// The analysis-item engine settings a caller can pass to `analyze`, and to
@@ -1789,6 +1789,22 @@ pub enum AnalyzeRefusal {
             fsl_replay::outcome::accounting::AccountingError,
         >,
     },
+    /// The original typed source-key refusal and its checker-selected classification.
+    #[error("zone certificate source key refused ({code:?}): {original:?}")]
+    ZoneSourceKey {
+        /// The original native key refusal; no data is replaced by rendered text.
+        original: fsl_eval::simulation::model::ModelKeyError,
+        /// The classification supplied by the original checker.
+        code: fsl_foundation::Code,
+    },
+    /// The request could not retain a zone value for both native and terminal output.
+    #[error("zone value retention refused: {failure:?}")]
+    ZoneValueRetention {
+        /// The original native record, restored before returning the failure.
+        original: Box<ZoneCheckRecord>,
+        /// The actual originating request admission refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// An original provider settlement refusal retained without changing its native source.
     #[error(transparent)]
     ModelSettlement(fsl_replay::ModelCheckSettlementError),
@@ -2100,7 +2116,8 @@ impl AnalyzeRefusal {
             }
             Self::TaskProofRetention { failure, .. }
             | Self::CertificateRetention { failure, .. }
-            | Self::GraphStopRetention { failure, .. } => {
+            | Self::GraphStopRetention { failure, .. }
+            | Self::ZoneValueRetention { failure, .. } => {
                 let (code, cause) = fsl_replay::output_admission_catalog(failure);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -2141,6 +2158,15 @@ impl AnalyzeRefusal {
                             )])
                     }
                 }
+            }
+            Self::ZoneSourceKey { code, .. } => {
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        None::<&str>,
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
             }
             Self::EffectDecision(refusal) => {
                 OutcomeDocument::new(operation, None, Category::Refusal)
@@ -3042,6 +3068,8 @@ pub(crate) enum Refusal {
         original: fsl_replay::RunEnd,
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// The original product reconstruction failure with physical allocation evidence.
+    NativeProduct(fsl_replay::ProductClosureRefusal),
     /// The original physical predicate-construction source returned by statistical settlement.
     NativeStatistical(fsl_replay::statistical::UnsettledRefusal),
     /// A physical graph construction refusal and its original failing native instance.
@@ -3404,6 +3432,7 @@ impl<'a> AnalyzeItem<'a> {
     }
 
     /// Engine work that compares or materializes under the request's original owner.
+    #[implements("FSpec-FR-331-AC-87")]
     pub(crate) fn new_with_output_admission(
         index: RequestIndex,
         kind: Capability,
@@ -3947,10 +3976,10 @@ impl AnalyzeRecord {
     /// Apply [`CertificationPolicy::RequireCertified`] to the settled item:
     /// its terminal record and, unless that record is a certified proof, the
     /// conformance labels it writes beside it.
-    fn require_certified(&mut self) {
+    fn require_certified(&mut self, output_owner: &mut fsl_foundation::budget::OutputAdmission) {
         let certified = match &mut self.settlement {
             Settlement::Terminal(record) => {
-                record.require_certified();
+                record.require_certified(output_owner);
                 matches!(
                     record.value(),
                     TerminalValue::Proved {
@@ -5080,6 +5109,7 @@ fn claim_terminal(
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 #[implements("FR-281-AC-27")]
 #[implements("FR-941-AC-8")]
+#[implements("FSpec-FR-331-AC-87")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -5511,14 +5541,27 @@ fn settle(
                 ..AnalyzeRecord::of(index, settlement)
             }
         }
-        EngineReport::Zone(zone, zone_over, output) => {
+        EngineReport::Zone(mut zone, zone_over, output) => {
+            let terminal_value = match zone.value.try_split_for_retention(output_admission) {
+                Ok((native, terminal)) => {
+                    zone.value = native;
+                    terminal
+                }
+                Err((original, failure)) => {
+                    zone.value = original;
+                    return Err(AnalyzeRefusal::ZoneValueRetention {
+                        original: zone,
+                        failure,
+                    });
+                }
+            };
             // A refuted value without its reproduced counterexample is an
             // engine fault, never a verdict.
             let settlement = terminal(
                 TerminalRecord::of_model_settlement(
                     index,
                     backend.clone(),
-                    zone.value.clone(),
+                    terminal_value,
                     zone.counterexample.as_ref(),
                 )
                 .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
@@ -5689,6 +5732,27 @@ fn settle(
             record: allocation,
         }) => {
             let refusal = document::effect_decision::allocation_refusal(&allocation);
+            settle(
+                index,
+                kind,
+                engine,
+                EngineReport::Refused(refusal),
+                output_admission,
+            )?
+        }
+        EngineReport::Refused(Refusal::NativeProduct(original)) => {
+            let refusal = match original {
+                fsl_replay::ProductClosureRefusal::NativeConstruction(stop) => {
+                    items::native_construction(stop)
+                }
+                fsl_replay::ProductClosureRefusal::Admission(failure) => match failure.as_ref() {
+                    AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
+                        document::effect_decision::allocation_refusal(record)
+                    }
+                    AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+                },
+                _ => Refusal::Failed(items::BROKEN),
+            };
             settle(
                 index,
                 kind,

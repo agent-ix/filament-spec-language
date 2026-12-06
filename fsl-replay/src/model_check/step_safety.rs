@@ -35,6 +35,7 @@ use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
     SharedCertificateLocus, TerminalValue,
 };
+use crate::Truth;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 use std::sync::Arc;
@@ -52,6 +53,9 @@ pub enum StepRecordVerdict {
     /// The backend settled the obligation neither way (FSpec FR-468 "Other
     /// backend results").
     Other(OtherBackendResult),
+    /// A backend's other terminal result retained through its storage-only
+    /// shared handle.
+    SharedOther(Arc<TerminalValue>),
 }
 
 impl StepRecordVerdict {
@@ -61,11 +65,26 @@ impl StepRecordVerdict {
     /// `failed` are other results. `None` for `tested`, `measured` and
     /// `declined`, which a backend never returns for an
     /// `operation-contract` obligation.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn of_backend(value: TerminalValue) -> Option<Self> {
         Some(match value {
-            TerminalValue::Shared(value) => {
-                Self::Other(OtherBackendResult::Shared(value))
-            }
+            TerminalValue::Shared(original) => match original.native_value() {
+                TerminalValue::Proved { .. } => Self::Holds,
+                TerminalValue::Refuted => Self::Counterexample,
+                TerminalValue::Tested
+                | TerminalValue::Measured(_)
+                | TerminalValue::Declined { .. } => return None,
+                TerminalValue::Inconclusive(_)
+                | TerminalValue::Incomplete(_)
+                | TerminalValue::IncompleteShared(_)
+                | TerminalValue::Unsupported(_)
+                | TerminalValue::Failed
+                | TerminalValue::SpillStorageFailed(_)
+                | TerminalValue::ToolFailed(_) => Self::SharedOther(original),
+                TerminalValue::Shared(_) => {
+                    unreachable!("native_value resolves shared wrappers")
+                }
+            },
             TerminalValue::Proved { .. } => Self::Holds,
             TerminalValue::Refuted => Self::Counterexample,
             TerminalValue::Inconclusive(cause) => {
@@ -247,8 +266,31 @@ pub fn certify_step_records(
 #[cfg(test)]
 mod rejection_admission_tests {
     use super::*;
+    use filament_exact::CancelCause;
     use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn shared_other_backend_result_keeps_its_original_terminal_handle() {
+        let source = Arc::new(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }));
+        let verdict = StepRecordVerdict::of_backend(TerminalValue::Shared(Arc::clone(&source)))
+            .expect("an incomplete backend result is applicable to a step record");
+        let StepRecordVerdict::SharedOther(retained) = verdict else {
+            panic!("the other backend result retains its shared terminal handle")
+        };
+        assert!(Arc::ptr_eq(&source, &retained));
+
+        let settled = settle_shared_other(retained);
+        assert_eq!(settled.basis, SettlementBasis::Unavailable);
+        assert_eq!(settled.truth, Truth::Unavailable);
+        let TerminalValue::Shared(retained) = settled.value else {
+            panic!("the step record preserves the shared terminal wrapper")
+        };
+        assert!(Arc::ptr_eq(&source, &retained));
+    }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
@@ -332,15 +374,19 @@ pub fn settle_step_records(
     let records: Vec<_> = verdicts
         .into_iter()
         .enumerate()
-        .map(|(index, verdict)| {
-            settle_step_simulation(match verdict {
+        .map(|(index, verdict)| match verdict {
+            StepRecordVerdict::SharedOther(original) => settle_shared_other(original),
+            verdict => settle_step_simulation(match verdict {
                 StepRecordVerdict::NoCandidate => StepBackendOutcome::NoCandidate,
                 StepRecordVerdict::Holds => StepBackendOutcome::Holds {
                     certificate: certification.certificate(index),
                 },
                 StepRecordVerdict::Counterexample => StepBackendOutcome::Counterexample,
                 StepRecordVerdict::Other(other) => StepBackendOutcome::Other(other),
-            })
+                StepRecordVerdict::SharedOther(_) => {
+                    unreachable!("shared values are settled before backend conversion")
+                }
+            }),
         })
         .collect();
     let safety = safety_of(&records, &certification, hypotheses, replay_initial)?;
@@ -349,6 +395,32 @@ pub fn settle_step_records(
         safety,
         output_owner: certification.output_owner,
     })
+}
+
+fn settle_shared_other(original: Arc<TerminalValue>) -> StepSimulationSettlement {
+    let value = TerminalValue::Shared(original);
+    let (basis, truth) = match value.native_value() {
+        TerminalValue::Inconclusive(_) => (SettlementBasis::Unsettled, Truth::Pending),
+        TerminalValue::Incomplete(_)
+        | TerminalValue::IncompleteShared(_)
+        | TerminalValue::Unsupported(_)
+        | TerminalValue::Failed
+        | TerminalValue::SpillStorageFailed(_)
+        | TerminalValue::ToolFailed(_) => (SettlementBasis::Unavailable, Truth::Unavailable),
+        TerminalValue::Proved { .. }
+        | TerminalValue::Refuted
+        | TerminalValue::Tested
+        | TerminalValue::Measured(_)
+        | TerminalValue::Declined { .. } => {
+            unreachable!("only other backend results use shared-other settlement")
+        }
+        TerminalValue::Shared(_) => unreachable!("native_value resolves shared wrappers"),
+    };
+    StepSimulationSettlement {
+        value,
+        basis,
+        truth,
+    }
 }
 
 /// The settlement of `row`.

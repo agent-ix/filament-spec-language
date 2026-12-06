@@ -41,7 +41,10 @@
 //! A witnessed instance carries its retained product's closure certificate;
 //! the core checks closure and replays witnesses during settlement.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use fsl_foundation::budget::OutputAdmission;
 
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -64,7 +67,6 @@ use fsl_replay::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite, WitnessSource, DEFAULT_WITNESS_SEED,
 };
 use fsl_semantics::check::{CheckedHyperClause, HyperForm, TemporalProfile};
-use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
 use super::{
@@ -74,8 +76,8 @@ use super::{
 use crate::model_check::check::not_simulated;
 use crate::model_check::fair_walk::fairness_constraints;
 use crate::model_check::state_graph::{
-    budget_is_ceiling, cancelled, expansion_stop, sampler, step_ceiling, stopped, trace_index,
-    trace_indices_fit, Budgets, Halt,
+    budget_is_ceiling, cancelled, expansion_stop, retained_end, sampler, step_ceiling, stopped,
+    trace_index, trace_indices_fit, Budgets, Halt,
 };
 use crate::model_check::ModelCheckRefusal;
 
@@ -122,6 +124,8 @@ pub struct SingleExistentialRun {
 
 /// Decide an HP-5 item (FR-181).
 ///
+/// `output_owner` funds shared run ends retained across instance decisions.
+///
 /// # Errors
 ///
 /// [`ModelCheckRefusal`] as [`check_model`](crate::model_check::check_model)
@@ -130,14 +134,16 @@ pub struct SingleExistentialRun {
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-    check_single_existential_capturing(request, cancel, &mut |_, _, _| {})
+    check_single_existential_capturing(request, output_owner, cancel, &mut |_, _, _| {})
 }
 
 #[implements("FR-621-AC-37")]
 pub(crate) fn check_single_existential_capturing(
     request: SingleExistentialRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     on_phase0: &mut dyn FnMut(u64, u64, u64),
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
@@ -186,7 +192,15 @@ pub(crate) fn check_single_existential_capturing(
         });
     }
     if clause.profile() == TemporalProfile::EventPositionFalseExtension {
-        return decide_closed(&request, &system, &bindings, seed, budgets, cancel);
+        return decide_closed(
+            &request,
+            &system,
+            &bindings,
+            seed,
+            budgets,
+            output_owner,
+            cancel,
+        );
     }
     let mut run = Run {
         request: &request,
@@ -194,6 +208,7 @@ pub(crate) fn check_single_existential_capturing(
         budgets,
         seed,
         cancel,
+        output_owner: RefCell::new(output_owner),
         walks: WalkMemo::new(),
         phase0_started: false,
         on_phase0,
@@ -291,6 +306,8 @@ struct Run<'r, 'a, 'capture> {
     budgets: Budgets,
     seed: u64,
     cancel: &'r Cancel,
+    // Sequential retention operations borrow the same request owner only for the admission.
+    output_owner: RefCell<&'r mut OutputAdmission>,
     /// The expansions phase 0's walks share: each state is expanded once.
     walks: WalkMemo,
     phase0_started: bool,
@@ -307,22 +324,25 @@ impl<'a> Run<'_, 'a, '_> {
             Ok(sampled) => sampled,
             Err(halt) => {
                 // Phase 0 stopped before any exploration: nothing is decided.
+                let end = halt.into_end(&mut self.output_owner.borrow_mut())?;
                 return Ok(SingleExistentialRun {
                     phase0_started: self.phase0_started,
                     instances: bindings
                         .iter()
-                        .map(|binding| ExistentialInstanceOutcome {
-                            certificate: None,
-                            instance: named(binding),
-                            outcome: ExistentialOutcome::NoDecision {
-                                end: halt.end(),
-                                open: BTreeSet::new(),
-                            },
-                            sampled: Vec::new(),
-                            walks_stopped: 0,
-                            stats: RunStats::default(),
+                        .map(|binding| {
+                            Ok(ExistentialInstanceOutcome {
+                                certificate: None,
+                                instance: named(binding),
+                                outcome: ExistentialOutcome::NoDecision {
+                                    end: retained_end(&end)?,
+                                    open: BTreeSet::new(),
+                                },
+                                sampled: Vec::new(),
+                                walks_stopped: 0,
+                                stats: RunStats::default(),
+                            })
                         })
-                        .collect(),
+                        .collect::<Result<Vec<_>, ModelCheckRefusal>>()?,
                     seed: self.seed,
                 });
             }
@@ -333,7 +353,7 @@ impl<'a> Run<'_, 'a, '_> {
             let mut mine = Totals::default();
             let explored = self.explore(binding, &mut totals, &mut mine)?;
             let outcome = match &explored {
-                Explored::Halted(end) => Self::undecided(&sampled.witnesses, end.clone()),
+                Explored::Halted(end) => Self::undecided(&sampled.witnesses, retained_end(end)?),
                 Explored::Product(product, end) => {
                     let initials = self
                         .system
@@ -778,7 +798,8 @@ impl<'a> Run<'_, 'a, '_> {
             Ok(product) => product,
             Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
                 return Ok(Explored::Halted(
-                    stopped(ModelCheckLimit::MaxAutomatonStates, limit).end(),
+                    stopped(ModelCheckLimit::MaxAutomatonStates, limit)
+                        .into_end(&mut self.output_owner.borrow_mut())?,
                 ))
             }
             Err(fsl_eval::automaton::AutomatonError::Work { limit_kind, limit }) => {
@@ -789,7 +810,7 @@ impl<'a> Run<'_, 'a, '_> {
                         },
                         limit,
                     )
-                    .end(),
+                    .into_end(&mut self.output_owner.borrow_mut())?,
                 ))
             }
             Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
@@ -853,6 +874,11 @@ impl<'a> Run<'_, 'a, '_> {
             Outcome::Cancelled { .. } => (self.cancelled_end()?, false),
             Outcome::Stopped { .. } => (self.halt_end(&product)?, false),
         };
+        let end = end
+            .try_into_shared(&mut self.output_owner.borrow_mut())
+            .map_err(
+                |(original, failure)| ModelCheckRefusal::GraphStopRetention { original, failure },
+            )?;
         Ok(Explored::Product(
             Box::new(Product {
                 product,
@@ -904,7 +930,7 @@ impl<'a> Run<'_, 'a, '_> {
                 return Err(fault("a-single-trace-selects-no-state-constraint"))
             }
         };
-        Ok(halt.end())
+        halt.into_end(&mut self.output_owner.borrow_mut())
     }
 
     /// The product states the run did not fully expand (ADR-022 GM-6).
@@ -1044,16 +1070,16 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
                 }
             }
             (None, None) => Ok(match wanted.into_iter().collect::<Option<Vec<_>>>() {
-                Some(lassos) if self.open.is_empty() && *self.end == RunEnd::Completed => {
+                Some(lassos) if self.open.is_empty() && matches!(self.end, RunEnd::Completed) => {
                     ExistentialOutcome::Witnessed { lassos }
                 }
                 Some(lassos) => ExistentialOutcome::WitnessedUnchecked {
                     lassos,
-                    end: self.end.clone(),
+                    end: retained_end(self.end)?,
                     open: self.open_causes(),
                 },
                 None => ExistentialOutcome::NoDecision {
-                    end: self.end.clone(),
+                    end: retained_end(self.end)?,
                     open: self.open_causes(),
                 },
             }),
@@ -1521,6 +1547,7 @@ fn decide_closed(
     bindings: &[Vec<ParameterBinding>],
     seed: u64,
     budgets: Budgets,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     use fsl_eval::hyper::{
@@ -1560,22 +1587,19 @@ fn decide_closed(
                         .map_err(ModelCheckRefusal::Encoding)
                 })?;
             stats.depth = depth;
-            let outcome = ExistentialOutcome::Undefined {
-                stem: ModelPath {
-                    initial: u32::try_from(prefix.initial)
-                        .map_err(|_| fault("an-initial-fits-u32"))?,
-                    steps: steps.clone(),
+            let stem = ModelPath {
+                initial: u32::try_from(prefix.initial).map_err(|_| fault("an-initial-fits-u32"))?,
+                steps: steps.clone(),
+            };
+            let undefined = UndefinedEvaluation {
+                site: UndefinedSite {
+                    position: widen(steps.len()),
+                    state_key,
+                    locus: UndefinedLocus::Contract(contract.clause),
+                    transition: contract.guard_of,
+                    time: None,
                 },
-                undefined: UndefinedEvaluation {
-                    site: UndefinedSite {
-                        position: widen(steps.len()),
-                        state_key,
-                        locus: UndefinedLocus::Contract(contract.clause),
-                        transition: contract.guard_of,
-                        time: None,
-                    },
-                    cause: contract.cause,
-                },
+                cause: contract.cause,
             };
             return Ok(SingleExistentialRun {
                 phase0_started: false,
@@ -1584,7 +1608,10 @@ fn decide_closed(
                     .map(|binding| ExistentialInstanceOutcome {
                         certificate: None,
                         instance: named(binding),
-                        outcome: outcome.clone(),
+                        outcome: ExistentialOutcome::Undefined {
+                            stem: stem.clone(),
+                            undefined: undefined.clone(),
+                        },
                         sampled: Vec::new(),
                         walks_stopped: 0,
                         stats,
@@ -1603,8 +1630,8 @@ fn decide_closed(
                 ClosedStop::Encoding(refusal) => return Err(ModelCheckRefusal::Encoding(refusal)),
                 ClosedStop::Cancelled => (
                     cancelled(cancel)
-                        .map(|halt| halt.end())
-                        .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?,
+                        .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?
+                        .into_end(output_owner)?,
                     BTreeSet::new(),
                 ),
                 ClosedStop::Executions { limit } => (
@@ -1617,26 +1644,37 @@ fn decide_closed(
                     },
                     BTreeSet::new(),
                 ),
-                ClosedStop::Expansion(stop) => {
-                    (expansion_stop(&stop, budgets)?.end(), BTreeSet::new())
-                }
+                ClosedStop::Expansion(stop) => (
+                    expansion_stop(&stop, budgets)?.into_end(output_owner)?,
+                    BTreeSet::new(),
+                ),
             };
+            let end = end
+                .try_into_shared(output_owner)
+                .map_err(
+                    |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                        original,
+                        failure,
+                    },
+                )?;
             return Ok(SingleExistentialRun {
                 phase0_started: false,
                 instances: bindings
                     .iter()
-                    .map(|binding| ExistentialInstanceOutcome {
-                        certificate: None,
-                        instance: named(binding),
-                        outcome: ExistentialOutcome::NoDecision {
-                            end: end.clone(),
-                            open: open.clone(),
-                        },
-                        sampled: Vec::new(),
-                        walks_stopped: 0,
-                        stats,
+                    .map(|binding| {
+                        Ok(ExistentialInstanceOutcome {
+                            certificate: None,
+                            instance: named(binding),
+                            outcome: ExistentialOutcome::NoDecision {
+                                end: retained_end(&end)?,
+                                open: open.clone(),
+                            },
+                            sampled: Vec::new(),
+                            walks_stopped: 0,
+                            stats,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>, ModelCheckRefusal>>()?,
                 seed,
             });
         }
@@ -1740,7 +1778,10 @@ fn decide_closed(
                     // incomplete, never a trap.
                     ClosedVerdict::Incomplete { limit: counter, .. } => {
                         stopped = Some(match cancelled(cancel) {
-                            Some(halt) => halt.end(),
+                            Some(halt) => RunEnd::Stopped {
+                                cause: halt.cause,
+                                limit: halt.limit,
+                            },
                             None => RunEnd::Stopped {
                                 cause: IncompleteCause::ResourceExhausted,
                                 limit: Some(ReachedLimit {

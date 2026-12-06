@@ -264,6 +264,7 @@ pub fn check_digital<L: ModelLetters>(
         | ModelCheckOutcome::Reduction { .. }
         | ModelCheckOutcome::Memory { .. }
         | ModelCheckOutcome::RecoveryView { .. }
+        | ModelCheckOutcome::StoppedShared { .. }
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         | ModelCheckOutcome::BoundReached { .. }
         | ModelCheckOutcome::Stopped { .. } => None,
