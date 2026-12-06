@@ -408,7 +408,7 @@ fn concrete_constraint_and_partial_order_refutations_keep_the_unreduced_witness(
             TerminalValue::Refuted
         ));
         assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-        assert_eq!(record.counterexample.as_ref(), Some(expected));
+        assert_eq!(record.counterexample.as_deref(), Some(expected));
     }
 }
 
@@ -1838,7 +1838,7 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
     let settled_witness = record
         .counterexample
         .expect("refutation retains replayed witness");
-    assert_eq!(settled_witness, *violation(&unreduced));
+    assert_eq!(settled_witness.as_ref(), violation(&unreduced));
 }
 
 /// FR-161's start and step rules on a prefix through moved keys: the
