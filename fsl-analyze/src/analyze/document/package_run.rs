@@ -1329,12 +1329,19 @@ fn with_package_settlement<R>(
                 analyzed.push(work.item(route, item));
             }
         }
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
         let mut records = super::super::analyze_items_with_diagnostics(
             engines,
             analyzed,
             cancel,
             certification,
             limits.diagnostics,
+            &mut output_admission,
         )
         .map_err(|refusal| AnalyzeDocumentError::Refused(refusal))?;
         let details = records
@@ -1376,12 +1383,6 @@ fn with_package_settlement<R>(
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
         let mut simulated = Vec::new();
-        let mut simulation_output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
-            },
-        );
         if let Some(model) = model_input.as_ref() {
             for item in &simulations {
                 match super::super::simulation_item::simulate(
@@ -1390,7 +1391,7 @@ fn with_package_settlement<R>(
                     &limits,
                     item,
                     cancel,
-                    &mut simulation_output_owner,
+                    &mut output_admission,
                 ) {
                     Ok(written) => simulated.push(written),
                     Err(super::super::simulation_item::SimulationFault::NativeConstruction(
@@ -1428,6 +1429,7 @@ fn with_package_settlement<R>(
         }
         Ok(write_run(
             SettledParts {
+                output_admission,
                 records,
                 diagnostic_items,
                 counterexamples,
@@ -1458,7 +1460,7 @@ fn with_package_settlement<R>(
                     },
                 },
             },
-            &settled,
+            settled,
             &echoes,
             &targets,
             &item_routes,

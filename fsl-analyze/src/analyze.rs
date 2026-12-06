@@ -3017,6 +3017,7 @@ type Work<'a> = Box<
             &Engine,
             Option<&OccurrenceKey>,
             Option<DiagnosticExecution<'diagnostic>>,
+            &mut fsl_foundation::budget::OutputAdmission,
         ) -> EngineReport
         + 'a,
 >;
@@ -3178,7 +3179,7 @@ impl<'a> AnalyzeItem<'a> {
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
-                move |cancel, _, claim, _diagnostic| work(cancel, claim),
+                move |cancel, _, claim, _diagnostic, _output| work(cancel, claim),
             ))),
             required: false,
             claim: None,
@@ -3231,7 +3232,34 @@ impl<'a> AnalyzeItem<'a> {
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
-                move |cancel, engine, _claim, diagnostic| work(cancel, engine, diagnostic),
+                move |cancel, engine, _claim, diagnostic, _output| work(cancel, engine, diagnostic),
+            ))),
+            required: false,
+            claim: None,
+            hybrid: false,
+            operation_contract_finite_bound_available: None,
+            diagnostic_grant_required: false,
+        }
+    }
+
+    /// Engine work that compares or materializes under the request's original owner.
+    pub(crate) fn new_with_output_admission(
+        index: RequestIndex,
+        kind: Capability,
+        family: Option<DeclarationFamily>,
+        mode: Mode,
+        backend: &str,
+        work: impl FnOnce(&Cancel, &mut fsl_foundation::budget::OutputAdmission) -> EngineReport + 'a,
+    ) -> Self {
+        Self {
+            index,
+            kind,
+            family,
+            mode,
+            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
+            diagnostic: None,
+            work: Some(ItemWork::Engine(Box::new(
+                move |cancel, _engine, _claim, _diagnostic, owner| work(cancel, owner),
             ))),
             required: false,
             claim: None,
@@ -4122,6 +4150,7 @@ pub fn analyze_items(
     items: Vec<AnalyzeItem<'_>>,
     cancel: &Cancel,
     certification: CertificationPolicy,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Vec<AnalyzeRecord> {
     // This entry has no diagnostic grant. A missing required policy invalidates
     // the whole group before even unrelated item or provider work dispatches.
@@ -4144,7 +4173,14 @@ pub fn analyze_items(
             })
             .collect();
     }
-    analyze_items_with_context(engines, items, cancel, certification, None)
+    analyze_items_with_context(
+        engines,
+        items,
+        cancel,
+        certification,
+        None,
+        output_admission,
+    )
 }
 
 /// Admit explicit diagnostic policy before dispatching any native request item.
@@ -4159,6 +4195,7 @@ pub fn analyze_items_with_diagnostics(
     cancel: &Cancel,
     certification: CertificationPolicy,
     grant: Option<DiagnosticGrant>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     diagnostics::admit_request(engines, &items, grant.as_ref())?;
     let owned = grant.map(|grant| (grant.budget(cancel), grant));
@@ -4169,6 +4206,7 @@ pub fn analyze_items_with_diagnostics(
         cancel,
         certification,
         context,
+        output_admission,
     ))
 }
 
@@ -4179,11 +4217,21 @@ fn analyze_items_with_context(
     cancel: &Cancel,
     certification: CertificationPolicy,
     diagnostic: Option<DiagnosticExecution<'_>>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Vec<AnalyzeRecord> {
     let mut settled = crate::provider::settle_items(engines, &items, cancel);
     let mut records: Vec<AnalyzeRecord> = items
         .into_iter()
-        .map(|item| run(engines, item, cancel, &mut settled, diagnostic))
+        .map(|item| {
+            run(
+                engines,
+                item,
+                cancel,
+                &mut settled,
+                diagnostic,
+                output_admission,
+            )
+        })
         .collect();
     apply_certification_policy(certification, &mut records);
     records
@@ -4431,6 +4479,7 @@ fn run(
     cancel: &Cancel,
     settled: &mut crate::provider::Settled,
     diagnostic_execution: Option<DiagnosticExecution<'_>>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> AnalyzeRecord {
     let diagnostic_route = item.diagnostic_applicable(engines);
     let AnalyzeItem {
@@ -4535,6 +4584,7 @@ fn run(
             engine,
             claim.as_ref(),
             diagnostic_execution.filter(|_| diagnostic_route),
+            output_admission,
         ),
         ItemWork::Provider(work) => {
             crate::provider::finish(*work, settled.remove(&index), cancel, engine)

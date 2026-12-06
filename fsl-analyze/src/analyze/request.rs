@@ -877,12 +877,19 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
     let execute = Box::new(|| {
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
         let mut settled = super::analyze_items_with_diagnostics(
             engines,
             items,
             cancel,
             certification,
             limits.diagnostics,
+            &mut output_admission,
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
@@ -943,14 +950,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 dependencies: dependency_graphs,
                 unavailable_nodes,
             },
-            output_admission: std::cell::RefCell::new(
-                fsl_foundation::budget::OutputAdmission::new(
-                    fsl_foundation::budget::OutputAdmissionLimits {
-                        work_units: limits.accounting.work_units,
-                        output_bytes: limits.emit.output_bytes,
-                    },
-                ),
-            ),
+            output_admission: std::cell::RefCell::new(output_admission),
         }))
     });
     Ok(visit(

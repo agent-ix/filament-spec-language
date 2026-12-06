@@ -5466,6 +5466,7 @@ fn with_settlement<'a, R>(
         |emission, source_input, analyze| {
             let execute = Box::new(move || {
                 let mut outcome = analyze().map_err(analysis_failure)?.into_value();
+                let mut output_admission = outcome.output_admission.into_inner();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
                 // and prepare every replacement before changing any analyzer record.
                 let mut replacements = BTreeMap::new();
@@ -5758,13 +5759,6 @@ fn with_settlement<'a, R>(
                 // settles no claim, so it is no aggregate gap, and its category ranks
                 // in the exit code.
                 let mut simulated = Vec::new();
-                let mut simulation_output_owner =
-                    fsl_foundation::budget::OutputAdmission::new(
-                        fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.accounting.work_units,
-                            output_bytes: limits.emit.output_bytes,
-                        },
-                    );
                 for item in &simulations {
                     match super::simulation_item::simulate(
                         &source_input,
@@ -5772,7 +5766,7 @@ fn with_settlement<'a, R>(
                         &limits,
                         item,
                         cancel,
-                        &mut simulation_output_owner,
+                        &mut output_admission,
                     ) {
                         Ok(written) => simulated.push(written),
                         Err(super::simulation_item::SimulationFault::NativeConstruction(
@@ -5810,6 +5804,7 @@ fn with_settlement<'a, R>(
                 }
                 write_run(
                     SettledParts {
+                        output_admission,
                         records: outcome.records,
                         diagnostic_items: outcome.diagnostic_items,
                         counterexamples: outcome.counterexamples,
@@ -6293,6 +6288,7 @@ fn negotiated_routes(
 
 /// What the engines settled for a run's negotiated items.
 struct SettledParts {
+    output_admission: fsl_foundation::budget::OutputAdmission,
     records: Vec<TerminalRecord>,
     diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     counterexamples: Vec<super::ItemCounterexample>,
@@ -6327,6 +6323,7 @@ fn write_run(
     operation: fsl_replay::Operation,
     limits: &AnalyzeLimits,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
+    let mut output_admission = outcome.output_admission;
     let mut records: Vec<TerminalRecord> = outcome.records;
     let mut details: BTreeMap<_, _> = outcome
         .details
@@ -6368,12 +6365,6 @@ fn write_run(
         })
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
-    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: limits.accounting.work_units,
-            output_bytes: limits.emit.output_bytes,
-        },
-    );
     let base = super::analyze_document_routed_with_conformance(
         &mut records,
         &outcome.counterexamples,
@@ -7498,8 +7489,16 @@ mod unlisted_rejection_route_tests {
             fsl_foundation::BackendId::new("backend"),
             InconclusiveCause::CertificateRejected { rule, at },
         );
+        let limits = AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        let output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
         write_run(
             SettledParts {
+                output_admission,
                 records: vec![record],
                 diagnostic_items: Vec::new(),
                 counterexamples: Vec::new(),
@@ -7516,7 +7515,7 @@ mod unlisted_rejection_route_tests {
             &[],
             &Engines::default(),
             operation,
-            &AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded),
+            &limits,
         )
     }
 
