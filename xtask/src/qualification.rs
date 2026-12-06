@@ -1352,14 +1352,14 @@ fn settle_execution(
                     settle_vector_for_vector(vector, &vector.expected, &result.actual)
                 }
                 adapters::Partition::Unsupported => {
-                    if matches_expected(&vector.expected, &result.actual) {
+                    if matches_vector_expected(vector, &vector.expected, &result.actual) {
                         VectorOutcome::Passed
                     } else {
                         VectorOutcome::Unsupported
                     }
                 }
                 adapters::Partition::Incomplete => {
-                    if matches_expected(&vector.expected, &result.actual) {
+                    if matches_vector_expected(vector, &vector.expected, &result.actual) {
                         VectorOutcome::Passed
                     } else {
                         VectorOutcome::Incomplete
@@ -1454,14 +1454,18 @@ fn settle_vector(expected: &Expected, actual: &Value) -> VectorOutcome {
 
 #[implements("FR-350-AC-27")]
 fn settle_vector_for_vector(vector: &Vector, expected: &Expected, actual: &Value) -> VectorOutcome {
+    if matches_vector_expected(vector, expected, actual) {
+        VectorOutcome::Passed
+    } else {
+        settle_vector(expected, actual)
+    }
+}
+
+fn matches_vector_expected(vector: &Vector, expected: &Expected, actual: &Value) -> bool {
     match expected {
-        Expected::Value { value } => match protocol_exploration_counts_equal(vector, value, actual)
-        {
-            Some(true) => VectorOutcome::Passed,
-            Some(false) => VectorOutcome::Failed,
-            None => settle_vector(expected, actual),
-        },
-        Expected::Refusal { .. } => settle_vector(expected, actual),
+        Expected::Value { value } => protocol_exploration_counts_equal(vector, value, actual)
+            .unwrap_or_else(|| json_equal(value, actual)),
+        Expected::Refusal { .. } => matches_expected(expected, actual),
     }
 }
 
@@ -1512,6 +1516,8 @@ fn protocol_exploration_counts_equal(
     };
     if expected_document.operation() != fsl_replay::outcome::Operation::Analyze
         || actual_document.operation() != fsl_replay::outcome::Operation::Analyze
+        || !protocol_exploration_counts_are_canonical(expected_document.items())
+        || !protocol_exploration_counts_are_canonical(actual_document.items())
     {
         return Some(false);
     }
@@ -1549,6 +1555,42 @@ fn protocol_exploration_counts_equal(
     let expected = project(expected, expected_document.items());
     let actual = project(actual, actual_document.items());
     Some(json_equal(&expected, &actual))
+}
+
+fn protocol_exploration_counts_are_canonical(items: &[Value]) -> bool {
+    items.iter().all(|item| {
+        let is_result = item
+            .pointer("/accounting/settled_by")
+            .and_then(Value::as_str)
+            == Some("result");
+        let is_protocol_temporal = item.pointer("/request/kind").and_then(Value::as_str)
+            == Some("temporal-satisfaction")
+            && item
+                .pointer("/request/temporal/subject/protocol")
+                .is_some_and(Value::is_object);
+        if !is_result || !is_protocol_temporal {
+            return true;
+        }
+        match item.get("exploration") {
+            None => true,
+            Some(Value::Object(exploration)) => ["states", "transitions", "automaton_states"]
+                .into_iter()
+                .all(|member| {
+                    exploration
+                        .get(member)
+                        .and_then(Value::as_str)
+                        .is_some_and(is_canonical_u64)
+                }),
+            Some(_) => false,
+        }
+    })
+}
+
+fn is_canonical_u64(value: &str) -> bool {
+    !value.is_empty()
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && (value == "0" || !value.starts_with('0'))
+        && value.parse::<u64>().is_ok()
 }
 
 /// Report each required class for which the corpus authors no vector for the
@@ -1779,7 +1821,9 @@ pub mod native_analysis_controls;
 
 #[cfg(test)]
 mod tests {
-    use super::{json_equal, ConsumerType, Expected, Operation, Subject, Vector};
+    use super::{
+        json_equal, matches_vector_expected, ConsumerType, Expected, Operation, Subject, Vector,
+    };
     use fsl_command::unique_json::{self, Deep};
     use ix_trace_rs::trace;
 
@@ -1839,11 +1883,36 @@ mod tests {
             Some(true),
             "all three protocol exploration counts may differ"
         );
+        assert!(matches_vector_expected(&vector, &vector.expected, &actual));
         actual["items"][0]["claim_name"] = serde_json::json!("mutated");
         assert_eq!(
             super::protocol_exploration_counts_equal(&vector, expected, &actual),
             Some(false),
             "a non-excluded request member remains exact"
+        );
+
+        for invalid_count in [
+            serde_json::json!("04"),
+            serde_json::json!("18446744073709551616"),
+            serde_json::json!(4),
+        ] {
+            let mut malformed = expected.clone();
+            malformed["items"][0]["exploration"]["states"] = invalid_count;
+            assert_eq!(
+                super::protocol_exploration_counts_equal(&vector, expected, &malformed),
+                Some(false),
+                "only canonical unsigned 64-bit count strings are admitted"
+            );
+        }
+        let mut missing_count = expected.clone();
+        missing_count["items"][0]["exploration"]
+            .as_object_mut()
+            .unwrap()
+            .remove("transitions");
+        assert_eq!(
+            super::protocol_exploration_counts_equal(&vector, expected, &missing_count),
+            Some(false),
+            "an exploration must report all three counts"
         );
     }
 
