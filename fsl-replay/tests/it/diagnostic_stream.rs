@@ -207,12 +207,9 @@ fn native_admission_path_and_fault_payloads_survive_the_same_cause_reader() {
             DiagnosticStop::Fault(fault) => {
                 assert_eq!(fault.stage(), "evaluate");
                 assert_eq!(fault.invariant(), "checked-value");
-                assert_eq!(
-                    fault.named(),
-                    &[("value".to_owned(), "original".to_owned())]
-                );
+                assert_eq!(fault.named(), &[("value", "original".to_owned())]);
                 assert!(matches!(
-                    fault.kernel(),
+                    fault.kernel_cause(),
                     Some(
                         filament_exact::CheckedInvariantCause::ScheduledComparisonRefused {
                             cause: filament_exact::IllTypedCause::DistinctUnits
