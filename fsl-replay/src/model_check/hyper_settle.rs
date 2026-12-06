@@ -239,6 +239,7 @@ impl ProductMember {
 /// reconstruction fails, or a reduction cannot be represented.
 /// Rejection-locus retention uses the originating request's output owner;
 /// denial returns the complete original rejection and admission failure.
+/// Replay receives a temporary loan of this same owner for materialization.
 #[implements("FR-182-AC-1")]
 pub fn settle_hyper_check(
     outcome: HyperOutcome,
@@ -247,7 +248,10 @@ pub fn settle_hyper_check(
     certificate: Option<&crate::ProductClosureRequest<'_>>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&HyperCounterexample) -> Result<ModelTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &HyperCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
     settle_hyper_check_with(
         outcome,
@@ -273,7 +277,10 @@ pub fn settle_model_relation_check(
     certificate: &crate::ModelRelationClosureRequest<'_>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&HyperCounterexample) -> Result<ModelTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &HyperCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
     settle_hyper_check_with(
         outcome,
@@ -298,7 +305,10 @@ pub fn settle_package_hyper_check(
     certificate: &crate::PackageHyperClosureRequest<'_>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&HyperCounterexample) -> Result<ModelTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &HyperCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
     settle_hyper_check_with(
         outcome,
@@ -342,7 +352,10 @@ fn settle_hyper_check_with(
     certificate: Option<CertificateInputs<'_, '_>>,
     output: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&HyperCounterexample) -> Result<ModelTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &HyperCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
     let mut counterexample = None;
     let mut depth = None;
@@ -502,7 +515,7 @@ fn settle_hyper_check_with(
         HyperOutcome::Violated {
             counterexample: payload,
             ..
-        } => match replay(payload) {
+        } => match replay(payload, output) {
             Ok(ModelTraceSettlement::Reproduced { .. }) => {
                 counterexample = Some(payload.as_ref().clone());
                 Row::refuted(SettlementBasis::DecisiveCounterexample)
