@@ -5411,8 +5411,11 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
-            ReplayRefusal::ValueMaterialization(filament_exact::ValueFundingError::Allocation { requested }) =>
-                Some(native_allocation_details(*requested, None)),
+            ReplayRefusal::ValueMaterialization(_)
+            | ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
+            | ReplayRefusal::RuntimeValuePathComparison(_) => refusal
+                .native_allocation_requested()
+                .map(|requested| native_allocation_details(requested, None)),
             ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
                 crate::ProtocolSystemsRefusal::Package(
                     fsl_eval::simulation::model::PendingPackageForm::World(
@@ -9294,10 +9297,12 @@ mod tests {
     #[test]
     fn replay_output_admission_preserves_native_denial_details() {
         use fsl_foundation::budget::OutputAdmissionFailure;
+        use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure;
         let schema_document: Value = serde_json::from_str(OUTCOME_SCHEMA_1).unwrap();
         let schema = jsonschema::JSONSchema::options()
             .with_draft(jsonschema::Draft::Draft202012)
-            .compile(&schema_document).unwrap();
+            .compile(&schema_document)
+            .unwrap();
 
         for (failure, kind) in [
             (
@@ -9317,72 +9322,163 @@ mod tests {
                 "output_bytes",
             ),
         ] {
-            let refusal = ReplayRefusal::OutputAdmission(failure);
-            let original = refusal.output_admission_failure().expect("original denial");
-            let original_pointer = std::ptr::from_ref(original);
-            let (limit, consumed, requested) = match original {
-                OutputAdmissionFailure::Work {
-                    limit,
-                    consumed,
-                    requested,
-                }
-                | OutputAdmissionFailure::OutputBytes {
-                    limit,
-                    consumed,
-                    requested,
-                } => (*limit, *consumed, *requested),
-            };
-            let (code, cause) = crate::execute::output_admission_catalog(original);
-            let outcome = OutcomeDocument::from_replay_refusal(&refusal);
-            // Arch's QSL-3899 ruling retains only this legacy three-member
-            // owner form; it is not an AC-19 schema-conformance assertion.
-            let document = serde_json::to_value(&outcome).unwrap();
-            assert!(!schema.is_valid(&document));
-            if consumed > 9_007_199_254_740_991 {
-                assert!(matches!(outcome.to_bytes(), Err(OutcomeWriteError(
+            for refusal in [
+                ReplayRefusal::OutputAdmission(failure),
+                ReplayRefusal::ValueMaterialization(filament_exact::ValueFundingError::Policy(
+                    failure,
+                )),
+                ReplayRefusal::RuntimeValuePathComparison(
+                    RuntimeValuePathCompareFailure::Admission(failure),
+                ),
+                ReplayRefusal::RuntimeValuePathComparison(
+                    RuntimeValuePathCompareFailure::ValueFunding(
+                        filament_exact::ValueFundingError::Policy(failure),
+                    ),
+                ),
+            ] {
+                assert_eq!(refusal.native_allocation_requested(), None);
+                let original = refusal.output_admission_failure().expect("original denial");
+                let original_pointer = std::ptr::from_ref(original);
+                let (limit, consumed, requested) = match original {
+                    OutputAdmissionFailure::Work {
+                        limit,
+                        consumed,
+                        requested,
+                    }
+                    | OutputAdmissionFailure::OutputBytes {
+                        limit,
+                        consumed,
+                        requested,
+                    } => (*limit, *consumed, *requested),
+                };
+                let (code, cause) = crate::execute::output_admission_catalog(original);
+                let outcome = OutcomeDocument::from_replay_refusal(&refusal);
+                // Arch's QSL-3899 ruling retains only this legacy three-member
+                // owner form; it is not an AC-19 schema-conformance assertion.
+                let document = serde_json::to_value(&outcome).unwrap();
+                assert!(!schema.is_valid(&document));
+                if consumed > 9_007_199_254_740_991 {
+                    assert!(matches!(outcome.to_bytes(), Err(OutcomeWriteError(
                     fsl_foundation::canonical_json::CanonicalJsonError::UnsafeInteger { pointer, value }
                 )) if pointer == "/diagnostics/0/details/consumed" && value == consumed.to_string()));
-            } else {
-                let (bytes, actual) = encoded_wire(&outcome);
-                assert_eq!(actual, document);
-                assert!(matches!(read_outcome_document(&bytes), Err(OutcomeReadError::Schema { .. })));
+                } else {
+                    let (bytes, actual) = encoded_wire(&outcome);
+                    assert_eq!(actual, document);
+                    assert!(matches!(
+                        read_outcome_document(&bytes),
+                        Err(OutcomeReadError::Schema { .. })
+                    ));
+                }
+                assert_eq!(document["category"], code.category().as_str());
+                assert_eq!(document["last_stage"], "S8");
+                assert_eq!(document["result"], Value::Null);
+                assert_eq!(document["diagnostics"][0]["code"], code.as_str());
+                assert_eq!(document["diagnostics"][0]["cause"], cause);
+                assert_eq!(
+                    document["diagnostics"][0]["details"],
+                    json!({
+                        "limit_kind": kind, "limit": limit,
+                        "consumed": consumed,
+                    })
+                );
+                assert_eq!(
+                    document["diagnostics"][0]["details"]
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>(),
+                    ["consumed", "limit", "limit_kind"],
+                );
+                let after = refusal
+                    .output_admission_failure()
+                    .expect("same native denial");
+                assert_eq!(std::ptr::from_ref(after), original_pointer);
+                assert_eq!(after, &failure);
+                assert!(matches!(after,
+                    OutputAdmissionFailure::Work { requested: actual, .. }
+                    | OutputAdmissionFailure::OutputBytes { requested: actual, .. }
+                    if *actual == requested
+                ));
             }
-            assert_eq!(document["category"], code.category().as_str());
-            assert_eq!(document["last_stage"], "S8");
-            assert_eq!(document["result"], Value::Null);
-            assert_eq!(document["diagnostics"][0]["code"], code.as_str());
-            assert_eq!(document["diagnostics"][0]["cause"], cause);
-            assert_eq!(
-                document["diagnostics"][0]["details"],
-                json!({
-                    "limit_kind": kind, "limit": limit,
-                    "consumed": consumed,
-                })
-            );
-            assert_eq!(
-                document["diagnostics"][0]["details"].as_object().unwrap()
-                    .keys().map(String::as_str).collect::<Vec<_>>(),
-                ["consumed", "limit", "limit_kind"],
-            );
-            let after = refusal
-                .output_admission_failure()
-                .expect("same native denial");
-            assert_eq!(std::ptr::from_ref(after), original_pointer);
-            assert_eq!(after, &failure);
-            assert!(matches!(after,
-                OutputAdmissionFailure::Work { requested: actual, .. }
-                | OutputAdmissionFailure::OutputBytes { requested: actual, .. }
-                if *actual == requested
-            ));
         }
         // Physical allocation remains on the positive canonical/schema/reader
         // path; the owner-form exception never weakens the shared validator.
         let physical = json_of(&OutcomeDocument::from_replay_refusal(
-            &ReplayRefusal::WitnessCodec(crate::CauseCodecError::ProofBasisAllocation { requested: 4096 })
+            &ReplayRefusal::WitnessCodec(crate::CauseCodecError::ProofBasisAllocation {
+                requested: 4096,
+            }),
         ));
         assert_eq!(physical["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(physical["diagnostics"][0]["cause"], "allocation-failed");
-        assert_eq!(physical["diagnostics"][0]["details"], json!({"requested": "4096"}));
+        assert_eq!(
+            physical["diagnostics"][0]["details"],
+            json!({"requested": "4096"})
+        );
+    }
+
+    /// Physical native allocation requests survive each replay carrier; capacity is distinct.
+    #[trace("FR-286-AC-21", "FR-286-AC-43")]
+    #[test]
+    fn replay_native_allocation_details_follow_only_physical_carriers() {
+        use filament_exact::ValueFundingError;
+        use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure;
+        for refusal in [
+            ReplayRefusal::ValueMaterialization(ValueFundingError::Allocation { requested: 4096 }),
+            ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 },
+            ReplayRefusal::RuntimeValuePathComparison(
+                RuntimeValuePathCompareFailure::ValueFunding(ValueFundingError::Allocation {
+                    requested: 4096,
+                }),
+            ),
+        ] {
+            assert_eq!(refusal.native_allocation_requested(), Some(4096));
+            assert!(refusal.output_admission_failure().is_none());
+            let document = json_of(&OutcomeDocument::from_replay_refusal(&refusal));
+            assert_eq!(document["operation"], "replay");
+            assert_eq!(document["last_stage"], "S8");
+            assert_eq!(document["category"], "incomplete");
+            assert_eq!(document["result"], Value::Null);
+            assert_eq!(document["diagnostics"].as_array().unwrap().len(), 1);
+            assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+            assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
+            assert_eq!(document["diagnostics"][0]["locus"], Value::Null);
+            assert_eq!(
+                document["diagnostics"][0]["details"],
+                json!({"requested": "4096"})
+            );
+            assert_eq!(refusal.native_allocation_requested(), Some(4096));
+        }
+        for refusal in [
+            ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested: 4096 }),
+            ReplayRefusal::RuntimeValuePathComparison(
+                RuntimeValuePathCompareFailure::ValueFunding(ValueFundingError::Capacity {
+                    requested: 4096,
+                }),
+            ),
+        ] {
+            assert_eq!(refusal.native_allocation_requested(), None);
+            assert!(refusal.output_admission_failure().is_none());
+            let document = json_of(&OutcomeDocument::from_replay_refusal(&refusal));
+            assert_eq!(document["last_stage"], "S8");
+            assert_eq!(document["category"], "incomplete");
+            assert_eq!(document["result"], Value::Null);
+            assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+            assert_eq!(
+                document["diagnostics"][0]["cause"],
+                "reservation-size-overflow"
+            );
+            assert_eq!(document["diagnostics"][0]["details"], Value::Null);
+            match &refusal {
+                ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested })
+                | ReplayRefusal::RuntimeValuePathComparison(
+                    RuntimeValuePathCompareFailure::ValueFunding(ValueFundingError::Capacity {
+                        requested,
+                    }),
+                ) => assert_eq!(*requested, 4096),
+                _ => panic!("the original native capacity refusal remains unchanged"),
+            }
+        }
     }
 
     /// FSpec FR-286-AC-21: a refused replay outcome has no result row.
