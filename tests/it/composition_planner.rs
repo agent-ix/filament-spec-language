@@ -230,7 +230,7 @@ fn invalid(pointer: &str) -> (&'static str, &'static str, String) {
 }
 
 fn premise(result: &PlannerResult) -> Option<(u64, PremiseOutcome)> {
-    match &result.cause {
+    match result.cause.as_deref() {
         Some(PlannerCause::Inconclusive(InconclusiveCause::PremiseUnproved {
             premise,
             result,
