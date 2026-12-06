@@ -255,6 +255,15 @@ fn violated(
     *counterexample
 }
 
+fn violated_ref(
+    outcome: &ModelCheckOutcome<ProtocolTransition>,
+) -> &TemporalCounterexample<ProtocolTransition> {
+    let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    counterexample
+}
+
 /// The position the trace reaches by the step at `node`.
 fn position_of(counterexample: &TemporalCounterexample<ProtocolTransition>, node: &str) -> u64 {
     let at = counterexample
@@ -328,7 +337,7 @@ fn a_relaxed_flag_refutes_race_freedom_under_ra_and_the_race_replays() {
         .counterexample
         .expect("the original race witness is retained");
     let replayed = case
-        .replay_race(&ra(), counterexample)
+        .replay_race(&ra(), counterexample.clone())
         .expect("the race replays");
     assert!(
         matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
@@ -1060,7 +1069,7 @@ fn a_relaxed_flag_refutes_race_freedom_under_tso_and_the_race_replays() {
         .counterexample
         .expect("the original race witness is retained");
     let replayed = case
-        .replay_race(&tso(), counterexample)
+        .replay_race(&tso(), counterexample.clone())
         .expect("the race replays");
     assert!(
         matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
@@ -2026,9 +2035,19 @@ fn analyzed(
 #[test]
 fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
     let selection = ra();
+    #[derive(Debug, Eq, PartialEq)]
+    enum TerminalKind {
+        Proved,
+        Refuted,
+    }
+    let terminal_kind = |value: &TerminalValue| match value.native_value() {
+        TerminalValue::Proved { .. } => TerminalKind::Proved,
+        TerminalValue::Refuted => TerminalKind::Refuted,
+        other => panic!("unexpected derived item terminal: {other:?}"),
+    };
     #[allow(clippy::type_complexity)]
     let run = |case: &Case| -> (
-        Vec<(usize, String, TerminalValue, Option<CounterexampleKind>)>,
+        Vec<(usize, String, TerminalKind, Option<CounterexampleKind>)>,
         Vec<fsl_analyze::analyze::ItemCounterexample>,
     ) {
         let written = derived_request(case, &DerivedLimits::default());
@@ -2067,7 +2086,7 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
                 (
                     record.request_index.get(),
                     backend,
-                    value,
+                    terminal_kind(value),
                     record
                         .protocol_counterexample()
                         .map(|counterexample| counterexample.kind.clone()),
@@ -2088,23 +2107,17 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
     };
     assert_eq!(deadlock_backend, en1::BACKEND_ID);
     assert_eq!(race_backend, en1::BACKEND_ID);
-    assert!(
-        matches!(deadlock, TerminalValue::Proved { .. }),
-        "{deadlock:?}"
-    );
-    assert!(matches!(race, TerminalValue::Proved { .. }), "{race:?}");
+    assert_eq!(deadlock, &TerminalKind::Proved);
+    assert_eq!(race, &TerminalKind::Proved);
 
     let racing = profiled_stores("x");
     let (racy, wires) = run(&racing);
-    let [(1, _, deadlock, None), (2, race_backend, TerminalValue::Refuted, Some(kind))] = &racy[..]
+    let [(1, _, deadlock, None), (2, race_backend, TerminalKind::Refuted, Some(kind))] = &racy[..]
     else {
         panic!("{racy:?}");
     };
     assert_eq!(race_backend, en1::BACKEND_ID);
-    assert!(
-        matches!(deadlock, TerminalValue::Proved { .. }),
-        "{deadlock:?}"
-    );
+    assert_eq!(deadlock, &TerminalKind::Proved);
     let CounterexampleKind::Race(race) = kind else {
         panic!("{kind:?}");
     };
@@ -2160,7 +2173,7 @@ fn a_refuted_protocol_item_without_a_subject_settles_failed() {
     records[0].protocol_subject = None;
     let (mut terminals, found) = fsl_analyze::analyze::split_records(records, case.checked());
     assert!(found.is_empty());
-    assert_eq!(terminals[0].value(), &TerminalValue::Failed);
+    assert!(matches!(terminals[0].value(), TerminalValue::Failed));
     fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut output_admission)
         .expect("the document survives");
 }
@@ -2215,14 +2228,14 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
     };
 
     let one_state = DerivedLimits::from_settings([("max_states", 1)]).expect("a member");
-    assert_eq!(
+    assert!(matches!(
         settled(&settle(&one_state)).1,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
 
     let bound = |record: &AnalyzeRecord| {
         record
