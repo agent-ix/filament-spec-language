@@ -365,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-331-AC-87", "FR-069-AC-4")]
+    #[trace("FSpec-FR-331-AC-87")]
     fn terminal_retention_keeps_original_payload_and_cumulative_owner() {
         let value = original();
         let buffer = predicate(&value).as_ptr();
@@ -450,6 +450,10 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87", "FR-069-AC-1", "FR-069-AC-4")]
     fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
+        use super::super::{
+            measured_encoded_bytes, read_backend_provider_envelope, BackendProviderSource,
+            BoundExceeded, ProofResultRefusal, ReplayLimits,
+        };
         use crate::{OutcomeItem, RequestIndex, TerminalRecord};
         let mut output = owner(65536);
         let (left, right) = original()
@@ -471,7 +475,41 @@ mod tests {
         assert_eq!(shared_wire, owned_wire);
         assert_eq!(shared_wire["result"], "unsupported");
         assert_eq!(shared_wire["cause"]["kind"], "recovery-view");
-        assert!(matches!(record.into_value(), TerminalValue::Shared(_)));
         assert!(std::ptr::eq(right.native_value(), native));
+        let source = BackendProviderSource {
+            backend_identity: "backend".to_owned(),
+            items: vec![record],
+        };
+        let owned_source = BackendProviderSource {
+            backend_identity: "backend".to_owned(),
+            items: vec![owned],
+        };
+        let limits = ReplayLimits { input_bytes: 65536 };
+        let measured =
+            measured_encoded_bytes(&source, limits).expect("measure shared native value");
+        assert_eq!(
+            measured,
+            measured_encoded_bytes(&owned_source, limits).expect("measure owned native value")
+        );
+        let exact = ReplayLimits {
+            input_bytes: u64::try_from(measured).unwrap(),
+        };
+        let envelopes = read_backend_provider_envelope(&source, exact).expect("exact bound admits");
+        assert_eq!(envelopes.len(), 1);
+        assert!(std::ptr::eq(envelopes[0].record().value(), native));
+        let short = ReplayLimits {
+            input_bytes: exact.input_bytes - 1,
+        };
+        assert_eq!(
+            read_backend_provider_envelope(&source, short).unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: short.input_bytes,
+                actual: measured
+            })
+        );
+        assert!(matches!(
+            source.items.into_iter().next().unwrap().into_value(),
+            TerminalValue::Shared(_)
+        ));
     }
 }
