@@ -98,6 +98,25 @@ fn duplicate_operation_identity_refuses_at_the_second_operation() {
     );
 }
 
+/// Fields precede operations in the declaration reader, even when unrelated
+/// type records move. A cross-kind identity collision admits no model.
+#[trace("FR-056-AC-30", "FR-512-AC-17")]
+#[test]
+fn a_field_and_operation_identity_collision_names_the_later_operation() {
+    admit(&input(vec![query("advance", json!([]))]))
+        .expect("the unchanged field and a distinct healthy query admit");
+    let operation = operation("versionNumber", json!([]), Some(INTEGER), empty_frame());
+    for document in unrelated_record_permutations(&input(vec![operation])) {
+        refusal(
+            &document,
+            "invalid_model_binding",
+            "conflicting-binding",
+            &key("versionNumber"),
+            "TypeDefinition.operations[0]",
+        );
+    }
+}
+
 #[trace("TC-1307", "FR-512-AC-5")]
 #[test]
 fn equal_operation_names_with_distinct_identities_refuse_at_the_second_name() {
