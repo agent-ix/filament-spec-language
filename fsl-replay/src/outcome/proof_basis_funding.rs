@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Canonical owned proof-basis projection under the originating output owner.
+
+use super::*;
+use crate::proof_result::{AppliedReduction, ExactBound, ExactEntry, ExactOrBounds, ExactRational};
+use filament_exact::{ObjectReference, ValueFundingRequest};
+use fsl_eval::simulation::{SampleProvenance, SymmetryClass};
+use fsl_foundation::budget::OutputAdmission;
+use ix_trace_rs::implements;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub(super) enum FundedBasis {
+    Native(ProofBasis),
+    BoundedSolver {
+        method: crate::SolverMethod,
+        horizon: crate::SolverHorizon,
+        jumps: u64,
+        exhaustive: Vec<crate::BoundDimension>,
+    },
+}
+
+impl Serialize for FundedBasis {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Native(basis) => basis.serialize(serializer),
+            Self::BoundedSolver {
+                method,
+                horizon,
+                jumps,
+                exhaustive,
+            } => crate::proof_result::serialize_bounded_solver(
+                *method, horizon, *jumps, exhaustive, serializer,
+            ),
+        }
+    }
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn work(owner: &mut OutputAdmission, count: usize) -> Result<(), crate::CauseCodecError> {
+    owner
+        .admit_work(
+            u64::try_from(count).map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?,
+        )
+        .map_err(crate::CauseCodecError::OutputAdmission)
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn storage(owner: &mut OutputAdmission, bytes: usize) -> Result<(), crate::CauseCodecError> {
+    owner
+        .admit_value_funding(ValueFundingRequest::InitializePayload {
+            initialized_bytes: bytes,
+        })
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    owner
+        .admit_value_funding(ValueFundingRequest::Reserve { bytes })
+        .map_err(crate::CauseCodecError::OutputAdmission)
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn text(source: &str, owner: &mut OutputAdmission) -> Result<String, crate::CauseCodecError> {
+    work(
+        owner,
+        source
+            .len()
+            .checked_add(1)
+            .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?,
+    )?;
+    storage(owner, source.len())?;
+    let mut copied = String::new();
+    copied.try_reserve_exact(source.len()).map_err(|_| {
+        crate::CauseCodecError::ProofBasisAllocation {
+            requested: source.len(),
+        }
+    })?;
+    copied.push_str(source);
+    Ok(copied)
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn vector<T, U>(
+    source: &[T],
+    owner: &mut OutputAdmission,
+    mut copy: impl FnMut(&T, &mut OutputAdmission) -> Result<U, crate::CauseCodecError>,
+) -> Result<Vec<U>, crate::CauseCodecError> {
+    work(owner, source.len())?;
+    let bytes = std::alloc::Layout::array::<U>(source.len())
+        .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?
+        .size();
+    storage(owner, bytes)?;
+    let mut copied = Vec::new();
+    copied
+        .try_reserve_exact(source.len())
+        .map_err(|_| crate::CauseCodecError::ProofBasisAllocation { requested: bytes })?;
+    for value in source {
+        copied.push(copy(value, owner)?);
+    }
+    Ok(copied)
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn rational(
+    source: &filament_exact::Rational,
+    owner: &mut OutputAdmission,
+) -> Result<filament_exact::Rational, crate::CauseCodecError> {
+    let mut admission = crate::id_text::funded::IdentityAdmission::new(owner);
+    let copied = source.try_clone_with_budget(&mut admission);
+    admission.stopped()?;
+    copied.map_err(crate::CauseCodecError::ProofBasisIntegerCopy)
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn exact(
+    source: &ExactRational,
+    owner: &mut OutputAdmission,
+) -> Result<ExactRational, crate::CauseCodecError> {
+    rational(source.value(), owner).map(ExactRational::new)
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn bound(
+    source: &ExactBound,
+    owner: &mut OutputAdmission,
+) -> Result<ExactBound, crate::CauseCodecError> {
+    work(owner, 1)?;
+    match source {
+        ExactBound::Finite(value) => exact(value, owner).map(ExactBound::Finite),
+        ExactBound::Infinity => Ok(ExactBound::Infinity),
+    }
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn reference(
+    source: &ObjectReference,
+    owner: &mut OutputAdmission,
+) -> Result<ObjectReference, crate::CauseCodecError> {
+    source
+        .try_clone_with_funding(&mut |event| owner.admit_value_funding(event))
+        .map_err(|failure| match failure {
+            filament_exact::ValueFundingError::Policy(failure) => {
+                crate::CauseCodecError::OutputAdmission(failure)
+            }
+            failure => crate::CauseCodecError::ProofBasisIdentityCopy(failure),
+        })
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn entry(
+    source: &ExactEntry,
+    owner: &mut OutputAdmission,
+) -> Result<ExactEntry, crate::CauseCodecError> {
+    work(owner, 1)?;
+    let value = match &source.value {
+        ExactOrBounds::Exact { value } => ExactOrBounds::Exact {
+            value: exact(value, owner)?,
+        },
+        ExactOrBounds::Bounds { lower, upper } => ExactOrBounds::Bounds {
+            lower: exact(lower, owner)?,
+            upper: bound(upper, owner)?,
+        },
+    };
+    Ok(ExactEntry {
+        initial: source.initial,
+        binding: source
+            .binding
+            .as_ref()
+            .map(|value| reference(value, owner))
+            .transpose()?,
+        instance: source
+            .instance
+            .as_ref()
+            .map(|value| reference(value, owner))
+            .transpose()?,
+        value,
+        extremum: source.extremum,
+    })
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn symmetry(
+    source: &SymmetryClass,
+    owner: &mut OutputAdmission,
+) -> Result<SymmetryClass, crate::CauseCodecError> {
+    work(owner, 1)?;
+    Ok(SymmetryClass {
+        population: filament_checked::key::DeclarationKey {
+            package: text(&source.population.package, owner)?,
+            node: text(&source.population.node, owner)?,
+        },
+        keys: vector(&source.keys, owner, |value, owner| text(value, owner))?,
+    })
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn reduction(
+    source: &AppliedReduction,
+    owner: &mut OutputAdmission,
+) -> Result<AppliedReduction, crate::CauseCodecError> {
+    work(owner, 1)?;
+    Ok(match source {
+        AppliedReduction::Symmetry {
+            groups,
+            orbit,
+            stabiliser,
+        } => AppliedReduction::Symmetry {
+            groups: vector(groups, owner, symmetry)?,
+            orbit: vector(orbit, owner, |value, owner| text(value, owner))?,
+            stabiliser: vector(stabiliser, owner, symmetry)?,
+        },
+        AppliedReduction::PartialOrder { proviso } => {
+            AppliedReduction::PartialOrder { proviso: *proviso }
+        }
+        AppliedReduction::CopySwap { classes } => AppliedReduction::CopySwap {
+            classes: vector(classes, owner, |class, owner| {
+                vector(class, owner, |value, owner| text(value, owner))
+            })?,
+        },
+    })
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn witness(
+    source: &crate::model_check::state_graph::WitnessSource,
+    owner: &mut OutputAdmission,
+) -> Result<crate::model_check::state_graph::WitnessSource, crate::CauseCodecError> {
+    use crate::model_check::state_graph::WitnessSource;
+    work(owner, 1)?;
+    Ok(match source {
+        WitnessSource::Explored => WitnessSource::Explored,
+        WitnessSource::Unrolled { depth } => WitnessSource::Unrolled { depth: *depth },
+        WitnessSource::Sampled(sample) => WitnessSource::Sampled(SampleProvenance {
+            seed: sample.seed,
+            trace: sample.trace,
+            stopped: sample.stopped,
+            sampler: filament_semantic_value::selection::DefinitionRef::new(
+                text(sample.sampler.authority(), owner)?,
+                text(sample.sampler.identity(), owner)?,
+            )
+            .expect("the borrowed definition selection was already validated"),
+        }),
+    })
+}
+
+/// Copy only the owned wire projection, admitting each operation beforehand.
+/// The original native proof and all its evidence remain borrowed and intact.
+#[implements("FSpec-FR-331-AC-87")]
+pub(super) fn project(
+    source: &ProofBasis,
+    owner: &mut OutputAdmission,
+) -> Result<ProofBasisOutput, crate::CauseCodecError> {
+    work(owner, 1)?;
+    owner
+        .admit_output_materialization(crate::proof_result::shared_storage_bytes::<FundedBasis>())
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    let copied = match source {
+        ProofBasis::Checks { success_checks } => FundedBasis::Native(ProofBasis::Checks {
+            success_checks: *success_checks,
+        }),
+        ProofBasis::Exhaustive => FundedBasis::Native(ProofBasis::Exhaustive),
+        ProofBasis::BoundedComplete { depth } => {
+            FundedBasis::Native(ProofBasis::BoundedComplete { depth: *depth })
+        }
+        ProofBasis::ZoneCertified => FundedBasis::Native(ProofBasis::ZoneCertified),
+        ProofBasis::ExactValue {
+            value,
+            entries,
+            reductions,
+        } => FundedBasis::Native(ProofBasis::ExactValue {
+            value: exact(value, owner)?,
+            entries: vector(entries, owner, entry)?,
+            reductions: vector(reductions, owner, reduction)?,
+        }),
+        ProofBasis::ValueBounds {
+            lower,
+            upper,
+            method,
+            exploration,
+            entries,
+            reductions,
+        } => FundedBasis::Native(ProofBasis::ValueBounds {
+            lower: exact(lower, owner)?,
+            upper: bound(upper, owner)?,
+            method: *method,
+            exploration: *exploration,
+            entries: vector(entries, owner, entry)?,
+            reductions: vector(reductions, owner, reduction)?,
+        }),
+        ProofBasis::Inductive { depth } => {
+            FundedBasis::Native(ProofBasis::Inductive { depth: *depth })
+        }
+        ProofBasis::ClosedForm { analysis } => FundedBasis::Native(ProofBasis::ClosedForm {
+            analysis: *analysis,
+        }),
+        ProofBasis::BoundedSolver {
+            method,
+            horizon,
+            jumps,
+            exhaustive,
+        } => {
+            work(owner, exhaustive.len())?;
+            let bytes = std::alloc::Layout::array::<crate::BoundDimension>(exhaustive.len())
+                .map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?
+                .size();
+            storage(owner, bytes)?;
+            let mut dimensions = Vec::new();
+            dimensions
+                .try_reserve_exact(exhaustive.len())
+                .map_err(|_| crate::CauseCodecError::ProofBasisAllocation { requested: bytes })?;
+            dimensions.extend(exhaustive.iter().copied());
+            FundedBasis::BoundedSolver {
+                method: *method,
+                horizon: crate::SolverHorizon::new(rational(horizon.seconds(), owner)?)
+                    .expect("the original horizon was nonnegative"),
+                jumps: *jumps,
+                exhaustive: dimensions,
+            }
+        }
+        ProofBasis::InductiveSolver { method } => {
+            FundedBasis::Native(ProofBasis::InductiveSolver { method: *method })
+        }
+        ProofBasis::Witness { sources } => FundedBasis::Native(ProofBasis::Witness {
+            sources: vector(sources, owner, witness)?,
+        }),
+        ProofBasis::Reduced { reductions } => FundedBasis::Native(ProofBasis::Reduced {
+            reductions: vector(reductions, owner, reduction)?,
+        }),
+    };
+    Ok(ProofBasisOutput::Funded(Arc::new(copied)))
+}

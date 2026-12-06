@@ -43,6 +43,8 @@ use std::collections::BTreeSet;
 mod cross_check;
 #[cfg(test)]
 mod hyper_retention_tests;
+mod basis_wire;
+pub(crate) use basis_wire::serialize_bounded_solver;
 mod plugin;
 mod plugin_read;
 mod plugin_replay;
@@ -52,6 +54,7 @@ mod graph_retention_tests;
 mod refusal_value_tests;
 mod retention;
 pub use retention::RetainedUncertifiedProof;
+pub(crate) use retention::shared_storage_bytes;
 mod warning_retention;
 pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
@@ -113,14 +116,11 @@ impl ValueCheckUnsupported {
 }
 
 /// FR-127: how a proof established its claim, independently of certification.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProofBasis {
     /// Kani's completed SUCCESS checks; zero denotes a vacuous proof.
-    #[serde(rename = "bounded-proof")]
     Checks {
         /// Number of completed SUCCESS checks.
-        #[serde(rename = "checks")]
         success_checks: u32,
     },
     /// Every reachable product state was explored.
@@ -194,7 +194,6 @@ pub enum ProofBasis {
     /// FR-169 (ADR-022 GV-1): a replayed witness for every initial state of
     /// a state-graph `possible` item, from a run that completed with no open
     /// node, and how each was found; FSpec FR-391's `witnessed{sources}`.
-    #[serde(rename = "witnessed")]
     Witness {
         /// One source per initial state, in initial-state order.
         sources: Vec<WitnessSource>,

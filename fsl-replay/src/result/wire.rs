@@ -53,6 +53,15 @@ use fsl_foundation::value_wire::{
 /// Why a [`DisagreementCause`] did not encode or read.
 #[derive(Debug, thiserror::Error)]
 pub enum CauseCodecError {
+    /// The exact native rational-copy allocator or reservation failure.
+    #[error("proof basis integer copy refused: {0:?}")]
+    ProofBasisIntegerCopy(filament_exact::IntegerReserveError),
+    /// A typed identity copy retained its original native failure.
+    #[error("proof basis identity copy refused: {0:?}")]
+    ProofBasisIdentityCopy(filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>),
+    /// The admitted native proof projection could not reserve its storage.
+    #[error("proof basis projection could not allocate {requested} bytes")]
+    ProofBasisAllocation { requested: usize },
     /// Original error from the shared typed-value/path owner.
     #[error(transparent)]
     ValueWire(#[from] fsl_foundation::value_wire::ValueWireError),

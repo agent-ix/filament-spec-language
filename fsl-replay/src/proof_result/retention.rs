@@ -77,7 +77,7 @@ impl RetainedUncertifiedProof {
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-pub(super) fn shared_storage_bytes<T>() -> usize {
+pub(crate) fn shared_storage_bytes<T>() -> usize {
     std::alloc::Layout::new::<(
         std::sync::atomic::AtomicUsize,
         std::sync::atomic::AtomicUsize,

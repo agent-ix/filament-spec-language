@@ -26,6 +26,7 @@
 pub mod accounting;
 use filament_semantic_value::catalog::CatalogCoded;
 mod counterexample;
+mod proof_basis_funding;
 mod refinement_replay;
 pub(crate) use counterexample::{
     binding_wire, model_clause_wire, write_protocol_temporal, write_temporal, Derived,
@@ -770,10 +771,40 @@ enum VerdictOutput {
 #[serde(untagged)]
 enum ProofBasisOutput {
     Native(Box<ProofBasis>),
+    Funded(std::sync::Arc<proof_basis_funding::FundedBasis>),
     SharedSource(
         #[serde(serialize_with = "serialize_shared_proof_basis")] std::sync::Arc<TerminalValue>,
     ),
     Backend(crate::ReferenceOutput),
+}
+
+enum BasisPreparation {
+    Legacy,
+    Funded(Option<ProofBasisOutput>),
+}
+
+impl BasisPreparation {
+    #[implements("FSpec-FR-331-AC-87")]
+    fn for_record(record: &TerminalRecord, owner: &mut fsl_foundation::budget::OutputAdmission)
+        -> Result<Self, crate::CauseCodecError> {
+        let owned = match record.value() {
+            TerminalValue::Proved { basis, .. }
+                if ItemLabel::of(record.value()) == ItemLabel::Proved
+                    && record.backend_basis().is_none()
+                    && !matches!(record.storage_value(), TerminalValue::Shared(_)) => Some(basis),
+            TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified { basis: Some(basis), .. }) => Some(basis.as_ref()),
+            _ => None,
+        };
+        Ok(Self::Funded(owned.map(|basis| proof_basis_funding::project(basis, owner)).transpose()?))
+    }
+
+    fn take_or_legacy(&mut self, basis: &ProofBasis) -> ProofBasisOutput {
+        match self {
+            Self::Legacy => ProofBasisOutput::Native(Box::new(basis.clone())),
+            Self::Funded(prepared) => prepared.take()
+                .expect("the funded canonical builder prepared this owned proof basis"),
+        }
+    }
 }
 
 /// Reuse the native basis serializer while borrowing its admitted source.
@@ -1067,6 +1098,11 @@ impl ItemCause {
     #[implements("FR-127-AC-20", "FR-940-AC-61")]
     #[implements("FR-630-AC-14")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
+        Self::inconclusive_with_basis(cause, &mut BasisPreparation::Legacy)
+    }
+
+    #[implements("FSpec-FR-331-AC-87")]
+    fn inconclusive_with_basis(cause: &ReportedInconclusiveCause, preparation: &mut BasisPreparation) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
             ReportedInconclusiveCause::Cause(InconclusiveCause::CrossCheckDisagreement {
@@ -1117,7 +1153,7 @@ impl ItemCause {
                 basis,
                 certification,
             }) => {
-                item.proof_basis = basis.as_ref().map(|basis| ProofBasisOutput::Native(basis.clone()));
+                item.proof_basis = basis.as_ref().map(|basis| preparation.take_or_legacy(basis));
                 item.certification = Some(*certification);
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::RetainedProofNotCertified(proof)) => {
@@ -1830,6 +1866,11 @@ impl OutcomeItem {
     #[implements("FR-226-AC-6", "FR-159-AC-3", "FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
     fn terminal_item(record: &TerminalRecord) -> Self {
+        Self::terminal_item_with_basis(record, BasisPreparation::Legacy)
+    }
+
+    #[implements("FSpec-FR-331-AC-87")]
+    fn terminal_item_with_basis(record: &TerminalRecord, mut preparation: BasisPreparation) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
         let cause = match value {
@@ -1840,7 +1881,7 @@ impl OutcomeItem {
             }
             | TerminalValue::Inconclusive(_) => value
                 .inconclusive_cause()
-                .map(|cause| ItemCause::inconclusive(&cause)),
+                .map(|cause| ItemCause::inconclusive_with_basis(&cause, &mut preparation)),
             TerminalValue::Proved { .. } | TerminalValue::Tested | TerminalValue::Refuted => None,
             TerminalValue::Unsupported(UnavailabilityCause::Disposition) => None,
             TerminalValue::Declined { cause, code } => Some(ItemCause {
@@ -2061,7 +2102,7 @@ impl OutcomeItem {
                                 TerminalValue::Shared(source) => {
                                     ProofBasisOutput::SharedSource(std::sync::Arc::clone(source))
                                 }
-                                _ => ProofBasisOutput::Native(Box::new(basis.clone())),
+                                _ => preparation.take_or_legacy(basis),
                             },
                             |basis| ProofBasisOutput::Backend(basis.clone()),
                         )),
@@ -2246,7 +2287,8 @@ impl OutcomeItem {
                 .admit_output_materialization(additional)
                 .map_err(crate::CauseCodecError::OutputAdmission)?;
         }
-        let mut item = Self::terminal_item(record);
+        let preparation = BasisPreparation::for_record(record, owner)?;
+        let mut item = Self::terminal_item_with_basis(record, preparation);
         item.accounting = accounting::OutcomeAccounting::from_admitted_terminal(record);
         if let Some(cause) = family_cause {
             let fields = crate::incomplete_fields_json(cause, owner)?;
