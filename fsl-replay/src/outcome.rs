@@ -1194,6 +1194,11 @@ impl ItemCause {
             ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayParity(parity)) => {
                 item.parity = Some(ParityReason::of(parity));
             }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::RetainedRefinementReplayParity(
+                retained,
+            )) => {
+                item.parity = Some(ParityReason::of(retained.cause()));
+            }
             ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayRefused(code)) => {
                 item.code = Some(code.as_str().to_owned());
             }

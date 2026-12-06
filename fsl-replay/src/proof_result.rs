@@ -1369,6 +1369,10 @@ pub enum InconclusiveCause {
     /// `replay_parity`: the counterexample's E9 replay settled
     /// `inconclusive`, so the reason travels with the cause.
     ReplayParity(DisagreementCause),
+    /// The original refinement replay disagreement shared with its native report.
+    RetainedRefinementReplayParity(
+        crate::model_check::refinement_replay::RetainedRefinementReplayParity,
+    ),
     /// `replay_refused`: the counterexample's E9 replay refused (an
     /// identity mismatch, a decode refusal, a stale dependency, a limit
     /// reached), carrying the refusal's catalog code
@@ -1714,7 +1718,7 @@ impl InconclusiveCause {
             Self::MappingUndetermined => "mapping-undetermined",
             Self::ProtocolAssumptionNotEstablished(_) => "protocol-assumption-not-established",
             Self::CertificateRejected { .. } => "certificate-rejected",
-            Self::ReplayParity(_) => REPLAY_PARITY_KIND,
+            Self::ReplayParity(_) | Self::RetainedRefinementReplayParity(_) => REPLAY_PARITY_KIND,
             Self::ReplayRefused(_)
             | Self::ReplayRefusedAtBound { .. }
             | Self::ReplayRefusedAtLimit { .. } => REPLAY_REFUSED_KIND,
@@ -1801,6 +1805,7 @@ impl InconclusiveCause {
             }
             Self::WellDefinednessUnchecked { .. } => 0,
             Self::ReplayParity(cause) => cause.measured_bytes(),
+            Self::RetainedRefinementReplayParity(retained) => retained.cause().measured_bytes(),
             Self::ReplayRefused(_)
             | Self::ReplayRefusedAtBound { .. }
             | Self::ReplayRefusedAtLimit { .. } => 0,
@@ -3839,6 +3844,145 @@ pub enum EnvelopeSourceRefusal {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    #[ix_trace_rs::trace("FR-630-AC-14", "FR-069-AC-4", "FSpec-FR-331-AC-87")]
+    fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
+        use crate::model_check::refinement_replay::{
+            RefinementTraceSettlement, RetainedRefinementReplayParity,
+        };
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        use std::sync::Arc;
+
+        let parity = || DisagreementCause::Witness {
+            proved: Verdict::from_category(Category::Violation),
+            replayed: Verdict::from_category(Category::Violation),
+            given: None,
+            derived: None,
+            failure: crate::WitnessFailure::Separation {
+                step: fsl_foundation::witness::SeparationStep::Body,
+                reason: crate::SeparationReason::Refused(crate::SeparationRefusal {
+                    code: "invalid_runtime_input".to_owned(),
+                    cause: "original-refinement-parity".repeat(64),
+                    fields: std::collections::BTreeMap::new(),
+                }),
+            },
+        };
+        // The fixture supplies an already shared native source. Admission of
+        // the production source allocation belongs to the provider's controls.
+        let original = Arc::new(RefinementTraceSettlement::Inconclusive(parity()));
+        let RefinementTraceSettlement::Inconclusive(original_cause) = original.as_ref() else {
+            unreachable!();
+        };
+        let original_cause = original_cause as *const DisagreementCause;
+        let retained = RetainedRefinementReplayParity::new(Arc::clone(&original))
+            .expect("the checked source is inconclusive");
+        assert!(std::ptr::eq(retained.cause(), original_cause));
+        drop(original);
+
+        let retained = source(vec![TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+                retained,
+            )),
+        )]);
+        let owned = source(vec![TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(parity())),
+        )]);
+        let TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(handle)) =
+            retained.items[0].value()
+        else {
+            panic!("the terminal keeps the checked original replay source");
+        };
+        assert!(std::ptr::eq(handle.cause(), original_cause));
+        assert_eq!(
+            retained.items[0]
+                .value()
+                .inconclusive_cause()
+                .unwrap()
+                .as_str(),
+            "replay-parity",
+        );
+        assert_eq!(retained.items[0].value().category(), Category::Inconclusive);
+        assert_eq!(
+            retained.items[0].value().measured_bytes(),
+            owned.items[0].value().measured_bytes(),
+        );
+        assert!(retained.items[0].value().measured_bytes() > 1024);
+        let measured = measured_encoded_bytes(&retained, ReplayLimits::default()).unwrap();
+        assert_eq!(
+            measured,
+            measured_encoded_bytes(&owned, ReplayLimits::default()).unwrap(),
+        );
+        let exact = ReplayLimits::default().with_input_bytes(u64::try_from(measured).unwrap());
+        let envelopes = read_backend_provider_envelope(&retained, exact).unwrap();
+        assert_eq!(envelopes.len(), 1);
+        assert!(std::ptr::eq(envelopes[0].record(), &retained.items[0]));
+        assert_eq!(
+            envelopes[0].inconclusive_cause().unwrap().as_str(),
+            "replay-parity"
+        );
+        let short = exact.with_input_bytes(exact.input_bytes - 1);
+        assert_eq!(
+            read_backend_provider_envelope(&retained, short).unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: short.input_bytes,
+                actual: measured,
+            }),
+        );
+
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 128,
+            output_bytes: 65_536,
+        });
+        let retained_wire =
+            crate::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut owner)
+                .expect("the caller funds projection of the retained native cause");
+        let owned_wire = crate::OutcomeItem::wire_from_terminal_using(&owned.items[0], &mut owner)
+            .expect("the same caller funds the existing owned projection");
+        assert_eq!(retained_wire, owned_wire);
+        assert_eq!(retained_wire["cause"]["kind"], "replay-parity");
+        assert_eq!(retained_wire["cause"]["parity"]["reason"], "witness");
+
+        let mut denied_output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 128,
+            output_bytes: 0,
+        });
+        assert!(matches!(
+            crate::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut denied_output),
+            Err(crate::CauseCodecError::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
+            ))
+        ));
+        assert_eq!(denied_output.output_bytes(), 0);
+        assert!(std::ptr::eq(handle.cause(), original_cause));
+    }
+
+    #[test]
+    #[ix_trace_rs::trace("FR-630-AC-14")]
+    fn retained_refinement_parity_rejects_other_original_settlements() {
+        use crate::model_check::refinement_replay::{
+            RefinementTraceSettlement, RetainedRefinementReplayParity,
+        };
+        use std::sync::Arc;
+
+        for settlement in [
+            RefinementTraceSettlement::Stopped(crate::ReachedLimit {
+                limit: crate::ModelCheckLimit::MaxStates,
+                value: 7,
+            }),
+            RefinementTraceSettlement::Reproduced {
+                failure: crate::refinement::RefinementFailure::InitialNotAbstract { initial: 7 },
+                mapped: Vec::new(),
+            },
+        ] {
+            let original = Arc::new(settlement);
+            let returned = RetainedRefinementReplayParity::new(Arc::clone(&original))
+                .expect_err("another native settlement is never replay parity");
+            assert!(Arc::ptr_eq(&returned, &original));
+        }
+    }
 
     #[test]
     #[ix_trace_rs::trace("FR-146-AC-7", "FR-146-AC-8", "FSpec-FR-331-AC-87")]
