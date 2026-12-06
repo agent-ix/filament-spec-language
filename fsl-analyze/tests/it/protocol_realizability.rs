@@ -35,6 +35,15 @@ use ix_trace_rs::trace;
 use crate::fill::{instance, model_subject, package, source_memory, Documents, PACKAGE};
 use crate::protocol_projection::{admitted, admitted_source, clause, named, root as assessed_root};
 
+fn request_output_admission(
+    request: &RealizabilityRequest<'_>,
+) -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: request.subject.model.simulation.meter.work_units,
+        output_bytes: request.subject.model.simulation.emit.output_bytes,
+    })
+}
+
 const RECORDS: &str = "record Ack { ok: Boolean; }\nrecord PickMsg { ok: Boolean; }\n\
     record CancelMsg { ok: Boolean; }\nrecord Txt { s: String; }\n";
 
@@ -226,7 +235,14 @@ impl Fixture {
     }
 
     fn decide(&self, request: RealizabilityRequest<'_>) -> RealizabilityOutcome {
-        realize(&self.admitted, request, &Cancel::new()).expect("the request is admitted")
+        let mut output_admission = request_output_admission(&request);
+        realize(
+            &self.admitted,
+            request,
+            &Cancel::new(),
+            &mut output_admission,
+        )
+        .expect("the request is admitted")
     }
 
     pub(crate) fn run(&self) -> RealizabilityOutcome {
@@ -512,8 +528,14 @@ fn a_premise_that_holds_a_fact_is_refused() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
     let mut request = fixture.request(64);
     request.environment = Some(Some(BTreeSet::from(["loss".to_owned()])));
+    let mut output_admission = request_output_admission(&request);
     assert!(matches!(
-        realize(&fixture.admitted, request, &Cancel::new()),
+        realize(
+            &fixture.admitted,
+            request,
+            &Cancel::new(),
+            &mut output_admission
+        ),
         Err(RealizabilityRefusal::PremiseFact("environment"))
     ));
 }
@@ -705,9 +727,16 @@ fn replay(
     fixture: &Fixture,
     counterexample: &RealizabilityCounterexample,
 ) -> Result<(), RealizabilityDisagreement> {
-    replay_counterexample(&fixture.admitted, fixture.request(64), counterexample)
-        .expect("admitted")
-        .expect("the request reaches an arena")
+    let request = fixture.request(64);
+    let mut output_admission = request_output_admission(&request);
+    replay_counterexample(
+        &fixture.admitted,
+        request,
+        counterexample,
+        &mut output_admission,
+    )
+    .expect("admitted")
+    .expect("the request reaches an arena")
 }
 
 /// PA-20 (ADR-018 SM-7): both refutation forms the engine returns replay,
@@ -943,8 +972,10 @@ fn a_history_ending_at_a_finding_is_refused() {
             .unwrap(),
         obligation: finish,
     };
+    let request = tight();
+    let mut output_admission = request_output_admission(&request);
     assert_eq!(
-        replay_counterexample(&costly.admitted, tight(), &claim)
+        replay_counterexample(&costly.admitted, request, &claim, &mut output_admission)
             .expect("admitted")
             .expect("an arena"),
         Err(RealizabilityDisagreement::FindingOnPlay)
@@ -1101,27 +1132,46 @@ fn to_two_sends(fixture: &Fixture) -> (Play, fsl_replay::protocol_analysis::Play
 #[test]
 fn the_engine_settles_an_edited_refutation_inconclusive() {
     let hidden = worked("exactly-once-premise", PICK, "");
-    let untouched = realize_tampered(&hidden.admitted, hidden.request(64), &|_| {}).unwrap();
+    let request = hidden.request(64);
+    let mut output_admission = request_output_admission(&request);
+    let untouched =
+        realize_tampered(&hidden.admitted, request, &|_| {}, &mut output_admission).unwrap();
     assert!(matches!(untouched.outcome, AnalysisOutcome::Refuted(_)));
-    let edited = realize_tampered(&hidden.admitted, hidden.request(64), &|ce| {
-        if let RealizabilityCounterexample::IndistinguishableHistories {
-            action_a, action_b, ..
-        } = ce
-        {
-            *action_b = action_a.clone();
-        }
-    })
+    let request = hidden.request(64);
+    let mut output_admission = request_output_admission(&request);
+    let edited = realize_tampered(
+        &hidden.admitted,
+        request,
+        &|ce| {
+            if let RealizabilityCounterexample::IndistinguishableHistories {
+                action_a,
+                action_b,
+                ..
+            } = ce
+            {
+                *action_b = action_a.clone();
+            }
+        },
+        &mut output_admission,
+    )
     .unwrap();
     assert_eq!(inconclusive(edited), InconclusiveCause::ReplayDisagreed);
     let lossy = worked("at-most-once", PICK, CANCELLED);
-    let edited = realize_tampered(&lossy.admitted, lossy.request(64), &|ce| {
-        if let RealizabilityCounterexample::EnvironmentDefeat {
-            defeats_per_branch, ..
-        } = ce
-        {
-            defeats_per_branch.clear();
-        }
-    })
+    let request = lossy.request(64);
+    let mut output_admission = request_output_admission(&request);
+    let edited = realize_tampered(
+        &lossy.admitted,
+        request,
+        &|ce| {
+            if let RealizabilityCounterexample::EnvironmentDefeat {
+                defeats_per_branch, ..
+            } = ce
+            {
+                defeats_per_branch.clear();
+            }
+        },
+        &mut output_admission,
+    )
     .unwrap();
     assert_eq!(inconclusive(edited), InconclusiveCause::ReplayDisagreed);
 }
@@ -1641,8 +1691,16 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
             .collect();
         request
     };
-    let decided =
-        |capacities: &[(&str, u64)]| realize(&fixture.admitted, bound(capacities), &Cancel::new());
+    let decided = |capacities: &[(&str, u64)]| {
+        let request = bound(capacities);
+        let mut output_admission = request_output_admission(&request);
+        realize(
+            &fixture.admitted,
+            request,
+            &Cancel::new(),
+            &mut output_admission,
+        )
+    };
     let premise = |outcome: &RealizabilityOutcome| {
         let ProtocolAnalysisKey::Realizability(key) = &outcome.key else {
             panic!("a realizability key");
