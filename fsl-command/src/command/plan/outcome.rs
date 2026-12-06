@@ -253,7 +253,8 @@ fn step_value(step: &StepDisposition) -> Value {
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
-) -> Result<Vec<StepDisposition>, serde_json::Error> {
+) -> Result<Vec<StepDisposition>, fsl_replay::spine::NativeRunResultError> {
+    let mut output_owner = outcome.output_admission;
     outcome
         .dispositions
         .into_iter()
@@ -268,7 +269,7 @@ pub fn dispositions(
                 result: disposition
                     .result
                     .as_mut()
-                    .map(|result| result_value(result, package))
+                    .map(|result| result_value(result, package, &mut output_owner))
                     .transpose()?,
             })
         })
@@ -300,11 +301,15 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// them, and a `model_based_test` step's FR-190 record.
 #[implements("FR-753-AC-6", "FR-752-AC-12")]
 #[implements("FR-262-AC-14")]
-fn result_value(result: &mut PlanResult, package: &str) -> Result<Value, serde_json::Error> {
+fn result_value(
+    result: &mut PlanResult,
+    package: &str,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Value, fsl_replay::spine::NativeRunResultError> {
     Ok(match result {
         PlanResult::Analysis(record) => {
             let mut entry =
-                serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(record.as_mut()))?;
+                fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())
             {
@@ -329,8 +334,9 @@ fn result_value(result: &mut PlanResult, package: &str) -> Result<Value, serde_j
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package)
-                .map_err(|_| serde::ser::Error::custom("the run selected no clause node"))?,
+            super::super::model_based_test::result_record(record, package).map_err(|_| {
+                <serde_json::Error as serde::ser::Error>::custom("the run selected no clause node")
+            })?,
         )?,
         PlanResult::NotRun {
             code,
