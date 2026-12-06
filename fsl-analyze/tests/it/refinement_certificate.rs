@@ -112,6 +112,35 @@ fn rejected(check: TemporalCertificateCheck) -> (CertificateRule, CertificateLoc
     (rejection.rule, rejection.at)
 }
 
+fn assert_rejected_at(
+    check: TemporalCertificateCheck,
+    expected_rule: CertificateRule,
+    expected_position: u64,
+    expected_edge: Option<u64>,
+) {
+    let (rule, locus) = rejected(check);
+    assert_eq!(rule, expected_rule);
+    assert!(matches!(
+        locus,
+        CertificateLocus::SimulationStep {
+            position,
+            edge,
+            verdict: None,
+        } if position == expected_position && edge == expected_edge
+    ));
+}
+
+fn assert_accepted(check: TemporalCertificateCheck) {
+    assert!(matches!(check, TemporalCertificateCheck::Accepted));
+}
+
+fn output_admission() -> fsl_foundation::budget::OutputAdmission {
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    crate::analyze_cli_support::output_admission_for_limits(&limits)
+}
+
 /// The state key of the concrete state `state` in `system`.
 fn state_key(system: &ModelSystem<'_>, state: &ModelState) -> fsl_eval::simulation::StateKey {
     let (bytes, _) = system.state_key_of(state).expect("a key");
@@ -171,10 +200,7 @@ fn the_engines_certificate_is_accepted() {
         stored
     );
     assert_eq!(certificate.successors.len(), certificate.positions.len());
-    assert_eq!(
-        check(&world, &certificate),
-        TemporalCertificateCheck::Accepted
-    );
+    assert_accepted(check(&world, &certificate));
 }
 
 /// FR-149-AC-2 (TC-556 step 2): the `Taken` of the `commitA` edge from
@@ -188,12 +214,11 @@ fn a_changed_taken_is_rejected() {
     let from = position_of(&world, &certificate, [0, 0, 1, 0, 0]);
     let edge = edge_of(&certificate, from, "commitA");
     edge_mut(&mut certificate, from, edge).taken = Taken::Stutter;
-    assert_eq!(
-        rejected(check(&world, &certificate)),
-        (
-            CertificateRule::PostDiffers,
-            step(from, Some(u64::try_from(edge).expect("an index")))
-        )
+    assert_rejected_at(
+        check(&world, &certificate),
+        CertificateRule::PostDiffers,
+        from,
+        Some(u64::try_from(edge).expect("an index")),
     );
 }
 
@@ -208,12 +233,11 @@ fn a_post_index_at_the_initial_position_is_rejected() {
     let edge = edge_of(&certificate, from, "commitA");
     let initial = certificate.initial[0];
     edge_mut(&mut certificate, from, edge).post = initial;
-    assert_eq!(
-        rejected(check(&world, &certificate)),
-        (
-            CertificateRule::PostDiffers,
-            step(from, Some(u64::try_from(edge).expect("an index")))
-        )
+    assert_rejected_at(
+        check(&world, &certificate),
+        CertificateRule::PostDiffers,
+        from,
+        Some(u64::try_from(edge).expect("an index")),
     );
 }
 
@@ -227,9 +251,11 @@ fn a_removed_edge_is_rejected() {
     let from = position_of(&world, &certificate, [0, 0, 1, 0, 0]);
     let edge = edge_of(&certificate, from, "commitA");
     certificate.successors[usize::try_from(from).expect("an index")].remove(edge);
-    assert_eq!(
-        rejected(check(&world, &certificate)),
-        (CertificateRule::SuccessorsDiffer, step(from, None))
+    assert_rejected_at(
+        check(&world, &certificate),
+        CertificateRule::SuccessorsDiffer,
+        from,
+        None,
     );
 }
 
@@ -243,10 +269,7 @@ fn a_removed_edge_is_rejected() {
 fn a_removed_relation_pair_is_rejected_where_its_position_is_first_compared() {
     let world = safety_only();
     let (certificate, _) = certificate(&world);
-    assert_eq!(
-        check(&world, &certificate),
-        TemporalCertificateCheck::Accepted
-    );
+    assert_accepted(check(&world, &certificate));
 
     let (mut initial, mut stepped) = (0, 0);
     for (lost, at) in (0_u64..).zip(0..certificate.positions.len()) {
@@ -269,11 +292,11 @@ fn a_removed_relation_pair_is_rejected_where_its_position_is_first_compared() {
                 .expect("a step reaches a position that is not initial");
             (CertificateRule::PostDiffers, step(from, Some(edge)))
         };
-        assert_eq!(
-            rejected(check(&world, &removed)),
-            expected,
-            "the pair of position {lost} removed"
-        );
+        let (expected_rule, expected_locus) = expected;
+        let CertificateLocus::SimulationStep { position, edge, .. } = expected_locus else {
+            panic!("the expected locus is a simulation step");
+        };
+        assert_rejected_at(check(&world, &removed), expected_rule, position, edge);
     }
     assert!(initial > 0 && stepped > 0);
 }
@@ -298,9 +321,11 @@ fn a_changed_added_or_reordered_edge_is_rejected() {
     let mut reordered = certificate.clone();
     reordered.successors[at].swap(0, 1);
     for tampered in [changed, added, reordered] {
-        assert_eq!(
-            rejected(check(&world, &tampered)),
-            (CertificateRule::SuccessorsDiffer, step(from, None))
+        assert_rejected_at(
+            check(&world, &tampered),
+            CertificateRule::SuccessorsDiffer,
+            from,
+            None,
         );
     }
 }
@@ -317,16 +342,10 @@ fn each_corrupted_field_is_rejected() {
 
     let mut initial = certificate.clone();
     initial.initial[0] = 1;
-    assert_eq!(
-        rejected(check(&world, &initial)),
-        (CertificateRule::Malformed, step(0, None))
-    );
+    assert_rejected_at(check(&world, &initial), CertificateRule::Malformed, 0, None);
     let mut beyond = certificate.clone();
     beyond.initial[0] = u64::MAX;
-    assert_eq!(
-        rejected(check(&world, &beyond)),
-        (CertificateRule::Malformed, step(0, None))
-    );
+    assert_rejected_at(check(&world, &beyond), CertificateRule::Malformed, 0, None);
 
     // The initial position's concrete state key, its abstract state keys.
     let mut concrete = certificate.clone();
@@ -359,19 +378,22 @@ fn each_corrupted_field_is_rejected() {
     // A post index out of range, and one at another position, on the last
     // position's first edge so that no position loses its only way in.
     let last = certificate.positions.len() - 1;
-    let at_last = step(u64::try_from(last).unwrap(), Some(0));
     let mut out_of_range = certificate.clone();
     out_of_range.successors[last][0].post = u64::MAX;
-    assert_eq!(
-        rejected(check(&world, &out_of_range)),
-        (CertificateRule::PostDiffers, at_last.clone())
+    assert_rejected_at(
+        check(&world, &out_of_range),
+        CertificateRule::PostDiffers,
+        u64::try_from(last).expect("an index"),
+        Some(0),
     );
     let mut elsewhere = certificate.clone();
     let post = elsewhere.successors[last][0].post;
     elsewhere.successors[last][0].post = u64::from(post == 0);
-    assert_eq!(
-        rejected(check(&world, &elsewhere)),
-        (CertificateRule::PostDiffers, at_last)
+    assert_rejected_at(
+        check(&world, &elsewhere),
+        CertificateRule::PostDiffers,
+        u64::try_from(last).expect("an index"),
+        Some(0),
     );
 
     // Every edge's `Taken`, changed in turn, is rejected at that edge.
@@ -404,9 +426,11 @@ fn a_malformed_certificate_is_rejected() {
 
     let mut short = certificate.clone();
     short.successors.pop();
-    assert_eq!(
-        rejected(check(&world, &short)),
-        (CertificateRule::Malformed, step(count - 1, None))
+    assert_rejected_at(
+        check(&world, &short),
+        CertificateRule::Malformed,
+        count - 1,
+        None,
     );
     let mut doubled = certificate.clone();
     doubled.initial.push(0);
@@ -423,9 +447,11 @@ fn a_malformed_certificate_is_rejected() {
         candidate_clock_blocks: None,
     });
     stray.successors.push(Vec::new());
-    assert_eq!(
-        rejected(check(&world, &stray)),
-        (CertificateRule::Malformed, step(count, None))
+    assert_rejected_at(
+        check(&world, &stray),
+        CertificateRule::Malformed,
+        count,
+        None,
     );
 }
 
@@ -618,24 +644,24 @@ fn a_transition_limit_stops_the_check() {
     let (certificate, _) = certificate(&world);
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 1;
-    assert_eq!(
+    assert!(matches!(
         check_with(&world, &certificate, &limits),
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxTransitions,
             value: 1,
             required: None,
         })
-    );
+    ));
     let mut states = ModelCheckLimits::default();
     states.limits.max_states = 1;
-    assert_eq!(
+    assert!(matches!(
         check_with(&world, &certificate, &states),
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
 }
 
 /// FR-149-AC-12 (TC-556): a certificate naming another refinement than the
@@ -645,7 +671,8 @@ fn a_transition_limit_stops_the_check() {
 fn another_refinement_is_refused_and_a_check_repeats() {
     let world = safety_only();
     let (mut certificate, _) = certificate(&world);
-    assert_eq!(check(&world, &certificate), check(&world, &certificate));
+    assert_accepted(check(&world, &certificate));
+    assert_accepted(check(&world, &certificate));
     certificate.refinement = "OtherRefinement".to_owned();
     let refusal = check_simulation_certificate(
         &request(&world),
@@ -668,21 +695,23 @@ fn another_refinement_is_refused_and_a_check_repeats() {
 fn an_accepted_certificate_settles_certified() {
     let world = safety_only();
     let outcome = run(&world);
+    let mut output_owner = output_admission();
     let record = settle_refinement_safety(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request(&world),
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
+    assert!(matches!(
         record.value,
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
         }
-    );
+    ));
     assert_eq!(record.basis, SettlementBasis::ClosedScope);
     assert_eq!(record.method, "explicit-state");
 }
@@ -704,21 +733,30 @@ fn a_rejected_certificate_settles_inconclusive() {
     let from = position_of(&world, &certificate, [0, 0, 1, 0, 0]);
     let edge = edge_of(&certificate, from, "commitA");
     edge_mut(&mut certificate, from, edge).taken = Taken::Stutter;
+    let mut output_owner = output_admission();
     let record = settle_refinement_safety(
-        &SafetyOutcome::Holds { certificate, stats },
+        SafetyOutcome::Holds { certificate, stats },
         &ModelCheckLimits::default(),
         &request(&world),
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
-        record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::PostDiffers,
-            at: step(from, Some(u64::try_from(edge).expect("an index")))
-        })
-    );
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+        record.value
+    else {
+        panic!("expected certificate rejection: {:?}", record.value);
+    };
+    assert_eq!(rule, CertificateRule::PostDiffers);
+    assert!(matches!(
+        at.as_locus(),
+        CertificateLocus::SimulationStep {
+            position,
+            edge: Some(actual_edge),
+            verdict: None,
+        } if *position == from && *actual_edge == u64::try_from(edge).expect("an index")
+    ));
     assert_eq!(record.basis, SettlementBasis::Unsettled);
 }
 
@@ -738,41 +776,45 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
     };
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 1;
+    let mut output_owner = output_admission();
     let stopped = settle_refinement_safety(
-        &SafetyOutcome::Holds {
+        SafetyOutcome::Holds {
             certificate: certificate.clone(),
             stats,
         },
         &limits,
         &request(&world),
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
+    assert!(matches!(
         stopped.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxTransitions,
             value: 1,
             required: None,
         })
-    );
+    ));
     certificate.refinement = "OtherRefinement".to_owned();
+    let mut output_owner = output_admission();
     let stale = settle_refinement_safety(
-        &SafetyOutcome::Holds { certificate, stats },
+        SafetyOutcome::Holds { certificate, stats },
         &ModelCheckLimits::default(),
         &request(&world),
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
+    assert!(matches!(
         stale.value,
         TerminalValue::Inconclusive(InconclusiveCause::StaleDependency {
-            requested: StaleIdentity::Refinement("OtherRefinement".to_owned()),
-            recompiled: StaleIdentity::Refinement("CasRefinesCounter".to_owned()),
-        })
-    );
+            requested: StaleIdentity::Refinement(requested),
+            recompiled: StaleIdentity::Refinement(recompiled),
+        }) if requested == "OtherRefinement" && recompiled == "CasRefinesCounter"
+    ));
 }
 
 /// `CasRefinesCounter` without its `ensure` row, with `peek` and `beginB`
@@ -823,10 +865,7 @@ fn a_terminal_state_lists_its_stutter_step() {
     let SafetyOutcome::Holds { certificate, .. } = run_to(&world, None) else {
         panic!("the safety half holds");
     };
-    assert_eq!(
-        check(&world, &certificate),
-        TemporalCertificateCheck::Accepted
-    );
+    assert_accepted(check(&world, &certificate));
     let terminal = certificate
         .successors
         .iter()
@@ -834,12 +873,11 @@ fn a_terminal_state_lists_its_stutter_step() {
         .expect("a terminal state lists a stutter step");
     let mut removed = certificate.clone();
     removed.successors[terminal].clear();
-    assert_eq!(
-        rejected(check(&world, &removed)),
-        (
-            CertificateRule::SuccessorsDiffer,
-            step(u64::try_from(terminal).expect("an index"), None)
-        )
+    assert_rejected_at(
+        check(&world, &removed),
+        CertificateRule::SuccessorsDiffer,
+        u64::try_from(terminal).expect("an index"),
+        None,
     );
 }
 
@@ -853,9 +891,11 @@ fn a_horizon_at_a_terminal_state_gives_an_accepted_certificate() {
     let mut held = Vec::new();
     for depth in 0..=8 {
         if let SafetyOutcome::Holds { certificate, .. } = run_to(&world, Some(depth)) {
-            assert_eq!(
-                check(&world, &certificate),
-                TemporalCertificateCheck::Accepted,
+            assert!(
+                matches!(
+                    check(&world, &certificate),
+                    TemporalCertificateCheck::Accepted
+                ),
                 "max_depth {depth}"
             );
             held.push(depth);
@@ -908,12 +948,12 @@ fn a_cancelled_check_stops() {
         &cancel,
     )
     .expect("the certificate is checked");
-    assert_eq!(
+    assert!(matches!(
         check,
         TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })
-    );
+    ));
 }
 
 fn request_under(world: &World, work: u64) -> SimulationCertificateRequest<'_> {
@@ -967,7 +1007,10 @@ fn least_meter(world: &World, certificate: &SimulationCertificate) -> u64 {
     let (mut low, mut high) = (1, 1 << 20);
     while low < high {
         let middle = low + (high - low) / 2;
-        if check_under(world, certificate, middle) == TemporalCertificateCheck::Accepted {
+        if matches!(
+            check_under(world, certificate, middle),
+            TemporalCertificateCheck::Accepted
+        ) {
             high = middle;
         } else {
             low = middle + 1;
@@ -986,11 +1029,8 @@ fn a_concrete_contract_over_the_budget_stops_the_check() {
     let (certificate, _) = certificate(&plain);
     let b = least_meter(&plain, &certificate);
     let heavy = with_contracts(&heavy_contract());
-    assert_eq!(
-        check_under(&heavy, &certificate, UNLIMITED.work_units),
-        TemporalCertificateCheck::Accepted
-    );
-    assert_eq!(
+    assert_accepted(check_under(&heavy, &certificate, UNLIMITED.work_units));
+    assert!(matches!(
         check_under(&heavy, &certificate, b),
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
@@ -999,7 +1039,7 @@ fn a_concrete_contract_over_the_budget_stops_the_check() {
             value: b,
             required: None,
         })
-    );
+    ));
 }
 
 /// FR-144 Settlement (TC-556): a subject with no initial state settles
@@ -1019,18 +1059,20 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
         .expect("the concrete input names its package"),
         ..request(&world)
     };
+    let mut output_owner = output_admission();
     let record = settle_refinement_safety(
-        &SafetyOutcome::Holds { certificate, stats },
+        SafetyOutcome::Holds { certificate, stats },
         &ModelCheckLimits::default(),
         &empty,
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
+    assert!(matches!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
-    );
+    ));
 }
 
 /// FR-149-AC-7 (TC-556): a position that only an edge listed at a
@@ -1048,9 +1090,11 @@ fn a_position_reached_only_from_a_later_position_is_malformed() {
             edge.post = 0;
         }
     }
-    assert_eq!(
-        rejected(check(&world, &certificate)),
-        (CertificateRule::Malformed, step(last_index, None))
+    assert_rejected_at(
+        check(&world, &certificate),
+        CertificateRule::Malformed,
+        last_index,
+        None,
     );
 }
 
@@ -1338,9 +1382,11 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
         !matches!(run(&package), SafetyOutcome::Holds { .. }),
         "the package's own refinement does not hold"
     );
-    assert_eq!(
-        check(&producer, &certificate),
-        TemporalCertificateCheck::Accepted,
+    assert!(
+        matches!(
+            check(&producer, &certificate),
+            TemporalCertificateCheck::Accepted
+        ),
         "the certificate is accepted against its own package"
     );
     let request = SimulationCertificateRequest {
