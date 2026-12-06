@@ -1403,9 +1403,7 @@ mod certified_proof_tests {
         let (basis, certification) = original.proof_view().expect("original proof");
         assert_eq!(certification, Certification::Certified);
         assert!(is_certified_proof(&original));
-        let capped = to_cap
-            .try_cap_certification_from_bytes(&mut output)
-            .expect("the already admitted source supports a byte-read ceiling");
+        let capped = to_cap.cap_certification_from_bytes();
         let (capped_basis, certification) = capped.proof_view().expect("capped proof");
         assert!(std::ptr::eq(capped_basis, basis));
         assert_eq!(certification, Certification::Uncertified);
