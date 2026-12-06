@@ -5,6 +5,8 @@
 )]
 //! Shared model replay helpers used by integration test targets.
 
+use std::borrow::Borrow;
+
 use crate::counter::{
     document, package_with_mode, subject, unit_text, universe, Documents, Letters, UNLIMITED,
 };
@@ -13,10 +15,9 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_eval::simulation::SubjectTransition;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_model_trace, CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits,
+    CertificateRequest, EnvelopeSource, FamilyPayload, ModelCheckItem, ModelCheckLimits,
     ModelCheckOutcome, ModelTraceReplayResult, ModelTraceSubject, QualifiedName, ReplayLimits,
     ReplayRefusal, ReplayRequestWire, ReplaySource, StateEnvironment, TemporalCounterexample,
     Witness, WitnessEnvelope, WitnessPacket,
@@ -117,7 +118,9 @@ impl Case {
             certificate: self.request(),
             engines: Default::default(),
             replay: Box::new(|payload, cancel, _output_owner| {
-                replay(self, payload.clone(), cancel)
+                let (node, occurrence) = deadlock_freedom_clause();
+                let envelope = envelope_at(payload, node, occurrence);
+                replay_with_envelope(self, &envelope, cancel)
             }),
         }
     }
@@ -215,6 +218,21 @@ pub(crate) fn replay(
     payload: TemporalCounterexample,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let (node, occurrence) = deadlock_freedom_clause();
+    let envelope = envelope_at(payload, node, occurrence);
+    replay_with_envelope(case, &envelope, cancel)
+}
+
+/// Replay through model intake while retaining the native counterexample
+/// payload borrowed by the envelope.
+pub(crate) fn replay_with_envelope<P>(
+    case: &Case,
+    envelope: &WitnessEnvelope<P>,
+    cancel: &filament_exact::Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal>
+where
+    P: FamilyPayload + Borrow<TemporalCounterexample>,
+{
     let wire = request(
         &case.checked,
         &[],
@@ -222,14 +240,10 @@ pub(crate) fn replay(
         case.documents.snapshot_bytes(),
         &case.unit,
     );
-    let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-            .expect("model documents admit");
-    fsl_replay::replay_model_trace(
+    crate::model_intake_support::replay_model_trace(
         wire,
-        &packages,
         &trace_subject(case),
-        &envelope(payload),
+        envelope,
         None,
         ReplayLimits::default(),
         cancel,
@@ -362,11 +376,11 @@ pub(crate) fn deadlock_freedom_clause() -> (NodeKey, OccurrenceKey) {
 
 /// The envelope carrying `payload`, naming the
 /// item by `node` and `occurrence`.
-pub(crate) fn envelope_at<T: SubjectTransition>(
-    payload: TemporalCounterexample<T>,
+pub(crate) fn envelope_at<P: FamilyPayload>(
+    payload: P,
     node: NodeKey,
     occurrence: OccurrenceKey,
-) -> WitnessEnvelope<TemporalCounterexample<T>> {
+) -> WitnessEnvelope<P> {
     WitnessEnvelope::reconstruct(
         WitnessPacket {
             obligation_identity: Some(crate::fixture_ids::obligation_identity()),
