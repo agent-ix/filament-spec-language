@@ -1752,14 +1752,14 @@ mod tests {
         };
         assert_eq!(failure.category(), Category::InternalFailure);
         let rendered = error(&failure, false).unwrap();
-        assert_eq!(rendered["code"], "output_failure");
+        assert_eq!(rendered["code"], "output-failure");
         assert_eq!(rendered["cause"], "output-failure");
         assert_eq!(rendered["details"], serde_json::json!({}));
         let document =
             serde_json::to_value(failure.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
         assert!(document["last_stage"].is_null());
         assert_eq!(document["category"], "internal-failure");
-        assert_eq!(document["diagnostics"][0]["code"], "output_failure");
+        assert_eq!(document["diagnostics"][0]["code"], "output-failure");
         let RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(
             fsl_replay::CauseCodecError::Shape("record"),
         )) = &failure.cause
