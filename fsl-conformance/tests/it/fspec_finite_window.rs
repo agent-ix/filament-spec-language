@@ -551,7 +551,7 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
             expected.as_bytes(),
             &mut |request| owner.admit_value_funding(request),
         )
-        .map_err(|error| format!("{}: basis comparison funding: {error}", case.id))?;
+        .map_err(|error| format!("{}: basis comparison funding: {error:?}", case.id))?;
         if ordering != std::cmp::Ordering::Equal {
             return mismatch("basis", expected, &actual);
         }
@@ -594,7 +594,7 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
                 b"holds(r.p)",
                 &mut |request| owner.admit_value_funding(request),
             )
-            .map_err(|error| format!("{}: support comparison funding: {error}", case.id))?;
+            .map_err(|error| format!("{}: support comparison funding: {error:?}", case.id))?;
             if ordering != std::cmp::Ordering::Equal {
                 return mismatch("support atom", &"holds(r.p)", &actual_atom);
             }
