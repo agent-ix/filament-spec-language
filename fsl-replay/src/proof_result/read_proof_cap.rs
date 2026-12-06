@@ -8,6 +8,9 @@ use ix_trace_rs::implements;
 
 use super::{Certification, ProofBasis, TerminalRecord, TerminalValue};
 
+#[cfg(test)]
+mod tests;
+
 /// An original proof source with a separate effective certification ceiling.
 /// Cloning shares only its already admitted handle and fixed scalar metadata.
 #[derive(Clone, Debug)]
