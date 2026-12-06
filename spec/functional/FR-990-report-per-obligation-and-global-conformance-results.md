@@ -37,7 +37,7 @@ relationships:
 ## Description
 
 Every settled `global-conformance` item (FR-896), in either mode and with the
-one exception below, SHALL
+exceptions below, SHALL
 carry FSpec FR-059's outputs as three members of its analyze item, beside
 the FR-360 label: one result per obligation (`obligations`), the
 complete-global-conformance closure record (`closure`), and one global
@@ -347,6 +347,118 @@ variant and an absent member is a refutation or a refused premise set;
 not supplied, it is `unknown`, and the result says so with its own cause
 instead of reporting a closure that nothing established.
 
+### Recording results without a native summary
+
+After independent ordinary recording admission, the writer SHALL retain the
+actual ordered raw obligations, witnesses, compensation attempts, closure and
+provisioned recording identity when original native lifecycle evidence is refused,
+a native prefix stops, or contextual result acquisition fails. It SHALL omit
+`global`, `instance_recovery`, proof members and counterexample in precisely the
+forms below. Ordinary recording, header or identity admission refusal gains no
+retained-row exception. The existing declined/incomplete-input form remains
+unchanged; a generic invalid-input diagnostic supplies no additional exception.
+
+#### Lifecycle evidence refusal
+
+The terminal diagnostic SHALL remain the closed `{code,cause,detail}` object.
+The carrying item's existing `diagnostics` SHALL include a typed diagnostic with
+`OutcomeLocus::Document`, equal catalog code/cause and details equal to the
+terminal diagnostic's detail. The existing Document locus covers both recording
+and invocation documents, distinguished as follows:
+
+- A recording-evidence refusal retains its actual declined/invalid-input terminal
+  and `invalid_runtime_input` diagnostic, with its actual `invalid-value`,
+  `missing-member` or `unknown-member` cause. The matching Document locus has
+  `document` equal to the original provisioned recording reference, the actual
+  retained recording path or no path, and the actual recording-evidence pointer.
+- A selection-evidence refusal retains its actual invalid-request disposition:
+  `record.settled_by` is `disposition`, its diagnostic is present, and both result
+  and cause are absent, as required by the original disposition writer. Its
+  matching Document locus has no document reference, the actual retained
+  invocation/request path or no path, and the actual fully attributed
+  `/request/items/i/...` pointer, exactly equal to terminal `detail.member`. It
+  SHALL NOT name the recording reference or substitute a recording-root pointer.
+  An incremental selection-disposition prefix retains its observations, raw rows
+  and diagnostic, and omits label and cause. No invalid-request label or synthetic
+  declined cause is introduced.
+
+The original FR-621 item keeps terminal fields inside `record` and typed item
+diagnostics outside it. A base outcome item or incremental prefix keeps its own
+existing terminal position. The shared recording reader SHALL classify these
+actual positions and pass the carrying item's original borrowed diagnostics to
+its duplicated terminal and prefix checks. A naked terminal entry without that
+carrying diagnostic context SHALL NOT claim the exception. All entry, item,
+duplicated-terminal and prefix readers SHALL use the same classification.
+
+The byte reader and schema admit structural correlation only. For recording
+refusal the Document reference SHALL equal the item's recording reference; for
+selection refusal it SHALL be absent or null and the pointer SHALL equal the
+original diagnostic's member. Missing or mismatched Document diagnostic,
+reference, catalog, details or pointer, malformed pointers, and supplied global
+or summary members SHALL produce the existing typed `invalid_result` recording
+refusal at the first implicated entry-relative member. Schema checks SHALL NOT
+preempt that typed semantic refusal. Pointer prefixes, catalog matches and
+invalid-input alone establish no lifecycle provenance and SHALL NOT repair
+absent diagnostics.
+
+The original-session contextual reader SHALL additionally match the privately
+retained native lifecycle-evidence refusal, its actual subtype, catalog,
+recording selection or invocation association, request index, path, pointer,
+terminal and accounting. Supplied diagnostics, public mutable facts and source
+prose SHALL NOT create that authority.
+
+#### Contextual acquisition failure
+
+FR-621-AC-42's acquisition-only safe item SHALL carry its original request index,
+actual read-failure category and closed diagnostic, `record` containing exactly
+`settled_by: disposition`, and accounting containing exactly the same
+`request_index` and `settled_by: disposition`. It retains the original raw rows,
+closure and provisioned recording identity. It SHALL omit result, cause, backend,
+executed counters, tool, limits, warnings, fingerprint, global, summary, basis,
+certification, certificate, evidence, decisive, witness, counterexample and replay.
+Native output and legacy `details.recording` SHALL share the same typed items.
+
+An attributed entry failure SHALL retain its escaped entry-relative pointer
+separately from the outer result locus. Other retained entries and whole-document
+failures SHALL use the actual acquisition outer/root locus, without attributing
+another item's failure to them. The original terminal and typed accounting,
+including an accounting error, remain privately unchanged. An originally Complete
+execution SHALL NOT be relabeled incomplete-input or replaced by this acquisition
+disposition; original partial owners keep their actual terminal and accounting
+applicability. Byte admission is shape-only and SHALL reject additional
+accounting members, backend/proof/result/summary members and mismatched identities
+or indices, without empty-array, zero or default repairs. A candidate acquisition
+display SHALL NOT substitute for the original native completion.
+
+#### Native prefix stops
+
+The writer SHALL preserve the following actual native stop terminals, categories,
+causes, accounting and typed sources, without relabeling them incomplete-input:
+
+| Original owner | Existing public terminal and preserved fields |
+| --- | --- |
+| Requested or deadline cancellation, including nested Key/Expansion cancellation | `result: incomplete`, category `incomplete`, cause `{kind: cancelled, source: requested}` or `{kind: cancelled, source: deadline}`; no invented resource limit, value or setting |
+| Native-join denial settled by the original Recording refusal owner | `result: declined`, category `refusal`, cause `{kind: refused, code: stage_limit_exceeded}`, with its actual closed diagnostic when present; preserve actual setting, charge kind, bound, amount and locus |
+| Key or Expansion::Key encoding limit | The native producer SHALL borrow the actual nested `EncodingRefusal::Limit(LimitExceeded)` and construct the existing incomplete `LimitReached` terminal with `IdentityInputBytes`, its actual configured bound and no required amount; category `incomplete`, cause `limit-reached` with that actual limit/value/setting |
+| Physical native allocation failure | The existing allocation-failed incomplete terminal, category `incomplete`, cause `{kind: limit-reached}` without configured limit/value/setting, and actual resource-exhausted/allocation-failed diagnostic, requested amount and location where retained |
+| Checked overflow or insufficient next charge without configured LimitExceeded | The existing ResourceExhausted incomplete terminal, category `incomplete`, cause `{kind: limit-reached}` only; preserve actual catalog/source/diagnostic and any actual expansion-stop limit name or physical requested amount, without inventing a configured ceiling |
+| Original poison or native invariant failure | The existing failed terminal, category `internal-failure`, actual runtime-invariant/established-invariant-broken cause, code, diagnostic and source; never caller-invalid recording or incomplete-input |
+
+For the Key or Expansion::Key mapping, no ReferenceOutputError SHALL be
+manufactured, and the existing ReferenceOutput arm SHALL NOT be treated as
+handling nested Expansion. Diagnostic projection borrows the actual
+LimitExceeded attempted value and setting. Native-join prefix denial retains the
+original unpaid chunk amount separately from consumed and configured ceiling;
+it SHALL NOT substitute consumed plus amount for the chunk. The existing
+NativeJoinFailure attempted-total projection remains unchanged. No consumed zero,
+absent bound or synthetic requested amount is supplied for another source flavor.
+
+These finite stop forms do not establish a general non-proved omission rule.
+Completed proved, refuted, inconclusive or pending recording results without the
+required native summary remain invalid. Byte-shaped stop payloads grant no native
+provenance: contextual validation SHALL match the original privately retained
+native stop, terminal and accounting before admitting a recording reference.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -370,6 +482,8 @@ instead of reporting a closure that nothing established.
 | FR-990-AC-17 | A compensation registration with no attempts publishes `attempt_outcomes: []`. With a failed attempt at 1, successful recovery at 2 and successful retry at 3, it publishes exactly `[{observation: 1, outcome: failed}, {observation: 3, outcome: successful}]`; equal complete-key attempt replay adds no member. Other obligation kinds omit and reject `attempt_outcomes`. | Test |
 | FR-990-AC-18 | Each `attempt_outcomes` child requires exactly `observation` and `outcome`: a nonnegative integer index and one of `successful`, `failed`, `timed-out`, `pending`. Missing or unknown child members, negative/fractional/string indices, null labels and aggregate recovery labels are rejected. Writers reject an unrecognized outcome instead of emitting a label the shared reader rejects. | Test |
 | FR-990-AC-19 | Complete recording items and complete incremental prefixes carry typed `instance_recovery` facts in exact workflow-instance-key order. A prefix whose original native terminal is declined/incomplete-input carries label `declined`, that terminal's existing typed `cause` and closed `{code,cause,detail}` diagnostic, retains its raw obligations, and omits the whole summary. A complete prefix cannot inherit another prefix's incomplete authority; a generic invalid-input diagnostic supplies no omission exception. | Test |
+
+| FR-990-AC-20 | Original source and genuine-package lifecycle-evidence refusals retain exact ordered independently admitted rows without global, summary or proofs. Recording evidence requires a matching typed Document diagnostic with the equal original recording reference, actual recording path or none and actual evidence pointer; selection evidence requires no document reference, the actual invocation path or none and fully attributed request pointer equal to terminal detail.member, preserving its disposition without result/cause and prefix without label/cause. Item, duplicated-terminal and prefix readers agree. Missing/mismatched document, catalog, details, malformed pointer and supplied global/summary reject; byte admission grants only shape. Same-session standalone and wrapper reads reject forged matching diagnostics over ordinary raw refusals or foreign original selections. Acquisition safe items retain exactly two identity accounting fields and actual pointer/outer locus; extra accounting/backend/proof/result/summary members reject. Actual cancellation, native-join denial, Key or Expansion::Key codec limit, allocation, overflow and poison retain the finite terminal/category/accounting/source forms above; completed missing-summary results reject. No native fact, terminal, zero, empty array or provenance is inferred from candidate JSON. | Test |
 
 ## Dependencies
 
