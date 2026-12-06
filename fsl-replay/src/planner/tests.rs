@@ -1095,6 +1095,40 @@ fn retained_uncertified_proof_serializes_the_original_basis_and_certification() 
     );
 }
 
+#[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-331-AC-87")]
+#[test]
+fn retained_shared_byte_cap_serializes_effective_uncertified_certification() {
+    let source = Arc::new(TerminalValue::Proved {
+        basis: ProofBasis::BoundedComplete { depth: 7 },
+        certification: Certification::Certified,
+    });
+    let original_basis = source.proof_view().expect("original proof").0;
+    let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
+    let (basis, certification) = capped.proof_view().expect("capped proof view");
+    assert!(std::ptr::eq(basis, original_basis));
+    assert_eq!(certification, Certification::Uncertified);
+    assert_eq!(
+        source.proof_view().expect("source proof").1,
+        Certification::Certified
+    );
+
+    let proof = RetainedUncertifiedProof::new(Arc::new(capped))
+        .expect("the effective byte-read proof is uncertified");
+    let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
+
+    assert_eq!(
+        cause.to_wire().expect("wire"),
+        (
+            "cause",
+            json!({
+                "type": "proof-not-certified",
+                "basis": {"type": "bounded-complete", "depth": 7},
+                "certification": "uncertified",
+            })
+        )
+    );
+}
+
 // ---- case 11; FR-492-AC-11; FR-529-AC-11 -----------------------------------
 
 #[trace("TC-1329", "FR-529-AC-11")]
