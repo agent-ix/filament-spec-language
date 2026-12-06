@@ -22,6 +22,16 @@ use ix_trace_rs::trace;
 fn ratio(n: i64, d: i64) -> Rational {
     Rational::new(Integer::from(n), Integer::from(d)).unwrap()
 }
+
+fn assert_cancelled<T: std::fmt::Debug>(
+    result: Result<T, ProbabilityDocumentError>,
+    expected: CancelCause,
+) {
+    let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
+        panic!("expected cancellation {expected:?}, got {result:?}");
+    };
+    assert_eq!(actual, expected);
+}
 pub(super) fn model(cost: &str, initial: i64, target: &str, bound: &str, exit: bool) -> Model {
     let package = "test/cyclic-reward";
     let has_zero_mod = target.contains("1 mod 0 = 0");
@@ -203,10 +213,10 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
     // total is infinite and `<= 0` fails. It is refuted by a replayed finite
     // lower certificate, `(0/1 + 1) * Pr(never target) = 1 > 0`, not settled
     // unsupported (FR-201 cyclic DTMC reward profile; FR-202-AC-35).
-    assert_eq!(
+    assert!(matches!(
         records[0].terminal().expect("a refutation").value(),
-        &fsl_replay::TerminalValue::Refuted
-    );
+        fsl_replay::TerminalValue::Refuted
+    ));
     let found = records[0]
         .probabilistic_counterexample
         .as_ref()
@@ -240,10 +250,10 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         CheckMode::Kernel,
     );
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    assert_eq!(
+    assert!(matches!(
         admit_expected_reward_subject(&system, world.claim("Cost"), limits(), &Cancel::new()),
         Ok(())
-    );
+    ));
     let (_, document) = doc(&world);
     assert_eq!(document.values.len(), 2);
     assert!(accepted(&world, &document));
@@ -267,15 +277,22 @@ fn predicate_undefined_only_after_target_is_not_evaluated() {
         Err(ProbabilityDocumentError::UndefinedPredicate(_))
     ));
     let relevant_system = ModelSystem::new(relevant.subject().simulation).unwrap();
-    assert_eq!(
-        admit_expected_reward_subject(
+    let admitted = admit_expected_reward_subject(
             &relevant_system,
             relevant.claim("Cost"),
             limits(),
             &Cancel::new()
-        ),
-        rejection.map(|_| ())
-    );
+        );
+    let expected = rejection.map(|_| ());
+    match (admitted, expected) {
+        (
+            Err(ProbabilityDocumentError::UndefinedPredicate(actual)),
+            Err(ProbabilityDocumentError::UndefinedPredicate(expected)),
+        ) => assert_eq!(actual, expected),
+        (actual, expected) => {
+            panic!("the native undefined cause is preserved: {actual:?} / {expected:?}");
+        }
+    }
 }
 #[trace("TC-1403", "FR-201-AC-35", "FR-201-AC-37")]
 #[test]
@@ -306,10 +323,7 @@ fn actual_cyclic_reward_budget_and_cancellation_causes_remain_typed() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let control = Cancel::new();
         control.cancel(cause);
-        assert_eq!(
-            check(&world, &bytes, &control, limits()),
-            Err(ProbabilityDocumentError::Cancelled(cause))
-        );
+        assert_cancelled(check(&world, &bytes, &control, limits()), cause);
     }
     let mut narrow = limits();
     narrow.accounting.work_units = 0;
@@ -376,11 +390,7 @@ fn phase_observed_stops_use_original_token_in_every_cyclic_reward_pass() {
                 probe.has_reached(phase),
                 "{phase:?} must be actual before {cause:?}"
             );
-            assert_eq!(
-                result,
-                Err(ProbabilityDocumentError::Cancelled(cause)),
-                "{phase:?}"
-            );
+            assert_cancelled(result, cause);
         }
     }
 }
@@ -576,7 +586,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
             fsl_replay::RewardProbabilityPhase::Progress,
             cause,
         );
-        assert_eq!(
+        assert_cancelled(
             subject.check_cyclic_reward_observing(
                 claims,
                 &item,
@@ -585,7 +595,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
                 &cancel,
                 &mut probe,
             ),
-            Err(ProbabilityDocumentError::Cancelled(cause))
+            cause,
         );
         assert!(probe.has_reached(fsl_replay::RewardProbabilityPhase::Progress));
     }
@@ -607,10 +617,10 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
     assert!(native.positive_infinity_values().is_empty());
     let offered =
         write_probability_proof_document(&dtmc(&native), limits(), &Cancel::new()).unwrap();
-    assert_eq!(
+    assert!(matches!(
         check(&nondeterministic, &offered, &Cancel::new(), limits()),
         Err(ProbabilityDocumentError::Unsupported)
-    );
+    ));
 }
 
 /// The acyclic maximum retains both scheduler choices. False deeper values
