@@ -468,12 +468,13 @@ pub(crate) fn evaluate_policy<H: ClauseSetPolicy + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::{combine, ClauseSetOutcome};
+    use ix_trace_rs::trace;
 
     /// FR-107 "Clause sets": `outcome` is `Incomplete` over everything,
     /// `False` over `Undecided`, `Undecided` over `True`, and `True` for an
     /// empty set. The `Undecided` entries are given here directly
     /// (TC-1039 step 6's clause does not check).
-    #[ix_trace_rs::trace("FR-107-AC-18")]
+    #[trace("FR-107-AC-18")]
     #[test]
     fn the_outcome_combines_verdicts_by_precedence() {
         use ClauseSetOutcome::{False, Incomplete, True, Undecided};
