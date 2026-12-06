@@ -100,16 +100,16 @@ fn the_ten_step_fraction_mean_needs_exactly_the_measured_work_units() {
         TerminalValue::Proved { .. }
     ));
     let short = settle_under(&world, needed - 1);
-    assert_eq!(
-        short.terminal().unwrap().value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+    assert!(matches!(
+        short.terminal().unwrap().value().native_value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits
             },
-            value: needed - 1,
+            value,
             required: None,
-        })
-    );
+        }) if *value == needed - 1
+    ));
 }
 
 /// The checker's reading of a value-free `fraction` document under an edge
