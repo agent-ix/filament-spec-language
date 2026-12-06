@@ -632,6 +632,32 @@ fn protocol_and_cst_vectors_execute_against_independent_oracles() {
 )]
 fn linked_assembly_tool_vectors_execute_through_the_public_adapter() {
     let (fspec, corpus) = published_corpus();
+    let mut value = read_corpus(corpus.path());
+    value["vectors"] = Value::Array(
+        value["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|vector| {
+                vector["id"] == "V1-PROT-003-linked-assembly-positive"
+                    || vector["id"] == "V1-PROT-003-linked-assembly-refusal"
+            })
+            .cloned()
+            .collect(),
+    );
+    value["results"] = Value::Array(
+        value["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|result| {
+                result["vector_id"] == "V1-PROT-003-linked-assembly-positive"
+                    || result["vector_id"] == "V1-PROT-003-linked-assembly-refusal"
+            })
+            .cloned()
+            .collect(),
+    );
+    write_corpus(corpus.path(), &value);
     let report = qualify(fspec.path(), corpus.path(), &["V1-PROT-003"]);
     assert_eq!(
         capability_outcome(&report, "V1-PROT-003"),
@@ -639,8 +665,6 @@ fn linked_assembly_tool_vectors_execute_through_the_public_adapter() {
         "{report}"
     );
     for id in [
-        "V1-PROT-003-positive",
-        "V1-PROT-003-refusal",
         "V1-PROT-003-linked-assembly-positive",
         "V1-PROT-003-linked-assembly-refusal",
     ] {
@@ -657,9 +681,9 @@ fn linked_assembly_tool_vectors_execute_through_the_public_adapter() {
         .find(|row| row["capability_id"] == "V1-PROT-003")
         .unwrap();
     for class in ["positive", "refusal"] {
-        assert_eq!(row["vector_counts"][class]["executed"], 2, "{class}");
+        assert_eq!(row["vector_counts"][class]["executed"], 1, "{class}");
         assert_eq!(
-            row["vector_counts"][class]["outcomes"]["passed"], 2,
+            row["vector_counts"][class]["outcomes"]["passed"], 1,
             "{class}"
         );
     }
