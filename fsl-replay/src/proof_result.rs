@@ -47,6 +47,8 @@ mod plugin_replay;
 #[cfg(test)]
 mod hyper_retention_tests;
 #[cfg(test)]
+mod graph_retention_tests;
+#[cfg(test)]
 mod refusal_value_tests;
 mod retention;
 pub use retention::RetainedUncertifiedProof;
