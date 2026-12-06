@@ -141,11 +141,7 @@ impl RetainedRefinementTraceSettlement {
         let RetainedRefinementTraceStorage::Shared(source) = &self.storage else {
             return None;
         };
-        Some(
-            RetainedRefinementReplayParity::new(Arc::clone(source)).unwrap_or_else(|_| {
-                unreachable!("only an inconclusive result is stored in shared retention")
-            }),
-        )
+        RetainedRefinementReplayParity::new(Arc::clone(source)).ok()
     }
 
     fn retained_bytes() -> usize {
