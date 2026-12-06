@@ -304,7 +304,12 @@ fn direct(bound: i64) -> (fsl_replay::ClosedFormOutcome, fsl_replay::TerminalVal
         &fsl_analyze::schedulability::ScheduleLimits::default(),
         &cancel,
     );
-    let value = fsl_replay::settle(&subject, &outcome, &cancel);
+    let value = fsl_replay::settle(&subject, outcome, &cancel);
+    let outcome = fsl_analyze::schedulability::analyze(
+        &subject,
+        &fsl_analyze::schedulability::ScheduleLimits::default(),
+        &cancel,
+    );
     (outcome, value)
 }
 
@@ -378,7 +383,39 @@ fn registry_route_matches_direct_call() {
     for (index, bound, proved) in [(0, 12, true), (1, 11, false)] {
         let (direct_outcome, direct_value) = direct(bound);
         let record = &outcome.records[index];
-        assert_eq!(record.value(), &direct_value, "bound {bound}");
+        if proved {
+            assert!(
+                matches!(
+                    (&direct_value, record.value()),
+                    (
+                        fsl_replay::TerminalValue::Proved {
+                            basis: fsl_replay::ProofBasis::ClosedForm {
+                                analysis: fsl_replay::ClosedFormAnalysis::FixedPriorityRta
+                            },
+                            certification: fsl_replay::Certification::Certified,
+                        },
+                        fsl_replay::TerminalValue::Proved {
+                            basis: fsl_replay::ProofBasis::ClosedForm {
+                                analysis: fsl_replay::ClosedFormAnalysis::FixedPriorityRta
+                            },
+                            certification: fsl_replay::Certification::Certified,
+                        }
+                    )
+                ),
+                "bound {bound}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    (&direct_value, record.value()),
+                    (
+                        fsl_replay::TerminalValue::Refuted,
+                        fsl_replay::TerminalValue::Refuted
+                    )
+                ),
+                "bound {bound}"
+            );
+        }
         assert_eq!(
             matches!(record.value(), fsl_replay::TerminalValue::Proved { .. }),
             proved,
@@ -390,11 +427,20 @@ fn registry_route_matches_direct_call() {
             "bound {bound}"
         );
         assert_eq!(record.backend().map(|id| id.as_str()), Some("en-7"));
-        assert_eq!(
+        match (
             outcome.closed_form.get(&RequestIndex::new(index)),
-            Some(&direct_outcome),
-            "bound {bound}: the routed evidence is EN-7's"
-        );
+            &direct_outcome,
+        ) {
+            (
+                Some(fsl_replay::ClosedFormOutcome::Schedulable(actual)),
+                fsl_replay::ClosedFormOutcome::Schedulable(expected),
+            ) => assert_eq!(actual, expected, "bound {bound}: EN-7's evidence"),
+            (
+                Some(fsl_replay::ClosedFormOutcome::Miss(actual)),
+                fsl_replay::ClosedFormOutcome::Miss(expected),
+            ) => assert_eq!(actual, expected, "bound {bound}: EN-7's evidence"),
+            _ => panic!("bound {bound}: the routed evidence is EN-7's"),
+        }
     }
     let fsl_replay::ClosedFormOutcome::Miss(fsl_replay::MissEvidence::FixedPriority {
         task,
