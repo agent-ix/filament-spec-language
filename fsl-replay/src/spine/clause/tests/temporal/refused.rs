@@ -64,7 +64,7 @@ fn a_refused_holds_condition_stops_a_bounded_run_with_its_record() {
         0,
     );
     let within = report(finite(Unit::Refusing, "RefusedAfterTrue", &[0, 0, 0]));
-    assert_eq!(outcome(&within), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&within), TemporalVerdict::Holds));
 }
 
 /// FR-327-AC-6, the infinite-trace profile: the same atom over the prefix
@@ -82,7 +82,7 @@ fn a_refused_holds_condition_stops_an_infinite_trace_run_over_a_prefix_and_a_las
         1,
     );
     let within = report(lasso(Unit::RefusingInfinite, "RefusedWhole", 0, &[0, 0]));
-    assert_eq!(outcome(&within), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&within), TemporalVerdict::Holds));
 }
 
 /// FR-327-AC-6, evaluation order: `always[0,2]` over `c.value = 1 and
@@ -96,7 +96,12 @@ fn a_refused_holds_condition_stops_an_infinite_trace_run_over_a_prefix_and_a_las
 #[test]
 fn a_false_activation_before_a_refused_condition_is_the_result() {
     let report = report(finite(Unit::Refusing, "FalseThenRefused", &[0, 1, 2]));
-    assert_eq!(outcome(&report), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&report) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(report.category(), Category::Violation);
     assert_eq!(report.refused_at, None);
     assert!(report.counterexample.is_some());
@@ -169,7 +174,12 @@ fn a_false_activation_before_a_refused_condition_is_the_result_under_the_finite_
         12,
         Some(12),
     ));
-    assert_eq!(outcome(&report), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&report) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(report.refused_at, None);
 }
 
