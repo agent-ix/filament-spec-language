@@ -214,6 +214,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// The authentic checked control slot held by this original program.
     /// Finish is retained separately from the ordinary control table.
+    #[implements("FSpec-FR-737-AC-7")]
     pub fn recording_control_node(
         &self,
         transition: &ProtocolTransition,

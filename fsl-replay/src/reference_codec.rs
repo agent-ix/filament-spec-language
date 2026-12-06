@@ -4324,6 +4324,7 @@ mod tests {
 }
 
 /// Decode already bounded native codec bytes through the existing admitted reader.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub(crate) fn native_json_with_budget(
     bytes: &[u8],
     budget: &mut dyn IntegerDecimalBudget,

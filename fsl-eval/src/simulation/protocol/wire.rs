@@ -163,6 +163,7 @@ pub fn send_record_bytes_with_budget(
 impl<M: super::MemoryModel> super::ProtocolSystem<'_, M> {
     /// Project only an actual retained binder Value through this original
     /// model's admitted typing/value owner. Absent unread binders stay absent.
+    #[implements("FR-120-AC-42", "FSpec-FR-737-AC-7")]
     pub fn recording_bound_record_bytes_with_budget(
         &self,
         transition: &ProtocolTransition,

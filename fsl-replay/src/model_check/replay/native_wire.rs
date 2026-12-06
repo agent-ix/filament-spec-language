@@ -818,6 +818,7 @@ pub struct NativeProtocolPrefixView<'p, M: MemoryModel> {
 impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     /// Compare an actual matched binder record through the original native
     /// typing owner. None preserves genuine absence, including unread CEnd.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn bound_record_matches(
         &self,
         step: usize,
@@ -850,11 +851,13 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     }
 
     /// Admit original work before inspecting the next native entry.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn admit_work(&self, units: u128) -> Result<(), NativeProtocolPrefixRefusal> {
         self.scope
             .charge(filament_contract_model::NativeJoinChargeKind::Work, units)
     }
     /// Admit and reserve a retained vector's actual capacity before growth.
+    #[implements("FR-895-AC-54", "FR-895-AC-57")]
     pub fn reserve_items<T>(
         &self,
         items: &mut Vec<T>,
@@ -865,6 +868,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     }
     /// Admit logical ownership transfer, separate from already funded capacity.
     /// The caller supplies its authentic owner tariff, never a clone estimate.
+    #[implements("FR-895-AC-54", "FR-895-AC-57")]
     pub fn admit_owned_storage(&self, units: u128) -> Result<(), NativeProtocolPrefixRefusal> {
         self.scope.charge(
             filament_contract_model::NativeJoinChargeKind::Storage,
@@ -873,6 +877,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     }
     /// Project a borrowed checked node through its original shared codec and
     /// admitted JSON reader. Codec projection does not grant native authority.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn node_key_json(
         &self,
         node: &filament_exact::NodeKey,
@@ -890,6 +895,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
     /// Compare a built-in codec value with the shared protocol wire spelling
     /// on this same original scope. This proves codec equality only: callers
     /// obtain occurrence authority separately from authenticated native views.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn wire_value_matches<T: fsl_eval::simulation::protocol::ProtocolWireEncode + ?Sized>(
         &self,
         value: &T,
@@ -1616,6 +1622,7 @@ fn verify_native_protocol_owner<M: MemoryModel>(
 /// Admit a pre-prefix native read/retention charge on the genuine original
 /// operation. This does not select an initial state or establish provenance.
 /// The real caller locus is retained unchanged on the first unpaid charge.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn admit_native_protocol_charge<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
