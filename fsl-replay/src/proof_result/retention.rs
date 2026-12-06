@@ -77,7 +77,7 @@ impl RetainedUncertifiedProof {
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-fn shared_storage_bytes<T>() -> usize {
+pub(super) fn shared_storage_bytes<T>() -> usize {
     std::alloc::Layout::new::<(
         std::sync::atomic::AtomicUsize,
         std::sync::atomic::AtomicUsize,
@@ -103,23 +103,42 @@ impl TerminalValue {
         self,
         owner: &mut OutputAdmission,
     ) -> Result<(Self, Self), (Self, OutputAdmissionFailure)> {
-        if let Some(other) = self.retention_handle_or_scalar() {
-            return Ok((self, other));
+        self.split_with_fixed_storage(0, owner)
+    }
+
+    /// Admit the fixed warning-source layout together with the value, before
+    /// either source moves or allocates. Only the sibling warning transaction
+    /// supplies this checked, fixed type layout.
+    pub(super) fn split_with_fixed_storage(
+        self,
+        additional: usize,
+        owner: &mut OutputAdmission,
+    ) -> Result<(Self, Self), (Self, OutputAdmissionFailure)> {
+        let sibling = self.retention_handle_or_scalar();
+        let native_bytes = if sibling.is_some() {
+            0
+        } else if matches!(&self, Self::Incomplete(_)) {
+            shared_storage_bytes::<IncompleteCause>()
+        } else {
+            Self::retention_bytes()
+        };
+        let bytes = native_bytes
+            .checked_add(additional)
+            .expect("the fixed terminal and warning-source layouts fit address space");
+        if bytes != 0 {
+            if let Err(failure) = owner.admit_output_materialization(bytes) {
+                return Err((self, failure));
+            }
+        }
+        if let Some(sibling) = sibling {
+            return Ok((self, sibling));
         }
         if let Self::Incomplete(cause) = self {
-            if let Err(failure) =
-                owner.admit_output_materialization(shared_storage_bytes::<IncompleteCause>())
-            {
-                return Err((Self::Incomplete(cause), failure));
-            }
             let original = Arc::new(cause);
             return Ok((
                 Self::IncompleteShared(Arc::clone(&original)),
                 Self::IncompleteShared(original),
             ));
-        }
-        if let Err(failure) = owner.admit_output_materialization(Self::retention_bytes()) {
-            return Err((self, failure));
         }
         let original = Arc::new(self);
         Ok((Self::Shared(Arc::clone(&original)), Self::Shared(original)))

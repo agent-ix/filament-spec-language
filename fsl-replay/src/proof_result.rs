@@ -50,6 +50,8 @@ mod hyper_retention_tests;
 mod refusal_value_tests;
 mod retention;
 pub use retention::RetainedUncertifiedProof;
+mod warning_retention;
+pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, RetainedWarningSource};
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
@@ -2182,7 +2184,7 @@ pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     /// on a `proved` record alone, or the warning that none ran (FR-290).
     cross_check: Option<CrossCheckRun>,
     /// Non-semantic warnings retained from the model-check settlement.
-    warnings: Vec<RecordedWarning>,
+    warnings: warning_retention::TerminalWarnings,
     /// Completion and original typed causes from only the pair producer.
     load_buffering_diagnostics: Option<D>,
     /// Genuine authority captured at verdict settlement; never read from wire.
@@ -2491,7 +2493,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: false,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         })
@@ -2879,7 +2881,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
@@ -2934,7 +2936,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
@@ -2983,7 +2985,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
@@ -3033,7 +3035,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
@@ -3361,7 +3363,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: false,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
@@ -3397,7 +3399,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: false,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
@@ -3431,7 +3433,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: true,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
@@ -3478,7 +3480,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
             exact_certificate: None,
@@ -3519,7 +3521,7 @@ impl TerminalRecord {
             backend_basis: None,
             disposed: false,
             cross_check: None,
-            warnings: Vec::new(),
+            warnings: Vec::new().into(),
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
@@ -3591,15 +3593,27 @@ impl TerminalRecord {
     pub fn warnings(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         self.warnings
             .iter()
-            .cloned()
             .chain(self.cross_check_warning())
     }
 
     /// Retain the warnings established by the model-check settlement.
     #[implements("FR-226-AC-6")]
     pub(crate) fn with_warnings(mut self, warnings: Vec<RecordedWarning>) -> Self {
-        self.warnings = warnings;
+        self.warnings = warnings.into();
         self
+    }
+
+    /// Forward the original admitted load-buffering warning source.
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub(crate) fn with_retained_warnings(mut self, source: RetainedWarningSource) -> Self {
+        self.warnings = warning_retention::TerminalWarnings::Retained(source);
+        self
+    }
+
+    /// Number of new borrowed warning views the outcome projection materializes.
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    pub(crate) fn retained_warning_count(&self) -> usize {
+        self.warnings.retained_len()
     }
 
     /// Move the admitted stream into this native settlement without cloning pairs.
@@ -3974,7 +3988,7 @@ fn read_backend_provider_envelope_in_context<'a>(
                         (
                             record.load_buffering_diagnostics(),
                             record.warnings.iter().any(|warning| {
-                                matches!(warning, RecordedWarning::LoadBufferingShape { .. })
+                                warning.is_load_buffering()
                             }),
                         )
                     })
@@ -6435,7 +6449,7 @@ mod diagnostic_transport_tests {
             }
             let stream =
                 crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
-                    warnings: Vec::new(),
+                    warnings: Vec::new().into(),
                     cause: cause_record,
                     usage: before,
                 })

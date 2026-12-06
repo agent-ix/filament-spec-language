@@ -406,6 +406,9 @@ pub enum AccountingCompositionReadError<E: std::error::Error + 'static> {
 /// A violation of accounting's identity, applicability or scalar contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AccountingError {
+    /// The originating request cannot fund retained warning comparison/storage.
+    #[error("warning accounting admission refused: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// A native node reference contains an unheld operand or invalid index segment.
     #[error("native accounting requires document-held node operands")]
     NativeReference,
@@ -791,14 +794,24 @@ impl ItemAccounting {
     pub fn push_warning_once(
         &mut self,
         warning: crate::RecordedWarning,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), AccountingError> {
-        if !self
-            .warnings
-            .as_ref()
-            .is_some_and(|warnings| warnings.contains(&warning))
-        {
-            self.push_warning(warning)?;
+        if let Some(warnings) = &self.warnings {
+            for existing in warnings {
+                if existing
+                    .equal_using(&warning, owner)
+                    .map_err(AccountingError::OutputAdmission)?
+                {
+                    return Ok(());
+                }
+            }
         }
+        if warning.is_load_buffering() {
+            owner
+                .admit_output_materialization(std::mem::size_of::<crate::RecordedWarning>())
+                .map_err(AccountingError::OutputAdmission)?;
+        }
+        self.push_warning(warning)?;
         Ok(())
     }
     /// Capture the actual final identity and warnings of an existing terminal owner.
@@ -955,7 +968,7 @@ fn present_nonempty<'de, D: serde::Deserializer<'de>>(
 }
 
 /// The nested outcome view of the same owned accounting data.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct OutcomeAccounting {
     core: Result<Option<ItemAccounting>, AccountingError>,
 }
