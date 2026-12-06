@@ -540,6 +540,21 @@ pub struct ItemDiagnostic {
     detail: serde_json::Map<String, serde_json::Value>,
 }
 
+impl ItemDiagnostic {
+    /// The original disposition code.
+    pub fn code(&self) -> &str {
+        self.code
+    }
+    /// The original disposition cause.
+    pub fn cause(&self) -> &str {
+        self.cause
+    }
+    /// The actual stored disposition detail members.
+    pub fn detail(&self) -> &serde_json::Map<String, serde_json::Value> {
+        &self.detail
+    }
+}
+
 /// The typed cause an item's terminal record carries: its FR-331 spelling in
 /// `kind`, and the members that spelling names.
 #[derive(Debug, Serialize)]
@@ -1308,6 +1323,135 @@ impl ItemCause {
     }
 }
 
+impl ItemCause {
+    /// The original cause kind.
+    pub fn kind_name(&self) -> Option<&str> {
+        self.kind
+    }
+    /// The original provider failure type.
+    pub fn provider_type(&self) -> Option<&str> {
+        self.provider_type
+    }
+    /// The original native catalog code.
+    pub fn native_code(&self) -> Option<&str> {
+        self.code.as_deref()
+    }
+    /// The original native catalog cause.
+    pub fn native_cause(&self) -> Option<&str> {
+        self.cause.as_deref()
+    }
+    /// The actual stored family fields.
+    pub fn fields(&self) -> Option<&serde_json::Value> {
+        self.fields.as_ref()
+    }
+    /// The actual stored source path.
+    pub fn value_path(&self) -> Option<&serde_json::Value> {
+        self.value_path.as_ref()
+    }
+    /// The original source occurrence.
+    pub fn occurrence_index(&self) -> Option<usize> {
+        self.occurrence_index
+    }
+    /// The original cancellation source.
+    pub fn cancellation_source(&self) -> Option<CancelCause> {
+        self.source
+    }
+    /// The original named limit.
+    pub fn limit_name(&self) -> Option<&str> {
+        match self.limit? {
+            CauseLimit::Name(name) => Some(name),
+            CauseLimit::Bytes(_) => None,
+        }
+    }
+    /// The original byte limit.
+    pub fn limit_bytes(&self) -> Option<u64> {
+        match self.limit? {
+            CauseLimit::Bytes(bytes) => Some(bytes),
+            CauseLimit::Name(_) => None,
+        }
+    }
+    /// The original attempted or observed value.
+    pub fn value(&self) -> Option<u64> {
+        self.value
+    }
+    /// The original accounting field.
+    pub fn field(&self) -> Option<&str> {
+        self.field
+    }
+    /// The original setting name.
+    pub fn setting(&self) -> Option<&str> {
+        self.setting
+    }
+    /// The original counter spelling.
+    pub fn counter(&self) -> Option<&str> {
+        self.counter.as_deref()
+    }
+    /// The original bound spelling.
+    pub fn bound(&self) -> Option<&str> {
+        self.bound.as_deref()
+    }
+    /// The original search reason.
+    pub fn search_reason(&self) -> Option<&str> {
+        self.search_reason
+    }
+    /// The original tool-failure defect.
+    pub fn defect(&self) -> Option<&str> {
+        self.defect
+    }
+    /// The original exploration depth.
+    pub fn depth(&self) -> Option<u64> {
+        self.depth
+    }
+    /// The original boundary-state count.
+    pub fn boundary_states(&self) -> Option<u64> {
+        self.boundary_states
+    }
+    /// The original window count and required count.
+    pub fn window_counts(&self) -> (Option<u64>, Option<u64>) {
+        (self.count, self.min_count)
+    }
+    /// The original required-sample spelling.
+    pub fn required(&self) -> Option<&str> {
+        self.required.as_deref()
+    }
+    /// The original lower endpoint.
+    pub fn lower(&self) -> Option<&crate::ExactRational> {
+        self.lower.as_ref()
+    }
+    /// The original upper endpoint.
+    pub fn upper(&self) -> Option<&crate::ExactRational> {
+        self.upper.as_ref()
+    }
+    /// The original text position.
+    pub fn text_position(&self) -> Option<&str> {
+        match self.at.as_ref()? {
+            ItemWhere::Text(text) => Some(text),
+            ItemWhere::Expression(_) => None,
+        }
+    }
+    /// The actual stored expression position.
+    pub fn expression_position(&self) -> Option<&serde_json::Value> {
+        match self.at.as_ref()? {
+            ItemWhere::Expression(value) => Some(value),
+            ItemWhere::Text(_) => None,
+        }
+    }
+    /// The original claim locus.
+    pub fn claim_locus(&self) -> Option<&WireLocus> {
+        match self.locus.as_ref()? {
+            ItemLocus::Claim(value) => Some(value),
+            ItemLocus::Outcome(_) => None,
+        }
+    }
+    /// The original outcome locus.
+    pub fn outcome_locus(&self) -> Option<&OutcomeLocus> {
+        match self.locus.as_ref()? {
+            ItemLocus::Outcome(value) => Some(value),
+            ItemLocus::Claim(_) => None,
+        }
+    }
+}
+
 /// Most outcome items retain the existing nullable cause member. A request
 /// disposition's unsupported item instead carries a diagnostic and omits
 /// cause entirely (FR-286, FSpec FR-331).
@@ -1502,6 +1646,141 @@ impl ProjectedDiagnosticEncoding for crate::RecordedDiagnosticStream {}
 impl<D: ProjectedDiagnosticEncoding + ?Sized> ProjectedDiagnosticEncoding for &D {}
 
 impl<D> OutcomeItem<D> {
+    /// The actual written result, absent for a request disposition.
+    pub fn written_result(&self) -> Option<ItemLabel> {
+        self.result
+    }
+    /// Whether the stored cause member is omitted.
+    pub fn cause_is_omitted(&self) -> bool {
+        matches!(self.cause, ItemCauseMember::Omitted {})
+    }
+    /// The original typed cause, without projecting it again.
+    pub fn cause(&self) -> Option<&ItemCause> {
+        match &self.cause {
+            ItemCauseMember::Present { cause } => cause.as_deref(),
+            ItemCauseMember::Omitted {} => None,
+        }
+    }
+    /// The original disposition diagnostic.
+    pub fn diagnostic(&self) -> Option<&ItemDiagnostic> {
+        self.diagnostic.as_ref()
+    }
+    /// Item-owned diagnostics in their original order.
+    pub fn diagnostics(&self) -> &[OutcomeDiagnostic] {
+        &self.diagnostics
+    }
+    /// The existing native proof basis, when this storage carries one.
+    pub fn native_basis(&self) -> Option<&ProofBasis> {
+        match self.basis.as_ref()? {
+            ProofBasisOutput::Native(basis) => Some(basis),
+            ProofBasisOutput::Funded(basis) => match basis.as_ref() {
+                proof_basis_funding::FundedBasis::Native(basis) => Some(basis),
+                proof_basis_funding::FundedBasis::BoundedSolver { .. } => None,
+            },
+            ProofBasisOutput::SharedSource(source) => source.proof_basis(),
+            ProofBasisOutput::Backend(_) => None,
+        }
+    }
+    /// Whether a proof basis is stored, including a backend or funded solver basis.
+    pub fn has_basis(&self) -> bool {
+        self.basis.is_some()
+    }
+    /// The original cross-check record.
+    pub fn cross_check(&self) -> Option<&CrossCheck> {
+        self.cross_check.as_ref()
+    }
+    /// Borrow the original accounting core and preserve its validation error.
+    pub fn accounting(
+        &self,
+    ) -> Result<Option<&accounting::ItemAccounting>, &accounting::AccountingError> {
+        self.accounting.core()
+    }
+    /// The original temporal position.
+    pub fn position(&self) -> Option<u64> {
+        self.position
+    }
+    /// The original temporal axes.
+    pub fn axes(&self) -> Option<crate::OutcomeAxes> {
+        self.axes
+    }
+    /// The original measured decision.
+    pub fn measured(&self) -> Option<&str> {
+        self.measured
+    }
+    /// Whether a statistical verdict is stored.
+    pub fn has_verdict(&self) -> bool {
+        self.verdict.is_some()
+    }
+    /// The number of original item notes.
+    pub fn note_count(&self) -> usize {
+        self.notes.len()
+    }
+    /// The original reached-limit fields.
+    pub fn reached_limit(&self) -> Option<(&str, u64, &str)> {
+        self.limit_reached
+            .as_ref()
+            .map(|limit| (limit.limit, limit.value, limit.setting))
+    }
+    /// The actual stored native counterexample wire member.
+    pub fn counterexample_wire(&self) -> Option<&serde_json::Value> {
+        match self.counterexample.as_ref()? {
+            VerdictOutput::Native(value) => Some(value),
+            _ => None,
+        }
+    }
+    /// Whether any counterexample representation is stored.
+    pub fn has_counterexample(&self) -> bool {
+        self.counterexample.is_some()
+    }
+    /// The actual stored decisive wire member.
+    pub fn decisive(&self) -> Option<&serde_json::Value> {
+        self.decisive.as_ref()
+    }
+    /// The actual stored separating-witness wire member.
+    pub fn witness(&self) -> Option<&serde_json::Value> {
+        self.witness.as_ref()
+    }
+    /// The actual stored native evidence wire member.
+    pub fn evidence_wire(&self) -> Option<&serde_json::Value> {
+        match self.evidence.as_ref()? {
+            VerdictOutput::Native(value) => Some(value),
+            _ => None,
+        }
+    }
+    /// Whether any evidence representation is stored.
+    pub fn has_evidence(&self) -> bool {
+        self.evidence.is_some()
+    }
+    /// The original checker-accepted certificate document.
+    pub fn certificate_document(&self) -> Option<&serde_json::Value> {
+        self.certificate_document.as_ref()
+    }
+    /// The original typed selected instance.
+    pub fn instance(&self) -> Option<&StateGraphInstance> {
+        match self.instance.as_ref()? {
+            VerdictOutput::Instance(value) => Some(value),
+            _ => None,
+        }
+    }
+    /// The actual stored native selected-instance wire member.
+    pub fn instance_wire(&self) -> Option<&serde_json::Value> {
+        match self.instance.as_ref()? {
+            VerdictOutput::Native(value) => Some(value),
+            _ => None,
+        }
+    }
+    /// Whether any instance representation is stored.
+    pub fn has_instance(&self) -> bool {
+        self.instance.is_some()
+    }
+    /// The original insufficient-window counts.
+    pub fn window_counts(&self) -> (Option<u64>, Option<u64>) {
+        (self.count, self.min_count)
+    }
+    /// The original protocol conformance assessment.
+    pub fn protocol_conformance(&self) -> Option<&ProtocolConformanceOutput> {
+        self.protocol_conformance.as_ref()
+    }
     /// Convert the independently owned diagnostic field while moving all verdict
     /// and evidence fields unchanged. On refusal, return this original holder
     /// and the converter's original failure; no pair, point or cause is copied.
@@ -3465,6 +3744,38 @@ where
 }
 
 impl OutcomeDiagnostic {
+    /// The actual stored diagnostic detail members.
+    pub fn details(&self) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        self.details.as_ref()
+    }
+    /// The original construct name.
+    pub fn construct(&self) -> Option<&str> {
+        self.construct.as_deref()
+    }
+    /// The original declaration name.
+    pub fn declaration(&self) -> Option<&str> {
+        self.declaration.as_deref()
+    }
+    /// The original profile name.
+    pub fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+    /// The original diagnostic text.
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+    /// The original action hint.
+    pub fn hint(&self) -> Option<&str> {
+        self.hint
+    }
+    /// The original authored source label.
+    pub fn source_label(&self) -> Option<SourceLabel> {
+        self.label
+    }
+    /// The original missing-selection kind.
+    pub fn selection(&self) -> Option<hint::MissingSelection> {
+        self.selection
+    }
     /// Project the original codec failure through its catalog pair and native
     /// detail helpers, borrowing its request-owner refusal without replacement.
     /// QSL-3899 requires this transport; no broader funding claim is made.
@@ -4708,6 +5019,59 @@ impl Serialize for OutcomeDocument {
 pub struct OutcomeWriteError(#[from] fsl_foundation::canonical_json::CanonicalJsonError);
 
 impl OutcomeDocument {
+    /// The original published format identifier.
+    pub fn format(&self) -> &str {
+        self.format
+    }
+    /// The operation that produced this document.
+    pub fn operation(&self) -> Operation {
+        self.operation
+    }
+    /// The greatest stage the original operation entered.
+    pub fn last_stage(&self) -> Option<OutcomeStage> {
+        self.last_stage
+    }
+    /// The original typed execute result.
+    pub fn execute_result(&self) -> Option<&ExecuteResult> {
+        match self.result.as_ref()? {
+            OutcomeResult::Execute(result) => Some(result),
+            _ => None,
+        }
+    }
+    /// The original packaged result's byte count and destinations.
+    pub fn packaged_result(&self) -> Option<(usize, Option<&str>, Option<&str>)> {
+        match self.result.as_ref()? {
+            OutcomeResult::Packaged(result) => Some((
+                result.package.bytes,
+                result.package.output.as_deref(),
+                result.package.handoff.as_deref(),
+            )),
+            _ => None,
+        }
+    }
+    /// Whether the original operation stored any result variant.
+    pub fn has_result(&self) -> bool {
+        self.result.is_some()
+    }
+    /// The original requirement entries and registry, without formatting them.
+    pub fn requirement_items(&self) -> Option<(&[serde_json::Value], &serde_json::Value)> {
+        self.requirements
+            .as_ref()
+            .map(|items| (items.entries.as_slice(), &items.registry))
+    }
+    /// Whether the original operation stored generation items.
+    pub fn has_generate_items(&self) -> bool {
+        self.generate.is_some()
+    }
+    /// Whether the original document writes the empty lifecycle members.
+    pub fn empty_lifecycle_members(&self) -> bool {
+        self.empty_lifecycle_members
+    }
+    /// The original Filament fence report.
+    #[cfg(feature = "filament-extraction")]
+    pub fn filament_fences(&self) -> Option<&crate::spine::FenceReport> {
+        self.filament_fences.as_ref()
+    }
     /// This document with `last_stage` (FR-286): the greatest stage it entered.
     #[must_use]
     pub fn with_last_stage(mut self, last_stage: Option<OutcomeStage>) -> Self {
