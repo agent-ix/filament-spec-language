@@ -50,8 +50,11 @@ protocol Review using p over (view: M::Counter) on origin {
 record ReviewEvent {
   process_identity: Integer;
   repository_identity: Integer;
+  repository_revision_identity: Integer;
   case_identity: Integer;
   source_authority_identity: Integer;
+  source_reported_actor_identity: Integer;
+  event_kind_identity: Integer;
   active_source_content_digest: String;
   reviewed_source_content_digest: String;
   attempt_identity: Integer;
@@ -73,7 +76,9 @@ temporal ReviewAccepted using t over (review: ReviewEvent) clock "review-ms" on 
   eventually[0,5] holds(
     review.acknowledged and review.accepted and
     review.process_identity = 11 and review.repository_identity = 12 and
-    review.case_identity = 13 and review.source_authority_identity = 17 and
+    review.repository_revision_identity = 14 and review.case_identity = 13 and
+    review.source_authority_identity = 17 and review.source_reported_actor_identity = 2 and
+    review.event_kind_identity = 1 and
     review.attempt_identity = 15 and review.event_identity = 18 and
     review.github_event_identity = 21 and review.linear_event_identity = 22 and
     review.relay_event_identity = 23 and review.gate_event_identity = 24 and
@@ -88,6 +93,21 @@ temporal ReviewAccepted using t over (review: ReviewEvent) clock "review-ms" on 
 }
 
 fn event(variant: EventVariant) -> Value {
+    let event_kind = if matches!(variant, EventVariant::Receipt) {
+        2
+    } else {
+        1
+    };
+    let repository_revision = if matches!(variant, EventVariant::WrongRevision) {
+        99
+    } else {
+        14
+    };
+    let attempt = if matches!(variant, EventVariant::WrongAttempt) {
+        99
+    } else {
+        15
+    };
     let (
         author,
         reviewer,
@@ -231,16 +251,32 @@ fn event(variant: EventVariant) -> Value {
             true,
             true,
         ),
+        EventVariant::WrongRevision | EventVariant::WrongAttempt => (
+            1,
+            2,
+            ACTIVE_SOURCE_CONTENT_DIGEST,
+            ACTIVE_SOURCE_CONTENT_DIGEST,
+            17,
+            18,
+            21,
+            false,
+            false,
+            true,
+            true,
+        ),
     };
     json!({
         "position": {"sample": {
             "process_identity": {"integer": "11"},
             "repository_identity": {"integer": "12"},
+            "repository_revision_identity": {"integer": repository_revision.to_string()},
             "case_identity": {"integer": "13"},
             "source_authority_identity": {"integer": source_authority.to_string()},
+            "source_reported_actor_identity": {"integer": reviewer.to_string()},
+            "event_kind_identity": {"integer": event_kind.to_string()},
             "active_source_content_digest": {"kind": "string", "text": active_digest},
             "reviewed_source_content_digest": {"kind": "string", "text": reviewed_digest},
-            "attempt_identity": {"integer": "15"},
+            "attempt_identity": {"integer": attempt.to_string()},
             "event_identity": {"integer": event_identity.to_string()},
             "github_event_identity": {"integer": github_event.to_string()},
             "linear_event_identity": {"integer": "22"},
@@ -269,6 +305,8 @@ enum EventVariant {
     AcceptedReassignment,
     WrongSourceEvent,
     WrongSourceAuthority,
+    WrongRevision,
+    WrongAttempt,
 }
 
 fn request(
@@ -431,7 +469,7 @@ fn quire_role_binding(role: &str, classification: &str) -> Value {
 }
 
 #[test]
-#[trace("FR-1050-AC-1", "FR-1050-AC-7")]
+#[trace("FR-1050-AC-1", "FR-1050-AC-7", "FR-1050-AC-11")]
 fn an_embedded_review_trace_keeps_source_identity_and_repeats_deterministically() {
     let first_dir = tempfile::tempdir().expect("first case directory");
     let first = result(first_dir.path(), EventVariant::Qualified, 3, false, false);
@@ -469,8 +507,11 @@ fn an_embedded_review_trace_keeps_source_identity_and_repeats_deterministically(
     for field in [
         "process_identity",
         "repository_identity",
+        "repository_revision_identity",
         "case_identity",
         "source_authority_identity",
+        "source_reported_actor_identity",
+        "event_kind_identity",
         "active_source_content_digest",
         "reviewed_source_content_digest",
         "attempt_identity",
@@ -740,7 +781,13 @@ fn classifications_are_preserved_and_only_effective_binds_a_checked_protocol_rol
 }
 
 #[test]
-#[trace("FR-1050-AC-2", "FR-1050-AC-3", "FR-1050-AC-5", "FR-1050-AC-6")]
+#[trace(
+    "FR-1050-AC-2",
+    "FR-1050-AC-3",
+    "FR-1050-AC-5",
+    "FR-1050-AC-6",
+    "FR-1050-AC-11"
+)]
 fn receipt_late_self_review_stale_revision_and_unaccepted_reassignment_do_not_qualify() {
     for (variant, stamp, description) in [
         (EventVariant::Receipt, 2, "receipt is not acknowledgement"),
@@ -783,6 +830,16 @@ fn receipt_late_self_review_stale_revision_and_unaccepted_reassignment_do_not_qu
             EventVariant::WrongSourceAuthority,
             3,
             "unbound source authority identity does not qualify",
+        ),
+        (
+            EventVariant::WrongRevision,
+            3,
+            "wrong repository revision does not qualify with identical bytes",
+        ),
+        (
+            EventVariant::WrongAttempt,
+            3,
+            "wrong attempt does not qualify with identical bytes",
         ),
     ] {
         let directory = tempfile::tempdir().expect("case directory");
