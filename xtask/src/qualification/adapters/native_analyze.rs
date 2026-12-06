@@ -19,6 +19,7 @@ pub(super) fn execute(
 }
 
 /// Recording qualification also accepts the original listed package handoff.
+#[implements("FR-350-AC-73")]
 pub(super) fn execute_recording(
     inputs: &Inputs<'_>,
     file: &InputFile,
@@ -29,6 +30,7 @@ pub(super) fn execute_recording(
     execute_selected(inputs, file, bytes, operands, analysis, true)
 }
 
+#[implements("FR-350-AC-27", "FR-350-AC-73", "FR-567-AC-12")]
 #[ix_trace_rs::string_edge]
 fn execute_selected(
     inputs: &Inputs<'_>,

@@ -4,6 +4,7 @@
 use fsl_command::unique_json::Deep;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::{OutcomeDocumentRead, OutcomeReadError, RecordingResultCause};
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -33,6 +34,7 @@ enum Item<'a> {
     },
 }
 
+#[implements("FR-350-AC-73", "FR-350-AC-74", "FR-350-AC-75")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
@@ -60,6 +62,7 @@ pub(super) fn execute(
     })
 }
 
+#[implements("FR-350-AC-74", "FR-350-AC-75")]
 fn read_projection(bytes: &[u8]) -> Result<Option<Value>, Failure> {
     let outcome = fsl_replay::read_outcome_document(bytes).map_err(read_failure)?;
     if outcome.operation() != fsl_replay::Operation::Analyze {
@@ -68,6 +71,7 @@ fn read_projection(bytes: &[u8]) -> Result<Option<Value>, Failure> {
     project(&outcome)
 }
 
+#[implements("FR-350-AC-74", "FR-350-AC-75")]
 #[ix_trace_rs::string_edge]
 fn project(outcome: &OutcomeDocumentRead) -> Result<Option<Value>, Failure> {
     let mut items = Vec::new();
@@ -123,6 +127,7 @@ fn project(outcome: &OutcomeDocumentRead) -> Result<Option<Value>, Failure> {
         .map_err(|error| Failure::decode("", error.to_string()))
 }
 
+#[implements("FR-350-AC-75")]
 fn read_failure(error: OutcomeReadError) -> Failure {
     let message = error.to_string();
     let (cause, pointer) = match error {
