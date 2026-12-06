@@ -1957,7 +1957,8 @@ impl ReportedInconclusiveCause<'_> {
 }
 
 impl TerminalValue {
-    /// Borrow the original verdict through any storage-only shared handles.
+    /// Borrow the effective storage through shared handles. A proof-cap leaf
+    /// remains visible; proof_view supplies its basis and effective certification.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn native_value(&self) -> &Self {
         let mut value = self;
@@ -2906,6 +2907,7 @@ impl TerminalRecord {
         "FR-1052-AC-5"
     )]
     #[implements("FSpec-FR-331-AC-8")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub fn require_certified(
         mut self: Box<Self>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -2913,10 +2915,10 @@ impl TerminalRecord {
         if self.value.category() != Category::Success {
             return Ok(self);
         }
-        let TerminalValue::Proved { certification, .. } = self.value.native_value() else {
+        let Some((_, certification)) = self.value.proof_view() else {
             return Ok(self);
         };
-        if !CertificationPolicy::RequireCertified.withholds(*certification) {
+        if !CertificationPolicy::RequireCertified.withholds(certification) {
             return Ok(self);
         }
         // Moving this field out of its Box and restoring it on both paths
