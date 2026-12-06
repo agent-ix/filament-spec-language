@@ -637,87 +637,140 @@ mod tests {
         Some((CertificateRule::Malformed, locus))
     }
 
+    fn comparison_owner() -> fsl_foundation::budget::OutputAdmission {
+        fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            },
+        )
+    }
+
+    fn assert_shape_rejection(
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+        actual: Option<(CertificateRule, CertificateLocus)>,
+        expected: Option<(CertificateRule, CertificateLocus)>,
+    ) {
+        match (actual, expected) {
+            (None, None) => {}
+            (Some((actual_rule, actual)), Some((expected_rule, expected))) => {
+                assert_eq!(actual_rule, expected_rule);
+                match (actual, expected) {
+                    (CertificateLocus::ModelKey(actual), CertificateLocus::ModelKey(expected)) => {
+                        assert_eq!(
+                            filament_exact::compare_bytes_with_funding(
+                                actual.as_bytes(),
+                                expected.as_bytes(),
+                                &mut |event| owner.admit_value_funding(event)
+                            )
+                            .unwrap(),
+                            std::cmp::Ordering::Equal
+                        )
+                    }
+                    (
+                        CertificateLocus::Entry { index: actual },
+                        CertificateLocus::Entry { index: expected },
+                    ) => assert_eq!(actual, expected),
+                    (actual, expected) => {
+                        panic!("different certificate loci: {actual:?}, expected {expected:?}")
+                    }
+                }
+            }
+            (actual, expected) => panic!(
+                "different certificate rejection presence: {actual:?}, expected {expected:?}"
+            ),
+        }
+    }
+
     /// FR-169's `Malformed` rule, applied before any recomputation: an
     /// unsorted or duplicated closure, a rank naming no closure state, an
     /// unsorted rank and a count above 2 each reject at their entry.
     #[trace("TC-644")]
     #[test]
     fn malformed_entries_reject_before_recomputation() {
+        let mut comparison = comparison_owner();
         let closure = vec![key(1), key(2)];
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(
                 Carried::Ranks,
                 StateGraphCertificate {
                     closure: vec![key(2), key(1)],
                     ..StateGraphCertificate::default()
-                }
+                },
             ),
-            malformed_at(CertificateLocus::ModelKey(key(1)))
+            malformed_at(CertificateLocus::ModelKey(key(1))),
         );
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(
                 Carried::Ranks,
                 StateGraphCertificate {
                     closure: vec![key(1), key(1)],
                     ..StateGraphCertificate::default()
-                }
+                },
             ),
-            malformed_at(CertificateLocus::ModelKey(key(1)))
+            malformed_at(CertificateLocus::ModelKey(key(1))),
         );
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(
                 Carried::Ranks,
                 StateGraphCertificate {
                     closure: closure.clone(),
                     ranks: vec![(0, 1), (2, 0)],
                     counts: Vec::new(),
-                }
+                },
             ),
-            malformed_at(CertificateLocus::Entry { index: 2 })
+            malformed_at(CertificateLocus::Entry { index: 2 }),
         );
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(
                 Carried::Ranks,
                 StateGraphCertificate {
                     closure: closure.clone(),
                     ranks: vec![(1, 0), (0, 1)],
                     counts: Vec::new(),
-                }
+                },
             ),
-            malformed_at(CertificateLocus::ModelKey(key(1)))
+            malformed_at(CertificateLocus::ModelKey(key(1))),
         );
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(
                 Carried::Counts,
                 StateGraphCertificate {
                     closure: closure.clone(),
                     ranks: Vec::new(),
                     counts: vec![(1, 3, 0)],
-                }
+                },
             ),
-            malformed_at(CertificateLocus::ModelKey(key(2)))
+            malformed_at(CertificateLocus::ModelKey(key(2))),
         );
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(
                 Carried::Ranks,
                 StateGraphCertificate {
                     closure: closure.clone(),
                     ranks: vec![(0, 1), (1, 0)],
                     counts: Vec::new(),
-                }
+                },
             ),
-            None
+            None,
         );
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(
                 Carried::Counts,
                 StateGraphCertificate {
                     closure,
                     ranks: Vec::new(),
                     counts: vec![(0, 1, 1), (1, 2, 0)],
-                }
+                },
             ),
-            None
+            None,
         );
     }
 
@@ -727,28 +780,32 @@ mod tests {
     #[trace("TC-644", "FR-169-AC-15")]
     #[test]
     fn the_other_forms_list_is_malformed_in_stored_order() {
+        let mut comparison = comparison_owner();
         let both = || StateGraphCertificate {
             closure: vec![key(1), key(2)],
             ranks: vec![(1, 0)],
             counts: vec![(0, 1, 1)],
         };
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(Carried::Ranks, both()),
-            malformed_at(CertificateLocus::ModelKey(key(1)))
+            malformed_at(CertificateLocus::ModelKey(key(1))),
         );
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(Carried::Counts, both()),
-            malformed_at(CertificateLocus::ModelKey(key(2)))
+            malformed_at(CertificateLocus::ModelKey(key(2))),
         );
-        assert_eq!(
+        assert_shape_rejection(
+            &mut comparison,
             at(
                 Carried::Ranks,
                 StateGraphCertificate {
                     ranks: vec![(2, 0)],
                     ..both()
-                }
+                },
             ),
-            malformed_at(CertificateLocus::Entry { index: 2 })
+            malformed_at(CertificateLocus::Entry { index: 2 }),
         );
     }
 
@@ -758,6 +815,7 @@ mod tests {
     #[trace("TC-1197", "FR-169-AC-14")]
     #[test]
     fn a_closure_entry_that_is_no_state_key_is_malformed() {
+        let mut comparison = comparison_owner();
         let spaced = [b" ".as_slice(), key(2).as_bytes()].concat();
         for bytes in [b"not-a-state-key".to_vec(), b"2".to_vec(), spaced] {
             let entry = StateKey::from_canonical_bytes(bytes);
@@ -765,9 +823,10 @@ mod tests {
                 closure: vec![entry.clone(), key(3)],
                 ..StateGraphCertificate::default()
             };
-            assert_eq!(
+            assert_shape_rejection(
+                &mut comparison,
                 at(Carried::Ranks, certificate),
-                malformed_at(CertificateLocus::ModelKey(entry))
+                malformed_at(CertificateLocus::ModelKey(entry)),
             );
         }
     }
