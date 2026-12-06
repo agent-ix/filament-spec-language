@@ -175,6 +175,40 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
     }
 }
 
+/// A protocol witness codec refusal keeps its catalog pair and request-owner
+/// counters on the replay refusal rather than being collapsed into a fault.
+#[trace("FR-531-AC-69", "FR-286-AC-43")]
+#[test]
+fn witness_codec_refusal_preserves_native_admission_diagnostic() {
+    use fsl_foundation::budget::OutputAdmissionFailure;
+
+    let refusal = ReplayRefusal::WitnessCodec(crate::CauseCodecError::OutputAdmission(
+        OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        },
+    ));
+    assert_eq!(refusal.code(), Code::ResourceExhausted);
+    assert_eq!(refusal.cause(), Some("insufficient-next-charge"));
+    assert!(matches!(
+        refusal.output_admission_failure(),
+        Some(OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        })
+    ));
+    assert_eq!(refusal.native_allocation_requested(), None);
+
+    let allocation = ReplayRefusal::WitnessCodec(crate::CauseCodecError::ProofBasisAllocation {
+        requested: 4096,
+    });
+    assert_eq!(allocation.code(), Code::ResourceExhausted);
+    assert_eq!(allocation.cause(), Some("allocation-failed"));
+    assert_eq!(allocation.native_allocation_requested(), Some(4096));
+}
+
 /// Replay materialization keeps the allocator and reservation-size leaves
 /// distinct while using their existing catalog pairs.
 #[trace("FR-259-AC-6", "FR-259-AC-7")]
