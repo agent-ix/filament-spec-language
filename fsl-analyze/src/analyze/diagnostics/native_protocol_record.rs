@@ -157,9 +157,10 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = system.model().native_protocol_session_policy();
-    let outcome = record.outcome_item_using(system.model().source_package());
+    let outcome = record.outcome_item_using(system.model().source_package(), output_owner);
     consume_prepared_record(record, outcome, || {
         if applicable {
             let (stream, output) = diagnostics.produce_with_output(
@@ -187,9 +188,10 @@ pub(in crate::analyze) fn consume_protocol_preparation(
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = preparation.model().native_protocol_session_policy();
-    let outcome = record.outcome_item_using(preparation.model().source_package());
+    let outcome = record.outcome_item_using(preparation.model().source_package(), output_owner);
     consume_prepared_record(record, outcome, || {
         if applicable {
             let (stream, output) = diagnostics.produce_preparation_with_output(
@@ -217,9 +219,10 @@ pub(in crate::analyze) fn consume_model_prepared_protocol(
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = model.native_protocol_session_policy();
-    let outcome = record.outcome_item_using(model.source_package());
+    let outcome = record.outcome_item_using(model.source_package(), output_owner);
     consume_prepared_record(record, outcome, || {
         if applicable {
             (
@@ -242,8 +245,9 @@ pub(in crate::analyze) fn consume_unprepared_protocol(
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
-    let outcome = record.outcome_item_using(None);
+    let outcome = record.outcome_item_using(None, output_owner);
     consume_prepared_record(record, outcome, || {
         (
             applicable.then(|| diagnostics.produce_unavailable_context(identity, session)),

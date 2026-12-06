@@ -4602,14 +4602,16 @@ impl AnalyzeRecord {
     pub fn outcome_item(
         mut self,
         package: &CheckedPackage,
+        output_owner: &mut OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
-        self.outcome_item_using(Some(package))
+        self.outcome_item_using(Some(package), output_owner)
     }
 
     #[implements("FR-286-AC-14")]
     fn outcome_item_using(
         &mut self,
         package: Option<&CheckedPackage>,
+        output_owner: &mut OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         let kind = self
             .counterexample()
@@ -4626,7 +4628,9 @@ impl AnalyzeRecord {
         };
         Some(
             wire.map_err(OutcomeItemError::from)
-                .and_then(|wire| OutcomeItem::from_analyze(terminal, wire, undefined))
+                .and_then(|wire| {
+                    OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner)
+                })
                 .map(|item| match &self.protocol_conformance {
                     Some(output) => item.with_protocol_conformance(output.clone()),
                     None => item,
