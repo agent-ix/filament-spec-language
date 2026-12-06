@@ -1297,8 +1297,24 @@ mod counter_tests {
         }
     }
 
+    /// Four model states, two bindings and one atom need eight cached reads.
+    /// Spill mode reads each binding at the initial state and eight returned
+    /// successors instead, while exploring the same four states and eight edges.
     #[test]
-    #[trace("NFR-141-AC-10")]
+    #[trace("NFR-141-AC-31")]
+    fn safety_atom_counts_distinguish_cached_and_spilled_reads() {
+        let parser = ParserContext::new();
+        let safety = ring_safety(2, 2, &parser).expect("builds");
+        let cached = run_safety(&safety, false).expect("cached safety run holds");
+        let repeated = run_safety(&safety, false).expect("repeated safety run holds");
+        let spilled = run_safety_spill(&safety, false).expect("spilled safety run holds");
+        assert_eq!(cached, (work(4, 8), 8));
+        assert_eq!(repeated, cached);
+        assert_eq!(spilled, (work(4, 8), 18));
+    }
+
+    #[test]
+    #[trace("NFR-141-AC-31")]
     fn smallest_size_counter_totals_are_fixed() {
         let parser = ParserContext::new();
         let ring = ring_state_graph(2, 2, false, &parser).expect("builds");
@@ -1315,7 +1331,7 @@ mod counter_tests {
         let (_, atoms) = run_safety(&safety, false).expect("runs");
         assert_eq!(
             fingerprint(&safety, atoms).expect("counts"),
-            counters(4, 8, 9, 18, 4)
+            counters(4, 8, 9, 8, 4)
         );
         let liveness = ring_liveness(2, 2, &parser).expect("builds");
         let (_, atoms) = run_liveness(&liveness).expect("runs");

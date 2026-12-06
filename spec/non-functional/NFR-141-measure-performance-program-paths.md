@@ -22,6 +22,9 @@ acceptance criterion below, and compare candidate B with current
 `origin/main` A using live measurements from the same session as specified in
 `fsl-bench/BENCHMARKING.md`. Stored measurements are not thresholds.
 
+When safety atom-count checks run, the FSL benchmark harness SHALL count
+the executed letter-reader calls in each measured safety run under NFR-141-AC-31.
+
 ## Scope
 
 This requirement defines the benchmark inputs and acceptance criteria for the
@@ -33,6 +36,11 @@ used where a ticket gives no fixed numeric target; no historical measurement
 is a threshold. QSL-2894's emission memory ceilings (NFR-141-AC-29) are fixed
 targets that ticket sets from the per-step byte budget of the structure the
 emission holds, not measurements carried forward.
+
+The deterministic workload-counter check in AC-31 covers the existing
+two-object, two-value ring safety fixture under cached and exact-spill
+search. Its hand-counted operation totals are correctness checks independent
+of live A/B timing measurements.
 
 ## Rationale
 
@@ -95,6 +103,7 @@ change; no axis result SHALL be selectively replaced.
 | NFR-141-AC-27, hybrid replay class walk | Visited nodes, named children and path operations on left-nested `HybridTerm` and `Exp` chains at 5,000, 10,000 and 20,000 nodes; behavior at depth 100,000 on a 512 KiB stack | The shared `filament-walk` toolkit enters/exits each node once; each node names at most three children; term-path storage is linear without per-child prefix cloning; identical first unsupported construct, preorder, form and `TermLocus`; both walkers complete depth 100,000 without depth refusal | Deterministic visit/child/path-operation counters, bounded recursive-oracle comparisons of branching, conditional and call behavior including locus, and isolated 100,000-depth small-stack test |
 | NFR-141-AC-28, strict-reader and replay memory | Read-stage allocation peak per step divided by emitted wire bytes per step with the checked graph, emitted bytes and evidence retained at 2,500 and 5,000 Sum and Lets steps; process peak RSS for the 100,000-step package and replay tests | Read-stage peak per step is at most 7.5 × emitted wire bytes per step; both 100,000-step process peaks are at most 10.0 GB | Allocation-counter class test with retained FSL objects and three isolated live A/B process-RSS runs per 100,000-step test |
 | NFR-141-AC-29, emission memory | Allocation-counter live peak while emitting, heap the returned emission retains and bytes allocated, each per step, for Sum and Lets at 2,500 and 5,000 steps | Sum: peak at most 38,600 B, retained at most 7,900 B, allocated at most 375,000 B; Lets: at most 69,800 B, 15,900 B and 640,000 B | Allocation-counter class test |
+| NFR-141-AC-31, safety atom work | Actual letter-reader calls for the two-object, two-value ring with one atom and two bindings | Four states and eight edges in both modes; eight cached atom calls, eighteen exact-spill atom calls; fresh cached repetition has identical work and calls | Test |
 
 ## Acceptance Criteria
 
@@ -130,6 +139,7 @@ change; no axis result SHALL be selectively replaced.
 | NFR-141-AC-28 | For QSL-2894's strict-reader memory cost group, the class test reads emitted Sum and Lets packages at 2,500 and 5,000 steps while retaining the checked graph, emitted package bytes and evidence across the strict read. At each size and for each family, the allocation-counter peak during the read divided by the emitted wire bytes per step is at most 7.5, which leaves less than the 17% growth caused by a second full-wire-sized buffer. The 100,000-step package and replay tests each run three times in isolation; every run's process peak RSS is at most 10.0 GB, and the test outcomes and admitted package data remain unchanged. | Retained-object allocation-counter test and three isolated live A/B RSS runs for each 100,000-step test |
 | NFR-141-AC-29 | For QSL-2894's emission memory cost group, the class test emits Sum and Lets packages at 2,500 and 5,000 steps. The ceilings below are fixed targets set by QSL-2894 from the per-step byte budget of what the emission holds (one canonical body, one node record and one source-map entry per step), not measurements carried forward. Per step, the allocation-counter live peak, the heap the returned emission retains and the bytes allocated are at most 38,600 B, 7,900 B and 375,000 B for Sum and 69,800 B, 15,900 B and 640,000 B for Lets; the retained heap is at most 2.5 times the emitted wire bytes; and doubling the steps raises the bytes allocated per step by at most 10%. The final encode holds each typed node body as its canonical bytes rather than as its typed term, and the package source map holds a node with one occurrence without an ordered tree. The emitted bytes are those the typed terms encode (FSpec FR-322-AC-553). | Allocation-counter class test |
 | NFR-141-AC-30 | For QSL-1928, a request-local package input parses each supplied package document at most once across command intake, replay and concurrent admissions; every successful admission reuses the parsed document, while existing identity and limit refusals remain unchanged. | Focused sequential and concurrent parse-count tests |
+| NFR-141-AC-31 | For the safety fixture below, `atom_evaluations` counts the `ModelLetters::atom` calls executed by each measured run. For the existing two-object, two-value ring safety fixture with one atom and two bindings, a cached run reports four states, eight edges and eight atom calls: one call per canonical model state and binding. An exact-spill run reports the same four states and eight edges, with eighteen atom calls: both bindings are read at the initial state and at each of the eight returned successors. A fresh repeated cached run reports the same graph work and eight atom calls. | Test |
 
 ## Verification
 
@@ -137,6 +147,9 @@ The named generators and sizes above are part of the benchmark contract. The
 benchmark gate records each AC's correctness result and the live A/B evidence
 required by `fsl-bench/BENCHMARKING.md`; a missing axis, size, metric, restored
 scope condition, or failed threshold fails that AC.
+
+Verify AC-31 with deterministic counters from the executed letter-reader
+calls and the stated per-mode graph-work and atom-call hand oracles.
 
 For QSL-1919, build baseline A for AC-1 through AC-3 from the `origin/main`
 production sources with only the benchmark-only `fsl-bench` patch; do not change
