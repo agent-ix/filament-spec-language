@@ -826,6 +826,8 @@ mod tests {
                 certification: Certification::Certified,
             },
         ] {
+            let category = value.category();
+            let certification = value.certification();
             let original = Box::new(TerminalRecord::with_backend(
                 RequestIndex::new(1),
                 BackendId::new("backend"),
@@ -836,7 +838,44 @@ mod tests {
                 .require_certified(&mut empty)
                 .expect("non-withheld records do not allocate");
             assert!(std::ptr::eq(returned.as_ref(), address));
+            assert_eq!(returned.value().category(), category);
+            assert_eq!(returned.value().certification(), certification);
         }
         assert_eq!(empty.output_bytes(), 0);
+    }
+
+    #[test]
+    #[trace("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
+    fn retained_certification_source_rejects_certified_and_nonproof_unchanged() {
+        let TerminalValue::Proved { basis, .. } = uncertified_proof() else {
+            unreachable!()
+        };
+        let certified = TerminalValue::Proved {
+            basis,
+            certification: Certification::Certified,
+        };
+        let mut output = owner(65536);
+        for value in [certified, original()] {
+            let (value, sibling) = value
+                .try_split_for_retention(&mut output)
+                .expect("admit actual source once");
+            let TerminalValue::Shared(source) = value else {
+                panic!("the dynamic fixture retains its original source")
+            };
+            let identity = Arc::as_ptr(&source);
+            let used = output.output_bytes();
+            let returned = RetainedUncertifiedProof::new(source)
+                .expect_err("only a withheld proof yields this cause");
+            assert!(std::ptr::eq(returned.as_ref(), identity));
+            assert!(std::ptr::eq(
+                returned.native_value(),
+                sibling.native_value()
+            ));
+            assert_eq!(
+                output.output_bytes(),
+                used,
+                "validation neither allocates nor resets admission"
+            );
+        }
     }
 }
