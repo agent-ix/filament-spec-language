@@ -319,6 +319,9 @@ pub enum ProductClosureRefusal {
     /// A budget or cancellation stopped product reconstruction.
     #[error("hyper product certificate recomputation stopped")]
     Stopped(IncompleteCause),
+    /// Model settlement preserved a source refusal from funded replay output.
+    #[error(transparent)]
+    Settlement(#[from] crate::ModelCheckSettlementError),
     /// The product's clause evaluation produced a semantic incomplete result.
     #[error("hyper product clause evaluation is semantically incomplete")]
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
@@ -348,6 +351,7 @@ impl ProductClosureRefusal {
         match self {
             Self::NativeConstruction(stop) => stop.allocation_requested,
             Self::Admission(failure) => failure.allocation_requested(),
+            Self::Settlement(error) => error.native_allocation_requested(),
             Self::Stopped(_)
             | Self::FamilyIncomplete(_)
             | Self::Input(_)
