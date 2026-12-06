@@ -235,14 +235,19 @@ fn native_premise_presence_reaches_structural_keys() {
         (3, "role_knowledge"),
     ] {
         let record = &settled.records[index];
-        assert_eq!(
-            record.value(),
-            &fsl_replay::TerminalValue::Inconclusive(
-                fsl_replay::InconclusiveCause::ProtocolAnalysis(
-                    fsl_replay::protocol_analysis::InconclusiveCause::PremiseNotStated { member }
-                )
+        let is_expected_cause = |value: &fsl_replay::TerminalValue| {
+            matches!(
+                value,
+                fsl_replay::TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::ProtocolAnalysis(
+                        fsl_replay::protocol_analysis::InconclusiveCause::PremiseNotStated {
+                            member: actual,
+                        }
+                    )
+                ) if actual == &member
             )
-        );
+        };
+        assert!(is_expected_cause(record.value()));
         let fsl_replay::TerminalValue::Inconclusive(
             fsl_replay::InconclusiveCause::ProtocolAnalysis(cause),
         ) = record.value()
@@ -257,7 +262,7 @@ fn native_premise_presence_reaches_structural_keys() {
                 ),
             };
         let settlement = fsl_replay::protocol_analysis::ProtocolAnalysisSettlement::of(&result);
-        assert_eq!(&settlement.value, record.value());
+        assert!(is_expected_cause(&settlement.value));
         let wire = fsl_replay::spine::ProtocolAnalysisRecord::new(result.key, &settlement, None)
             .expect("native key and settlement have a protocol wire record")
             .to_bytes()
