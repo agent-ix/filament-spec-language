@@ -4920,7 +4920,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             )?;
         }
         for (instance_ordinal, instance) in &state.instances {
-            scope.work(instance.registrations.len().saturating_add(1))?;
+            scope.work(instance.lifecycle.registrations.len().saturating_add(1))?;
             scope.push(
                 &mut control,
                 (
@@ -4991,11 +4991,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     units.saturating_add(step.text_len()).saturating_add(2)
                 });
                 let tree_height =
-                    (usize::BITS - instance.compensating.len().leading_zeros()) as usize;
+                    (usize::BITS - instance.lifecycle.compensating.len().leading_zeros()) as usize;
                 scope.work(
                     path_work.saturating_mul(tree_height.saturating_mul(2).saturating_add(1)),
                 )?;
-                if let Some(compensating) = instance.compensating.get(path) {
+                if let Some(compensating) = instance.lifecycle.compensating.get(path) {
                     let registered = &compensating.registration;
                     let key = match self.program.template(registered.template) {
                         Ok(template) => Part::Identity(Id::RegistrationParts(
@@ -5133,7 +5133,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     ),
                 )?;
             }
-            for (key, registration) in &instance.registrations {
+            for (key, registration) in &instance.lifecycle.registrations {
                 scope.work(1)?;
                 let Ok(template) = self.program.template(key.template) else {
                     scope.push(
@@ -5201,14 +5201,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     ),
                 )?;
             }
-            for at in &instance.committed {
+            for at in &instance.lifecycle.committed {
                 scope.work(1)?;
                 scope.push(&mut control,(
                     tag!("commit", "instance" => ordinal(*instance_ordinal), "node" => node(*at,"a commit node")),
                     tag!("commit-state", "occurred" => Part::Bool(true)),
                 ))?;
             }
-            for (thread, compensating) in &instance.compensating {
+            for (thread, compensating) in &instance.lifecycle.compensating {
                 scope.work(1)?;
                 if let Some(attempt) = &compensating.attempt {
                     scope.push(
@@ -5266,8 +5266,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             for (index, replicated) in self.program.replicated.iter().enumerate() {
                 scope.work(1)?;
                 let mut instances = Vec::new();
-                scope.work((usize::BITS - instance.roles.len().leading_zeros()) as usize + 1)?;
-                if let Some(objects) = instance.roles.get(&index) {
+                scope.work((usize::BITS - instance.lifecycle.roles.len().leading_zeros()) as usize + 1)?;
+                if let Some(objects) = instance.lifecycle.roles.get(&index) {
                     for (object, status) in objects {
                         scope.work(1)?;
                         scope.push(
@@ -5712,7 +5712,7 @@ impl Instance {
             own_bound(trigger, scope)?;
         }
         scope.vector(&self.captures, |value| own_bound(value, scope))?;
-        scope.map(&self.roles, |_, roles| {
+        scope.map(&self.lifecycle.roles, |_, roles| {
             scope.map(roles, |object, _| own_reference(object, scope))
         })?;
         scope.map(&self.threads, |path, thread| {
@@ -5780,7 +5780,7 @@ impl Instance {
             send.enc.admit_prefix_ownership(scope)?;
             send.message.admit_prefix_ownership(scope)
         })?;
-        scope.map(&self.registrations, |registered, registration| {
+        scope.map(&self.lifecycle.registrations, |registered, registration| {
             own_registered(registered, scope)?;
             scope.visit()?;
             scope.vector(&registration.captures, |bound| own_bound(bound, scope))?;
@@ -5789,7 +5789,7 @@ impl Instance {
                 attempt.record.admit_prefix_ownership(scope)
             })
         })?;
-        scope.map(&self.compensating, |path, compensating| {
+        scope.map(&self.lifecycle.compensating, |path, compensating| {
             path.admit_prefix_ownership(scope)?;
             scope.visit()?;
             own_registered(&compensating.registration, scope)?;
@@ -5798,7 +5798,7 @@ impl Instance {
             }
             Ok(())
         })?;
-        scope.set(&self.committed, |_| Ok(()))
+        scope.set(&self.lifecycle.committed, |_| Ok(()))
     }
 }
 

@@ -637,11 +637,13 @@ pub(crate) fn own_semantic_incomplete(
     scope.visit()?;
     scope.text(|| &value.code)?;
     scope.text(|| &value.cause)?;
-    if let Some(fields) = &value.fields {
-        scope.map(fields, |key, value| {
+    if let fsl_foundation::semantic_incomplete::IncompleteFields::Projected(Some(fields)) =
+        &value.fields
+    {
+        for (key, field) in fields.iter() {
             scope.text(|| key)?;
-            scope.text(|| value)
-        })?;
+            scope.text(|| field)?;
+        }
     }
     Ok(())
 }

@@ -97,6 +97,7 @@ impl<'view> RecordingRegistrationView<'view> {
         let key = self.key;
         let instance = self.instance;
         instance
+            .lifecycle
             .compensating
             .iter()
             .filter_map(move |(path, compensating)| {
@@ -291,6 +292,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let instance = state.instances.get(&instance)?;
         Some(
             instance
+                .lifecycle
                 .registrations
                 .iter()
                 .map(move |(key, registration)| {
