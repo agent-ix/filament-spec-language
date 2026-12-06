@@ -3948,10 +3948,10 @@ mod tests {
         slot.set(cancel.clone())
             .expect("the cancellation handle is initialized once");
 
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&bytes(), limits(), &cancel),
             Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
-        );
+        ));
         assert_eq!(polls.load(Ordering::Relaxed), 3);
     }
 
@@ -4004,17 +4004,17 @@ mod tests {
         assert_eq!(wire["objective"].as_object().unwrap().len(), 6);
         wire["objective"]["event"] = json!("until");
         let mixed = serde_json::to_vec(&wire).unwrap();
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&mixed, limits(), &cancel),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
         wire["objective"].as_object_mut().unwrap().remove("event");
         wire["objective"].as_object_mut().unwrap().remove("unit");
         let missing = serde_json::to_vec(&wire).unwrap();
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&missing, limits(), &cancel),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
         assert_eq!(
             write_probability_certificate(&original, limits(), &cancel).unwrap(),
             probability
@@ -4190,16 +4190,13 @@ mod tests {
             .unwrap(),
             legacy
         );
-        assert_eq!(
-            decode_key(
+        assert!(matches!(decode_key(
                 &text,
                 ProbabilityDocumentLimits {
                     bytes: exact - 1,
                     ..limits()
                 }
-            ),
-            Err(exceeded(ProbabilityDocumentLimit::Bytes, exact - 1, exact))
-        );
+            ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::Bytes, exact - 1, exact)));
         for root in [0, 7] {
             let rooted = key::with_root_index(
                 &legacy,
@@ -4231,10 +4228,10 @@ mod tests {
             raw.as_array_mut().unwrap().truncate(8);
             raw.as_array_mut().unwrap().push(invalid);
             let bytes = canonical(&raw, limits().bytes).unwrap();
-            assert_eq!(
+            assert!(matches!(
                 decode_key(&URL_SAFE_NO_PAD.encode(bytes), limits()),
                 Err(ProbabilityDocumentError::Malformed)
-            );
+            ));
         }
     }
 
@@ -4242,46 +4239,72 @@ mod tests {
     #[test]
     fn key_transport_retains_original_allocation_and_limit_payloads() {
         for requested in [0, 4096] {
-            let expected = ProbabilityDocumentError::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-            );
-            assert_eq!(
+            for actual in [
                 key_transport_read_error(filament_canonical::ReadError::Allocation { requested }),
-                expected
-            );
-            assert_eq!(
                 key_transport_write_error(filament_canonical::Error::Allocation { requested }),
-                expected
+            ] {
+                let ProbabilityDocumentError::KeyEncoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: actual },
+                ) = actual
+                else {
+                    panic!("transport must retain the native allocation refusal");
+                };
+                assert_eq!(actual, requested);
+            }
+        }
+        for (actual, expected_limit, expected_bound, expected_actual) in [
+            (
+                key_transport_read_error(filament_canonical::ReadError::Limit(
+                    filament_canonical::LimitExceeded {
+                        kind: filament_canonical::LimitKind::WorkingBytes,
+                        bound: 33,
+                        required: 34,
+                    },
+                )),
+                ProbabilityDocumentLimit::StorageBytes,
+                33,
+                34,
+            ),
+            (
+                key_transport_read_error(filament_canonical::ReadError::Limit(
+                    filament_canonical::LimitExceeded {
+                        kind: filament_canonical::LimitKind::InputBytes,
+                        bound: 17,
+                        required: 18,
+                    },
+                )),
+                ProbabilityDocumentLimit::Bytes,
+                17,
+                18,
+            ),
+            (
+                key_transport_write_error(filament_canonical::Error::Limit(
+                    filament_canonical::LimitExceeded {
+                        kind: filament_canonical::LimitKind::CanonicalBytes,
+                        bound: 42,
+                        required: 43,
+                    },
+                )),
+                ProbabilityDocumentLimit::Bytes,
+                42,
+                43,
+            ),
+        ] {
+            let ProbabilityDocumentError::Limit {
+                limit,
+                bound,
+                actual,
+            } = actual
+            else {
+                panic!("transport must retain the complete limit refusal");
+            };
+            assert_eq!(
+                (limit, bound, actual),
+                (expected_limit, expected_bound, expected_actual)
             );
         }
-        let denied = filament_canonical::LimitExceeded {
-            kind: filament_canonical::LimitKind::WorkingBytes,
-            bound: 33,
-            required: 34,
-        };
-        assert_eq!(
-            key_transport_read_error(filament_canonical::ReadError::Limit(denied)),
-            exceeded(ProbabilityDocumentLimit::StorageBytes, 33, 34)
-        );
-        let denied = filament_canonical::LimitExceeded {
-            kind: filament_canonical::LimitKind::InputBytes,
-            bound: 17,
-            required: 18,
-        };
-        assert_eq!(
-            key_transport_read_error(filament_canonical::ReadError::Limit(denied)),
-            exceeded(ProbabilityDocumentLimit::Bytes, 17, 18)
-        );
-        let denied = filament_canonical::LimitExceeded {
-            kind: filament_canonical::LimitKind::CanonicalBytes,
-            bound: 42,
-            required: 43,
-        };
-        assert_eq!(
-            key_transport_write_error(filament_canonical::Error::Limit(denied)),
-            exceeded(ProbabilityDocumentLimit::Bytes, 42, 43)
-        );
     }
+
     pub(super) fn large_key(size: usize) -> ProbabilityProductKey {
         let mut model: Value = serde_json::from_slice(model_bytes(0)).unwrap();
         // Object identities are caller-provided text; vary that identity in
@@ -4386,24 +4409,24 @@ mod tests {
         let control = canonical(&untouched, limits().bytes).unwrap();
         assert_eq!(control, bytes);
         assert_eq!(
-            read_probability_certificate(&control, limits(), &Cancel::new()),
-            Ok(chain_document())
+            (read_probability_certificate(&control, limits(), &Cancel::new())).unwrap(),
+            chain_document()
         );
         let mut value = untouched.clone();
         value["objective"]["timed"]["chain"]["extra"] = json!(1);
         let extra = canonical(&value, limits().bytes).unwrap();
         // The typed chain rejects the member it does not declare.
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&extra, limits(), &Cancel::new()),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
         let mut value = untouched;
         value["objective"]["timed"]["chain"]["value"]["numerator"] = json!("098");
         let padded = canonical(&value, limits().bytes).unwrap();
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&padded, limits(), &Cancel::new()),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
     }
 
     #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
@@ -4459,25 +4482,15 @@ mod tests {
         let mut unknown: Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = json!(true);
         let unknown = canonical(&unknown, limits.bytes).unwrap();
-        assert_eq!(
-            read_value_bounds_probability_certificate(&unknown, limits, &cancel),
-            Err(ProbabilityDocumentError::UnknownMember {
-                locus: ProbabilityDocumentWireLocus {
-                    path: vec![ProbabilityDocumentPathSegment::Member("unexpected".into())],
-                },
-            })
+        assert!(
+            matches!(read_value_bounds_probability_certificate(&unknown, limits, &cancel), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
         );
 
         let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
         missing.as_object_mut().unwrap().remove("objective");
         let missing = canonical(&missing, limits.bytes).unwrap();
-        assert_eq!(
-            read_value_bounds_probability_certificate(&missing, limits, &cancel),
-            Err(ProbabilityDocumentError::MissingMemberAt {
-                locus: ProbabilityDocumentWireLocus {
-                    path: vec![ProbabilityDocumentPathSegment::Member("objective".into())],
-                },
-            })
+        assert!(
+            matches!(read_value_bounds_probability_certificate(&missing, limits, &cancel), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
         );
     }
 
@@ -4645,7 +4658,7 @@ mod tests {
         let offered = mutate(|value| {
             value["values"][0]["value"]["numerator"] = json!(text);
         });
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(
                 &offered,
                 ProbabilityDocumentLimits {
@@ -4658,7 +4671,7 @@ mod tests {
                 bit_bound: 16,
                 decimal_digits: 100_001
             })
-        );
+        ));
         let mut admission = ProbabilityDocumentLimits {
             storage_bytes: 0,
             ..limits()
@@ -4734,9 +4747,11 @@ mod tests {
                     rows.reverse();
                 }
                 let changed = canonical(&value, limits().bytes).unwrap();
-                assert_eq!(
-                    read_probability_certificate(&changed, limits(), &Cancel::new()),
-                    Err(ProbabilityDocumentError::Malformed),
+                assert!(
+                    matches!(
+                        read_probability_certificate(&changed, limits(), &Cancel::new()),
+                        Err(ProbabilityDocumentError::Malformed)
+                    ),
                     "{member} duplicate={duplicate}"
                 );
             }
@@ -4869,10 +4884,10 @@ mod tests {
         let duplicate = [b"{\"kind\":\"exact\",".as_slice(), bytes.get(1..).unwrap()].concat();
         assert!(read_probability_certificate(&duplicate, limits(), &Cancel::new()).is_err());
         let whitespace = [b" ".as_slice(), bytes.as_slice()].concat();
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&whitespace, limits(), &Cancel::new()),
             Err(ProbabilityDocumentError::Noncanonical)
-        );
+        ));
         assert!(read_probability_certificate(&[0xff], limits(), &Cancel::new()).is_err());
     }
 
@@ -4890,55 +4905,41 @@ mod tests {
                 v["objective"]["optimization"] = json!("guess");
             }),
         ] {
-            assert_eq!(
+            assert!(matches!(
                 read_probability_certificate(&bytes, limits(), &Cancel::new()),
                 Err(ProbabilityDocumentError::Unsupported)
-            );
+            ));
         }
         let bytes = bytes();
-        assert_eq!(
-            read_probability_certificate(
+        assert!(matches!(read_probability_certificate(
                 &bytes,
                 ProbabilityDocumentLimits {
                     bytes: u64::try_from(bytes.len()).unwrap() - 1,
                     ..limits()
                 },
                 &Cancel::new()
-            ),
-            Err(exceeded(
-                ProbabilityDocumentLimit::Bytes,
-                u64::try_from(bytes.len()).unwrap() - 1,
-                u64::try_from(bytes.len()).unwrap()
-            ))
-        );
-        assert_eq!(
-            read_probability_certificate(
+            ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::Bytes, u64::try_from(bytes.len()).unwrap() - 1, u64::try_from(bytes.len()).unwrap())));
+        assert!(matches!(read_probability_certificate(
                 &bytes,
                 ProbabilityDocumentLimits {
                     states: 0,
                     ..limits()
                 },
                 &Cancel::new()
-            ),
-            Err(exceeded(ProbabilityDocumentLimit::States, 0, 1))
-        );
-        assert_eq!(
-            read_probability_certificate(
+            ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::States, 0, 1)));
+        assert!(matches!(read_probability_certificate(
                 &bytes,
                 ProbabilityDocumentLimits {
                     scalar_bits: 0,
                     ..limits()
                 },
                 &Cancel::new()
-            ),
-            Err(exceeded(ProbabilityDocumentLimit::RationalBits, 0, 1))
-        );
+            ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::RationalBits, 0, 1)));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert_eq!(
-                read_probability_certificate(&bytes, limits(), &cancel),
-                Err(ProbabilityDocumentError::Cancelled(cause))
+            assert!(
+                matches!(read_probability_certificate(&bytes, limits(), &cancel), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
             );
         }
     }
