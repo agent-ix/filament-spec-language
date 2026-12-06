@@ -4084,7 +4084,8 @@ impl AnalyzeRecord {
     /// spelled over `package`: the item [`analyze_item`] writes for the same
     /// record, so `analyze` and `prove` agree. `None` for a record settled by
     /// a disposition, which the driver writes from its own disposition and
-    /// diagnostic.
+    /// diagnostic. Consumes the parent so a protocol source link cannot outlive
+    /// the terminal diagnostic storage moved into the item.
     #[implements("FR-286-AC-14")]
     pub fn outcome_item(
         mut self,
@@ -5832,6 +5833,7 @@ mod tests {
                 value_occurrences: 0,
                 work_units: 2,
                 result_units: 0,
+                projection_bytes: 0,
             },
             max_candidates: 0,
         };
@@ -6002,6 +6004,7 @@ mod tests {
                 value_occurrences: 0,
                 work_units: 0,
                 result_units: 0,
+                projection_bytes: 0,
             },
             max_candidates: 0,
         };

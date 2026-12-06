@@ -1939,14 +1939,18 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             )
         })
         .collect();
-    let (terminals, found) = split_records(records, &hidden.checked);
+    let (mut terminals, found) = split_records(records, &hidden.checked);
     assert_eq!(found.len(), 2);
     assert!(matches!(
-        fsl_analyze::analyze::analyze_item(&terminals[0], &[]),
+        fsl_analyze::analyze::analyze_item(&mut terminals[0], &[], &mut engine_output_admission),
         Err(fsl_replay::OutcomeItemError::MissingCounterexample)
     ));
     assert!(matches!(
-        fsl_analyze::analyze::analyze_item(&terminals[0], &found[1..]),
+        fsl_analyze::analyze::analyze_item(
+            &mut terminals[0],
+            &found[1..],
+            &mut engine_output_admission
+        ),
         Err(fsl_replay::OutcomeItemError::MissingCounterexample)
     ));
     for original in &found {
@@ -2014,8 +2018,9 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         );
         assert!(matches!(
             fsl_analyze::analyze::analyze_item(
-                &terminals[original.request_index.get()],
-                &[wrong_backend]
+                &mut terminals[original.request_index.get()],
+                &[wrong_backend],
+                &mut engine_output_admission
             ),
             Err(fsl_replay::OutcomeItemError::CounterexampleAssociation)
         ));
@@ -2035,8 +2040,9 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         let wrong_key = entry(original.backend.clone(), substituted, wrong_key_wire);
         assert!(matches!(
             fsl_analyze::analyze::analyze_item(
-                &terminals[original.request_index.get()],
-                &[wrong_key]
+                &mut terminals[original.request_index.get()],
+                &[wrong_key],
+                &mut engine_output_admission
             ),
             Err(fsl_replay::OutcomeItemError::CounterexampleAssociation)
         ));
@@ -2048,8 +2054,9 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         );
         assert!(matches!(
             fsl_analyze::analyze::analyze_item(
-                &terminals[original.request_index.get()],
-                &[swapped_body]
+                &mut terminals[original.request_index.get()],
+                &[swapped_body],
+                &mut engine_output_admission
             ),
             Err(fsl_replay::OutcomeItemError::CounterexampleBodyMismatch)
         ));
@@ -2059,8 +2066,9 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             let changed = entry(original.backend.clone(), native.clone(), changed);
             assert!(matches!(
                 fsl_analyze::analyze::analyze_item(
-                    &terminals[original.request_index.get()],
-                    &[changed]
+                    &mut terminals[original.request_index.get()],
+                    &[changed],
+                    &mut engine_output_admission
                 ),
                 Err(fsl_replay::OutcomeItemError::CounterexampleBodyMismatch)
             ));
@@ -2167,7 +2175,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             "the real histories exercise send-record encoding"
         );
     }
-    let document = analyze_document(&terminals, &found).expect("refutations have their bodies");
+    let document = analyze_document(&mut terminals, &found, &mut engine_output_admission)
+        .expect("refutations have their bodies");
     let wire: serde_json::Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
     let items = wire["items"].as_array().unwrap();
     assert_eq!(wire["last_stage"], "S8");
@@ -2199,7 +2208,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         &mut engine_output_admission,
     )
     .expect("the declared request owner admits this fixture");
-    let (other_terminals, mut other_found) = split_records(records, &hidden.checked);
+    let (mut other_terminals, mut other_found) = split_records(records, &hidden.checked);
     assert_eq!(other_found.len(), 1, "the second genuine analysis refutes");
     assert_eq!(
         terminals[0].protocol_analysis_key(),
@@ -2211,8 +2220,12 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         other_terminals[0].protocol_analysis_root(),
         "the requests name different assessed observation roots"
     );
-    fsl_analyze::analyze::analyze_item(&other_terminals[0], &other_found)
-        .expect("the genuine counterexample belongs to its own root");
+    fsl_analyze::analyze::analyze_item(
+        &mut other_terminals[0],
+        &other_found,
+        &mut engine_output_admission,
+    )
+    .expect("the genuine counterexample belongs to its own root");
     let mut substituted = other_found.pop().unwrap();
     let Counterexample::ProtocolAnalysis(native) = &substituted.counterexample else {
         panic!("a genuine native protocol-analysis counterexample");
@@ -2225,7 +2238,7 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
     substituted.request_index = terminals[0].request_index();
     assert!(
         matches!(
-            fsl_analyze::analyze::analyze_item(&terminals[0], &[substituted]),
+            fsl_analyze::analyze::analyze_item(&mut terminals[0], &[substituted], &mut engine_output_admission),
             Err(fsl_replay::OutcomeItemError::CounterexampleAssociation)
         ),
         "matching typed evidence and wire from a different assessed root must not attach to the original item"
