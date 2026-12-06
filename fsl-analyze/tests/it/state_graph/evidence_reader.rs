@@ -179,7 +179,7 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
         .and_then(|clause| clause.assembled_occurrence())
         .expect("the clause has an occurrence")
         .clone();
-    let replay = |kind: ObligationKind, identity: &[&str]| {
+    let mut replay = |kind: ObligationKind, identity: &[&str]| {
         world.replay_envelope(
             &occurrence,
             kind,
