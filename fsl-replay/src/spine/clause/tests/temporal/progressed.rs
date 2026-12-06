@@ -212,9 +212,9 @@ fn an_incomplete_input_applies_no_false_extension() {
     let incomplete = Progressed::new(Unit::FixedAlways, &[1], 5, ProgressCompleteness::Incomplete)
         .scope(CLOSED)
         .run();
-    assert_eq!(
+    assert_temporal_metadata(
         outcome(&incomplete),
-        &indeterminate(0, TemporalIndeterminateReason::IncompleteInput)
+        &indeterminate(0, TemporalIndeterminateReason::IncompleteInput),
     );
     assert_eq!(window(&incomplete).basis, SettlementBasis::Unavailable);
 
@@ -268,9 +268,9 @@ fn a_past_operator_before_position_zero_follows_the_lower_boundary() {
         .scope(CLOSED)
         .boundary(ProgressLowerBoundary::HistoryCutoff)
         .run();
-    assert_eq!(
+    assert_temporal_metadata(
         outcome(&cutoff),
-        &indeterminate(0, TemporalIndeterminateReason::MissingHistory)
+        &indeterminate(0, TemporalIndeterminateReason::MissingHistory),
     );
 
     let origin = Progressed::new(Unit::EventOnce, &[0, 0], 1, complete(1))
@@ -745,9 +745,9 @@ fn an_open_fixed_sample_obligation_is_indeterminate_once_the_watermark_reaches_t
         ProgressCompleteness::Incomplete,
     )
     .run();
-    assert_eq!(
+    assert_temporal_metadata(
         outcome(&at),
-        &indeterminate(0, TemporalIndeterminateReason::IncompleteInput)
+        &indeterminate(0, TemporalIndeterminateReason::IncompleteInput),
     );
 }
 
