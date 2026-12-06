@@ -5264,6 +5264,7 @@ pub fn with_admitted_analyze<'a, R>(
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-290-AC-16")]
+#[implements("FR-968-AC-5")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -5444,6 +5445,10 @@ fn with_settlement<'a, R>(
         })
         .collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let subjects = echoes
+        .iter()
+        .map(|(index, echo)| (*index, echo.subject.clone()))
+        .collect();
     let required = echoes
         .iter()
         .map(|(index, echo)| (*index, echo.required))
@@ -5480,6 +5485,7 @@ fn with_settlement<'a, R>(
             cancel,
             certification,
             source_read: Some(source_read),
+            subjects: Some(&subjects),
         },
         |emission, source_input, analyze| {
             let execute = Box::new(move || {
@@ -6155,6 +6161,7 @@ struct Negotiation {
 
 /// Negotiate `items` with `negotiate`, reading the package through `reads`:
 /// the one negotiation both routes share.
+#[implements("FR-968-AC-5")]
 fn negotiate_items(
     items: Vec<ResolvedItem>,
     negotiate: &dyn Negotiate,
@@ -6222,6 +6229,7 @@ fn negotiate_items(
             Echo {
                 claim_name,
                 request: echo,
+                subject,
                 locus: fsl_replay::claim_locus_wire(&item.claim).ok(),
                 identity,
                 required: item.options.required,
@@ -6906,6 +6914,8 @@ struct Echo {
     claim_name: String,
     /// The admitted FSpec FR-331 request item.
     request: Value,
+    /// The original selection, retaining document labels before binding to populations.
+    subject: SubjectSelection,
     /// The item's obligation identity (FSpec FR-412); `None` when no one
     /// domain package owns the claim. Statistical results publish it beside
     /// the verdict so FR-191 can reproduce identity across run settings.

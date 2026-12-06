@@ -237,6 +237,23 @@ impl<'a> ClauseSubject<'a> {
         self
     }
 
+    #[implements("FR-968-AC-5")]
+    pub(crate) fn configuration_refusal(&self) -> Option<Refusal> {
+        let temporal = self.temporal.as_ref()?;
+        let stutter_closure = selects_stutter_closure(Some(temporal));
+        (temporal.item_kind != fsl_route::request::ItemKind::Formula
+            || temporal.abstract_subject.is_some()
+            || (stutter_closure
+                && self.node.clause().property_form() != Some(PropertyForm::Liveness))
+            || temporal.fairness != self.node.clause().fairness())
+        .then_some(Refusal::Unsupported(super::items::NOT_YET))
+    }
+
+    /// The original checked formula selected by the clause arm.
+    pub fn clause(&self) -> &fsl_semantics::check::CheckedTemporalClause {
+        self.node.clause()
+    }
+
     /// The `temporal-satisfaction` item that runs the clause on EN-1 and
     /// settles it by `settle_model_check` (FR-127), replaying a
     /// counterexample through the production `replay_model_trace`.
@@ -255,18 +272,8 @@ impl<'a> ClauseSubject<'a> {
             en1::BACKEND_ID,
             move |cancel, _engine, _claim, _diagnostic, output_owner| {
                 let stutter_closure = selects_stutter_closure(subject.temporal.as_ref());
-                if let Some(temporal) = &subject.temporal {
-                    if temporal.item_kind != fsl_route::request::ItemKind::Formula
-                        || temporal.abstract_subject.is_some()
-                        || (stutter_closure
-                            && subject.node.clause().property_form()
-                                != Some(PropertyForm::Liveness))
-                        || temporal.fairness != subject.node.clause().fairness()
-                    {
-                        return Ok(EngineReport::Refused(Refusal::Unsupported(
-                            super::items::NOT_YET,
-                        )));
-                    }
+                if let Some(refusal) = subject.configuration_refusal() {
+                    return Ok(EngineReport::Refused(refusal));
                 }
                 let system = match owned_model(
                     subject.simulation(),
@@ -410,7 +417,8 @@ impl<'a> ClauseSubject<'a> {
         }
     }
 
-    fn model_subject(&self) -> fsl_eval::model_subject::ModelSubject<'a> {
+    /// The clause arm's original model input, snapshots, universes and proof bounds.
+    pub fn model_subject(&self) -> fsl_eval::model_subject::ModelSubject<'a> {
         fsl_eval::model_subject::ModelSubject {
             simulation: self.simulation(),
             proof_bounds: self.proof_bounds.clone(),
