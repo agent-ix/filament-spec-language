@@ -45,6 +45,36 @@ use serde_json::json;
 use crate::analyze_cli_support::{analyze as analyze_source, request_over, Workspace};
 use crate::prob_world::{self, World};
 
+fn assert_incomplete_terminal_fields(actual: &TerminalValue, expected: &TerminalValue) {
+    match (actual.incomplete_cause(), expected.incomplete_cause()) {
+        (
+            Some(IncompleteCause::LimitReached {
+                limit: al,
+                value: av,
+                required: ar,
+            }),
+            Some(IncompleteCause::LimitReached {
+                limit: el,
+                value: ev,
+                required: er,
+            }),
+        ) => {
+            assert_eq!(al, el);
+            assert_eq!(av, ev);
+            assert_eq!(ar, er);
+        }
+        (
+            Some(IncompleteCause::Cancelled { source: actual }),
+            Some(IncompleteCause::Cancelled { source: expected }),
+        ) => assert_eq!(actual, expected),
+        (
+            Some(IncompleteCause::RouteUnavailableRegionMdp),
+            Some(IncompleteCause::RouteUnavailableRegionMdp),
+        ) => {}
+        _ => panic!("the native incomplete cause and all its fields must match"),
+    }
+}
+
 fn assert_statistical_outcome_fields(
     actual: &StatisticalOutcome,
     expected: &StatisticalOutcome,
@@ -464,12 +494,6 @@ fn sampled_request<'a>(
 #[trace("FR-120-AC-35", "FR-191-AC-8", "FR-192-AC-8")]
 #[test]
 fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
-    let comparison_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut comparison_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&comparison_limits);
-
     let claims = "probabilistic One using ev on M over (n: M::Node) under Steady on origin with alpha 0.2, beta 0.2, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }\nprobabilistic Two using ev on M over (n: M::Node) under Steady on origin with alpha 0.4, beta 0.4, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
     let model = prob_world::health(
         "self.healthy = pre(self.healthy)",
@@ -679,14 +703,13 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     };
     let local_record = settle_statistical(local_candidate, local_limits)
         .expect("the fixture native construction succeeds");
-    crate::state_graph::assert_terminal_fields(
+    assert_incomplete_terminal_fields(
         &(local_record.value),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxCandidates,
             value: local_candidate_bound,
             required: None,
         })),
-        &mut comparison_owner,
     );
     let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) =
         &local_record.value
@@ -724,12 +747,11 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     ));
     let cancelled_record =
         settle_statistical(cancelled, limits).expect("the fixture native construction succeeds");
-    crate::state_graph::assert_terminal_fields(
+    assert_incomplete_terminal_fields(
         &(cancelled_record.value),
         &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested,
         })),
-        &mut comparison_owner,
     );
     assert_eq!(cancelled_record.measured(), None);
     assert!(cancelled_record.diagnostic.is_none());
@@ -6395,13 +6417,12 @@ mod time_window_exact {
             ),
         ] {
             let (record, mut _record_output_owner) = settle(&world);
-            crate::state_graph::assert_terminal_fields(
+            assert_incomplete_terminal_fields(
                 (record.terminal().map(|terminal| terminal.value()))
                     .expect("the item settles a terminal value"),
                 &(TerminalValue::Incomplete(
                     fsl_replay::IncompleteCause::RouteUnavailableRegionMdp,
                 )),
-                &mut _record_output_owner,
             );
         }
     }
@@ -6420,7 +6441,7 @@ mod time_window_exact {
                 fsl_foundation::RequestIndex::new(0),
                 request_with(&world, limits),
             ));
-        crate::state_graph::assert_terminal_fields(
+        assert_incomplete_terminal_fields(
             (record.terminal().map(|terminal| terminal.value()))
                 .expect("the item settles a terminal value"),
             &(TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
@@ -6428,7 +6449,6 @@ mod time_window_exact {
                 value: 64,
                 required: None,
             })),
-            &mut _record_output_owner,
         );
     }
 
