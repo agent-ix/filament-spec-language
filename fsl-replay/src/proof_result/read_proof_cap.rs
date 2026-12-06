@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
 use super::{Certification, ProofBasis, TerminalRecord, TerminalValue};
@@ -77,52 +76,37 @@ impl TerminalValue {
     }
 
     /// Cap a certified proof read from bytes without copying its native basis.
-    /// An existing admitted source handle moves unchanged. An owned proof's
-    /// original source is retained only after this actual owner admits it.
-    /// Other certifications and non-proofs are unchanged; no verdict changes.
-    ///
-    /// # Errors
-    /// Returns the exact original value and request-owner denial before any
-    /// allocation or source move if owned-source retention is refused.
+    /// An owned proof moves its basis inline and changes only its scalar.
+    /// A shared proof moves the existing admitted handle into a checked view.
+    /// Neither path allocates or needs admission. Other certifications and
+    /// non-proofs are unchanged; no verdict changes.
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    pub fn try_cap_certification_from_bytes(
-        self,
-        owner: &mut OutputAdmission,
-    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
+    pub fn cap_certification_from_bytes(self) -> Self {
         if self.certification() != Some(Certification::Certified) {
-            return Ok(self);
+            return self;
         }
-        let original = match self {
-            Self::Shared(original) => original,
-            original => {
-                if let Err(failure) = owner.admit_output_materialization(Self::retention_bytes()) {
-                    return Err((original, failure));
-                }
-                Arc::new(original)
-            }
-        };
-        Ok(Self::ProofView(RetainedProofView {
-            original,
-            certification: Certification::Uncertified,
-        }))
+        match self {
+            Self::Proved { basis, .. } => Self::Proved {
+                basis,
+                certification: Certification::Uncertified,
+            },
+            Self::Shared(original) => Self::ProofView(RetainedProofView {
+                original,
+                certification: Certification::Uncertified,
+            }),
+            _ => unreachable!("a checked certified proof is owned or shared"),
+        }
     }
 }
 
 impl<D> TerminalRecord<D> {
     /// Cap only byte-read proof certification while preserving all original
     /// record metadata, diagnostics, warnings, and the proof source itself.
-    ///
-    /// # Errors
-    /// Returns the original complete record and actual owner denial before
-    /// allocating storage for a previously unshared proof source.
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    pub fn try_cap_certification_from_bytes(
-        self,
-        owner: &mut OutputAdmission,
-    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
-        match self.value.try_cap_certification_from_bytes(owner) {
-            Ok(value) => Ok(Self { value, ..self }),
-            Err((value, failure)) => Err((Self { value, ..self }, failure)),
+    pub fn cap_certification_from_bytes(self) -> Self {
+        Self {
+            value: self.value.cap_certification_from_bytes(),
+            ..self
         }
     }
 }
