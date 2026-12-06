@@ -1244,7 +1244,12 @@ fn runtime_value_path_comparison_catalog(
     }
 }
 
-fn output_admission_catalog(
+/// Classify a request output-owner denial with its existing native catalog pair.
+///
+/// Callers retain the original failure separately when the diagnostic needs
+/// its work/output counters or requested amount.
+#[must_use]
+pub fn output_admission_catalog(
     failure: &fsl_foundation::budget::OutputAdmissionFailure,
 ) -> (Code, &'static str) {
     match failure {
