@@ -528,6 +528,7 @@ pub struct SmtProofSettlement {
 
 impl SmtProofSettlement {
     /// Consume the settlement into its terminal result and retained proof evidence.
+    #[implements("FR-290-AC-16", "FR-290-AC-17")]
     #[must_use]
     pub fn into_parts(
         self,
