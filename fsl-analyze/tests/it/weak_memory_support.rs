@@ -45,6 +45,16 @@ use crate::litmus::{
 };
 use crate::model_settle_support::{envelope_at, request};
 
+/// One test request's explicit native output allowance for settlement.
+fn settlement_output_owner() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000_000,
+            output_bytes: 1_000_000,
+        },
+    )
+}
+
 /// The request entry selecting `model` for `parallel`.
 pub(crate) fn select(parallel: &str, model: MemoryModelName) -> MemorySelection {
     MemorySelection {
@@ -497,8 +507,9 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
+            &mut settlement_output_owner(),
             &Cancel::new(),
-            |payload| self.replay(selection, payload.clone()),
+            |payload, _output_owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds");
         (outcome, record)
@@ -611,8 +622,9 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
+            &mut settlement_output_owner(),
             &Cancel::new(),
-            |payload| self.replay(selection, payload.clone()),
+            |payload, _output_owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -646,8 +658,9 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
+            &mut settlement_output_owner(),
             &Cancel::new(),
-            |payload| self.replay(selection, payload.clone()),
+            |payload, _output_owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -672,8 +685,9 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
+            &mut settlement_output_owner(),
             &Cancel::new(),
-            |payload| self.replay_race(selection, payload.clone()),
+            |payload, _output_owner| self.replay_race(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
