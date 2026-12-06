@@ -3962,13 +3962,10 @@ mod tests {
                 .unwrap(),
             original_pointer,
         ));
-        let TerminalValue::Incomplete(cause) = terminal.into_value() else {
-            unreachable!();
-        };
-        let outer = TerminalRecord::from_value(
-            RequestIndex::new(0),
-            TerminalValue::IncompleteShared(Arc::new(cause)),
-        );
+        let outer = terminal.map_value(|value| match value {
+            TerminalValue::Incomplete(cause) => TerminalValue::IncompleteShared(Arc::new(cause)),
+            _ => unreachable!(),
+        });
         assert_eq!(lifetime.strong_count(), 1);
         assert_eq!(
             wire,
