@@ -94,6 +94,7 @@ impl RetainedRefinementReplayParity {
     /// Check an already shared source without allocating. The source owner
     /// admits its storage before creating the Arc. Other variants are returned
     /// unchanged rather than reclassified as replay parity.
+    #[implements("FR-630-AC-14")]
     pub fn new(
         original: std::sync::Arc<RefinementTraceSettlement>,
     ) -> Result<Self, std::sync::Arc<RefinementTraceSettlement>> {
@@ -108,6 +109,7 @@ impl RetainedRefinementReplayParity {
     }
 
     /// Borrow the disagreement from the checked original settlement.
+    #[implements("FR-630-AC-14")]
     pub fn cause(&self) -> &DisagreementCause {
         match self.original.as_ref() {
             RefinementTraceSettlement::Inconclusive(cause) => cause,

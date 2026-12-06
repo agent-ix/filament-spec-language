@@ -315,6 +315,7 @@ pub struct ParityReason {
 
 impl ParityReason {
     /// Project the existing parity fields directly from their native cause.
+    #[implements("FR-630-AC-14")]
     fn of(parity: &DisagreementCause) -> Self {
         Self {
             reason: parity.as_str(),
@@ -1047,6 +1048,7 @@ impl ItemCause {
 
     #[implements("FR-290-AC-16")]
     #[implements("FR-127-AC-20", "FR-940-AC-61")]
+    #[implements("FR-630-AC-14")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {

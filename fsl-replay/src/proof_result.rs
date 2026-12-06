@@ -1697,6 +1697,7 @@ impl InconclusiveCause {
 
     /// The cause's FR-331 wire spelling.
     #[implements("FR-290-AC-16")]
+    #[implements("FR-630-AC-14")]
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::CrossCheckDisagreement { .. } => "cross-check-disagreement",
