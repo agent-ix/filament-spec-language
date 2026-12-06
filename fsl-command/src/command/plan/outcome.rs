@@ -250,6 +250,7 @@ fn step_value(step: &StepDisposition) -> Value {
 /// # Errors
 ///
 /// A terminal record that does not serialize.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
@@ -300,7 +301,7 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// decision at `verdict.decision.type`, simulation runs as FR-181 writes
 /// them, and a `model_based_test` step's FR-190 record.
 #[implements("FR-753-AC-6", "FR-752-AC-12")]
-#[implements("FR-262-AC-14")]
+#[implements("FR-262-AC-14", "FSpec-FR-331-AC-87")]
 fn result_value(
     result: &mut PlanResult,
     package: &str,

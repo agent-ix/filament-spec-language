@@ -4598,7 +4598,7 @@ impl AnalyzeRecord {
     /// a disposition, which the driver writes from its own disposition and
     /// diagnostic. Consumes the parent so a protocol source link cannot outlive
     /// the terminal diagnostic storage moved into the item.
-    #[implements("FR-286-AC-14")]
+    #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87")]
     pub fn outcome_item(
         mut self,
         package: &CheckedPackage,
@@ -4607,7 +4607,7 @@ impl AnalyzeRecord {
         self.outcome_item_using(Some(package), output_owner)
     }
 
-    #[implements("FR-286-AC-14")]
+    #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87")]
     fn outcome_item_using(
         &mut self,
         package: Option<&CheckedPackage>,

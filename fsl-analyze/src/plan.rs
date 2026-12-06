@@ -272,7 +272,7 @@ pub struct PlanOutcome {
 /// # Errors
 /// Returns a whole-plan `PlanRefusal` before any step runs. Internal engine
 /// adapter failures remain stage failures.
-#[implements("FR-753-AC-5")]
+#[implements("FR-753-AC-5", "FSpec-FR-331-AC-87")]
 pub fn execute_plan(
     package: &CheckedPackage,
     plan: &VerificationPlan,
