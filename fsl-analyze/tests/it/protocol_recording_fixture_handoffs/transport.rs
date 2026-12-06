@@ -9,7 +9,7 @@ use fsl_analyze::protocol_analysis::recording::{
 use fsl_foundation::WorkflowInstanceKey;
 use fsl_replay::ConformanceRecoveryOutcome;
 
-const FLOW: &str = r#"language "ix:native" edition "1-draft";
+pub(super) const FLOW: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 profile t0 = "filament.temporal.infinite-trace/v1";
 profile pp = "filament.protocol.finite-global/v1";
@@ -28,7 +28,7 @@ finish Done as (d: Boolean) { d };
 }
 "#;
 
-fn checkpoint(system: &ProtocolSystem<'_, Sc>, unobserved_copy: bool) -> Value {
+pub(super) fn checkpoint(system: &ProtocolSystem<'_, Sc>, unobserved_copy: bool) -> Value {
     let (selector, mut state) = system
         .initial_iter()
         .enumerate()

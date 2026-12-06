@@ -6,8 +6,14 @@ use crate::value::ProtocolSlot;
 use filament_exact::NodeKey;
 use fsl_package::protocol_view::ProtocolNodeId;
 use fsl_package::CheckedNodeId;
+use ix_trace_rs::implements;
 
 impl PackageProtocolProgram<'_> {
+    /// The original admitted repeat maximum; unbounded and absent are distinct.
+    pub fn recording_repeat_maximum(&self, node: ProtocolNodeId) -> Option<Option<u64>> {
+        self.loops.get(&node).map(|repeat| repeat.max)
+    }
+
     /// The number of templates in their original admitted declaration order.
     pub fn recording_template_count(&self) -> usize {
         self.templates.len()

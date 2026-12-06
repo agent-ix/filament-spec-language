@@ -231,6 +231,10 @@ pub struct RecordingAssessment {
     pub trace_position: Option<usize>,
     #[serde(skip)]
     pub(super) decisive_obligation: Option<usize>,
+    #[serde(skip)]
+    pub(super) closure_scope_complete: bool,
+    #[serde(skip)]
+    pub(super) decisive_finish_absence: bool,
     /// Original admission and native coverage; wire output cannot supply or replace it.
     #[serde(skip)]
     pub(crate) native: Option<std::sync::Arc<RecordingNativeFacts>>,
@@ -242,6 +246,18 @@ impl RecordingAssessment {
     pub(super) fn decisive_obligation(&self) -> Option<&RecordingObligation> {
         self.decisive_obligation
             .and_then(|index| self.obligations.get(index))
+    }
+
+    /// Original raw-rule eligibility, retained before publication or wire output.
+    pub(super) fn absence_is_eligible(&self) -> bool {
+        self.trace_position.is_none()
+            && self.closure.state == "closed"
+            && self.decisive_obligation().is_some_and(|row| {
+                row.verdict == RecordingVerdict::Violated
+                    && row.cause == Some(RecordingCause::Missing)
+                    && row.witness.is_empty()
+            })
+            && (!self.decisive_finish_absence || self.closure_scope_complete)
     }
 
     /// Original operation facts retained before serialization, absent for raw-only direct calls.
@@ -921,6 +937,8 @@ struct RecordingDocument<'tables> {
 struct Observation {
     kind: ObservationKind,
     #[serde(skip)]
+    replay_of: Option<usize>,
+    #[serde(skip)]
     checked_node: Option<ProtocolNodeId>,
     #[serde(skip)]
     compensation_definition: Option<usize>,
@@ -949,6 +967,12 @@ struct Observation {
 struct EffectOccurrenceDocument {
     path: serde_json::Value,
     ordinal: u64,
+}
+
+impl Observation {
+    fn is_forward(&self) -> bool {
+        self.kind.protocol_node_kind().is_some() && self.replay_of.is_none()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -2210,10 +2234,13 @@ fn assess_admitted_input<'tables>(
     validate_local_order(protocol, &document)?;
     validate_correlations(&document)?;
     validate_identities(protocol, &document)?;
+    classify_forward_replays(&mut document, input_bytes, charge)?;
+    let closure_scope_complete = closure_scope_complete
+        && workflow_closure_scope_complete(protocol, &document, input_bytes, charge)?;
     validate_observed_population_members(protocol, &document, population)?;
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
-    let mut obligations = assess_obligations(
+    let (mut obligations, finish_absence) = assess_obligations(
         package,
         protocol,
         &document,
@@ -2222,6 +2249,13 @@ fn assess_admitted_input<'tables>(
     )?;
     add_fanout_control_obligations(protocol, &document, population, &mut obligations)?;
     let decisive = decisive_obligation_before_publication(&obligations);
+    let decisive_finish_absence = decisive.is_some_and(|index| {
+        finish_absence == Some(index)
+            || matches!(
+                &obligations[index].publication_key.subject,
+                Subject::Closure
+            )
+    });
     let trace_position = decisive.and_then(|index| obligations[index].witness.first().copied());
     let decisive_obligation = decisive.map(|index| publication_position(&obligations, index));
     let any_violated = obligations
@@ -2284,6 +2318,8 @@ fn assess_admitted_input<'tables>(
         },
         trace_position,
         decisive_obligation,
+        closure_scope_complete,
+        decisive_finish_absence,
         native: None,
         safe_output: None,
     };
@@ -2835,7 +2871,6 @@ fn validate_closure_premises(
         }
     }
 
-    let mut workflow_identities = BTreeMap::<RecordingPremise, usize>::new();
     for observation in &document.observations {
         if observation.kind != ObservationKind::Effect {
             continue;
@@ -2867,7 +2902,6 @@ fn validate_closure_premises(
             node: observation.node.clone(),
             role_instance: None,
         };
-        *workflow_identities.entry(identity.clone()).or_default() += 1;
         expected.insert(identity);
         let _ = template;
     }
@@ -2893,16 +2927,152 @@ fn validate_closure_premises(
         ));
     }
 
-    // FR-990's identity has no registration-key component. Multiple workflow
-    // registrations at one checked node and instance therefore remain
-    // unsettled instead of being collapsed into one apparently complete fact.
-    let ambiguous_workflows = workflow_identities.values().any(|count| *count > 1);
     let unresolved_fanout =
         population.is_none() && actual.iter().any(|premise| premise.role_instance.is_some());
-    Ok(!ambiguous_workflows
-        && !unresolved_fanout
-        && !has_unresolved_fanout_scope
-        && !(on_each && instances.is_empty()))
+    Ok(!unresolved_fanout && !has_unresolved_fanout_scope && !(on_each && instances.is_empty()))
+}
+
+/// Count actual admitted workflow subjects, rather than equal replay rows.
+/// Contradictory complete-key facts have already refused in identity admission.
+fn workflow_closure_scope_complete(
+    protocol: &CheckedProtocol<'_>,
+    document: &RecordingDocument<'_>,
+    input_bytes: usize,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<bool, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind::Work;
+    if document.closure.state != "closed" || protocol.obligations.compensations.is_empty() {
+        return Ok(true);
+    }
+    let mut observations = document.observations.iter().enumerate();
+    loop {
+        charge(Work, 1)?;
+        let Some((position, observation)) = observations.next() else {
+            break;
+        };
+        if observation.kind != ObservationKind::Effect {
+            continue;
+        }
+        charge(Work, protocol.obligations.compensations.len() as u128 + 1)?;
+        if !protocol
+            .obligations
+            .compensations
+            .iter()
+            .any(|template| Some(template.effect()) == observation.checked_node)
+        {
+            continue;
+        }
+        let mut previous = document.observations[..position].iter();
+        loop {
+            charge(Work, 1)?;
+            let Some(previous) = previous.next() else {
+                break;
+            };
+            if previous.kind != ObservationKind::Effect
+                || previous.checked_node != observation.checked_node
+            {
+                continue;
+            }
+            // Both documents' exact input bytes bound payload/opaque-key equality;
+            // the held map lengths additionally bound each original key lookup.
+            let lookups = previous.keys.len() as u128
+                + observation.keys.len() as u128
+                + previous.clocks.len() as u128
+                + observation.clocks.len() as u128
+                + 12;
+            let work = (input_bytes as u128 + 1)
+                .checked_mul(lookups)
+                .ok_or_else(|| {
+                    RecordingRefusal::native_prefix_failure(
+                        fsl_replay::NativeProtocolPrefixRefusal::Key(
+                            fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                        ),
+                    )
+                })?;
+            charge(Work, work)?;
+            if previous.instance == observation.instance
+                && !lifecycle::replay(previous, observation)
+            {
+                // One FR990 premise cannot close two distinct registrations.
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Classify equal admitted actions in role order, not observation-array order.
+/// The representative precedes every alias in the original causal relation.
+fn classify_forward_replays(
+    document: &mut RecordingDocument<'_>,
+    input_bytes: usize,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<(), RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind::Work;
+    let observations = &mut document.observations;
+    let mut orders = document.local_order.values();
+    loop {
+        charge(Work, 1)?;
+        let Some(order) = orders.next() else {
+            break;
+        };
+        let mut positions = order.iter().copied().enumerate();
+        loop {
+            charge(Work, 1)?;
+            let Some((rank, position)) = positions.next() else {
+                break;
+            };
+            let observation = &observations[position];
+            if observation.kind.protocol_node_kind().is_none() {
+                continue;
+            }
+            charge(Work, input_bytes as u128 + 1)?;
+            if lifecycle::replay_identity(observation).is_none() {
+                continue;
+            }
+            let mut replay_of = None;
+            let mut previous_positions = order[..rank].iter();
+            loop {
+                charge(Work, 1)?;
+                let Some(previous) = previous_positions.next() else {
+                    break;
+                };
+                let earlier = &observations[*previous];
+                if earlier.kind != observation.kind
+                    || earlier.checked_node != observation.checked_node
+                {
+                    continue;
+                }
+                let lookups = earlier.keys.len() as u128
+                    + observation.keys.len() as u128
+                    + earlier.clocks.len() as u128
+                    + observation.clocks.len() as u128
+                    + 12;
+                let work = (input_bytes as u128 + 1)
+                    .checked_mul(lookups)
+                    .ok_or_else(|| {
+                        RecordingRefusal::native_prefix_failure(
+                            fsl_replay::NativeProtocolPrefixRefusal::Key(
+                                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                            ),
+                        )
+                    })?;
+                charge(Work, work)?;
+                if lifecycle::replay(earlier, observation) {
+                    replay_of = Some(*previous);
+                    break;
+                }
+            }
+            observations[position].replay_of = replay_of;
+        }
+    }
+    Ok(())
 }
 
 fn recording_facts(protocol: &CheckedProtocol, document: &RecordingDocument) -> Vec<RecordingFact> {
@@ -3474,7 +3644,7 @@ fn assess_obligations(
     document: &RecordingDocument,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     closure_scope_complete: bool,
-) -> Result<Vec<RecordingObligation>, RecordingRefusal> {
+) -> Result<(Vec<RecordingObligation>, Option<usize>), RecordingRefusal> {
     let mut obligations = Vec::new();
     let observed_nodes = observation_enabledness_obligations(protocol, document, &mut obligations)?;
     correlation_obligations(protocol, document, &mut obligations)?;
@@ -3485,7 +3655,7 @@ fn assess_obligations(
     compensation_registration_obligations(protocol, document, &mut obligations)?;
     requirement_obligations(package, protocol, document, &mut obligations)?;
     channel_premise_obligations(package, protocol, document, capacities, &mut obligations)?;
-    constraint_obligations(
+    let finish_absence = constraint_obligations(
         package,
         protocol,
         document,
@@ -3499,7 +3669,7 @@ fn assess_obligations(
         closure_scope_complete,
         &mut obligations,
     )?;
-    Ok(obligations)
+    Ok((obligations, finish_absence))
 }
 
 #[ix_trace_rs::string_edge]
@@ -3511,10 +3681,12 @@ fn observation_enabledness_obligations(
 ) -> Result<BTreeMap<String, Vec<usize>>, RecordingRefusal> {
     let mut observed_nodes = BTreeMap::<String, Vec<usize>>::new();
     for (position, observation) in document.observations.iter().enumerate() {
-        observed_nodes
-            .entry(observation.node.clone())
-            .or_default()
-            .push(position);
+        if observation.is_forward() {
+            observed_nodes
+                .entry(observation.node.clone())
+                .or_default()
+                .push(position);
+        }
         let enabled = observation_enabled(protocol, document, position);
         obligations.push(RecordingObligation {
             publication_key: PublicationKey::new(
@@ -3620,7 +3792,9 @@ fn compiled_edge_obligations(
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| {
-                    entry.node == source_name && entry.instance.as_ref() == instance_filter
+                    entry.is_forward()
+                        && entry.node == source_name
+                        && entry.instance.as_ref() == instance_filter
                 })
                 .collect::<Vec<_>>();
             let targets = document
@@ -3628,7 +3802,9 @@ fn compiled_edge_obligations(
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| {
-                    entry.node == target_name && entry.instance.as_ref() == instance_filter
+                    entry.is_forward()
+                        && entry.node == target_name
+                        && entry.instance.as_ref() == instance_filter
                 })
                 .collect::<Vec<_>>();
             let pairs = match edge.kind {
@@ -3914,9 +4090,9 @@ fn control_obligations(
                     .slots
                     .repeats
                     .iter()
-                    .find(|repeat| repeat.node == control.node);
+                    .find(|repeat| repeat.node() == control.node);
                 repeat.map(|repeat| {
-                    repeat_control_verdict(protocol, document, control, repeat.max, &instance)
+                    repeat_control_verdict(protocol, document, control, repeat.maximum(), &instance)
                 })
             } else {
                 None
@@ -4954,7 +5130,8 @@ fn constraint_obligations(
     document: &RecordingDocument,
     observed_nodes: &BTreeMap<String, Vec<usize>>,
     obligations: &mut Vec<RecordingObligation>,
-) -> Result<(), RecordingRefusal> {
+) -> Result<Option<usize>, RecordingRefusal> {
+    let mut finish_absence = None;
     let instances = recording_instances(document);
     for body in &protocol.slots.bodies {
         let node = protocol_node_name(protocol, body.node.0);
@@ -4977,6 +5154,17 @@ fn constraint_obligations(
                     } else {
                         (RecordingVerdict::Pending, None)
                     };
+                if finish_absence.is_none()
+                    && verdict == RecordingVerdict::Violated
+                    && protocol
+                        .finish
+                        .as_ref()
+                        .is_some_and(|(finish, _)| *finish == body.node)
+                {
+                    // The actual checked body ID, rather than its rendered name,
+                    // associates this first missing Finish row before sorting.
+                    finish_absence = Some(obligations.len());
+                }
                 obligations.push(RecordingObligation {
                     publication_key: PublicationKey::new(
                         Subject::Constraint(protocol.order_keys.subject(body.node)?),
@@ -5034,7 +5222,7 @@ fn constraint_obligations(
             }
         }
     }
-    Ok(())
+    Ok(finish_absence)
 }
 
 #[ix_trace_rs::string_edge]
@@ -5909,7 +6097,8 @@ fn evaluate_body_value_with_meter<'a>(
             .filter(|position| ranks.get(position).is_some_and(|rank| *rank <= before_rank))
             .filter(|position| {
                 let observation = &document.observations[*position];
-                observation.node == node_name
+                observation.is_forward()
+                    && observation.node == node_name
                     && observation.instance.as_ref() == instance
                     && binder_role.is_none_or(|owner| observation.role == owner.name)
                     && (!binder_is_replicated
@@ -6328,6 +6517,11 @@ fn observation_enabled(
     document: &RecordingDocument,
     position: usize,
 ) -> Option<bool> {
+    // A fully equal admitted replay denotes the representative's same action,
+    // including its occurrence number and the predecessors of that action.
+    let position = document.observations[position]
+        .replay_of
+        .unwrap_or(position);
     let observation = &document.observations[position];
     if !observation_owned_by(protocol, observation) {
         return Some(false);
@@ -6341,7 +6535,9 @@ fn observation_enabled(
             .observations
             .iter()
             .filter(|entry| {
-                entry.node == observation.node && entry.instance == observation.instance
+                entry.is_forward()
+                    && entry.node == observation.node
+                    && entry.instance == observation.instance
             })
             .count();
         return Some(finish_is_declared && occurrences == 1);
@@ -6355,7 +6551,11 @@ fn observation_enabled(
     let occurrences = document
         .observations
         .iter()
-        .filter(|entry| entry.node == observation.node && entry.instance == observation.instance)
+        .filter(|entry| {
+            entry.is_forward()
+                && entry.node == observation.node
+                && entry.instance == observation.instance
+        })
         .filter(|entry| entry.role_instance == observation.role_instance)
         .count();
     if !u64::try_from(occurrences).is_ok_and(|count| count <= occurrence_limit) {
@@ -6487,7 +6687,9 @@ fn earlier_steps_precede(
         .map(|index| index + 1);
     let mut own: Vec<usize> = (0..document.observations.len())
         .filter(|index| {
-            document.observations[*index].node == observation.node && same_instance(*index)
+            document.observations[*index].is_forward()
+                && document.observations[*index].node == observation.node
+                && same_instance(*index)
         })
         .collect();
     own.sort_by_key(rank);
@@ -6569,6 +6771,7 @@ fn earlier_steps_precede(
         let mut observed: Vec<usize> = (0..document.observations.len())
             .filter(|index| {
                 *index != position
+                    && document.observations[*index].is_forward()
                     && document.observations[*index].node == *name
                     && same_instance(*index)
             })
@@ -6705,7 +6908,8 @@ impl Fold for IterationCount<'_, '_, '_> {
                     (0..document.observations.len())
                         .filter(|index| {
                             let entry = &document.observations[*index];
-                            entry.node == name
+                            entry.is_forward()
+                                && entry.node == name
                                 && entry.instance == *instance
                                 && begun_before(protocol, document, position, *index)
                         })
@@ -6856,7 +7060,7 @@ impl<'r> Predecessors<'r, '_, '_, '_> {
         self.document
             .observations
             .iter()
-            .filter(|entry| entry.node == name && entry.instance == *instance)
+            .filter(|entry| entry.is_forward() && entry.node == name && entry.instance == *instance)
             .count()
     }
 
@@ -6869,7 +7073,8 @@ impl<'r> Predecessors<'r, '_, '_, '_> {
             (0..document.observations.len())
                 .filter(|index| {
                     let entry = &document.observations[*index];
-                    entry.node == name
+                    entry.is_forward()
+                        && entry.node == name
                         && entry.instance == *instance
                         && begun_before(protocol, document, position, *index)
                 })
@@ -7196,7 +7401,10 @@ fn repeat_control_verdict(
             continue;
         }
         for (position, observation) in document.observations.iter().enumerate() {
-            if observation.node != name || observation.instance != *instance {
+            if !observation.is_forward()
+                || observation.node != name
+                || observation.instance != *instance
+            {
                 continue;
             }
             let mut key = Vec::with_capacity(enclosing_repeats.len());
@@ -7301,7 +7509,8 @@ fn repeat_iteration(
         (0..document.observations.len())
             .filter(|other| {
                 let seen = &document.observations[*other];
-                seen.node == *name
+                seen.is_forward()
+                    && seen.node == *name
                     && seen.instance == *instance
                     && causally_after(protocol, document, index, *other)
             })
@@ -7507,8 +7716,8 @@ fn control_repeat_limit(
                 .slots
                 .repeats
                 .iter()
-                .find(|repeat| repeat.node == control.node)
-                .map(|repeat| repeat.max.unwrap_or(u64::MAX))
+                .find(|repeat| repeat.node() == control.node)
+                .map(|repeat| repeat.maximum().unwrap_or(u64::MAX))
         })
         .fold(1, u64::saturating_mul)
 }
@@ -7832,6 +8041,8 @@ mod tests {
                         },
                         trace_position: None,
                         decisive_obligation: None,
+                        closure_scope_complete: false,
+                        decisive_finish_absence: false,
                         native: None,
                         safe_output: None,
                     })
@@ -8795,4 +9006,99 @@ mod walk_tests {
             }
         });
     }
+}
+/// Assess once and compare the original decisive key before its facade drops.
+/// Legacy source comparison preserves its existing non-native raw semantics.
+pub(super) fn assess_selected_recording_against_decision(
+    original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    selected_protocol: &str,
+    bytes: &[u8],
+    population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    expected: &filament_exact::NodeKey,
+) -> Result<(RecordingAssessment, bool), RecordingRefusal> {
+    let input = if let Some(package) = original.source_package() {
+        CheckedPackage::Source(package)
+    } else {
+        if original.reference_budget().is_none() {
+            return Err(RecordingRefusal::unavailable(
+                "package recording replay requires original invocation authority",
+            ));
+        }
+        CheckedPackage::PackageBorrowed(original)
+    };
+    let (assessment, _admitted, protocol) = assess_with_input_retained(
+        &input,
+        Some(selected_protocol),
+        bytes,
+        population,
+        capacities,
+        None,
+        compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        None,
+    )?;
+    let matches = if let Some((ledger, _)) = original.reference_budget() {
+        let mut budget = ledger.lock().map_err(|_| {
+            RecordingRefusal::fault(
+                "recording-original-budget",
+                "original raw allowance is unavailable",
+            )
+        })?;
+        // This public replay performs one expected-node selection comparison.
+        // Zero is its actual comparison order, not a request/output row index.
+        let locus = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
+            form: "recording_replay_deciding_node",
+        };
+        let mut charge = |kind, amount| {
+            super::recording_input::raw_budget_charge(&mut budget, kind, amount, locus)
+        };
+        match lifecycle::deciding_key(&assessment, &protocol, &mut charge)? {
+            Some(actual) => lifecycle::same_definition(actual, expected, &mut charge)?,
+            None => false,
+        }
+    } else {
+        // A checked Source World may legitimately have no native ledger. Use
+        // the original allocation-free Exact Eq policy, without a fictitious
+        // funding callback, native owner or native authority claim.
+        lifecycle::deciding_key_legacy(&assessment, &protocol)
+            .is_some_and(|actual| actual == expected)
+    };
+    Ok((assessment, matches))
+}
+
+/// Inspect one real raw replay decision through its original owner.
+///
+/// # Errors
+/// Preserves the production assessor's ordinary admission and resource refusals.
+#[cfg(feature = "test-support")]
+pub fn recording_assessment_decision(
+    original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    selected_protocol: &str,
+    bytes: &[u8],
+    population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    expected: &filament_exact::NodeKey,
+) -> Result<(RecordingAssessment, bool, bool), RecordingRefusal> {
+    let (assessment, matches) = assess_selected_recording_against_decision(
+        original,
+        selected_protocol,
+        bytes,
+        population,
+        capacities,
+        compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        expected,
+    )?;
+    let eligible = assessment.absence_is_eligible();
+    Ok((assessment, matches, eligible))
 }

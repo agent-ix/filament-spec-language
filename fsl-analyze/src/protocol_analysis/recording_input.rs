@@ -55,9 +55,34 @@ pub(super) struct Choice<'a> {
 pub(super) struct Slots<'a> {
     pub bodies: Vec<NodeBody<'a>>,
     pub choices: Vec<Choice<'a>>,
-    pub repeats: Vec<&'a check::CheckedRepeat>,
+    pub repeats: Vec<Repeat<'a>>,
     pub binders: Vec<check::CheckedSlotBinder>,
     pub package_binders: Vec<fsl_package::CheckedNodeId>,
+}
+
+/// Original source metadata or a projection of the original package loop table.
+pub(super) enum Repeat<'a> {
+    Source(&'a check::CheckedRepeat),
+    Package {
+        node: ProtocolNodeId,
+        maximum: Option<u64>,
+    },
+}
+
+impl Repeat<'_> {
+    pub fn node(&self) -> ProtocolNodeId {
+        match self {
+            Self::Source(repeat) => repeat.node,
+            Self::Package { node, .. } => *node,
+        }
+    }
+
+    pub fn maximum(&self) -> Option<u64> {
+        match self {
+            Self::Source(repeat) => repeat.max,
+            Self::Package { maximum, .. } => *maximum,
+        }
+    }
 }
 
 pub(super) enum Ordering<'a> {
@@ -460,7 +485,7 @@ impl<'a> Protocol<'a> {
                             .collect(),
                     })
                     .collect(),
-                repeats: source.slots.repeats.iter().collect(),
+                repeats: source.slots.repeats.iter().map(Repeat::Source).collect(),
                 binders: source.slots.binders.clone(),
                 package_binders: Vec::new(),
             },
@@ -503,6 +528,7 @@ impl<'a> Protocol<'a> {
                     control.operation,
                     ControlOperation::Sequence
                         | ControlOperation::Choice
+                        | ControlOperation::Repeat
                         | ControlOperation::Send
                         | ControlOperation::Receive
                         | ControlOperation::Check
@@ -633,6 +659,9 @@ impl<'a> Protocol<'a> {
                     ControlOperation::Choice => {
                         filament_semantic_value::protocol::ProtocolNodeKind::Choice
                     }
+                    ControlOperation::Repeat => {
+                        filament_semantic_value::protocol::ProtocolNodeKind::Repeat
+                    }
                     ControlOperation::Send => {
                         filament_semantic_value::protocol::ProtocolNodeKind::Send
                     }
@@ -667,11 +696,16 @@ impl<'a> Protocol<'a> {
                     children: Vec::new(),
                     observe_only: false,
                 });
-                if let Some(slot) = &control.constraint {
-                    bodies.push(NodeBody {
-                        node,
-                        body: Body::Package(slot.clone()),
-                    });
+                // Repeat's original slot is its decision guard, retained by
+                // PackageProtocolProgram; source also keeps that guard outside
+                // the observation-required node-body constraints.
+                if control.operation != ControlOperation::Repeat {
+                    if let Some(slot) = &control.constraint {
+                        bodies.push(NodeBody {
+                            node,
+                            body: Body::Package(slot.clone()),
+                        });
+                    }
                 }
                 if let (Some(binder), Some(value_type)) = (&control.binder, &control.binder_type) {
                     package_binders.push(binder.clone());
@@ -830,6 +864,13 @@ impl<'a> Protocol<'a> {
                 .collect::<Option<Vec<_>>>()?;
             for control in &program.form.controls {
                 let node = *ids.get(&control.id)?;
+                if control.operation == ControlOperation::Repeat {
+                    let owner = protocol_view::repeat_owner(control.node).ok()?;
+                    owners.push(check::CheckedOwner {
+                        node,
+                        role: program.roles.iter().position(|role| &role.node == owner)?,
+                    });
+                }
                 match &control.body {
                     ControlBody::Send { channel, .. } | ControlBody::Receive { channel, .. } => {
                         let channel_node = program
@@ -970,6 +1011,19 @@ impl<'a> Protocol<'a> {
                     overflow,
                 });
             }
+            // Bounds come from the same executable loop table whose original
+            // body/exhausted IDs and guard slot formed controls and bodies above.
+            let repeats = program
+                .controls
+                .values()
+                .filter(|control| control.operation == ControlOperation::Repeat)
+                .map(|control| {
+                    Some(Repeat::Package {
+                        node: *ids.get(&control.id)?,
+                        maximum: program.recording_repeat_maximum(control.id)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
             Some(Ok(Self {
                 order_keys,
                 name: name.to_owned(),
@@ -998,7 +1052,7 @@ impl<'a> Protocol<'a> {
                 slots: Slots {
                     bodies,
                     choices,
-                    repeats: Vec::new(),
+                    repeats,
                     binders,
                     package_binders,
                 },
@@ -1044,7 +1098,20 @@ fn admit_package_metadata(
     let templates = form.protocol.compensations().len() as u128;
     let roles = form.roles.len() as u128;
     let channels = form.channels.len() as u128;
-    let rows = controls * 15 + templates * 3 + roles * 3 + channels * 4 + 4;
+    // The exact-size admitted control slice bounds the metadata census work.
+    // Pay it before traversing to determine the additional retained facades.
+    raw_budget_charge(&mut budget, NativeJoinChargeKind::Work, controls + 1, locus)?;
+    let repeats = form
+        .controls
+        .iter()
+        .filter(|control| control.operation == ControlOperation::Repeat)
+        .count() as u128;
+    let rows = controls * 15
+        + templates * 3
+        + roles * 3
+        + channels * 4
+        + 4
+        + repeats * (core::mem::size_of::<Repeat<'_>>() as u128 + 1);
     let text = form
         .controls
         .iter()
@@ -1062,19 +1129,29 @@ fn admit_package_metadata(
         (NativeJoinChargeKind::Work, rows),
         (NativeJoinChargeKind::Storage, rows + text),
     ] {
-        budget.accounted_charge(kind, amount, locus).map_err(|_| {
-            match fsl_package::NativeRowError::from_budget(&budget) {
-                Some(error) => RecordingRefusal::native_denial(
-                    fsl_package::NativeJoinFailure::Rows(error).with_budget(&budget),
-                ),
-                None => RecordingRefusal::fault(
-                    "recording-package-original-budget",
-                    "denied original allowance has no recorded charge",
-                ),
-            }
-        })?;
+        raw_budget_charge(&mut budget, kind, amount, locus)?;
     }
     Ok(())
+}
+
+/// Charge the same original raw facade allowance and preserve its first denial.
+pub(super) fn raw_budget_charge(
+    budget: &mut fsl_package::NativeJoinBudget,
+    kind: filament_contract_model::NativeJoinChargeKind,
+    amount: u128,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), RecordingRefusal> {
+    budget.accounted_charge(kind, amount, locus).map_err(|_| {
+        match fsl_package::NativeRowError::from_budget(&budget) {
+            Some(error) => RecordingRefusal::native_denial(
+                fsl_package::NativeJoinFailure::Rows(error).with_budget(&budget),
+            ),
+            None => RecordingRefusal::fault(
+                "recording-package-original-budget",
+                "denied original allowance has no recorded charge",
+            ),
+        }
+    })
 }
 
 fn channel_name(channel: &filament_contract_model::CheckedSemanticNodeV2) -> Option<String> {

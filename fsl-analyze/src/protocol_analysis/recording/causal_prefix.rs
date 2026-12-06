@@ -2,8 +2,7 @@
 //! Borrowed causal subsets of the original admitted recording.
 
 use super::{
-    AdmittedRecording, Observation, RecordingAssessment, RecordingCause, RecordingClosure,
-    RecordingRefusal, RecordingVerdict,
+    AdmittedRecording, Observation, RecordingAssessment, RecordingClosure, RecordingRefusal,
 };
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -28,7 +27,7 @@ pub(crate) fn recording_counterexample_indices_funded<
             .map_err(RecordingRefusal::native_prefix_failure)
     };
     charge(Work, 1)?;
-    let decisive = assessment.decisive_obligation().ok_or_else(|| {
+    assessment.decisive_obligation().ok_or_else(|| {
         RecordingRefusal::fault(
             "recording-counterexample-owner",
             "original decisive obligation absent",
@@ -64,11 +63,7 @@ pub(crate) fn recording_counterexample_indices_funded<
         // This exact ORIGINAL decision was selected before publication sorting.
         // The closed rule that produced its Violation/Missing/[] owns absence;
         // lack of a position alone is never the eligibility test.
-        if assessment.closure.state != "closed"
-            || decisive.verdict != RecordingVerdict::Violated
-            || decisive.cause != Some(RecordingCause::Missing)
-            || !decisive.witness.is_empty()
-        {
+        if !assessment.absence_is_eligible() {
             return Err(RecordingRefusal::fault(
                 "recording-counterexample-owner",
                 "decision has no observation or closed absence",

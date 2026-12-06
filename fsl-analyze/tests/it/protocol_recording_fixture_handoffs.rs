@@ -2,6 +2,7 @@
 //! Genuine compiler/package inputs for origin recording lifecycle fixtures.
 
 mod lifecycle;
+mod raw_replay;
 mod transport;
 
 use std::path::Path;
@@ -188,6 +189,64 @@ pub(super) fn with_fixture_routes_for(
         &std::collections::BTreeMap<usize, NodeKey>,
     ),
 ) {
+    with_fixture_routes_and_subject_for(
+        source_text,
+        protocol,
+        model,
+        clock,
+        |route, workspace, system, budget, cancel, definitions, _subject, _expected_owner| {
+            inspect(route, workspace, system, budget, cancel, definitions);
+        },
+    );
+}
+
+pub(super) fn with_fixture_routes_and_subject_for(
+    source_text: &str,
+    protocol: &str,
+    model: FixtureModel,
+    clock: Option<(&str, &str)>,
+    inspect: impl Fn(
+        &str,
+        &Workspace,
+        &ProtocolSystem<'_, Sc>,
+        &ReferenceBudget,
+        &Cancel,
+        &std::collections::BTreeMap<usize, NodeKey>,
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &fsl_package::CheckedPackage,
+    ),
+) {
+    with_fixture_routes_and_unbound_subject_for(
+        source_text,
+        protocol,
+        model,
+        clock,
+        inspect,
+        |_, _, _| {},
+    );
+}
+
+pub(super) fn with_fixture_routes_and_unbound_subject_for(
+    source_text: &str,
+    protocol: &str,
+    model: FixtureModel,
+    clock: Option<(&str, &str)>,
+    inspect: impl Fn(
+        &str,
+        &Workspace,
+        &ProtocolSystem<'_, Sc>,
+        &ReferenceBudget,
+        &Cancel,
+        &std::collections::BTreeMap<usize, NodeKey>,
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &fsl_package::CheckedPackage,
+    ),
+    inspect_unbound_package: impl Fn(
+        &fsl_eval::model_subject::ProtocolSubject<'_>,
+        &fsl_package::CheckedPackage,
+        &Cancel,
+    ),
+) {
     let ws = Workspace::new("recording-origin-handoff");
     let mut documents = FixtureDocuments::new(model);
     let roles = match model {
@@ -233,12 +292,12 @@ pub(super) fn with_fixture_routes_for(
         std::fs::read(ws.path("handoff/checked-package.json")).expect("emitted package")
     );
     documents.set_packages(compiled.packages().clone());
-    let definitions = &compiled
+    let protocol_keys = compiled
         .checked()
         .graph()
         .protocol_node_keys(protocol)
-        .expect("original checked protocol keys")
-        .compensations;
+        .expect("original checked protocol keys");
+    let definitions = &protocol_keys.compensations;
     let (source_budget, source_cancel) = original_controls();
     let mut source = documents.subject(compiled.checked(), protocol);
     source.model.simulation.input = source
@@ -259,6 +318,8 @@ pub(super) fn with_fixture_routes_for(
         &source_budget,
         &source_cancel,
         definitions,
+        &source,
+        compiled.checked(),
     );
 
     let emission = fsl_package::emit_checked_with_temporal_selections_for_fixture(
@@ -324,7 +385,14 @@ pub(super) fn with_fixture_routes_for(
         &package_budget,
         &package_cancel,
         definitions,
+        &package,
+        compiled.checked(),
     );
+    // The actual native borrow ends before this same owned subject enters the
+    // legitimate raw-package caller mode without an invocation allowance.
+    drop(package_system);
+    package.model.simulation.input = input.input();
+    inspect_unbound_package(&package, compiled.checked(), &package_cancel);
 }
 
 #[trace("FR-207-AC-1")]
@@ -1150,6 +1218,77 @@ pub(super) fn authored_mixed_checkpoint(
         "lifecycle":{"initial_state":selector,"prefix":prefix,"bindings":bindings,"horizon":{"observations":count,"checkpoint":steps.len()}}})
 }
 
+/// Factor the existing input exporter; all inputs still come from its original
+/// public compiler, selected model, supplied snapshots and checked package.
+fn export_recording_input(
+    route: &str,
+    ws: &Workspace,
+    system: &ProtocolSystem<'_, Sc>,
+    model: FixtureModel,
+    destination: &Path,
+    recording: &Value,
+    independent_oracle: &Value,
+    claim_observation: fsl_replay::ObservationIdentity,
+) {
+    std::fs::create_dir_all(destination).expect("held input directory");
+    let request_file = if route == "source" {
+        "analyze.json"
+    } else {
+        "package-analyze.json"
+    };
+    let mut request: Value = serde_json::from_slice(
+        &std::fs::read(ws.path(request_file)).expect("original selected request"),
+    )
+    .expect("request JSON");
+    request["request"]["documents"]
+        .as_array_mut()
+        .expect("selected document list")
+        .push(
+            json!({"file":"recording.json","identity":{"authority":"test","identity":"recording"}}),
+        );
+    request["request"]["items"][0]["recording"] =
+        json!({"authority":"test","identity":"recording"});
+    let root = match model {
+        FixtureModel::Fill => crate::recording_root_input::caller_root(
+            system.model(),
+            &crate::fill::key("Cell"),
+            &crate::fill::instance("c"),
+            claim_observation,
+        ),
+        FixtureModel::Litmus => crate::recording_root_input::caller_root(
+            system.model(),
+            &crate::litmus::key("Core"),
+            &crate::litmus::core(),
+            claim_observation,
+        ),
+    };
+    request["request"]["items"][0]["assessed_root"] = root;
+    // Both existing fixture document owners supply their one actual original
+    // snapshot through request_over; package inputs keep the real handoff too.
+    for name in ["model.json", "snapshot-0.json"] {
+        std::fs::copy(ws.path(name), destination.join(name))
+            .expect("retain actual model/snapshot input");
+    }
+    if route == "source" {
+        std::fs::copy(ws.path("program.fsl"), destination.join("program.fsl"))
+            .expect("retain authored source");
+    } else {
+        assert!(!ws.path("program.fsl").exists());
+        assert!(!ws.path("handoff/sources").exists());
+        copy_inputs(&ws.path(HANDOFF), &destination.join(HANDOFF));
+    }
+    for (name, document) in [
+        ("recording.json", recording),
+        ("analyze.json", &request),
+        ("oracle.json", independent_oracle),
+    ] {
+        std::fs::write(
+            destination.join(name),
+            serde_json::to_vec_pretty(document).expect("input JSON"),
+        )
+        .expect("write held input");
+    }
+}
 fn export_checkpoint(
     route: &str,
     ws: &Workspace,
@@ -1164,41 +1303,6 @@ fn export_checkpoint(
     let destination = Path::new("/tmp/qsl4282-genuine-fixtures")
         .join(final_checkpoint.name())
         .join(route);
-    std::fs::create_dir_all(&destination).expect("held input directory");
-    let request_file = if route == "source" {
-        "analyze.json"
-    } else {
-        "package-analyze.json"
-    };
-    let mut request: Value = serde_json::from_slice(
-        &std::fs::read(ws.path(request_file)).expect("original selected request"),
-    )
-    .expect("request JSON");
-    request["request"]["documents"].as_array_mut().expect("selected document list")
-        .push(json!({"file": "recording.json", "identity": {"authority": "test", "identity": "recording"}}));
-    request["request"]["items"][0]["recording"] =
-        json!({"authority": "test", "identity": "recording"});
-    request["request"]["items"][0]["assessed_root"] = crate::recording_root_input::caller_root(
-        system.model(),
-        &crate::fill::key("Cell"),
-        &crate::fill::instance("c"),
-        fsl_replay::ObservationIdentity {
-            authority: "test/recording-claim".into(),
-            identity: "pay-recovery".into(),
-        },
-    );
-    for name in ["model.json", "snapshot-0.json"] {
-        std::fs::copy(ws.path(name), destination.join(name))
-            .expect("retain actual model/snapshot input");
-    }
-    if route == "source" {
-        std::fs::copy(ws.path("program.fsl"), destination.join("program.fsl"))
-            .expect("retain authored source");
-    } else {
-        assert!(!ws.path("program.fsl").exists());
-        assert!(!ws.path("handoff/sources").exists());
-        copy_inputs(&ws.path(HANDOFF), &destination.join(HANDOFF));
-    }
     let witness = if final_checkpoint.balance().is_some() {
         vec![1, 4, 5]
     } else {
@@ -1208,19 +1312,20 @@ fn export_checkpoint(
         "compensation_witness": witness,
         "derivation": "Pay registers on Paid, activates on Boolean Fail=true, and recover(r) is r.bal=0. bal=0 is Recovered; bal=1 is Unrecovered. Activated has a live native compensation thread and no offered recovery completion.",
         "publication": "Unqualified: native prefix validation does not prove full recording coverage, normalization, final publication, or source/package recording equality."});
-    for (name, document) in [
-        ("recording.json", recording),
-        ("analyze.json", request),
-        ("oracle.json", oracle),
-    ] {
-        std::fs::write(
-            destination.join(name),
-            serde_json::to_vec_pretty(&document).expect("input JSON"),
-        )
-        .expect("write held input");
-    }
+    export_recording_input(
+        route,
+        ws,
+        system,
+        FixtureModel::Fill,
+        &destination,
+        &recording,
+        &oracle,
+        fsl_replay::ObservationIdentity {
+            authority: "test/recording-claim".into(),
+            identity: "pay-recovery".into(),
+        },
+    );
 }
-
 #[trace("FR-207-AC-5", "FR-895-AC-54", "FR-895-AC-56")]
 #[test]
 fn recovered_and_unrecovered_origin_inputs_use_real_source_and_package_prefixes() {
@@ -1253,4 +1358,119 @@ fn activated_live_origin_inputs_have_no_offered_pending_completion() {
             FinalCheckpoint::Activated,
         );
     });
+}
+
+#[test]
+#[trace("FR-207-AC-5")]
+fn mixed_family_provider_inputs_keep_independent_raw_and_native_expectations() {
+    for (source, name, mode) in [
+        (
+            PAY_TWO,
+            "partially-recovered",
+            MixedCheckpoint::PartiallyRecovered,
+        ),
+        (
+            PAY_THREE,
+            "pending-precedence",
+            MixedCheckpoint::PendingPrecedence,
+        ),
+    ] {
+        with_fixture_routes_for(
+            source,
+            "Pay",
+            FixtureModel::Fill,
+            Some(("c", "s")),
+            |route, ws, system, budget, cancel, definitions| {
+                let recording =
+                    authored_mixed_checkpoint(system, budget, cancel, definitions, mode);
+                let oracle = match mode {
+                    MixedCheckpoint::PartiallyRecovered => json!({
+                        "native_final":"partially-recovered",
+                        "compensation_rows":[
+                            {"template":"Refund","verdict":"satisfied","witness":[0,1,7],"attempt_outcomes":[{"observation":7,"outcome":"failed"}]},
+                            {"template":"Refund2","verdict":"satisfied","witness":[0,4,8],"attempt_outcomes":[{"observation":8,"outcome":"failed"}]}],
+                        "derivation":"FR059AC10 observed recovery satisfies both raw rows; actual record-reading CEnd bal0 and bal1 separately yield Recovered and Unrecovered. Shared labels are qualified by original checked definitions under SR007.",
+                        "publication":"Held provider input only; no public producer/reader qualification claimed."}),
+                    MixedCheckpoint::PendingPrecedence => json!({
+                        "native_final":"pending",
+                        "compensation_rows":[
+                            {"template":"Refund","verdict":"satisfied","witness":[0,1,8],"attempt_outcomes":[{"observation":8,"outcome":"failed"}]},
+                            {"template":"Refund2","verdict":"satisfied","witness":[0,4,9],"attempt_outcomes":[{"observation":9,"outcome":"failed"}]},
+                            {"template":"Refund3","verdict":"violated","cause":"missing","witness":[0],"attempt_outcomes":[]}],
+                        "derivation":"Observed recoveries satisfy A/B raw rows. C has an actual Activated registration/live thread but no raw recovery, so its closed raw row remains Missing independently of genuine native Pending precedence.",
+                        "publication":"Held provider input only; no public producer/reader qualification claimed."}),
+                };
+                export_recording_input(
+                    route,
+                    ws,
+                    system,
+                    FixtureModel::Fill,
+                    &Path::new("/tmp/qsl4282-genuine-fixtures")
+                        .join(name)
+                        .join(route),
+                    &recording,
+                    &oracle,
+                    fsl_replay::ObservationIdentity {
+                        authority: "test/recording-claim".into(),
+                        identity: name.into(),
+                    },
+                );
+            },
+        );
+    }
+}
+
+#[test]
+#[trace("FR-207-AC-5")]
+fn transport_family_provider_inputs_keep_actual_copies_and_independent_adverse_expectations() {
+    with_fixture_routes_for(
+        transport::FLOW,
+        "Flow",
+        FixtureModel::Litmus,
+        None,
+        |route, ws, system, _, _, _| {
+            for name in [
+                "transport-copies",
+                "transport-unobserved-copy",
+                "transport-wrong-copy-label",
+            ] {
+                let mut recording =
+                    transport::checkpoint(system, name == "transport-unobserved-copy");
+                if name == "transport-wrong-copy-label" {
+                    recording["observations"][1]["keys"]["delivery"] = json!("d-0");
+                }
+                let authority = match name {
+                    "transport-copies" => json!({"native_final":"untriggered"}),
+                    "transport-unobserved-copy" => {
+                        json!({"native_authority":"incomplete","summary_absent":true})
+                    }
+                    "transport-wrong-copy-label" => {
+                        json!({"evidence_refusal":"/observations/1/keys/delivery","summary_absent":true})
+                    }
+                    _ => unreachable!("the explicit authored fixture names are closed"),
+                };
+                let oracle = json!({
+                    "channel_row":{"node":"Order","verdict":"satisfied","witness":[]},
+                    "fact":{"kind":"duplicate-delivery","channel":"Order","message":"m-1","distinct_observed_deliveries":2},
+                    "authority":authority,
+                    "derivation":"AtLeastOnce has no upper bound. Two genuine copies are observed through distinct correlated receives; an extra unobserved copy lacks reverse coverage; a supplied alias of d0 contradicts the actual copied occurrence.",
+                    "publication":"Held provider input only; no public producer/reader qualification claimed."});
+                export_recording_input(
+                    route,
+                    ws,
+                    system,
+                    FixtureModel::Litmus,
+                    &Path::new("/tmp/qsl4282-genuine-fixtures")
+                        .join(name)
+                        .join(route),
+                    &recording,
+                    &oracle,
+                    fsl_replay::ObservationIdentity {
+                        authority: "test/recording-claim".into(),
+                        identity: name.into(),
+                    },
+                );
+            }
+        },
+    );
 }
