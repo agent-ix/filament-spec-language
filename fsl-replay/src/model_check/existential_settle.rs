@@ -385,7 +385,7 @@ fn settle_existential_read(
             }
         }
     };
-    if !matches!(row.value, TerminalValue::Refuted) {
+    if !matches!(row.value.native_value(), TerminalValue::Refuted) {
         undefined = None;
     }
     Ok(ExistentialRecord {

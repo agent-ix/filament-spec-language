@@ -479,7 +479,9 @@ fn safety_of(
     Ok(
         match records
             .iter()
-            .position(|record| !matches!(record.value, TerminalValue::Proved { .. }))
+            .position(|record| {
+                !matches!(record.value.native_value(), TerminalValue::Proved { .. })
+            })
         {
             Some(index) => StepSafety::Record(index),
             None => StepSafety::Settlement(settled(proof_row(records, hypotheses))),
@@ -496,7 +498,7 @@ fn decisive_row(
 ) -> Result<Option<Row>, fsl_eval::simulation::ExpansionStop> {
     if records
         .first()
-        .is_some_and(|record| matches!(record.value, TerminalValue::Refuted))
+        .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
     {
         return Ok(Some(match replay_initial() {
             Ok(RefinementTraceSettlement::Reproduced { .. }) => {
@@ -526,7 +528,7 @@ fn decisive_row(
     if records
         .iter()
         .skip(1)
-        .any(|record| matches!(record.value, TerminalValue::Refuted))
+        .any(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
     {
         return Ok(Some(Row::inconclusive(
             InconclusiveCause::InductionNotClosed {
@@ -553,7 +555,7 @@ fn proof_row(records: &[StepSimulationSettlement], hypotheses: &[(NodeKey, Termi
         .chain(hypotheses.iter().map(|(_, value)| value))
         .all(|value| {
             matches!(
-                value,
+                value.native_value(),
                 TerminalValue::Proved {
                     certification: Certification::Certified,
                     ..

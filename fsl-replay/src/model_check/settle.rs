@@ -616,10 +616,10 @@ impl SmtProofSettlement {
         self.cross_check.as_ref()
     }
 
-    /// The FR-331 terminal result.
+    /// The native FR-331 terminal result, borrowing through any shared storage.
     #[must_use]
     pub fn value(&self) -> &TerminalValue {
-        &self.value
+        self.value.native_value()
     }
 
     /// The qualified-core checker that accepted the certificate, if any.
@@ -930,7 +930,7 @@ fn settle_protocol_check_using(
         reached: stats.bound_limited > 0
             || (bound.member == MemoryBoundMember::MaxMessages && stats.message_bound_limited > 0)
             || matches!(
-                record.value,
+                record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
             ),
     });
@@ -948,7 +948,7 @@ fn settle_protocol_check_using(
         },
         reached: stats.instance_limited > 0
             || matches!(
-                record.value,
+                record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
             ),
     });
