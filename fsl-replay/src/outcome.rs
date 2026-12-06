@@ -6171,7 +6171,6 @@ impl OutcomeDiagnostic {
         diagnostic.use_shared_recording_details = true;
         diagnostic
     }
-    }
 
     /// This diagnostic located at a caller-input position.
     #[must_use]
