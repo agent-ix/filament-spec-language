@@ -109,7 +109,7 @@ fn each_reward_profile_admits_its_subject() {
         server("every scheduler", true, false),
     ];
     for world in &cases {
-        assert_eq!(admit(world, limits()), Ok(()));
+        admit(world, limits()).expect("profile admits its expected-reward subject");
     }
 }
 
@@ -124,34 +124,34 @@ fn the_ceilings_stop_at_the_hand_counted_subject() {
         change(&mut limits);
         limits
     };
-    assert_eq!(admit(&world, with(|limits| limits.states = 2)), Ok(()));
-    assert_eq!(
+    admit(&world, with(|limits| limits.states = 2)).expect("state ceiling admits exact graph");
+    assert!(matches!(
         admit(&world, with(|limits| limits.states = 1)),
         Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::States,
             bound: 1,
-            actual: 2,
+            actual: 2
         })
-    );
-    assert_eq!(admit(&world, with(|limits| limits.edges = 1)), Ok(()));
-    assert_eq!(
+    ));
+    admit(&world, with(|limits| limits.edges = 1)).expect("edge ceiling admits exact graph");
+    assert!(matches!(
         admit(&world, with(|limits| limits.edges = 0)),
         Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::Edges,
             bound: 0,
-            actual: 1,
+            actual: 1
         })
-    );
+    ));
     // Cost 3 needs two bits.
-    assert_eq!(admit(&world, with(|limits| limits.scalar_bits = 2)), Ok(()));
-    assert_eq!(
+    admit(&world, with(|limits| limits.scalar_bits = 2)).expect("scalar ceiling admits cost");
+    assert!(matches!(
         admit(&world, with(|limits| limits.scalar_bits = 1)),
         Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::RationalBits,
             bound: 1,
-            actual: 2,
+            actual: 2
         })
-    );
+    ));
 }
 
 #[trace("FR-1051-AC-26")]
@@ -173,8 +173,8 @@ fn identity_ceiling_and_cancellation_are_typed_refusals() {
     let stopped = Cancel::new();
     stopped.cancel(CancelCause::Deadline);
     let producer = read(&world, limits(), IdentityLimits::default(), &stopped);
-    assert_eq!(
+    assert!(matches!(
         producer,
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-    );
+    ));
 }
