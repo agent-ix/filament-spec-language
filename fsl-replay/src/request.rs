@@ -349,7 +349,8 @@ impl FromIterator<(Setting, u64)> for StageLimits {
 /// an entry, and it takes a source reference.
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct ByteProvision {
-    bytes: BTreeMap<(String, String), Vec<u8>>,
+    bytes: BTreeMap<(String, String), Arc<Vec<u8>>>,
+    entries: Vec<(String, String, Arc<Vec<u8>>)>,
     documents: Vec<Arc<Vec<u8>>>,
 }
 
@@ -376,11 +377,15 @@ impl ByteProvision {
         named: impl IntoIterator<Item = (String, &'a DefinitionSourceRef)>,
     ) -> Result<Self, ReplayRequestRefusal> {
         let mut bytes = BTreeMap::new();
+        let mut preserved = Vec::with_capacity(entries.len());
         for (authority, identity, content) in entries {
-            bytes.insert((authority, identity), content);
+            let content = Arc::new(content);
+            bytes.insert((authority.clone(), identity.clone()), Arc::clone(&content));
+            preserved.push((authority, identity, content));
         }
         let provision = Self {
             bytes,
+            entries: preserved,
             documents: documents.into_iter().map(Arc::new).collect(),
         };
         for (named_by, source) in named {
@@ -400,7 +405,15 @@ impl ByteProvision {
     pub fn get(&self, source: &DefinitionSourceRef) -> Option<&[u8]> {
         self.bytes
             .get(&(source.authority().to_owned(), source.identity().to_owned()))
-            .map(Vec::as_slice)
+            .map(|bytes| bytes.as_slice())
+    }
+
+    /// Every named source occurrence, retaining duplicates until replay has
+    /// resolved whether they bind the same selected observation artifact.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str, &[u8])> {
+        self.entries.iter().map(|(authority, identity, bytes)| {
+            (authority.as_str(), identity.as_str(), bytes.as_slice())
+        })
     }
 
     /// The domain package and state documents the provision carries, each
@@ -891,6 +904,10 @@ pub enum ReplayRequestRefusal {
         /// The request member refusal category.
         cause: InvocationIdentityCause,
     },
+    /// The source-selected invocation or snapshot identity is provisioned
+    /// more than once with different raw bytes.
+    #[error("identity_content_conflict/invalid-value at /replay/observation: selected source artifact has conflicting bytes")]
+    IdentityContentConflict,
     /// The encoded request exceeds the configured reader bound.
     #[error(transparent)]
     BoundExceeded(#[from] BoundExceeded),
@@ -1036,6 +1053,7 @@ impl ReplayRequestRefusal {
             | Self::UnexpectedCertificate
             | Self::InvalidCertificateType
             | Self::UnexpectedModelGraphTarget { .. } => Code::InvalidRuntimeInput,
+            Self::IdentityContentConflict => Code::IdentityContentConflict,
             Self::InvocationIdentity { .. } | Self::ObservationIdentity { .. } => {
                 Code::InvalidRuntimeInput
             }
@@ -1060,6 +1078,7 @@ impl ReplayRequestRefusal {
             Self::IncompleteByteProvision { .. } => Some("missing-selection"),
             Self::InvocationIdentity { cause, .. } => Some(cause.as_str()),
             Self::ObservationIdentity { cause, .. } => Some(cause.as_str()),
+            Self::IdentityContentConflict => Some("invalid-value"),
             _ => None,
         }
     }
@@ -1085,6 +1104,7 @@ impl ReplayRequestRefusal {
             }
             Self::InvocationIdentity { pointer, .. } => Some(pointer),
             Self::ObservationIdentity { pointer, .. } => Some(pointer),
+            Self::IdentityContentConflict => Some("/replay/observation"),
             _ => None,
         }
     }
@@ -1557,10 +1577,10 @@ impl ReplayRequest {
                 .collect(),
             byte_provision: self
                 .byte_provision
-                .bytes
+                .entries
                 .iter()
-                .map(|((authority, identity), bytes)| {
-                    (authority.clone(), identity.clone(), bytes.clone())
+                .map(|(authority, identity, bytes)| {
+                    (authority.clone(), identity.clone(), bytes.as_ref().clone())
                 })
                 .collect(),
         })

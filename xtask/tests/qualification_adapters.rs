@@ -1579,13 +1579,37 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         .observation
         .as_ref()
         .expect("the function request selects its observation identity");
+    let invocation_bytes = serde_json::to_vec(&json!({
+        "format":"filament.state.invocation/v1",
+        "identity":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},
+        "context":"fixture","operation":"negative","self":null,
+        "pre":{"authority":observation.authority,"identity":observation.identity}
+    })).unwrap();
+    let snapshot_bytes = serde_json::to_vec(&json!({
+        "format":"filament.state.snapshot/v1",
+        "identity":{"authority":observation.authority,"identity":observation.identity},
+        "observation":"pre","populations":[]
+    }))
+    .unwrap();
     let request = json!({
         "package":serde_json::from_slice::<Value>(native_request.package.bytes()).unwrap(),"profile_selections":[],"dependencies":[],
         "replay_target":{"members":{"function":"negative"},"arguments":false,"occurrence_key":{"node_id":node(declaration.node()),"role":declaration.origin().role().as_str(),"ordinal":declaration.origin().ordinal().to_string()},"over":null},
         "invocation":{"authority":invocation.authority,"identity":invocation.identity,"revision_namespace":invocation.revision_namespace,"revision":invocation.revision},
         "observation":{"authority":observation.authority,"identity":observation.identity},
-        "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"}]
+        "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"},{"authority":source_invocation.authority,"identity":source_invocation.identity,"bytes_path":"inputs/invocation.native"},{"authority":observation.authority,"identity":observation.identity,"bytes_path":"inputs/observation.native"}]
     });
+    let mut native_request = native_request;
+    native_request.byte_provision.push((
+        source_invocation.authority.clone(),
+        source_invocation.identity.clone(),
+        invocation_bytes.clone(),
+    ));
+    native_request.byte_provision.push((
+        observation.authority.clone(),
+        observation.identity.clone(),
+        snapshot_bytes.clone(),
+    ));
+    native_request.documents = vec![invocation_bytes.clone(), snapshot_bytes.clone()];
     let native = replay_with_packages(native_request.clone(), fsl_replay::ReplayLimits::default())
         .expect("the actual public function replay completes");
     let fsl_replay::ReplayResult::Input(input) = &native else {
@@ -1615,6 +1639,8 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         &serde_json::to_vec(&request).unwrap(),
     );
     fixture.file("bytes", "inputs/bytes.native", source.as_bytes());
+    fixture.file("bytes", "inputs/invocation.native", &invocation_bytes);
+    fixture.file("bytes", "inputs/observation.native", &snapshot_bytes);
     fixture
 }
 

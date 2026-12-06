@@ -1982,15 +1982,20 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         .replay_target()
         .is_some_and(|target| target.member() == TargetMember::Function)
     {
-        // FR-197's Witness/Input arms do not select an observation identity.
-        // A caller-supplied observation cannot authenticate itself, so refuse
-        // before recompilation or function evaluation.
-        return Err(ReplayRefusal::Request(
-            ReplayRequestRefusal::ObservationIdentity {
-                pointer: "/replay/observation",
-                cause: crate::request::InvocationIdentityCause::SourceUnavailable,
-            },
-        ));
+        match request.source() {
+            ReplaySource::Witness(_) | ReplaySource::Input(_) => {
+                admit_function_source_observation(&request)?;
+            }
+            ReplaySource::ClaimFree => {
+                return Err(ReplayRefusal::Request(
+                    ReplayRequestRefusal::ObservationIdentity {
+                        pointer: "/replay/observation",
+                        cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+                    },
+                ));
+            }
+            _ => {}
+        }
     }
     let function = match request.source() {
         ReplaySource::ObservedTemporal(_) => None,
@@ -2028,6 +2033,91 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         ))
     })?;
     replay_function(&request, &compiled, &caller, function, owner, cancel)
+}
+
+/// Resolve and admit the source-selected invocation and its pre snapshot
+/// before the function source is recompiled or evaluated.
+#[implements(
+    "FSpec-FR-197-AC-24",
+    "FSpec-FR-197-AC-25",
+    "FSpec-FR-197-AC-26",
+    "FSpec-FR-197-AC-27",
+    "FSpec-FR-197-AC-28",
+    "FSpec-FR-197-AC-29",
+    "FSpec-FR-336-AC-21"
+)]
+fn admit_function_source_observation(request: &ReplayRequest) -> Result<(), ReplayRefusal> {
+    let invalid = || {
+        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: crate::request::InvocationIdentityCause::Invalid,
+        })
+    };
+    let selected_invocation = request.source_invocation().ok_or_else(invalid)?;
+    let observation = request.observation().ok_or_else(invalid)?;
+    let invocation_bytes = resolve_source_document(
+        request,
+        &selected_invocation.authority,
+        &selected_invocation.identity,
+    )?;
+    let limits = fsl_semantics::model::observation::ObservationLimits::default();
+    let pre = fsl_semantics::model::observation::function_source_pre_reference(
+        &invocation_bytes,
+        selected_invocation,
+        limits,
+    )
+    .map_err(|_| invalid())?;
+    let snapshot_bytes = resolve_source_document(request, &pre.authority, &pre.identity)?;
+    fsl_semantics::model::observation::check_function_source_observation(
+        &snapshot_bytes,
+        &pre,
+        selected_invocation,
+        observation,
+        limits,
+    )
+    .map_err(|_| invalid())
+}
+
+/// Select the unique byte content for one source document identity across
+/// ordinary source provisions and the request's document provisions.
+fn resolve_source_document(
+    request: &ReplayRequest,
+    authority: &str,
+    identity: &str,
+) -> Result<Vec<u8>, ReplayRefusal> {
+    let mut selected: Option<&[u8]> = None;
+    for (provided_authority, provided_identity, bytes) in request.byte_provision().entries() {
+        if provided_authority == authority && provided_identity == identity {
+            select_source_bytes(&mut selected, bytes)?;
+        }
+    }
+    for bytes in request.byte_provision().documents() {
+        let Some(reference) = fsl_semantics::model::observation::document_reference(bytes) else {
+            continue;
+        };
+        if reference.authority == authority && reference.identity == identity {
+            select_source_bytes(&mut selected, bytes)?;
+        }
+    }
+    selected.map(<[u8]>::to_vec).ok_or_else(|| {
+        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: crate::request::InvocationIdentityCause::Invalid,
+        })
+    })
+}
+
+fn select_source_bytes<'a>(
+    selected: &mut Option<&'a [u8]>,
+    candidate: &'a [u8],
+) -> Result<(), ReplayRefusal> {
+    if selected.is_some_and(|existing| existing != candidate) {
+        return Err(ReplayRefusal::Request(
+            ReplayRequestRefusal::IdentityContentConflict,
+        ));
+    }
+    *selected = Some(candidate);
+    Ok(())
 }
 
 /// Evaluate and settle an already recompiled function claim under its caller's limits.

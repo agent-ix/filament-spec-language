@@ -35,6 +35,7 @@ use filament_exact::{
 pub use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::temporal::StateClauseKind;
+use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
 use fsl_foundation::diagnostic::{BudgetDenial, Code, LimitExceeded, ALLOCATION_FAILED};
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
@@ -811,7 +812,9 @@ impl AdmittedValueOrigins {
                     requested: name.len(),
                 })?;
             copied.push_str(name);
-            let origins = origins.try_clone_with_budget(budget).map_err(|_| Error::Denied)?;
+            let origins = origins
+                .try_clone_with_budget(budget)
+                .map_err(|_| Error::Denied)?;
             // Each existing key is visited at most once by the native tree
             // search; fund its original byte comparisons before insertion.
             for key in parameters.keys() {
@@ -825,7 +828,10 @@ impl AdmittedValueOrigins {
             }
             parameters.insert(copied, origins);
         }
-        let result = self.result.try_clone_with_budget(budget).map_err(|_| Error::Denied)?;
+        let result = self
+            .result
+            .try_clone_with_budget(budget)
+            .map_err(|_| Error::Denied)?;
         Ok(Self { parameters, result })
     }
 }
@@ -3118,6 +3124,83 @@ fn admit_current_environment_with_views<'a>(
 /// complete `identity`.
 pub fn document_reference(bytes: &[u8]) -> Option<DocumentRef> {
     document::reference_of(bytes)
+}
+
+/// Read the pre-snapshot reference from a function replay's selected
+/// invocation artifact. The full artifact identity must equal the independent
+/// four-label source reference; request values never select or construct it.
+#[implements("FSpec-FR-197-AC-24", "FSpec-FR-197-AC-25", "FSpec-FR-197-AC-27")]
+pub fn function_source_pre_reference(
+    invocation_bytes: &[u8],
+    selected: &InvocationDocumentRef,
+    limits: ObservationLimits,
+) -> Result<DocumentRef, AdmissionFailure> {
+    let invocation = document::read_document_bytes(
+        document::DocumentKind::InvocationContext,
+        invocation_bytes,
+        limits,
+        &[],
+    )?;
+    if invocation.invocation_identity.as_ref() != Some(selected) {
+        return Err(source_observation_invalid());
+    }
+    let call = invocation
+        .as_invocation_call()
+        .ok_or_else(source_observation_invalid)?;
+    if call.pre.authority.trim().is_empty() || call.pre.identity.trim().is_empty() {
+        return Err(source_observation_invalid());
+    }
+    Ok(call.pre.clone())
+}
+
+/// Check the selected pre snapshot against the independent request
+/// observation. Snapshot identity, role, and optional invocation binding all
+/// come from the admitted artifact bytes.
+#[implements(
+    "FSpec-FR-197-AC-24",
+    "FSpec-FR-197-AC-25",
+    "FSpec-FR-197-AC-27",
+    "FSpec-FR-197-AC-28",
+    "FSpec-FR-197-AC-29"
+)]
+pub fn check_function_source_observation(
+    snapshot_bytes: &[u8],
+    selected_snapshot: &DocumentRef,
+    selected_invocation: &InvocationDocumentRef,
+    request_observation: &ObservationIdentity,
+    limits: ObservationLimits,
+) -> Result<(), AdmissionFailure> {
+    let snapshot = document::read_document_bytes(
+        document::DocumentKind::Snapshot,
+        snapshot_bytes,
+        limits,
+        &[],
+    )?;
+    if &snapshot.identity != selected_snapshot {
+        return Err(source_observation_invalid());
+    }
+    let body = snapshot
+        .as_snapshot()
+        .ok_or_else(source_observation_invalid)?;
+    if body.observation != document::ObservationRole::Pre {
+        return Err(source_observation_invalid());
+    }
+    let selected_invocation_identity = DocumentRef {
+        authority: selected_invocation.authority.clone(),
+        identity: selected_invocation.identity.clone(),
+    };
+    document::check_snapshot_invocation(body, selected_snapshot, &selected_invocation_identity)
+        .map_err(|_| source_observation_invalid())?;
+    if request_observation.authority != snapshot.identity.authority
+        || request_observation.identity != snapshot.identity.identity
+    {
+        return Err(source_observation_invalid());
+    }
+    Ok(())
+}
+
+fn source_observation_invalid() -> AdmissionFailure {
+    refuse(admission_record(Code::InvalidRuntimeInput, "invalid-value"))
 }
 
 /// FR-109's `Function` selection: `type_identity`'s own [`UniverseId`],
