@@ -36,17 +36,31 @@ fn run(world: &World) -> HyperOutcome {
         .expect("the run is not refused")
 }
 
-fn settled(world: &World, outcome: &HyperOutcome) -> (ResultLabel, TerminalValue) {
+fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, TerminalValue) {
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let record = settle_hyper_check(
         outcome,
         &ModelCheckLimits::default(),
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| world.replay(counterexample),
+        |counterexample, _output_owner| world.replay(counterexample),
     )
     .expect("the outcome settles");
     (record.label, record.value)
+}
+
+fn counterexample(outcome: &HyperOutcome) -> &fsl_replay::HyperCounterexample {
+    match outcome {
+        HyperOutcome::Violated { counterexample, .. } => counterexample,
+        other => panic!("expected a violation, got {other:?}"),
+    }
 }
 
 const FORALL_FORALL: &str = "forall trace a of V forall trace b of N";
@@ -64,7 +78,7 @@ fn an_event_position_universal_clause_is_refuted_by_closed_traces() {
     );
     assert_eq!(world.clause.form(), Some(&HyperForm::Universal));
     let outcome = run(&world);
-    let counterexample = refuted(outcome.clone());
+    let counterexample = counterexample(&outcome);
     assert_eq!(counterexample.kind, HyperCounterexampleKind::Closed);
     assert_eq!(counterexample.traces.len(), 2);
     for trace in &counterexample.traces {
@@ -85,7 +99,7 @@ fn an_event_position_universal_clause_is_refuted_by_closed_traces() {
         ),
         "{replayed:?}"
     );
-    assert_eq!(settled(&world, &outcome).0, ResultLabel::Refuted);
+    assert_eq!(settled(&world, outcome).0, ResultLabel::Refuted);
 }
 
 /// HP-2: the two vaults' `h` never change, so the clause holds on every tuple
@@ -99,7 +113,7 @@ fn an_event_position_universal_clause_that_holds_settles_proved() {
         matches!(outcome, HyperOutcome::HoldsClosed { .. }),
         "{outcome:?}"
     );
-    let (label, value) = settled(&world, &outcome);
+    let (label, value) = settled(&world, outcome);
     assert_eq!(label, ResultLabel::Proved);
     assert!(matches!(value, TerminalValue::Proved { .. }), "{value:?}");
 }
@@ -117,16 +131,16 @@ fn an_event_position_forall_exists_clause_settles_by_its_witness_search() {
         matches!(outcome, HyperOutcome::HoldsClosed { .. }),
         "{outcome:?}"
     );
-    assert_eq!(settled(&held, &outcome).0, ResultLabel::Proved);
+    assert_eq!(settled(&held, outcome).0, ResultLabel::Proved);
 
     let broken = two_models(FORALL_EXISTS, "always [0, 3] holds(v.l @ a != w.l @ b)");
     let outcome = run(&broken);
-    let counterexample = refuted(outcome.clone());
+    let counterexample = counterexample(&outcome);
     assert_eq!(counterexample.kind, HyperCounterexampleKind::Closed);
     assert_eq!(counterexample.trace_position, 0);
     assert_eq!(counterexample.traces.len(), 1, "the universal trace alone");
     assert_eq!(counterexample.traces[0].steps.len(), 3);
-    assert_eq!(settled(&broken, &outcome).0, ResultLabel::Refuted);
+    assert_eq!(settled(&broken, outcome).0, ResultLabel::Refuted);
 }
 
 /// A counterexample whose trace is not closed (it stops before the horizon at
@@ -135,12 +149,15 @@ fn an_event_position_forall_exists_clause_settles_by_its_witness_search() {
 #[test]
 fn replay_refuses_a_trace_that_is_not_closed() {
     let world = two_models(FORALL_FORALL, "always [0, 3] holds(v.l @ a = w.l @ b)");
-    let mut counterexample = refuted(run(&world));
+    let mut outcome = run(&world);
+    let HyperOutcome::Violated { counterexample, .. } = &mut outcome else {
+        panic!("expected violation")
+    };
     for trace in &mut counterexample.traces {
         trace.steps.pop();
     }
     let refusal = world
-        .replay(&counterexample)
+        .replay(counterexample)
         .expect_err("a trace that stops short of its horizon is refused");
     assert!(
         format!("{refusal:?}")
@@ -181,7 +198,7 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
         matches!(outcome, HyperOutcome::HoldsClosed { .. }),
         "{outcome:?}"
     );
-    assert_eq!(settled(&held, &outcome).0, ResultLabel::Proved);
+    assert_eq!(settled(&held, outcome).0, ResultLabel::Proved);
     let leaky = World::busy(
         Vault::BusyLeaky,
         &crate::hyper_projected_support::MID_OPERATION,
@@ -190,7 +207,7 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
     let outcome = leaky
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("the run is not refused");
-    let counterexample = refuted(outcome.clone());
+    let counterexample = counterexample(&outcome);
     assert_eq!(counterexample.kind, HyperCounterexampleKind::Closed);
     assert_eq!(counterexample.traces.len(), 2);
     for trace in &counterexample.traces {
@@ -207,7 +224,7 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
         matches!(replayed, ModelTraceSettlement::Reproduced { .. }),
         "{replayed:?}"
     );
-    assert_eq!(settled(&leaky, &outcome).0, ResultLabel::Refuted);
+    assert_eq!(settled(&leaky, outcome).0, ResultLabel::Refuted);
 }
 
 /// HP-5: `exists trace b of V { eventually [0, 2] holds(v.l @ b = 1) }` is
@@ -277,7 +294,7 @@ fn an_event_position_trace_that_ends_inside_the_horizon_is_closed_there() {
     // Without a terminal state the same body holds over every full trace.
     assert!(matches!(run(&world), HyperOutcome::HoldsClosed { .. }));
     let outcome = run(&ended);
-    let counterexample = refuted(outcome.clone());
+    let counterexample = refuted(outcome);
     assert_eq!(counterexample.kind, HyperCounterexampleKind::Closed);
     assert!(
         counterexample
@@ -348,7 +365,10 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
         let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
             panic!("{declaration}: expected a stop, got {outcome:?}");
         };
-        assert_eq!(cause, IncompleteCause::ResourceExhausted, "{declaration}");
+        assert!(
+            matches!(cause, IncompleteCause::ResourceExhausted),
+            "{declaration}"
+        );
         assert!(limit.is_some(), "{declaration}");
 
         let cancel = Cancel::new();
@@ -359,11 +379,13 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
         let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
             panic!("{declaration}: expected a stop, got {outcome:?}");
         };
-        assert_eq!(
-            cause,
-            IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            },
+        assert!(
+            matches!(
+                cause,
+                IncompleteCause::Cancelled {
+                    source: CancelCause::Requested
+                }
+            ),
             "{declaration}"
         );
         assert_eq!(limit, None, "{declaration}");
@@ -523,7 +545,7 @@ fn an_undefined_guard_of_an_align_skip_clause_refutes_and_replays() {
     let outcome = world
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("the run is not refused");
-    let counterexample = refuted(outcome.clone());
+    let counterexample = counterexample(&outcome);
     let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
         panic!("expected undefined, got {:?}", counterexample.kind);
     };
@@ -532,7 +554,7 @@ fn an_undefined_guard_of_an_align_skip_clause_refutes_and_replays() {
         fsl_replay::HyperLocus::Contract("Guard".to_owned())
     );
     assert_eq!(undefined.position, 1);
-    assert_eq!(settled(&world, &outcome).0, ResultLabel::Refuted);
+    assert_eq!(settled(&world, outcome).0, ResultLabel::Refuted);
 }
 
 /// FR-183 "Undefined evaluation" and "Projected (HP-6)": an `align skip`
@@ -552,7 +574,7 @@ fn an_undefined_atom_of_an_align_skip_clause_refutes_over_the_projection() {
     let outcome = world
         .run(ModelCheckLimits::default(), &Cancel::new())
         .expect("the run is not refused");
-    let counterexample = refuted(outcome.clone());
+    let counterexample = counterexample(&outcome);
     let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
         panic!("expected undefined, got {:?}", counterexample.kind);
     };
@@ -562,5 +584,5 @@ fn an_undefined_atom_of_an_align_skip_clause_refutes_over_the_projection() {
         undefined.locus
     );
     assert_eq!(undefined.position, 0);
-    assert_eq!(settled(&world, &outcome).0, ResultLabel::Refuted);
+    assert_eq!(settled(&world, outcome).0, ResultLabel::Refuted);
 }
