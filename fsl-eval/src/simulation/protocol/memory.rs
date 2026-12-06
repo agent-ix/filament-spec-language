@@ -616,3 +616,13 @@ impl Encode for MemoryChoice {
         write_projected(self, writer)
     }
 }
+
+impl Sc {
+    /// The selected Sc component is an inline marker with no dynamic owner.
+    pub(super) fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()
+    }
+}

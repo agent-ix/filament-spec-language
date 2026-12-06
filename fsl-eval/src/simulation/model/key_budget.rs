@@ -29,6 +29,12 @@ pub(super) use copy::{
 pub trait ModelKeyBudget: IntegerDecimalBudget {
     /// Admit the borrowed integer representation before inspecting/rendering it.
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied>;
+
+    /// Admit shallow logical retained ownership, distinct from physical bytes.
+    /// Key-only callers have no native transfer capability by default.
+    fn owned_storage(&mut self, _units: u128) -> Result<(), ModelKeyError> {
+        Err(ModelKeyError::Unsupported("native owned-storage admission"))
+    }
 }
 
 /// The original caller's declared admission for final emitted key bytes.
@@ -310,3 +316,194 @@ pub(super) fn sort<T>(
     }
     Ok(())
 }
+
+/// Borrowed admission of the current original owner's logical transfer.
+/// Physical scratch reservations retain ModelKeyBudget's existing policy.
+pub(crate) struct OwnershipScope<'a> {
+    budget: std::cell::RefCell<&'a mut dyn ModelKeyBudget>,
+    cancel: &'a filament_exact::Cancel,
+}
+impl<'a> OwnershipScope<'a> {
+    pub(crate) fn new(
+        budget: &'a mut dyn ModelKeyBudget,
+        cancel: &'a filament_exact::Cancel,
+    ) -> Self {
+        Self {
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+        }
+    }
+    pub(crate) fn poll(&self) -> Result<(), ModelKeyError> {
+        self.budget
+            .borrow_mut()
+            .work(0)
+            .map_err(|_| ModelKeyError::Denied)?;
+        self.cancel.poll();
+        self.cancel
+            .tripped()
+            .map_or(Ok(()), |cause| Err(ModelKeyError::Cancelled(cause)))
+    }
+    pub(crate) fn visit(&self) -> Result<(), ModelKeyError> {
+        self.poll()?;
+        self.budget
+            .borrow_mut()
+            .work(1)
+            .map_err(|_| ModelKeyError::Denied)?;
+        self.poll()
+    }
+    pub(crate) fn owned(&self, units: u128) -> Result<(), ModelKeyError> {
+        self.poll()?;
+        self.budget.borrow_mut().owned_storage(units)?;
+        self.poll()
+    }
+    // A buffer is one owned container plus its initialized byte length.
+    // The closure is invoked only after its metadata inspection is admitted.
+    pub(crate) fn text<'v>(&self, get: impl FnOnce() -> &'v str) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        let text = get();
+        self.owned(
+            1u128
+                .checked_add(text.len() as u128)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )
+    }
+    pub(crate) fn optional_text<'v>(
+        &self,
+        get: impl FnOnce() -> Option<&'v str>,
+    ) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        match get() {
+            Some(text) => self.owned(
+                1u128
+                    .checked_add(text.len() as u128)
+                    .ok_or(ModelKeyError::SizeOverflow)?,
+            ),
+            None => Ok(()),
+        }
+    }
+    pub(crate) fn bytes(&self, value: &[u8]) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        self.owned(
+            1u128
+                .checked_add(value.len() as u128)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )
+    }
+    pub(crate) fn shared(&self) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        self.owned(1)
+    }
+    pub(crate) fn boxed(&self) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        self.owned(1)
+    }
+    pub(crate) fn integer(&self, value: &filament_exact::Integer) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        self.budget
+            .borrow_mut()
+            .integer(value)
+            .map_err(|_| ModelKeyError::Denied)?;
+        self.poll()?;
+        let bits = u128::from(value.magnitude_bits());
+        let bytes = bits.checked_add(7).ok_or(ModelKeyError::SizeOverflow)? / 8;
+        self.owned(
+            1u128
+                .checked_add(bytes)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )
+    }
+    pub(crate) fn vector<T>(
+        &self,
+        value: &[T],
+        mut entry: impl FnMut(&T) -> Result<(), ModelKeyError>,
+    ) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        self.owned(1)?;
+        let mut values = value.iter();
+        loop {
+            self.visit()?;
+            let Some(value) = values.next() else {
+                break;
+            };
+            self.owned(1)?;
+            entry(value)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn map<K, V>(
+        &self,
+        value: &std::collections::BTreeMap<K, V>,
+        mut entry: impl FnMut(&K, &V) -> Result<(), ModelKeyError>,
+    ) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        self.owned(1)?;
+        let mut values = value.iter();
+        loop {
+            self.visit()?;
+            let Some((key, value)) = values.next() else {
+                break;
+            };
+            self.owned(1)?;
+            entry(key, value)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn set<T>(
+        &self,
+        value: &std::collections::BTreeSet<T>,
+        mut entry: impl FnMut(&T) -> Result<(), ModelKeyError>,
+    ) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        self.owned(1)?;
+        let mut values = value.iter();
+        loop {
+            self.visit()?;
+            let Some(value) = values.next() else {
+                break;
+            };
+            self.owned(1)?;
+            entry(value)?;
+        }
+        Ok(())
+    }
+    // Scratch slots use the existing full-capacity physical reservation.
+    // Do not count the same newly materialized slot again as a moved row.
+    pub(crate) fn scratch<T>(&self) -> Result<Vec<T>, ModelKeyError> {
+        self.visit()?;
+        Ok(Vec::new())
+    }
+    pub(crate) fn push<T>(&self, list: &mut Vec<T>, value: T) -> Result<(), ModelKeyError> {
+        self.visit()?;
+        let needed = list
+            .len()
+            .checked_add(1)
+            .ok_or(ModelKeyError::SizeOverflow)?;
+        if needed > list.capacity() {
+            let capacity = list
+                .capacity()
+                .checked_mul(2)
+                .ok_or(ModelKeyError::SizeOverflow)?
+                .max(needed);
+            let bytes = capacity
+                .checked_mul(size_of::<T>())
+                .ok_or(ModelKeyError::SizeOverflow)?;
+            self.poll()?;
+            self.budget
+                .borrow_mut()
+                .reserve(bytes)
+                .map_err(|_| ModelKeyError::Denied)?;
+            list.try_reserve_exact(capacity - list.len()).map_err(|_| {
+                ModelKeyError::Encoding(crate::simulation::EncodingRefusal::Allocation {
+                    requested: bytes,
+                })
+            })?;
+        }
+        list.push(value);
+        self.poll()
+    }
+}
+
+pub(crate) use copy::{
+    own_clause_outcome, own_declaration, own_effect, own_effective, own_model_state, own_reference,
+    own_semantic_incomplete, own_transition, own_value,
+};

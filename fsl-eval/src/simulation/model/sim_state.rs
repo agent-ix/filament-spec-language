@@ -40,6 +40,25 @@ impl std::fmt::Debug for ModelSimState {
 }
 
 impl ModelSimState {
+    /// Admit directly owned model state/provenance for its containing native
+    /// state row. Shared populations and the key memo terminate at handles.
+    pub(crate) fn admit_prefix_ownership(
+        &self,
+        scope: &super::key_budget::OwnershipScope<'_>,
+    ) -> Result<(), super::ModelKeyError> {
+        scope.visit()?;
+        super::key_budget::own_model_state(self.state(), scope)?;
+        scope.visit()?; // provenance enum, no imported/restored state inference
+        if let Some(anchor) = self.anchor() {
+            scope.visit()?;
+            scope.text(|| &anchor.name)?;
+        }
+        if let Some(effect) = self.reached_by() {
+            super::key_budget::own_effect(effect, scope)?;
+        }
+        scope.shared() // canonical_key Arc; never inspect its payload/cache
+    }
+
     fn new(state: ModelState, provenance: ModelStateProvenance) -> Self {
         Self {
             state,

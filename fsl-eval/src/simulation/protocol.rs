@@ -120,7 +120,8 @@ pub use selection::{
 };
 pub use tso::{Buffered, Tso, TsoComponent, DEFAULT_MEMORY_BOUND};
 pub use wire::{
-    blocked_json, fairness_json, location_json, over_reference, send_record_json, transition_json,
+    blocked_json, fairness_json, location_json, over_reference, send_record_bytes_with_budget,
+    send_record_json, transition_bytes_with_budget, transition_json,
 };
 
 /// A construct this protocol system does not step yet.
@@ -5412,5 +5413,271 @@ mod tests {
             u64::MAX,
         )
         .expect_err("the key has no encoding");
+    }
+}
+
+// Original protocol owner: all fields are borrowed before their row transfer.
+impl<M: MemoryModel + 'static> ProtocolSystem<'_, M> {
+    /// Admit the authentic state/optional transition's shallow logical ownership.
+    ///
+    /// This currently supports the actual selected Sc owner only. It does not
+    /// encode memory, substitute a memory model, or inspect shared descendants.
+    /// Physical engine, identity and retained-exploration policies are separate.
+    pub fn admit_prefix_ownership(
+        &self,
+        state: &ProtocolState<M>,
+        transition: Option<&ProtocolTransition>,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        let scope = crate::simulation::model::OwnershipScope::new(budget, cancel);
+        scope.visit()?;
+        let Some(memory) = (self.memory() as &dyn std::any::Any).downcast_ref::<Sc>() else {
+            return Err(crate::simulation::model::ModelKeyError::Unsupported(
+                "native prefix memory ownership",
+            ));
+        };
+        state.admit_prefix_ownership(&scope)?;
+        memory.admit_prefix_ownership(&scope)?;
+        if let Some(transition) = transition {
+            transition.admit_prefix_ownership(&scope)?;
+        }
+        Ok(())
+    }
+}
+
+fn own_bound(
+    value: &Bound,
+    scope: &crate::simulation::model::OwnershipScope<'_>,
+) -> Result<(), crate::simulation::model::ModelKeyError> {
+    scope.visit()?;
+    if let Some(value) = &value.value {
+        crate::simulation::model::own_value(value, scope)?;
+    }
+    value.enc.admit_prefix_ownership(scope)
+}
+
+fn own_registered(
+    value: &Registered,
+    scope: &crate::simulation::model::OwnershipScope<'_>,
+) -> Result<(), crate::simulation::model::ModelKeyError> {
+    scope.visit()?;
+    value.thread.admit_prefix_ownership(scope)
+}
+
+impl Thread {
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        use crate::simulation::model::{own_transition, own_value};
+        scope.visit()?;
+        scope.visit()?; // rest and disposition are inline
+        if let Some((owner, branch)) = &self.owner {
+            scope.visit()?;
+            owner.parent.admit_prefix_ownership(scope)?;
+            scope.text(|| branch)?;
+        }
+        if let Some(pending) = &self.pending_access {
+            scope.visit()?;
+            own_transition(&pending.transition, scope)?;
+            pending.receiver.admit_prefix_ownership(scope)?;
+            scope.vector(&pending.arguments, |value| {
+                value.admit_prefix_ownership(scope)
+            })?;
+            scope.vector(&pending.locations, |value| {
+                identity::own_location(value, scope)
+            })?;
+            scope.map(&pending.reads, |location, read| {
+                identity::own_location(location, scope)?;
+                scope.visit()?;
+                if let Some(value) = &read.value {
+                    own_value(value, scope)?;
+                }
+                scope.optional_text(|| read.key.as_deref())?;
+                scope.visit() // ReadChoice is Copy, depth inline
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Instance {
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        use crate::simulation::model::{own_reference, own_semantic_incomplete, own_value};
+        scope.visit()?;
+        own_value(&self.over, scope)?;
+        if let Some(trigger) = &self.trigger {
+            own_bound(trigger, scope)?;
+        }
+        scope.vector(&self.captures, |value| own_bound(value, scope))?;
+        scope.map(&self.roles, |_, roles| {
+            scope.map(roles, |object, _| own_reference(object, scope))
+        })?;
+        scope.map(&self.threads, |path, thread| {
+            path.admit_prefix_ownership(scope)?;
+            thread.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.parallels, |key, parallel| {
+            scope.visit()?;
+            key.parent.admit_prefix_ownership(scope)?;
+            scope.visit()?;
+            scope.map(&parallel.dispositions, |name, _| scope.text(|| name))
+        })?;
+        scope.map(&self.environments, |path, values| {
+            path.admit_prefix_ownership(scope)?;
+            scope.map(values, |_, bound| own_bound(bound, scope))
+        })?;
+        scope.map(&self.counters, |(_, path), _| {
+            path.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.loop_variants, |(_, path), value| {
+            path.admit_prefix_ownership(scope)?;
+            own_value(value, scope)
+        })?;
+        if let Some(violation) = &self.loop_proof_violation {
+            scope.visit()?;
+            scope.visit()?;
+            if let ProtocolLoopProofFailure::FamilyIncomplete(cause) = &violation.failure {
+                own_semantic_incomplete(cause, scope)?;
+            }
+        }
+        scope.map(&self.message_ordinals, |(_, path), _| {
+            path.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.effect_ordinals, |(_, path), _| {
+            path.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.next_deliveries, |message, _| {
+            message.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.queues, |key, entries| {
+            scope.visit()?;
+            if let Some(fifo) = &key.fifo {
+                scope.visit()?;
+                scope.bytes(&fifo.bytes)?;
+                fifo.enc.admit_prefix_ownership(scope)?;
+            }
+            scope.vector(entries, |entry| {
+                scope.visit()?;
+                entry.message.admit_prefix_ownership(scope)?;
+                own_value(&entry.payload, scope)?;
+                entry.enc.admit_prefix_ownership(scope)?;
+                scope.bytes(&entry.bytes)?;
+                if entry.carried.is_some() {
+                    return Err(crate::simulation::model::ModelKeyError::Unsupported(
+                        "native prefix carried memory ownership",
+                    ));
+                }
+                Ok(())
+            })
+        })?;
+        scope.map(&self.pending_sends, |(path, _), send| {
+            path.admit_prefix_ownership(scope)?;
+            scope.visit()?;
+            own_value(&send.payload, scope)?;
+            send.enc.admit_prefix_ownership(scope)?;
+            send.message.admit_prefix_ownership(scope)
+        })?;
+        scope.map(&self.registrations, |registered, registration| {
+            own_registered(registered, scope)?;
+            scope.visit()?;
+            scope.vector(&registration.captures, |bound| own_bound(bound, scope))?;
+            scope.vector(&registration.attempts, |attempt| {
+                scope.visit()?;
+                attempt.record.admit_prefix_ownership(scope)
+            })
+        })?;
+        scope.map(&self.compensating, |path, compensating| {
+            path.admit_prefix_ownership(scope)?;
+            scope.visit()?;
+            own_registered(&compensating.registration, scope)?;
+            if let Some(attempt) = &compensating.attempt {
+                own_bound(attempt, scope)?;
+            }
+            Ok(())
+        })?;
+        scope.set(&self.committed, |_| Ok(()))
+    }
+}
+
+impl<M: MemoryModel> ProtocolState<M> {
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.owned(1)?; // top-level state row; inline fields add no second row
+        self.model.admit_prefix_ownership(scope)?;
+        scope.map(&self.instances, |_, instance| {
+            instance.admit_prefix_ownership(scope)
+        })?;
+        // Memory is inspected by its actual selected owner in ProtocolSystem.
+        crate::simulation::model::own_value(&self.over, scope)?;
+        scope.vector(&self.initial_findings, |finding| {
+            own_finding(finding, scope)
+        })
+    }
+}
+
+fn own_finding(
+    value: &ModelFinding,
+    scope: &crate::simulation::model::OwnershipScope<'_>,
+) -> Result<(), crate::simulation::model::ModelKeyError> {
+    use crate::simulation::model::{own_clause_outcome, own_reference, own_transition};
+    scope.visit()?;
+    match value {
+        ModelFinding::WeakAccessShape(shape) => {
+            scope.boxed()?;
+            shape.admit_prefix_ownership(scope)
+        }
+        ModelFinding::WeakAccessDeferred { names, shape } => {
+            scope.vector(names, |name| identity::own_location(name, scope))?;
+            scope.boxed()?;
+            shape.admit_prefix_ownership(scope)
+        }
+        ModelFinding::WeakAccessShared { location } => identity::own_location(location, scope),
+        ModelFinding::InvariantViolated {
+            clause,
+            self_object,
+            anchor,
+        } => {
+            scope.text(|| clause)?;
+            own_reference(self_object, scope)?;
+            scope.visit()?;
+            scope.text(|| &anchor.name)
+        }
+        ModelFinding::InvariantUndetermined {
+            clause,
+            self_object,
+            anchor,
+            evaluation,
+        } => {
+            scope.text(|| clause)?;
+            own_reference(self_object, scope)?;
+            scope.visit()?;
+            scope.text(|| &anchor.name)?;
+            own_clause_outcome(evaluation, scope)
+        }
+        ModelFinding::ProtocolExpressionUndetermined { node, evaluation } => {
+            scope.text(|| node)?;
+            own_clause_outcome(evaluation, scope)
+        }
+        ModelFinding::ContractUndetermined {
+            transition,
+            candidate,
+            clause,
+            evaluation,
+        } => {
+            own_transition(transition, scope)?;
+            if candidate.is_some() {
+                scope.shared()?;
+            }
+            scope.text(|| clause)?;
+            own_clause_outcome(evaluation, scope)
+        }
     }
 }

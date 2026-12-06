@@ -111,3 +111,41 @@ pub fn over_reference(
     }
     model.written_reference(object_type.clone(), over).ok()
 }
+
+/// A native transition identity through its original borrowed codec and controls.
+///
+/// # Errors
+/// Original resource, representation and cancellation refusals.
+pub fn transition_bytes_with_budget(
+    transition: &ProtocolTransition,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, crate::simulation::model::ModelKeyError> {
+    let scope = super::ProtocolKeyScope {
+        budget: std::cell::RefCell::new(budget),
+        cancel,
+        identity,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.canonical(|writer| filament_canonical::Encode::encode_into(transition, writer))
+}
+
+/// A native send record through its original borrowed codec and controls.
+///
+/// # Errors
+/// Original resource, representation and cancellation refusals.
+pub fn send_record_bytes_with_budget(
+    record: &SendRecord,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, crate::simulation::model::ModelKeyError> {
+    let scope = super::ProtocolKeyScope {
+        budget: std::cell::RefCell::new(budget),
+        cancel,
+        identity,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.canonical(|writer| filament_canonical::Encode::encode_into(record, writer))
+}

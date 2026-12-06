@@ -1,0 +1,571 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Original-subject bounded prefixes; no imported native state or counterexample.
+
+use super::*;
+use filament_contract_model::{
+    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+};
+use filament_exact::CancelCause;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::ReferenceBudget;
+use fsl_replay::{
+    with_native_protocol_prefix, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+};
+use std::sync::{Arc, Mutex};
+
+const WORK: u64 = 1_000_000_000;
+const STORAGE: u64 = 1_000_000_000;
+fn budget(work: u64, storage: u64) -> ReferenceBudget {
+    (
+        Arc::new(Mutex::new(NativeJoinBudget::new(work, storage))),
+        IdentityLimits {
+            input_bytes: 8_000_000,
+        },
+    )
+}
+fn world() -> World {
+    World::new(
+        &unit(
+            ORIGIN,
+            "",
+            "",
+            &format!("sequence Main {{ {} }}", touch("Work")),
+        ),
+        &["c"],
+        &[0, 1],
+    )
+}
+fn original<'a>(
+    world: &'a World,
+    budget: Option<&ReferenceBudget>,
+    cancel: Option<&Cancel>,
+) -> ProtocolSystem<'a, Sc> {
+    let mut subject = world.subject();
+    if let Some((budget, identity)) = budget {
+        subject.model.simulation.input = subject
+            .model
+            .simulation
+            .input
+            .clone()
+            .with_reference_budget(Arc::clone(budget), *identity);
+    }
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("real fixture model");
+    if let Some(cancel) = cancel {
+        model.cancel_plan_with(cancel);
+    }
+    let mut system = ProtocolSystem::new(model, &subject, Sc).expect("real fixture protocol");
+    if let Some((_, identity)) = budget {
+        system = system.with_identity_limits(*identity);
+    }
+    system
+}
+fn raw_step(
+    system: &ProtocolSystem<'_, Sc>,
+    initial: usize,
+) -> (Json, fsl_eval::simulation::StateKey) {
+    let state = system
+        .initial_iter()
+        .nth(initial)
+        .expect("selected genuine root")
+        .expect("root admitted");
+    let expansion = system.successors(&state).expect("native expansion");
+    let (transition, next) = expansion
+        .successors
+        .into_iter()
+        .next()
+        .expect("one enabled native step");
+    let key = system
+        .encoded_state_key(&next, system.identity_limits())
+        .expect("legacy concrete post-key");
+    let mut raw = serde_json::json!({
+        "transition": fsl_replay::shared_wire::protocol_transition_wire(&transition).expect("original transition writer"),
+        "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
+    });
+    if let Some(send) = transition.send_record() {
+        raw["send_record"] =
+            fsl_replay::shared_wire::protocol_send_record_wire(send).expect("original send writer");
+    }
+    (raw, key)
+}
+fn read(raw: &Json) -> fsl_replay::ProtocolWireStep {
+    fsl_replay::read_protocol_step(raw, "/steps/0").expect("shared raw-step reader")
+}
+
+#[trace("FR-895-AC-54", "FR-895-AC-56", "FR-895-AC-59")]
+#[test]
+fn native_prefix_uses_original_numeric_initial_and_full_post_key() {
+    let world = world();
+    let original_budget = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&original_budget), Some(&cancel));
+    for selected in 0..2 {
+        with_native_protocol_prefix(
+            &system,
+            &original_budget,
+            selected,
+            &[],
+            &cancel,
+            |prefix| {
+                assert!(prefix.is_empty());
+                assert_eq!(
+                    crate::fill::v(prefix.checkpoint(0).expect("genuine root").model(), "c"),
+                    selected as i64
+                );
+            },
+        )
+        .expect("numeric original root");
+    }
+    let (raw, key) = raw_step(&system, 0);
+    with_native_protocol_prefix(
+        &system,
+        &original_budget,
+        0,
+        &[read(&raw)],
+        &cancel,
+        |prefix| {
+            assert_eq!(prefix.len(), 1);
+            assert_eq!(prefix.state_key(1), Some(&key));
+            assert!(prefix.transition(0).is_some());
+            assert_eq!(
+                crate::fill::v(prefix.checkpoint(0).expect("initial").model(), "c"),
+                0
+            );
+        },
+    )
+    .expect("all three genuine native members match");
+    assert!(matches!(
+        with_native_protocol_prefix(&system, &original_budget, 2, &[], &cancel, |_| ()),
+        Err(NativeProtocolPrefixRefusal::Initial { index: 2 })
+    ));
+}
+
+#[trace("FR-895-AC-54", "FR-895-AC-56")]
+#[test]
+fn native_prefix_refuses_transition_send_presence_and_full_post_state_mismatch() {
+    let world = world();
+    let original_budget = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&original_budget), Some(&cancel));
+    let (raw, _) = raw_step(&system, 0);
+    let mut wrong_transition = raw.clone();
+    wrong_transition["transition"] =
+        serde_json::json!({"type":"protocol-transition", "step":"unreachable-step"});
+    let mut wrong_record = raw.clone();
+    wrong_record["send_record"] = Json::Null;
+    let mut wrong_post = raw.clone();
+    let other = system
+        .initial_iter()
+        .nth(1)
+        .expect("second root")
+        .expect("real root");
+    let key = system
+        .encoded_state_key(&other, system.identity_limits())
+        .expect("different genuine root key");
+    wrong_post["post_state"] =
+        serde_json::to_value(fsl_replay::shared_wire::StateLocus::from(&key))
+            .expect("shared key writer");
+    for (raw, member) in [
+        (wrong_transition, NativeProtocolPrefixMember::Transition),
+        (wrong_record, NativeProtocolPrefixMember::SendRecord),
+        (wrong_post, NativeProtocolPrefixMember::PostState),
+    ] {
+        assert!(
+            matches!(with_native_protocol_prefix(&system, &original_budget, 0, &[read(&raw)], &cancel, |_| panic!("mismatch confers no prefix")), Err(NativeProtocolPrefixRefusal::Mismatch { step: 0, member: actual }) if actual == member)
+        );
+    }
+}
+
+#[trace("FR-895-AC-56", "FR-895-AC-57", "FR-895-AC-59")]
+#[test]
+fn native_prefix_requires_original_budget_identity_policy_and_cancel_handle() {
+    let world = world();
+    let original_budget = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&original_budget), Some(&cancel));
+    let foreign = budget(WORK, STORAGE);
+    assert!(matches!(
+        with_native_protocol_prefix(&system, &foreign, 0, &[], &cancel, |_| ()),
+        Err(NativeProtocolPrefixRefusal::ForeignBudget)
+    ));
+    let mut foreign_ceiling = original_budget.clone();
+    foreign_ceiling.1.input_bytes -= 1;
+    assert!(matches!(
+        with_native_protocol_prefix(&system, &foreign_ceiling, 0, &[], &cancel, |_| ()),
+        Err(NativeProtocolPrefixRefusal::IdentityPolicy { .. })
+    ));
+    assert!(matches!(
+        with_native_protocol_prefix(&system, &original_budget, 0, &[], &Cancel::new(), |_| ()),
+        Err(NativeProtocolPrefixRefusal::ForeignCancellation)
+    ));
+    let absent = original(&world, None, Some(&cancel));
+    assert!(matches!(
+        with_native_protocol_prefix(&absent, &original_budget, 0, &[], &cancel, |_| ()),
+        Err(NativeProtocolPrefixRefusal::MissingBudget)
+    ));
+    let absent = original(&world, Some(&original_budget), None);
+    assert!(matches!(
+        with_native_protocol_prefix(&absent, &original_budget, 0, &[], &cancel, |_| ()),
+        Err(NativeProtocolPrefixRefusal::MissingCancellation)
+    ));
+    let different_system = original(&world, Some(&original_budget), Some(&cancel))
+        .with_identity_limits(IdentityLimits {
+            input_bytes: original_budget.1.input_bytes - 1,
+        });
+    assert!(matches!(
+        with_native_protocol_prefix(&different_system, &original_budget, 0, &[], &cancel, |_| ()),
+        Err(NativeProtocolPrefixRefusal::IdentityPolicy { .. })
+    ));
+    let mut subject = world.subject();
+    subject.model.simulation.input = subject
+        .model
+        .simulation
+        .input
+        .clone()
+        .with_reference_budget(Arc::clone(&original_budget.0), original_budget.1);
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("actual selected model");
+    model.cancel_plan_with(&cancel);
+    let selected_tso = ProtocolSystem::new(model, &subject, Tso::default())
+        .expect("actual selected Tso owner")
+        .with_identity_limits(original_budget.1);
+    assert!(matches!(
+        with_native_protocol_prefix(
+            &selected_tso,
+            &original_budget,
+            0,
+            &[],
+            &cancel,
+            |_| panic!("unsupported owner must not execute as Sc")
+        ),
+        Err(NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Unsupported(_)
+        ))
+    ));
+}
+
+#[trace("FR-895-AC-57")]
+#[test]
+fn native_prefix_preserves_preexisting_unpaid_charge_before_later_cancel() {
+    let world = world();
+    let original_budget = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&original_budget), Some(&cancel));
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "original-test-owner",
+    };
+    let (denied, consumed) = {
+        let mut ledger = original_budget.0.lock().expect("original ledger");
+        let denied = ledger
+            .accounted_charge(
+                NativeJoinChargeKind::Storage,
+                u128::from(STORAGE) + 7,
+                locus,
+            )
+            .expect_err("original storage refusal");
+        (denied, ledger.consumed())
+    };
+    cancel.cancel(CancelCause::Deadline);
+    let error = with_native_protocol_prefix(&system, &original_budget, 0, &[], &cancel, |_| {
+        panic!("unpaid prefix unavailable")
+    })
+    .expect_err("original refusal");
+    assert!(
+        matches!(error, NativeProtocolPrefixRefusal::Budget { denied: actual, consumed: actual_consumed, locus: Some(actual_locus), .. } if actual == denied && actual_consumed == consumed && actual_locus == locus)
+    );
+    assert_eq!(
+        original_budget.0.lock().expect("ledger").consumed(),
+        consumed
+    );
+}
+
+#[trace("FR-895-AC-57")]
+#[test]
+fn native_prefix_preserves_requested_and_deadline_causes_without_new_spend() {
+    let world = world();
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let original_budget = budget(WORK, STORAGE);
+        let cancel = Cancel::new();
+        let system = original(&world, Some(&original_budget), Some(&cancel));
+        let consumed = original_budget.0.lock().expect("ledger").consumed();
+        cancel.cancel(cause);
+        assert!(
+            matches!(with_native_protocol_prefix(&system, &original_budget, 0, &[], &cancel, |_| panic!("cancelled prefix unavailable")), Err(NativeProtocolPrefixRefusal::Cancelled(actual)) if actual == cause)
+        );
+        assert_eq!(
+            original_budget.0.lock().expect("ledger").consumed(),
+            consumed
+        );
+    }
+}
+
+#[trace("FR-895-AC-57")]
+#[test]
+fn native_prefix_drops_ledger_guards_before_cancel_observer_and_callback() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let world = world();
+    let original_budget = budget(WORK, STORAGE);
+    let armed = Arc::new(AtomicBool::new(false));
+    let observed = Arc::new(AtomicBool::new(false));
+    let cancel = Cancel::observing({
+        let original = Arc::clone(&original_budget.0);
+        let armed = Arc::clone(&armed);
+        let observed = Arc::clone(&observed);
+        move || {
+            if armed.load(Ordering::SeqCst) {
+                let _guard = original
+                    .try_lock()
+                    .expect("Cancel observer reacquires actual ledger");
+                observed.store(true, Ordering::SeqCst);
+            }
+        }
+    });
+    let system = original(&world, Some(&original_budget), Some(&cancel));
+    armed.store(true, Ordering::SeqCst);
+    with_native_protocol_prefix(&system, &original_budget, 0, &[], &cancel, |prefix| {
+        assert!(prefix.checkpoint(0).is_some());
+        let _guard = original_budget
+            .0
+            .try_lock()
+            .expect("prefix callback reacquires actual ledger");
+    })
+    .expect("short original-ledger guards");
+    assert!(observed.load(Ordering::SeqCst));
+}
+
+#[trace("FR-895-AC-56", "FR-895-AC-57", "FR-895-AC-58")]
+#[test]
+fn native_prefix_exact_original_limits_and_shared_spend_are_not_reset() {
+    let world = world();
+    let measured = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&measured), Some(&cancel));
+    with_native_protocol_prefix(&system, &measured, 0, &[], &cancel, |_| ())
+        .expect("measure one original operation");
+    let exact = measured.0.lock().expect("ledger").consumed();
+    assert!(exact.work > 0 && exact.storage > 0);
+    for (work, storage, expected) in [
+        (exact.work, exact.storage, None),
+        (
+            exact.work - 1,
+            exact.storage,
+            Some(NativeJoinChargeKind::Work),
+        ),
+        (
+            exact.work,
+            exact.storage - 1,
+            Some(NativeJoinChargeKind::Storage),
+        ),
+    ] {
+        let allowance = budget(work, storage);
+        let cancel = Cancel::new();
+        let system = original(&world, Some(&allowance), Some(&cancel));
+        let result = with_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |_| ());
+        if let Some(expected) = expected {
+            assert!(
+                matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == expected)
+            );
+        } else {
+            result.expect("exact combined original allowance");
+            assert_eq!(allowance.0.lock().expect("ledger").consumed(), exact);
+            let repeated =
+                with_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |_| {
+                    panic!("one operation cannot mint the second allowance")
+                });
+            assert!(matches!(
+                repeated,
+                Err(NativeProtocolPrefixRefusal::Budget { .. })
+            ));
+            assert!(allowance.0.lock().expect("ledger").first_unpaid().is_some());
+        }
+    }
+}
+
+#[trace("FR-895-AC-57")]
+#[test]
+fn native_prefix_preconsumed_work_and_storage_remain_spent() {
+    let world = world();
+    for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+        let allowance = budget(WORK, STORAGE);
+        let cancel = Cancel::new();
+        let system = original(&world, Some(&allowance), Some(&cancel));
+        {
+            let mut ledger = allowance.0.lock().expect("original ledger");
+            let consumed = ledger.consumed();
+            let rest = match kind {
+                NativeJoinChargeKind::Work => WORK - consumed.work,
+                NativeJoinChargeKind::Storage => STORAGE - consumed.storage,
+            };
+            ledger
+                .accounted_charge(
+                    kind,
+                    u128::from(rest),
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::Package,
+                        form: "prior-original-work",
+                    },
+                )
+                .expect("spend actual remaining allowance");
+        }
+        let result = with_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |_| {
+            panic!("spent allowance unavailable")
+        });
+        assert!(
+            matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == kind)
+        );
+    }
+}
+
+#[trace("FR-895-AC-57")]
+#[test]
+fn native_prefix_original_poison_is_a_typed_stop() {
+    let world = world();
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let handle = Arc::clone(&allowance.0);
+    assert!(std::thread::spawn(move || {
+        let _guard = handle.lock().expect("actual original ledger");
+        panic!("poison original ledger");
+    })
+    .join()
+    .is_err());
+    cancel.cancel(CancelCause::Requested);
+    assert!(matches!(
+        with_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |_| panic!(
+            "poisoned prefix unavailable"
+        )),
+        Err(NativeProtocolPrefixRefusal::Poisoned)
+    ));
+}
+
+#[trace("FR-895-AC-57")]
+#[test]
+fn native_prefix_cancellation_during_funded_projection_preserves_cause() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let world = world();
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let allowance = budget(WORK, STORAGE);
+        let armed = Arc::new(AtomicBool::new(false));
+        let count = Arc::new(AtomicUsize::new(0));
+        let token = Arc::new(Mutex::new(None::<Cancel>));
+        let cancel = Cancel::observing({
+            let armed = Arc::clone(&armed);
+            let count = Arc::clone(&count);
+            let token = Arc::clone(&token);
+            move || {
+                if armed.load(Ordering::SeqCst) && count.fetch_add(1, Ordering::SeqCst) == 200 {
+                    token
+                        .lock()
+                        .expect("original token holder")
+                        .as_ref()
+                        .expect("same actual token")
+                        .cancel(cause);
+                }
+            }
+        });
+        *token.lock().expect("actual token") = Some(cancel.clone());
+        let system = original(&world, Some(&allowance), Some(&cancel));
+        armed.store(true, Ordering::SeqCst);
+        assert!(
+            matches!(with_native_protocol_prefix(&system,&allowance,0,&[],&cancel,|_|panic!("cancelled visit confers no prefix")),Err(NativeProtocolPrefixRefusal::Cancelled(actual)) if actual==cause)
+        );
+        assert!(count.load(Ordering::SeqCst) > 200);
+        *token.lock().expect("release original token holder") = None;
+    }
+}
+
+#[trace("FR-895-AC-56", "FR-895-AC-59")]
+#[test]
+fn native_prefix_genuine_package_uses_same_raw_step_and_concrete_checkpoint() {
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_eval::simulation::protocol::ResolvedMemory;
+    use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+    let world = world();
+    let source_budget = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let source = original(&world, Some(&source_budget), Some(&cancel));
+    let (raw, expected_key) = raw_step(&source, 0);
+    let emission = fsl_package::emit_checked(&world.checked, EmitLimits::fixture())
+        .expect("genuine package emission");
+    let mut native = world.subject();
+    let admitted = fsl_package::read_evaluation_emission(
+        &world.checked,
+        &emission,
+        fsl_semantics::library::LibraryName::new(emission.package().name())
+            .expect("library identity"),
+        native.model.simulation.packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("authentic admitted-package bytes; no source runtime fallback");
+    let package_budget = budget(WORK, STORAGE);
+    let identities = emission
+        .identity_rows(
+            admitted.admitted(),
+            &mut package_budget.0.lock().expect("original package ledger"),
+        )
+        .expect("authentic identity rows");
+    let equality = emission
+        .equality_witness(
+            admitted.admitted(),
+            &mut package_budget.0.lock().expect("original package ledger"),
+        )
+        .expect("authentic equality witness");
+    let bare = BarePackage::new(admitted.admitted())
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut package_budget.0.lock().expect("original package ledger"),
+        )
+        .expect("actual package supply");
+    let input = PackageModelInput::of_cancellable(
+        &bare,
+        native.model.simulation.packages,
+        native.model.simulation.normalization,
+        &cancel,
+        Some(&mut package_budget.0.lock().expect("original package ledger")),
+    )
+    .expect("genuine package model input")
+    .with_reference_budget(Arc::clone(&package_budget.0), package_budget.1);
+    native.model.simulation.input = input.input();
+    native.memory = ResolvedMemory::resolve_package(
+        &bare
+            .protocol_execution_named("R")
+            .expect("package protocol projection")
+            .expect("R"),
+        &[],
+    )
+    .expect("actual selected package memory");
+    assert!(native.model.simulation.source_package().is_none());
+    let model = ModelSystem::new(native.model.simulation.clone()).expect("actual package model");
+    model.cancel_plan_with(&cancel);
+    let package = ProtocolSystem::new_package(model, &native, Sc)
+        .expect("actual package protocol")
+        .with_identity_limits(package_budget.1);
+    assert!(package.model().input().source_package().is_none());
+    with_native_protocol_prefix(
+        &package,
+        &package_budget,
+        0,
+        &[read(&raw)],
+        &cancel,
+        |prefix| {
+            assert_eq!(prefix.len(), 1);
+            assert_eq!(prefix.state_key(1), Some(&expected_key));
+            assert_eq!(
+                crate::fill::v(
+                    prefix
+                        .checkpoint(0)
+                        .expect("original package checkpoint")
+                        .model(),
+                    "c"
+                ),
+                0
+            );
+        },
+    )
+    .expect("source and genuine package share native matching and full keys");
+}

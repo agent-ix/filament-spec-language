@@ -2195,3 +2195,49 @@ mod tests {
         });
     }
 }
+
+impl AccessShape {
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        match self {
+            Self::MultiLocation { locations } => scope.vector(locations, |value| {
+                super::identity::own_location(value, scope)
+            }),
+            Self::JoinPolicy | Self::OrderingMismatch { .. } => Ok(()),
+        }
+    }
+}
+impl WeakAccessFailure {
+    pub(super) fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.text(|| &self.site)?;
+        if let Some(transition) = &self.transition {
+            crate::simulation::model::own_transition(transition, scope)?;
+        }
+        self.shape.admit_prefix_ownership(scope)?;
+        self.wire.admit_prefix_ownership(scope)
+    }
+}
+impl WeakAccessShape {
+    pub(super) fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.text(|| &self.site)?;
+        if let Some(transition) = &self.transition {
+            crate::simulation::model::own_transition(transition, scope)?;
+        }
+        self.shape.admit_prefix_ownership(scope)?;
+        scope.vector(&self.failures, |failure| {
+            failure.admit_prefix_ownership(scope)
+        })?;
+        self.wire.admit_prefix_ownership(scope)
+    }
+}

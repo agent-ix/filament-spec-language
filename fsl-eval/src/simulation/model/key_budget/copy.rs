@@ -93,8 +93,15 @@ pub(in crate::simulation::model) fn admit_rational_clone(
     value: &Rational,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionStop> {
-    integer(value.numerator(), policy)?;
-    integer(value.denominator(), policy)
+    integer(rational_numerator(value), policy)?;
+    integer(rational_denominator(value), policy)
+}
+
+fn reference_text(value: &ObjectReference) -> &str {
+    value.object().as_str()
+}
+fn reference_effective(value: &ObjectReference) -> &filament_exact::EffectiveId {
+    value.object_type()
 }
 
 #[implements("FR-204-AC-45")]
@@ -105,8 +112,8 @@ pub(in crate::simulation::model) fn admit_reference_clone(
     visit(policy, 1)?;
     // UniverseId owns one Box<NodeKey>; NodeKey::clone itself only shares Arc.
     admit(policy, size_of::<filament_exact::NodeKey>())?;
-    text(value.object().as_str(), policy)?;
-    let originals = value.object_type().owner_chain();
+    text(reference_text(value), policy)?;
+    let originals = reference_effective(value).owner_chain();
     admit(
         policy,
         originals
@@ -122,11 +129,28 @@ pub(in crate::simulation::model) fn admit_reference_clone(
     Ok(())
 }
 
+enum ShallowUnit<'a> {
+    Declared,
+    Compound(&'a [(filament_exact::NodeKey, Integer)]),
+}
+fn shallow_unit(value: &UnitId) -> ShallowUnit<'_> {
+    match value {
+        UnitId::Declared(_) => ShallowUnit::Declared,
+        UnitId::Compound(terms) => ShallowUnit::Compound(terms),
+    }
+}
+fn rational_numerator(value: &Rational) -> &Integer {
+    value.numerator()
+}
+fn rational_denominator(value: &Rational) -> &Integer {
+    value.denominator()
+}
+
 #[implements("FR-204-AC-45")]
 fn unit(value: &UnitId, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
-    match value {
-        UnitId::Declared(_) => Ok(()), // NodeKey's immutable Arc is shared.
-        UnitId::Compound(terms) => {
+    match shallow_unit(value) {
+        ShallowUnit::Declared => Ok(()), // NodeKey's immutable Arc is shared.
+        ShallowUnit::Compound(terms) => {
             admit(
                 policy,
                 terms
@@ -143,24 +167,68 @@ fn unit(value: &UnitId, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionS
     }
 }
 
+// One shallow Value branch selection for copy and transfer tariffs. Shared
+// payloads are classified by representation, never by reference count/depth.
+enum ShallowValue<'a> {
+    Integer(&'a Integer),
+    Rational(&'a Rational),
+    Decimal(&'a filament_exact::Decimal),
+    Quantity(&'a filament_exact::Quantity),
+    Text(&'a filament_exact::Text),
+    String(&'a String),
+    Bytes(&'a Vec<u8>),
+    Json(&'a filament_exact::JsonObject),
+    Clock(&'a filament_exact::ClockPlaceReference),
+    Enum(&'a filament_exact::EnumMember),
+    Reference(&'a ObjectReference),
+    Shared,
+    Inline,
+}
+fn shallow_value(value: &Value) -> ShallowValue<'_> {
+    match value {
+        Value::Integer(value) => ShallowValue::Integer(value),
+        Value::Rational(value) => ShallowValue::Rational(value),
+        Value::Decimal(value) => ShallowValue::Decimal(value),
+        Value::Quantity(value) => ShallowValue::Quantity(value),
+        Value::Text(value) => ShallowValue::Text(value),
+        Value::String(value) => ShallowValue::String(value),
+        Value::Bytes(value) => ShallowValue::Bytes(value),
+        Value::JsonObject(value) => ShallowValue::Json(value),
+        Value::ClockReference(value) => ShallowValue::Clock(value),
+        Value::Enum(value) => ShallowValue::Enum(value),
+        Value::Reference(value) => ShallowValue::Reference(value),
+        Value::Population(_)
+        | Value::Option(_)
+        | Value::Composite(_)
+        | Value::Union(_)
+        | Value::Collection(_)
+        | Value::Map(_) => ShallowValue::Shared,
+        Value::UnavailableSequenceOccurrence
+        | Value::Boolean(_)
+        | Value::Float(_)
+        | Value::Uuid(_)
+        | Value::Timestamp(_) => ShallowValue::Inline,
+    }
+}
+
 #[implements("FR-204-AC-45")]
 pub(in crate::simulation::model) fn admit_value_clone(
     value: &Value,
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionStop> {
     visit(policy, 1)?;
-    match value {
-        Value::Integer(value) => integer(value, policy),
-        Value::Rational(value) => admit_rational_clone(value, policy),
-        Value::Decimal(value) => {
+    match shallow_value(value) {
+        ShallowValue::Integer(value) => integer(value, policy),
+        ShallowValue::Rational(value) => admit_rational_clone(value, policy),
+        ShallowValue::Decimal(value) => {
             integer(value.representation().coefficient(), policy)?;
             integer(value.normalized().coefficient(), policy)
         }
-        Value::Quantity(value) => {
+        ShallowValue::Quantity(value) => {
             admit_rational_clone(value.magnitude(), policy)?;
             unit(value.unit(), policy)
         }
-        Value::Text(value) => {
+        ShallowValue::Text(value) => {
             text(value.payload().as_str(), policy)?;
             text(value.retained(), policy)?;
             match value.payload().provenance() {
@@ -168,29 +236,19 @@ pub(in crate::simulation::model) fn admit_value_clone(
                 filament_exact::TextProvenance::Runtime => Ok(()),
             }
         }
-        Value::String(value) => text(value, policy),
-        Value::Bytes(value) => {
+        ShallowValue::String(value) => text(value, policy),
+        ShallowValue::Bytes(value) => {
             visit(policy, value.len())?;
             admit(policy, value.len())
         }
-        Value::JsonObject(value) => text(value.canonical_text(), policy),
-        Value::ClockReference(value) => {
+        ShallowValue::Json(value) => text(value.canonical_text(), policy),
+        ShallowValue::Clock(value) => {
             admit(policy, size_of::<filament_exact::NodeKey>())?;
             text(value.text(), policy)
         }
-        Value::Enum(value) => text(value.variant().case(), policy),
-        Value::Reference(value) => admit_reference_clone(value, policy),
-        Value::UnavailableSequenceOccurrence
-        | Value::Population(_)
-        | Value::Boolean(_)
-        | Value::Float(_)
-        | Value::Uuid(_)
-        | Value::Timestamp(_)
-        | Value::Option(_)
-        | Value::Composite(_)
-        | Value::Union(_)
-        | Value::Collection(_)
-        | Value::Map(_) => Ok(()),
+        ShallowValue::Enum(value) => text(value.variant().case(), policy),
+        ShallowValue::Reference(value) => admit_reference_clone(value, policy),
+        ShallowValue::Shared | ShallowValue::Inline => Ok(()),
     }
 }
 
@@ -275,6 +333,18 @@ fn effect(
     Ok(())
 }
 
+struct StateFields<'a> {
+    populations: &'a std::collections::BTreeMap<DeclarationKey, Arc<StateObjects>>,
+    extents:
+        &'a Vec<filament_semantic_value::relationship_extent::RelationshipExtent<DeclarationKey>>,
+}
+fn state_fields(value: &fsl_semantics::model::state::ModelState) -> StateFields<'_> {
+    StateFields {
+        populations: &value.populations,
+        extents: &value.extents,
+    }
+}
+
 #[implements("FR-204-AC-45")]
 pub(in crate::simulation::model) fn admit_state_clone(
     value: &super::super::ModelSimState,
@@ -283,13 +353,13 @@ pub(in crate::simulation::model) fn admit_state_clone(
     if policy.is_none() {
         return Ok(());
     }
-    let model = value.state();
+    let model = state_fields(value.state());
     map::<DeclarationKey, Arc<StateObjects>>(model.populations.len(), policy)?;
     for population in model.populations.keys() {
         declaration(population, policy)?;
     }
     admit(policy, std::mem::size_of_val(model.extents.as_slice()))?;
-    for extent in &model.extents {
+    for extent in model.extents {
         visit(policy, 1)?;
         declaration(&extent.relationship, policy)?;
         admit(policy, std::mem::size_of_val(extent.instances.as_slice()))?;
@@ -354,4 +424,467 @@ pub(in crate::simulation::model) fn admit_object_mut(
         }
     }
     Ok(())
+}
+
+use super::OwnershipScope;
+
+pub(crate) fn own_value(value: &Value, scope: &OwnershipScope<'_>) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    match shallow_value(value) {
+        ShallowValue::Integer(value) => scope.integer(value),
+        ShallowValue::Rational(value) => own_rational(value, scope),
+        ShallowValue::Decimal(value) => {
+            scope.visit()?;
+            scope.integer(value.representation().coefficient())?;
+            scope.integer(value.normalized().coefficient())
+        }
+        ShallowValue::Quantity(value) => {
+            scope.visit()?;
+            own_rational(value.magnitude(), scope)?;
+            own_unit(value.unit(), scope)
+        }
+        ShallowValue::Text(value) => {
+            scope.visit()?;
+            scope.text(|| value.payload().as_str())?;
+            scope.visit()?;
+            match value.payload().provenance() {
+                filament_exact::TextProvenance::SourceLiteral(spelling) => {
+                    scope.text(|| spelling)?
+                }
+                filament_exact::TextProvenance::Runtime => {}
+            }
+            scope.optional_text(|| value.retained_storage())
+        }
+        ShallowValue::String(value) => scope.text(|| value),
+        ShallowValue::Bytes(value) => scope.bytes(value),
+        ShallowValue::Json(value) => scope.text(|| value.canonical_text()),
+        ShallowValue::Clock(value) => {
+            scope.visit()?;
+            // The existing ClockPlaceReference owns its universe Box and
+            // one structural NodeKey handle. Never inspect descendants.
+            scope.boxed()?;
+            scope.shared()?;
+            scope.text(|| value.text())
+        }
+        ShallowValue::Enum(value) => {
+            scope.visit()?;
+            scope.shared()?;
+            scope.text(|| value.variant().case())
+        }
+        ShallowValue::Reference(value) => own_reference(value, scope),
+        ShallowValue::Shared => scope.shared(),
+        ShallowValue::Inline => Ok(()),
+    }
+}
+
+pub(crate) fn own_rational(
+    value: &Rational,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.integer(rational_numerator(value))?;
+    scope.integer(rational_denominator(value))
+}
+
+pub(crate) fn own_unit(value: &UnitId, scope: &OwnershipScope<'_>) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    match shallow_unit(value) {
+        ShallowUnit::Declared => scope.shared(),
+        ShallowUnit::Compound(terms) => scope.vector(terms, |(node, exponent)| {
+            // The term key is one shared structural handle; its payload is
+            // not a second unit declaration owned by this retained term.
+            let _ = node;
+            scope.shared()?;
+            scope.integer(exponent)
+        }),
+    }
+}
+
+pub(crate) fn own_effective(
+    value: &filament_exact::EffectiveId,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.owned(1)?; // owned chain container
+    let mut chain = value.owner_chain().iter();
+    loop {
+        scope.visit()?;
+        let Some(original) = chain.next() else {
+            break;
+        };
+        scope.owned(1)?;
+        scope.text(|| original.package())?;
+        scope.text(|| original.node())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn own_reference(
+    value: &ObjectReference,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.boxed()?; // UniverseId's owned Box<NodeKey>
+    scope.shared()?; // structural root handle, descendants are shared
+    own_effective(reference_effective(value), scope)?;
+    scope.text(|| reference_text(value))
+}
+
+pub(crate) fn own_declaration(
+    value: &DeclarationKey,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.text(|| &value.package)?;
+    scope.text(|| &value.node)
+}
+
+pub(crate) fn own_transition(
+    value: &filament_semantic_value::model_transition::ModelTransition,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.text(|| value.operation())?;
+    scope.optional_text(|| value.receiver())?;
+    scope.visit()?;
+    scope.owned(1)?; // argument container, getter borrows only after the visit
+    let mut arguments = value.arguments().iter();
+    loop {
+        scope.visit()?;
+        let Some(argument) = arguments.next() else {
+            break;
+        };
+        scope.owned(1)?;
+        scope.text(|| argument)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn own_effect(
+    value: &super::super::StepEffect,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.vector(&value.created, |value| own_reference(value, scope))?;
+    scope.vector(&value.deleted, |value| own_reference(value, scope))?;
+    scope.vector(&value.changed, |field| {
+        scope.visit()?;
+        own_reference(&field.object, scope)?;
+        scope.text(|| &field.field)?;
+        scope.optional_text(|| field.pre.as_deref())?;
+        scope.optional_text(|| field.post.as_deref())
+    })?;
+    scope.optional_text(|| value.result.as_deref())?;
+    scope.vector(&value.written, |written| {
+        scope.visit()?;
+        scope.text(|| &written.field)?;
+        scope.vector(&written.provenance, |origin| {
+            scope.visit()?;
+            match origin {
+                crate::value::Provenance::Carried { field, .. } => scope.text(|| field),
+                crate::value::Provenance::Fresh(clocks) => {
+                    scope.vector(clocks, |(_, value)| own_rational(value, scope))
+                }
+            }
+        })
+    })
+}
+
+pub(crate) fn own_model_state(
+    value: &fsl_semantics::model::state::ModelState,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    let fields = state_fields(value);
+    scope.map(fields.populations, |key, _objects| {
+        own_declaration(key, scope)?;
+        scope.shared()
+    })?;
+    scope.vector(fields.extents, |extent| {
+        scope.visit()?;
+        own_declaration(&extent.relationship, scope)?;
+        scope.vector(&extent.instances, |instance| {
+            scope.visit()?;
+            own_reference(&instance.source, scope)?;
+            own_reference(&instance.target, scope)
+        })
+    })
+}
+
+pub(crate) fn own_semantic_incomplete(
+    value: &crate::semantic_incomplete::SemanticIncomplete,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.text(|| &value.code)?;
+    scope.text(|| &value.cause)?;
+    if let Some(fields) = &value.fields {
+        scope.map(fields, |key, value| {
+            scope.text(|| key)?;
+            scope.text(|| value)
+        })?;
+    }
+    Ok(())
+}
+
+fn own_integer_interval(
+    value: &filament_exact::IntegerInterval,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.integer(value.lower())?;
+    scope.integer(value.upper())
+}
+fn own_decimal_type(
+    value: &filament_exact::DecimalType,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    scope.integer(value.lower())?;
+    scope.integer(value.upper())
+}
+fn own_rational_domain(
+    value: &filament_exact::RationalDomain,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    scope.visit()?;
+    own_integer_interval(value.numerator(), scope)?;
+    own_integer_interval(value.denominator(), scope)
+}
+fn own_refusal(
+    value: &filament_exact::Refusal,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    use filament_exact::{InexactTarget, Refusal};
+    scope.visit()?;
+    match value {
+        Refusal::InexactDecimal { target } | Refusal::InexactConversion { target } => {
+            scope.visit()?;
+            scope.boxed()?;
+            match target {
+                InexactTarget::Decimal(target) => own_decimal_type(target, scope),
+                InexactTarget::Integer(target) => own_integer_interval(target, scope),
+            }
+        }
+        Refusal::DecimalOutOfDomain { target } => {
+            scope.boxed()?;
+            own_decimal_type(target, scope)
+        }
+        Refusal::DivisionOutOfDomain { domain, .. } | Refusal::ModuloOutOfDomain { domain } => {
+            scope.boxed()?;
+            own_integer_interval(domain, scope)
+        }
+        Refusal::IntegerOutOfDomain { target } => {
+            scope.boxed()?;
+            own_integer_interval(target, scope)
+        }
+        Refusal::RationalOutOfDomain { target } | Refusal::IeeeRationalOutOfDomain { target } => {
+            scope.boxed()?;
+            own_rational_domain(target, scope)
+        }
+        Refusal::BoundedQuantityOutOfDomain { target } => {
+            scope.boxed()?;
+            scope.visit()?;
+            own_unit(target.unit(), scope)?;
+            own_rational(target.min(), scope)?;
+            own_rational(target.max(), scope)
+        }
+        Refusal::ForeignReference { .. } => {
+            // Each UniverseId owns a Box<NodeKey>, whose descendants are shared.
+            scope.boxed()?;
+            scope.shared()?;
+            scope.boxed()?;
+            scope.shared()
+        }
+        Refusal::TextLengthOutOfDomain { .. }
+        | Refusal::IeeeNotExact { .. }
+        | Refusal::IeeeNanPayloadNotRepresentable { .. }
+        | Refusal::CardinalityOutOfBound { .. }
+        | Refusal::CheckedInvariant { .. } => Ok(()),
+    }
+}
+
+pub(crate) fn own_clause_outcome(
+    value: &super::super::ClauseOutcome,
+    scope: &OwnershipScope<'_>,
+) -> Result<(), ModelKeyError> {
+    use super::super::ClauseOutcome;
+    use filament_semantic_value::location::ExpressionOwner;
+    scope.visit()?;
+    match value {
+        ClauseOutcome::Allocation { location, .. } => {
+            if let Some(location) = location {
+                scope.visit()?;
+                scope.visit()?;
+                match &location.origin {
+                    ExpressionOwner::Body { function, .. }
+                    | ExpressionOwner::Measure { function, .. } => scope.text(|| function)?,
+                    ExpressionOwner::TypeDeclaration { name } => scope.text(|| name)?,
+                    ExpressionOwner::StateClause { clause, .. } => scope.text(|| clause)?,
+                    ExpressionOwner::ModelOperationClause { operation, .. } => {
+                        scope.text(|| operation)?
+                    }
+                    ExpressionOwner::Expression | ExpressionOwner::ProtocolAttempt { .. } => {}
+                }
+                scope.visit()?;
+                if location.depth() != 0 {
+                    scope.shared()?;
+                }
+            }
+            Ok(())
+        }
+        ClauseOutcome::KernelRefused(value) => own_refusal(value, scope),
+        ClauseOutcome::FamilyIncomplete(value) => own_semantic_incomplete(value, scope),
+        ClauseOutcome::Incomplete(value) => {
+            scope.visit()?;
+            scope.integer(&value.next_charge)
+        }
+        ClauseOutcome::KernelUndefined(_)
+        | ClauseOutcome::FamilyUndefined(_)
+        | ClauseOutcome::FamilyRefused(_)
+        | ClauseOutcome::NotBoolean
+        | ClauseOutcome::Stopped(_) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::super::ModelKeyBudget;
+    use super::*;
+    use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied, ValueType};
+    use ix_trace_rs::trace;
+
+    struct Budget {
+        work: u64,
+        storage: u128,
+        work_limit: u64,
+        storage_limit: u128,
+        stopped: bool,
+    }
+    impl Budget {
+        fn funded() -> Self {
+            Self {
+                work: 0,
+                storage: 0,
+                work_limit: 1_000_000,
+                storage_limit: 1_000_000,
+                stopped: false,
+            }
+        }
+    }
+    impl Reservation for Budget {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            self.owned_storage(bytes as u128)
+                .map_err(|_| ReservationDenied)
+        }
+    }
+    impl IntegerDecimalBudget for Budget {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            if self.stopped {
+                return Err(ReservationDenied);
+            }
+            match self.work.checked_add(units) {
+                Some(next) if next <= self.work_limit => {
+                    self.work = next;
+                    Ok(())
+                }
+                _ => {
+                    self.stopped = true;
+                    Err(ReservationDenied)
+                }
+            }
+        }
+    }
+    impl super::super::ModelKeyBudget for Budget {
+        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
+            self.work(1)
+        }
+        fn owned_storage(&mut self, units: u128) -> Result<(), ModelKeyError> {
+            if self.stopped {
+                return Err(ModelKeyError::Denied);
+            }
+            match self.storage.checked_add(units) {
+                Some(next) if next <= self.storage_limit => {
+                    self.storage = next;
+                    Ok(())
+                }
+                _ => {
+                    self.stopped = true;
+                    Err(ModelKeyError::Denied)
+                }
+            }
+        }
+    }
+    fn measure(value: &Value) -> (u64, u128) {
+        let mut budget = Budget::funded();
+        own_value(value, &OwnershipScope::new(&mut budget, &Cancel::new()))
+            .expect("owned leaf fits");
+        (budget.work, budget.storage)
+    }
+
+    #[trace("FR-895-AC-55")]
+    #[test]
+    fn ownership_shared_payload_size_stops_at_authentic_handle() {
+        let short =
+            filament_exact::OptionValue::present(ValueType::String, Value::String("x".into()))
+                .expect("String payload is admitted");
+        let long = filament_exact::OptionValue::present(
+            ValueType::String,
+            Value::String("x".repeat(20_000)),
+        )
+        .expect("String payload is admitted");
+        assert_eq!(measure(&short), measure(&long));
+        assert_eq!(measure(&short).1, 1, "one retained shared handle");
+        assert_eq!(
+            measure(&Value::String("x".into())).1,
+            2,
+            "one owned buffer plus byte"
+        );
+        assert_eq!(measure(&Value::String("xxx".into())).1, 4);
+    }
+
+    #[trace("FR-895-AC-55")]
+    #[test]
+    fn ownership_scalar_magnitude_uses_borrowed_bits_and_owned_buffers() {
+        assert_eq!(measure(&Value::Integer(Integer::zero())).1, 2);
+        assert_eq!(measure(&Value::Integer(Integer::from(255u64))).1, 2);
+        assert_eq!(measure(&Value::Integer(Integer::from(256u64))).1, 3);
+        assert_eq!(measure(&Value::Bytes(Vec::new())).1, 1);
+        assert_eq!(measure(&Value::Bytes(vec![0, 255, 128])).1, 4);
+    }
+
+    #[trace("FR-895-AC-57")]
+    #[test]
+    fn ownership_exact_leaf_allowance_and_first_denial_stop() {
+        let value = Value::String("abc".into());
+        let (work, storage) = measure(&value);
+        let cancel = Cancel::new();
+        let mut exact = Budget {
+            work_limit: work,
+            storage_limit: storage,
+            ..Budget::funded()
+        };
+        own_value(&value, &OwnershipScope::new(&mut exact, &cancel))
+            .expect("exact owner tariff fits");
+        assert_eq!((exact.work, exact.storage), (work, storage));
+        let mut short = Budget {
+            storage_limit: storage - 1,
+            ..Budget::funded()
+        };
+        assert_eq!(
+            own_value(&value, &OwnershipScope::new(&mut short, &cancel)),
+            Err(ModelKeyError::Denied)
+        );
+        let before = (short.work, short.storage);
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert_eq!(
+            own_value(&value, &OwnershipScope::new(&mut short, &cancel)),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(
+            (short.work, short.storage),
+            before,
+            "latched owner refusal precedes later cancellation"
+        );
+    }
 }

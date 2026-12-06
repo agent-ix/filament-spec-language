@@ -2645,3 +2645,298 @@ impl IdentityProjection for ProtocolTransition {
         Ok(())
     }
 }
+
+impl ThreadPath {
+    pub(super) fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.vector(&self.steps, |step| {
+            scope.visit()?;
+            match step {
+                PathStep::Branch { node, branch, .. } => {
+                    scope.text(|| node)?;
+                    scope.text(|| branch)
+                }
+                PathStep::Compensation { template, .. } => scope.text(|| template),
+            }
+        })
+    }
+}
+impl MessageOccurrence {
+    pub(super) fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.text(|| &self.node)?;
+        self.path.admit_prefix_ownership(scope)
+    }
+}
+impl RegistrationKey {
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.text(|| &self.template)?;
+        self.thread.admit_prefix_ownership(scope)
+    }
+}
+impl SendRecord {
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        scope.visit()?;
+        scope.text(|| &self.channel)?;
+        self.payload.admit_prefix_ownership(scope)?;
+        if let Some(displaced) = &self.displaced {
+            displaced.admit_prefix_ownership(scope)?;
+        }
+        if let Some(interval) = &self.interval {
+            scope.visit()?;
+            scope.vector(&interval.outcomes, |_| Ok(()))?;
+            scope.vector(&interval.displacements, |value| {
+                if let Some(value) = value {
+                    value.admit_prefix_ownership(scope)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+}
+impl Members {
+    fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        use crate::simulation::model::{own_reference, own_transition};
+        scope.visit()?;
+        match self {
+            Self::Attempt {
+                application,
+                operation,
+                receiver,
+                arguments,
+                choice: _,
+            } => {
+                own_transition(application, scope)?;
+                scope.text(|| operation)?;
+                receiver.admit_prefix_ownership(scope)?;
+                scope.vector(arguments, |value| value.admit_prefix_ownership(scope))
+            }
+            Self::Recommendation {
+                role,
+                operation,
+                receiver,
+                arguments,
+            } => {
+                scope.text(|| role)?;
+                scope.text(|| operation)?;
+                receiver.admit_prefix_ownership(scope)?;
+                scope.vector(arguments, |value| value.admit_prefix_ownership(scope))
+            }
+            Self::Control | Self::Fence { .. } => Ok(()),
+            Self::Record {
+                record,
+                recovery_summary,
+            } => {
+                record.admit_prefix_ownership(scope)?;
+                scope.optional_text(|| recovery_summary.as_deref())
+            }
+            Self::Channel { name, entry, .. } => {
+                scope.text(|| name)?;
+                entry.admit_prefix_ownership(scope)
+            }
+            Self::Memory { identity } => {
+                scope.visit()?;
+                identity.thread.admit_prefix_ownership(scope)
+            }
+            Self::CAttempt {
+                application,
+                operation,
+                receiver,
+                arguments,
+                record,
+                template,
+                registration,
+            }
+            | Self::COutcome {
+                application,
+                operation,
+                receiver,
+                arguments,
+                record,
+                template,
+                registration,
+            } => {
+                own_transition(application, scope)?;
+                scope.text(|| operation)?;
+                receiver.admit_prefix_ownership(scope)?;
+                scope.vector(arguments, |value| value.admit_prefix_ownership(scope))?;
+                record.admit_prefix_ownership(scope)?;
+                scope.text(|| template)?;
+                registration.admit_prefix_ownership(scope)
+            }
+            Self::CEnd {
+                template,
+                registration,
+                record,
+            } => {
+                scope.text(|| template)?;
+                registration.admit_prefix_ownership(scope)?;
+                if let Some(record) = record {
+                    record.admit_prefix_ownership(scope)?;
+                }
+                Ok(())
+            }
+            Self::Role { role, object, .. } => {
+                scope.text(|| role)?;
+                own_reference(object, scope)
+            }
+        }
+    }
+}
+impl ProtocolTransition {
+    pub(super) fn admit_prefix_ownership(
+        &self,
+        scope: &crate::simulation::model::OwnershipScope<'_>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        use crate::simulation::model::{own_reference, own_value};
+        scope.visit()?;
+        scope.owned(1)?; // top-level transition row
+        if let Some(thread) = &self.thread {
+            thread.admit_prefix_ownership(scope)?;
+        }
+        scope.optional_text(|| self.node.as_deref())?;
+        self.members.admit_prefix_ownership(scope)?;
+        if let Some(value) = &self.binder_record {
+            own_value(value, scope)?;
+        }
+        if let Some(removed) = &self.removed {
+            scope.visit()?;
+            scope.text(|| &removed.channel)?;
+            scope.text(|| &removed.send)?;
+        }
+        if let Some(send) = &self.send_record {
+            send.admit_prefix_ownership(scope)?;
+        }
+        if let Some(memory) = &self.memory {
+            scope.visit()?;
+            scope.text(|| &memory.0)?;
+        }
+        if let Some(actor) = &self.actor {
+            scope.visit()?;
+            scope.text(|| &actor.role)?;
+            own_reference(&actor.object, scope)?;
+        }
+        scope.vector(&self.visibility_reads, |read| {
+            scope.visit()?;
+            scope.bytes(&read.thread)?;
+            scope.bytes(&read.location)
+        })?;
+        scope.vector(&self.accesses, |access| {
+            scope.visit()?;
+            access.thread.admit_prefix_ownership(scope)?;
+            own_location(&access.location, scope)
+        })?;
+        if let Some(race) = &self.race {
+            scope.visit()?;
+            own_location(&race.location, scope)?;
+            scope.vector(&race.earlier, |earlier| {
+                scope.visit()?;
+                earlier.thread.admit_prefix_ownership(scope)
+            })?;
+        }
+        scope.vector(&self.children, |path| path.admit_prefix_ownership(scope))?;
+        if let Some(flow) = &self.flow {
+            scope.visit()?;
+            if let Some(key) = &flow.key {
+                scope.bytes(key)?;
+            }
+            scope.bytes(&flow.entry)?;
+            if let Some((bytes, _)) = &flow.displaced {
+                scope.bytes(bytes)?;
+            }
+        }
+        if let Some(message) = &self.message {
+            message.admit_prefix_ownership(scope)?;
+        }
+        if let Some(delivery) = &self.delivery {
+            scope.visit()?;
+            delivery.message.admit_prefix_ownership(scope)?;
+        }
+        if let Some(effect) = &self.business_effect {
+            scope.visit()?;
+            scope.text(|| &effect.node)?;
+            effect.path.admit_prefix_ownership(scope)?;
+        }
+        Ok(())
+    }
+}
+
+/// The location owner has only one recursive child, followed without a task
+/// allocation. Each Box and enum visit remains separately admitted.
+pub(super) fn own_location(
+    mut value: &crate::simulation::footprint::Location,
+    scope: &crate::simulation::model::OwnershipScope<'_>,
+) -> Result<(), crate::simulation::model::ModelKeyError> {
+    use super::footprint::ProtocolLocation;
+    use crate::simulation::footprint::Location;
+    use crate::simulation::model::{own_declaration, own_reference};
+    loop {
+        scope.visit()?;
+        let protocol = match value {
+            Location::Field { object, field } => {
+                own_reference(object, scope)?;
+                return own_declaration(field, scope);
+            }
+            Location::Membership { population, object } => {
+                own_declaration(population, scope)?;
+                return own_reference(object, scope);
+            }
+            Location::AnyField { field } => return own_declaration(field, scope),
+            Location::AnyMembership { population } => return own_declaration(population, scope),
+            Location::Protocol(protocol) => protocol,
+        };
+        scope.visit()?;
+        match protocol {
+            ProtocolLocation::Global
+            | ProtocolLocation::ScView
+            | ProtocolLocation::ScGraph
+            | ProtocolLocation::LiveInstances => return Ok(()),
+            ProtocolLocation::Control(path)
+            | ProtocolLocation::Subtree(path)
+            | ProtocolLocation::Buffer(path)
+            | ProtocolLocation::View(path) => {
+                return path.admit_prefix_ownership(scope);
+            }
+            ProtocolLocation::Instance(instance) => {
+                scope.visit()?;
+                instance.parent.admit_prefix_ownership(scope)?;
+                return scope.text(|| &instance.node);
+            }
+            ProtocolLocation::Branch { instance, label } => {
+                scope.visit()?;
+                instance.parent.admit_prefix_ownership(scope)?;
+                scope.text(|| &instance.node)?;
+                return scope.text(|| label);
+            }
+            ProtocolLocation::Binder { node, thread } => {
+                scope.text(|| node)?;
+                return thread.admit_prefix_ownership(scope);
+            }
+            ProtocolLocation::Messages(child) | ProtocolLocation::Race(child) => {
+                scope.boxed()?;
+                value = child;
+            }
+            ProtocolLocation::Queue { channel, .. } => return scope.text(|| channel),
+            ProtocolLocation::Registrations { template, .. } => return scope.text(|| template),
+            ProtocolLocation::Registration { key, .. } => return key.admit_prefix_ownership(scope),
+            ProtocolLocation::Role { role, .. } => return scope.text(|| role),
+        }
+    }
+}
