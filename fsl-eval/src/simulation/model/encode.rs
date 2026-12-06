@@ -2533,6 +2533,7 @@ mod tests {
 
     struct TreeAdmission {
         work: usize,
+        document_work: usize,
         work_limit: usize,
         deny_capacity: bool,
         first_unpaid: Option<filament_canonical::ReservationRequest>,
@@ -2544,6 +2545,7 @@ mod tests {
         fn funded() -> Self {
             Self {
                 work: 0,
+                document_work: 0,
                 work_limit: usize::MAX,
                 deny_capacity: false,
                 first_unpaid: None,
@@ -2568,10 +2570,13 @@ mod tests {
             }
             let denied = match request {
                 filament_canonical::ReservationRequest::Capacity { .. } => self.deny_capacity,
-                filament_canonical::ReservationRequest::Work { units, .. } => {
+                filament_canonical::ReservationRequest::Work { kind, units } => {
                     match self.work.checked_add(units) {
                         Some(next) if next <= self.work_limit => {
                             self.work = next;
+                            if matches!(kind, WorkKind::DocumentVisit) {
+                                self.document_work += units;
+                            }
                             false
                         }
                         _ => true,
@@ -2620,7 +2625,8 @@ mod tests {
         .expect_err("the tree's first working stack is unfunded");
         assert!(matches!(error, Error::ReservationDenied { .. }));
         assert!(output.is_empty());
-        assert_eq!(admission.work, 0);
+        assert_eq!(admission.document_work, 0);
+        assert_eq!(admission.tasks, 0);
         assert!(
             matches!(admission.first_unpaid, Some(filament_canonical::ReservationRequest::Capacity { bytes }) if bytes >= size_of::<Step<'_>>())
         );
@@ -2705,7 +2711,10 @@ mod tests {
             &mut admission,
         )
         .expect_err("the original working-order allowance is exhausted");
-        assert!(matches!(error, Error::ReservationDenied { .. }));
+        let Error::AdmissionDenied { request } = error else {
+            panic!("the original work denial must survive, got {error:?}");
+        };
+        assert_eq!(Some(request), admission.first_unpaid);
         assert!(matches!(
             admission.first_unpaid,
             Some(filament_canonical::ReservationRequest::Work { .. })
