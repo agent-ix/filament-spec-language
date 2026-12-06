@@ -133,12 +133,17 @@ mod producer_validation {
         let refusal = refused(&document);
         assert_eq!(refusal.code.as_str(), "invalid_model_binding");
         assert!(
-            matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { node, .. }
-            if node == "ix://test/decimal/Cash"),
+            matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+            if node == "ix://test/decimal/Meter/cash" && member.to_string() == "TypeDefinition.fields[8]"),
             "{refusal:?}"
         );
         assert!(
             refusal.detail.contains("DECIMAL_POLICY_MISSING"),
+            "{refusal:?}"
+        );
+        assert!(
+            refusal.detail.contains("/ir/types/8/target")
+                && refusal.detail.contains("ix://test/decimal/Cash"),
             "{refusal:?}"
         );
     }

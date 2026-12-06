@@ -477,6 +477,22 @@ fn fcd_refusal(
     );
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
+        // FR-056/FR-512 locate a repeated member at the declaration's
+        // second array entry. FCD's diagnostic still names its identity leaf.
+        let member = match tokens.as_slice() {
+            [.., collection, index, identity]
+                if matches!(
+                    collection.as_str(),
+                    "fields" | "operations" | "params" | "variants"
+                ) && index.parse::<usize>().is_ok()
+                    && identity == "identity" =>
+            {
+                MemberPath::from_document_location(
+                    location.strip_suffix(".identity").unwrap_or(&location),
+                )
+            }
+            _ => member,
+        };
         (
             fsl_foundation::Code::InvalidModelBinding,
             ModelRefusalCause::ConflictingBinding {
