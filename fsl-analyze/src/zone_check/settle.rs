@@ -169,6 +169,7 @@ impl ZoneCheckRecord {
 ///   and a reduction EN-6 does not apply is `UnsupportedReduction`;
 /// - FR-160: a symmetry-reduced `Holds` is `Proved{Reduced, Uncertified}`,
 ///   and `SymmetryBroken` is `Inconclusive`.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn settle_zone_check<S>(
     item: ZoneItem<'_, S>,
     output_owner: &mut OutputAdmission,
@@ -432,6 +433,7 @@ fn certified<O>(
 /// (ADR-020 CT-4); a `Violated` one is `refuted` only through `replay` of its
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn settle_timed_refinement<S>(
     outcome: &TimedRefinementOutcome<S>,
     output_owner: &mut OutputAdmission,

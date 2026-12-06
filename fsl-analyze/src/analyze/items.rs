@@ -1024,6 +1024,7 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-621-AC-40")]
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     index: RequestIndex,
     item: TimedItem<'_, S>,
@@ -1655,6 +1656,7 @@ pub type RefinementReplayFn<'a> =
 /// non-empty.
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
+#[implements("FSpec-FR-331-AC-87")]
 pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
     index: RequestIndex,
     item: TimedRefinementItem<'a, S>,
@@ -1743,6 +1745,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 }
 
 /// The FR-281 "Engine refusals" row of an EN-6 refusal.
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, AnalyzeRefusal> {
     Ok(match refusal {
         ZoneCheckRefusal::CertificateRetention { rejection, failure } => {
@@ -2324,6 +2327,7 @@ pub(super) fn statistical_refusal(
 }
 
 /// Preserve physical allocation sources, including their original native location.
+#[implements("FR-286-AC-43")]
 fn unsettled_statistical_refusal(original: fsl_replay::statistical::UnsettledRefusal) -> Refusal {
     if original.allocation().is_some() {
         return Refusal::NativeStatistical(original);

@@ -516,6 +516,7 @@ pub(super) struct Halt {
 }
 
 impl Halt {
+    #[implements("FSpec-FR-331-AC-87")]
     pub(super) fn into_end(self, owner: &mut OutputAdmission) -> Result<RunEnd, ModelCheckRefusal> {
         RunEnd::Stopped {
             cause: self.cause,
@@ -527,6 +528,7 @@ impl Halt {
 }
 
 /// Retain an already admitted end without copying its native cause.
+#[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
 pub(super) fn retained_end(end: &RunEnd) -> Result<RunEnd, ModelCheckRefusal> {
     match end {
         RunEnd::Completed => Ok(RunEnd::Completed),
