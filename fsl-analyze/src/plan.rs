@@ -561,11 +561,16 @@ fn status(record: &TerminalRecord) -> PlanStatus {
                 value = original;
                 continue;
             }
-            TerminalValue::Proved {
-                basis: fsl_replay::ProofBasis::Checks { success_checks: 0 },
-                ..
-            } => PlanStatus::Inconclusive,
-            TerminalValue::Proved { .. } => PlanStatus::Proved,
+            TerminalValue::Proved { .. } | TerminalValue::ProofView(_) => {
+                let (basis, _) = value
+                    .proof_view()
+                    .expect("the checked native proof carrier has a proof view");
+                if matches!(basis, fsl_replay::ProofBasis::Checks { success_checks: 0 }) {
+                    PlanStatus::Inconclusive
+                } else {
+                    PlanStatus::Proved
+                }
+            }
             TerminalValue::Refuted => PlanStatus::Refuted,
             TerminalValue::Tested => PlanStatus::Tested,
             TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
@@ -1349,6 +1354,76 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    #[test]
+    #[trace("FSpec-FR-192-AC-4")]
+    fn proof_status_preserves_zero_success_through_shared_certification_views() {
+        use std::sync::Arc;
+
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        use fsl_replay::{Certification, ProofBasis};
+
+        // The shared proofs are authored fixture inputs. Capping these existing
+        // sources must retain their basis without allocating another source.
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        for success_checks in [0, 1] {
+            let expected = if success_checks == 0 {
+                PlanStatus::Inconclusive
+            } else {
+                PlanStatus::Proved
+            };
+            let inline = TerminalRecord::proved(
+                RequestIndex::new(0),
+                fsl_foundation::BackendId::new("fixture"),
+                success_checks,
+            );
+            assert_eq!(status(&inline), expected);
+            assert_eq!(
+                inline.value().certification(),
+                Some(Certification::Certified)
+            );
+
+            let (parts, value) = inline.into_parts();
+            let source = Arc::new(value);
+            let shared = parts.with_value(TerminalValue::Shared(Arc::clone(&source)));
+            assert_eq!(status(&shared), expected);
+            assert_eq!(
+                shared.value().certification(),
+                Some(Certification::Certified)
+            );
+
+            let capped = shared
+                .try_cap_certification_from_bytes(&mut owner)
+                .expect("an already shared proof needs no new retention grant");
+            let TerminalValue::ProofView(view) = capped.value() else {
+                panic!("the certification ceiling must retain the original proof view");
+            };
+            assert!(std::ptr::eq(view.original_value(), source.as_ref()));
+            assert!(std::ptr::eq(
+                view.basis(),
+                source.proof_view().expect("the original is a proof").0,
+            ));
+            assert!(matches!(
+                view.original_value(),
+                TerminalValue::Proved {
+                    basis: ProofBasis::Checks { success_checks: actual },
+                    certification: Certification::Certified,
+                } if *actual == success_checks
+            ));
+            assert_eq!(view.certification(), Certification::Uncertified);
+            assert_eq!(
+                capped.value().certification(),
+                Some(Certification::Uncertified)
+            );
+            assert_eq!(source.certification(), Some(Certification::Certified));
+            assert_eq!(status(&capped), expected);
+        }
+        assert_eq!(owner.work_units(), 0);
+        assert_eq!(owner.output_bytes(), 0);
+    }
 
     /// A plan of `steps` (name, prerequisites) over one placeholder claim;
     /// the gate reads only names and `requires` edges.
