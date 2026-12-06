@@ -1353,6 +1353,7 @@ struct ItemSelectionReadError {
 impl TryFrom<ItemSelectionWire> for ItemSelection {
     type Error = ItemSelectionReadError;
 
+    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn try_from(wire: ItemSelectionWire) -> Result<Self, Self::Error> {
         let protocol_analysis = matches!(
             wire.kind.as_deref(),
@@ -1405,6 +1406,7 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
 }
 
 impl ItemSelection {
+    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn recording_selection_member(
         &self,
         on_each: Option<bool>,
@@ -2262,7 +2264,7 @@ pub(crate) fn boolean_value_clause_extent(
 /// the request's source units in request order (the program, then each
 /// library as listed). Each result is either an item to negotiate and run
 /// or an item already settled.
-#[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-54", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 pub fn resolve_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -2627,6 +2629,7 @@ fn resolve_one(
 #[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 #[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
 #[implements("FR-507-AC-1")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -4600,7 +4603,7 @@ impl ClaimItem {
     ///
     /// When the claim's node key or a fairness constraint has no wire
     /// spelling.
-    #[implements("FR-621-AC-39")]
+    #[implements("FR-621-AC-39", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     pub fn request_item_wire(
         &self,
         subject: &SubjectSelection,

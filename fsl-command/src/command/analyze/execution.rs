@@ -513,6 +513,7 @@ struct DeclaredMeaning<'a> {
 }
 
 impl<'a> DeclaredMeaning<'a> {
+    #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn selected(selection: &'a ItemSelection) -> Self {
         Self {
             claim: selection.claim.as_deref(),
@@ -597,7 +598,7 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
 }
 
 impl Encode for DeclaredMeaning<'_> {
-    #[implements("FR-620-AC-19")]
+    #[implements("FR-620-AC-19", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         writer.begin_object()?;
         macro_rules! field { ($($name:ident),+ $(,)?) => { $(
