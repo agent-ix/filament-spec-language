@@ -56,6 +56,50 @@ pub struct ProviderResults {
     output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
 }
 
+#[cfg(test)]
+mod scalar_smt_model_tests {
+    use super::{parse_scalar_value, ScalarSexpParser};
+    use filament_exact::{Integer, Value};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1065-AC-5")]
+    fn scalar_model_reader_accepts_exact_large_signed_smt_values() {
+        let source = "((p0 true) (p1 (- 1267650600228229401496703205376)))";
+        let cancel = filament_exact::Cancel::new();
+        let mut parser = ScalarSexpParser {
+            text: source,
+            offset: 0,
+            nodes: 0,
+            cancel: &cancel,
+        };
+        let parsed = parser.parse(0).expect("well-formed model").expect("model");
+        assert_eq!(parser.skip_space(), source.len());
+        let super::ScalarSexp::List(entries) = parsed else {
+            panic!("model root is a list");
+        };
+        let super::ScalarSexp::List(pair) = &entries[1] else {
+            panic!("value entry is a pair");
+        };
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        });
+        let decoded = parse_scalar_value(&pair[1], 4096, &mut owner)
+            .expect("funded exact parse")
+            .expect("integer model value");
+        assert_eq!(
+            decoded,
+            Value::Integer(
+                "-1267650600228229401496703205376"
+                    .parse::<Integer>()
+                    .expect("exact integer")
+            )
+        );
+    }
+}
+
 impl ProviderResults {
     /// Project the requested original terminal item under this request's
     /// existing output owner. An absent request index returns `None`.
@@ -538,20 +582,21 @@ pub enum ScalarQuerySelectionRefusal {
 /// The request borrow prevents a caller from detaching the target from its
 /// package bytes, dependencies, manifest, limits, or routed item while an
 /// FSL scalar query is prepared and settled.
+#[derive(Clone, Copy)]
 pub struct ScalarQuerySelection<'s, 'r> {
     request: &'s ProviderRequest<'r>,
     position: usize,
     target: &'s fsl_replay::value_check::ValueTarget<'r>,
 }
 
-impl ScalarQuerySelection<'_, '_> {
+impl<'s, 'r> ScalarQuerySelection<'s, 'r> {
     /// The selected item in the original request's provider-local order.
-    pub fn item(&self) -> &RequirementItem {
+    pub fn item(&self) -> &'s RequirementItem {
         &self.request.items[self.position]
     }
 
     /// The target paired with [`Self::item`] by the original request.
-    pub fn target(&self) -> &fsl_replay::value_check::ValueTarget<'_> {
+    pub fn target(&self) -> &'s fsl_replay::value_check::ValueTarget<'r> {
         self.target
     }
 
@@ -559,6 +604,735 @@ impl ScalarQuerySelection<'_, '_> {
     pub fn request_index(&self) -> RequestIndex {
         self.item().index()
     }
+}
+
+/// Why the selected scalar query could not be encoded.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ScalarQueryEncodingRefusal {
+    /// The original request's shared funding owner refused encoding work or bytes.
+    #[error("output admission refused: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// FSL refused the target or expression before creating an executable query.
+    #[error(transparent)]
+    Encoding(fsl_replay::ScalarSmtEncodingRefusal),
+}
+
+/// Which linked invocation the scalar solver handoff represents.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScalarSmtInvocationRole {
+    /// The primary cvc5 run whose result FSL settles.
+    Primary,
+    /// The optional independent Z3 run on the same bytes.
+    Z3,
+}
+
+/// An opaque FSL binding between one exact request selection, query, solver
+/// role, and nonzero process-attempt identity.
+#[derive(Clone)]
+pub struct ScalarSmtInvocation<'s, 'r> {
+    selection: ScalarQuerySelection<'s, 'r>,
+    query: fsl_replay::ScalarSmtQuery,
+    attempt: std::num::NonZeroU64,
+    role: ScalarSmtInvocationRole,
+}
+
+impl ScalarSmtInvocation<'_, '_> {
+    /// The exact immutable QF_LIA bytes the process must receive.
+    pub fn query_bytes(&self) -> &[u8] {
+        self.query.bytes()
+    }
+
+    /// The process-attempt identity assigned by the bounded runner.
+    pub fn attempt(&self) -> std::num::NonZeroU64 {
+        self.attempt
+    }
+
+    /// Whether this is the primary query or the independent Z3 check.
+    pub fn role(&self) -> ScalarSmtInvocationRole {
+        self.role
+    }
+
+    /// The original provider-local request item index.
+    pub fn request_index(&self) -> RequestIndex {
+        self.selection.request_index()
+    }
+
+    fn matches(
+        &self,
+        selection: &ScalarQuerySelection<'_, '_>,
+        query: &fsl_replay::ScalarSmtQuery,
+    ) -> bool {
+        std::ptr::eq(self.selection.request, selection.request)
+            && self.selection.position == selection.position
+            && std::ptr::eq(self.selection.target, selection.target)
+            && self.query.has_same_binding(query)
+            && self.query.bytes() == query.bytes()
+            && self.query.is_for_target(selection.target())
+            && self.query.claim() == selection.item().occurrence()
+    }
+}
+
+/// Why an invocation could not be bound to its original FSL selection/query.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ScalarSmtAssociationRefusal {
+    /// The query's private target facts do not select this request item.
+    #[error("scalar query and request selection differ")]
+    SelectionMismatch,
+}
+
+/// Bind one solver attempt to the exact FSL selection and immutable query.
+#[implements("FR-1065-AC-6", "FR-1065-AC-9")]
+pub fn scalar_smt_invocation<'s, 'r>(
+    selection: &ScalarQuerySelection<'s, 'r>,
+    query: &fsl_replay::ScalarSmtQuery,
+    attempt: std::num::NonZeroU64,
+    role: ScalarSmtInvocationRole,
+) -> Result<ScalarSmtInvocation<'s, 'r>, ScalarSmtAssociationRefusal> {
+    if !query.is_for_target(selection.target()) || query.claim() != selection.item().occurrence() {
+        return Err(ScalarSmtAssociationRefusal::SelectionMismatch);
+    }
+    Ok(ScalarSmtInvocation {
+        selection: *selection,
+        query: query.clone(),
+        attempt,
+        role,
+    })
+}
+
+/// Read-only view of one completed linked process run, implemented by the
+/// Codegen execution type that owns the same-run output buffers.
+pub trait ScalarSmtInvocationEvidence {
+    /// The FSL invocation binding that was supplied to the bounded runner.
+    fn invocation(&self) -> &ScalarSmtInvocation<'_, '_>;
+    /// The bounded runner's typed process status.
+    fn status(&self) -> fsl_replay::SolverStatus;
+    /// The raw response stream from this invocation, when captured.
+    fn stdout(&self) -> Option<&[u8]>;
+    /// The model captured from this invocation, when requested and available.
+    fn model(&self) -> Option<&[u8]>;
+    /// The proof captured from this invocation, when requested and available.
+    fn proof(&self) -> Option<&[u8]>;
+}
+
+/// Why the authenticated scalar result could not be settled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ScalarSmtSettlementRefusal {
+    /// The original query, selected request item, or process attempt changed.
+    #[error("scalar solver evidence is not bound to this selection and query")]
+    Association,
+    /// The same-run process result did not contain a bounded model.
+    #[error("scalar sat response has no captured model")]
+    MissingModel,
+}
+
+/// A completed primary run and its optional distinct Z3 cross-check.
+pub trait ScalarSmtExecutionEvidence {
+    /// The completed primary run.
+    fn primary(&self) -> &dyn ScalarSmtInvocationEvidence;
+    /// The optional Z3 run, which must carry the identical query bytes and a
+    /// different nonzero attempt identity.
+    fn z3(&self) -> Option<&dyn ScalarSmtInvocationEvidence>;
+}
+
+/// Why an authentic scalar SMT response could not produce a terminal result.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ScalarQueryInconclusiveCause {
+    /// A runner result, selection, attempt, or query did not associate.
+    Association,
+    /// The primary and independently attempted Z3 invocations disagree.
+    CrossCheckDisagreement,
+    /// The selected solver status does not decide this query.
+    Solver(fsl_replay::SolverStatus),
+    /// The model was missing, malformed, incomplete, or outside the target domain.
+    Model(ScalarSmtModelFailure),
+    /// The exact assignment did not reproduce the selected native violation.
+    ReplayParity,
+    /// Native value evaluation returned an internal fault.
+    ReplayFault,
+    /// Cancellation stopped preparation or replay.
+    Cancelled,
+}
+
+/// The scalar query's first-party terminal and the optional Z3 observation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ScalarQuerySettlement {
+    /// The primary invocation returned unsat; this remains uncertified.
+    Proved {
+        z3: Option<fsl_replay::SolverStatus>,
+    },
+    /// Native replay reproduced the decoded assignment's selected violation.
+    Refuted {
+        assignment: Vec<Value>,
+        z3: Option<fsl_replay::SolverStatus>,
+    },
+    /// No proof or refutation is authorized by the captured evidence.
+    Inconclusive {
+        cause: ScalarQueryInconclusiveCause,
+        z3: Option<fsl_replay::SolverStatus>,
+    },
+}
+
+/// Typed failures from exact bounded model decoding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScalarSmtModelFailure {
+    /// The sat invocation did not capture a model.
+    MissingModel,
+    /// The captured model exceeded the finite byte ceiling.
+    TooManyBytes,
+    /// The bounded parser exceeded its node or nesting ceiling.
+    TooComplex,
+    /// An integer numeral exceeded its finite digit ceiling.
+    TooManyDigits,
+    /// A declared target parameter was absent.
+    MissingParameter,
+    /// A target parameter was repeated.
+    DuplicateParameter,
+    /// The model named a parameter not declared by this query.
+    UnknownParameter,
+    /// A value had the wrong Boolean or Integer sort.
+    WrongSort,
+    /// An integer value fell outside its declared bounded domain.
+    OutOfDomain,
+    /// The solver's value form was not an exact Boolean or integer numeral.
+    NonIntegralValue,
+    /// Caller cancellation stopped bounded model preparation.
+    Cancelled,
+}
+
+/// Authenticate one completed primary invocation and its optional Z3 run
+/// before interpreting any captured model, proof, or raw solver output.
+#[implements("FR-1065-AC-5", "FR-1065-AC-6", "FR-1065-AC-8", "FR-1065-AC-9")]
+pub fn settle_scalar_smt_query(
+    selection: &ScalarQuerySelection<'_, '_>,
+    query: &fsl_replay::ScalarSmtQuery,
+    evidence: &dyn ScalarSmtExecutionEvidence,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &Cancel,
+) -> Result<ScalarQuerySettlement, fsl_foundation::budget::OutputAdmissionFailure> {
+    let primary = evidence.primary();
+    let z3 = evidence.z3();
+
+    // Do not read model/stdout/proof bytes until every invocation has been
+    // checked against this original request, query, role, and attempt.
+    let primary_invocation = primary.invocation();
+    let primary_bound = primary_invocation.matches(selection, query)
+        && primary_invocation.role() == ScalarSmtInvocationRole::Primary;
+    let z3_bound = z3.map_or(true, |run| {
+        let invocation = run.invocation();
+        invocation.matches(selection, query)
+            && invocation.role() == ScalarSmtInvocationRole::Z3
+            && invocation.attempt() != primary_invocation.attempt()
+    });
+    if !primary_bound || !z3_bound {
+        return Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::Association,
+            z3: None,
+        });
+    }
+    let z3_status = z3.map(|run| run.status());
+    if cancel.cause().is_some() {
+        return Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::Cancelled,
+            z3: z3_status,
+        });
+    }
+
+    if matches!(
+        (primary.status(), z3_status),
+        (
+            fsl_replay::SolverStatus::Unsat,
+            Some(fsl_replay::SolverStatus::Sat)
+        ) | (
+            fsl_replay::SolverStatus::Sat,
+            Some(fsl_replay::SolverStatus::Unsat)
+        )
+    ) {
+        return Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::CrossCheckDisagreement,
+            z3: z3_status,
+        });
+    }
+
+    match primary.status() {
+        fsl_replay::SolverStatus::Unsat => Ok(ScalarQuerySettlement::Proved { z3: z3_status }),
+        fsl_replay::SolverStatus::Sat => {
+            // Model decoding and native replay are performed only after the
+            // authenticated attempt association above. The result remains
+            // inconclusive until exact decoding and replay succeed.
+            let Some(model) = primary.model() else {
+                return Ok(ScalarQuerySettlement::Inconclusive {
+                    cause: ScalarQueryInconclusiveCause::Model(ScalarSmtModelFailure::MissingModel),
+                    z3: z3_status,
+                });
+            };
+            let assignment = match decode_scalar_model(selection, model, output_admission, cancel)?
+            {
+                Ok(assignment) => assignment,
+                Err(failure) => {
+                    if failure == ScalarSmtModelFailure::Cancelled {
+                        return Ok(ScalarQuerySettlement::Inconclusive {
+                            cause: ScalarQueryInconclusiveCause::Cancelled,
+                            z3: z3_status,
+                        });
+                    }
+                    return Ok(ScalarQuerySettlement::Inconclusive {
+                        cause: ScalarQueryInconclusiveCause::Model(failure),
+                        z3: z3_status,
+                    });
+                }
+            };
+            if cancel.cause().is_some() {
+                return Ok(ScalarQuerySettlement::Inconclusive {
+                    cause: ScalarQueryInconclusiveCause::Cancelled,
+                    z3: z3_status,
+                });
+            }
+            let replay_assignment_bytes = assignment
+                .len()
+                .checked_mul(std::mem::size_of::<Value>())
+                .unwrap_or(usize::MAX);
+            output_admission.admit_output_materialization(replay_assignment_bytes)?;
+            match selection.target().evaluate(&assignment, cancel) {
+                Ok(fsl_replay::value_check::Verdict::Violated(violation)) => {
+                    output_admission.admit_output_materialization(replay_assignment_bytes)?;
+                    match selection.target().replay(&assignment, &violation, cancel) {
+                        Ok(Some(_)) => Ok(ScalarQuerySettlement::Refuted {
+                            assignment,
+                            z3: z3_status,
+                        }),
+                        Ok(None) => Ok(ScalarQuerySettlement::Inconclusive {
+                            cause: ScalarQueryInconclusiveCause::ReplayParity,
+                            z3: z3_status,
+                        }),
+                        Err(_) => Ok(ScalarQuerySettlement::Inconclusive {
+                            cause: ScalarQueryInconclusiveCause::ReplayFault,
+                            z3: z3_status,
+                        }),
+                    }
+                }
+                Ok(fsl_replay::value_check::Verdict::Stopped(
+                    fsl_replay::value_check::Stop::Cancelled(_),
+                )) => Ok(ScalarQuerySettlement::Inconclusive {
+                    cause: ScalarQueryInconclusiveCause::Cancelled,
+                    z3: z3_status,
+                }),
+                Ok(fsl_replay::value_check::Verdict::Stopped(_)) => {
+                    Ok(ScalarQuerySettlement::Inconclusive {
+                        cause: ScalarQueryInconclusiveCause::ReplayFault,
+                        z3: z3_status,
+                    })
+                }
+                Ok(_) => Ok(ScalarQuerySettlement::Inconclusive {
+                    cause: ScalarQueryInconclusiveCause::ReplayParity,
+                    z3: z3_status,
+                }),
+                Err(_) => Ok(ScalarQuerySettlement::Inconclusive {
+                    cause: ScalarQueryInconclusiveCause::ReplayFault,
+                    z3: z3_status,
+                }),
+            }
+        }
+        status => Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::Solver(status),
+            z3: z3_status,
+        }),
+    }
+}
+
+/// Settle authenticated scalar evidence directly into the existing provider
+/// answer type. Codegen supplies only its private completed-run evidence.
+#[implements("FR-1065-AC-5", "FR-1065-AC-6", "FR-1065-AC-8", "FR-1065-AC-9")]
+pub fn settle_scalar_smt_provider_answer(
+    selection: &ScalarQuerySelection<'_, '_>,
+    query: &fsl_replay::ScalarSmtQuery,
+    evidence: &dyn ScalarSmtExecutionEvidence,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &Cancel,
+) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    let settled = settle_scalar_smt_query(selection, query, evidence, output_admission, cancel)?;
+    let verdict = match settled {
+        ScalarQuerySettlement::Proved { .. } => ProviderVerdict::Proved,
+        ScalarQuerySettlement::Refuted { assignment, .. } => ProviderVerdict::Refuted {
+            counterexample: assignment,
+        },
+        ScalarQuerySettlement::Inconclusive { .. } => ProviderVerdict::Unknown,
+    };
+    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
+    // This index is copied from an already admitted ProviderRequest item, so
+    // constructing its existing accounting record cannot fail its index check.
+    Ok(ProviderAnswer::new(selection.request_index(), verdict)
+        .expect("the selected provider request index admits an accounting record"))
+}
+
+/// Convert an FSL encoding refusal into the existing typed provider terminal.
+/// Funding failures keep their original owner error; semantic out-of-fragment
+/// refusal remains an FSL unsupported result.
+#[implements("FR-1065-AC-1", "FR-1065-AC-2", "FR-1065-AC-4", "FR-1065-AC-9")]
+pub fn scalar_smt_encoding_refusal_answer(
+    selection: &ScalarQuerySelection<'_, '_>,
+    refusal: ScalarQueryEncodingRefusal,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    let unsupported = match refusal {
+        ScalarQueryEncodingRefusal::OutputAdmission(failure) => return Err(failure),
+        ScalarQueryEncodingRefusal::Encoding(
+            fsl_replay::ScalarSmtEncodingRefusal::Unsupported(_),
+        ) => true,
+        ScalarQueryEncodingRefusal::Encoding(_) => false,
+    };
+    let answer = ProviderAnswer::new(selection.request_index(), ProviderVerdict::Unknown)
+        .expect("the selected provider request index admits an accounting record");
+    let answer = if unsupported {
+        answer.with_plugin_input(ProviderPluginInput::Terminal {
+            value: Box::new(fsl_replay::TerminalValue::Unsupported(
+                fsl_replay::UnavailabilityCause::ValueCheck {
+                    form: fsl_replay::value_check::ClaimForm::ScalarOperation,
+                    reason: fsl_replay::ValueCheckUnsupported::EvaluationRefused,
+                },
+            )),
+            diagnostic: None,
+        })
+    } else {
+        answer
+    };
+    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
+    Ok(answer)
+}
+
+/// Convert an invalid provider-local item/target pairing into FSL's existing
+/// `invalid-request` terminal before any query or solver process exists.
+#[implements("FR-1065-AC-6", "FR-1065-AC-9")]
+pub fn scalar_query_selection_refusal_answer(
+    request_index: RequestIndex,
+    refusal: ScalarQuerySelectionRefusal,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    let diagnostic = fsl_replay::OutcomeDiagnostic::new(
+        Some("invalid-input"),
+        fsl_foundation::diagnostic::Code::InvalidRequest.as_str(),
+        None,
+        format!("scalar query selection refused: {refusal:?}"),
+    );
+    let answer = ProviderAnswer::new(request_index, ProviderVerdict::Unknown)
+        .expect("the existing provider request index admits an accounting record")
+        .with_plugin_input(ProviderPluginInput::Terminal {
+            value: Box::new(fsl_replay::TerminalValue::Declined {
+                cause: ProofRefusalCause::InvalidInput,
+                code: DeclineCode::Fsl(fsl_foundation::diagnostic::Code::InvalidRequest),
+            }),
+            diagnostic: Some(Box::new(diagnostic)),
+        });
+    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
+    Ok(answer)
+}
+
+/// Convert failure to bind the encoded query back to its FSL selection into
+/// the existing invalid-request result without interpreting solver evidence.
+#[implements("FR-1065-AC-6", "FR-1065-AC-9")]
+pub fn scalar_smt_association_refusal_answer(
+    request_index: RequestIndex,
+    refusal: ScalarSmtAssociationRefusal,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    let diagnostic = fsl_replay::OutcomeDiagnostic::new(
+        Some("invalid-input"),
+        Code::InvalidRequest.as_str(),
+        None,
+        format!("scalar query binding refused: {refusal:?}"),
+    );
+    let answer = ProviderAnswer::new(request_index, ProviderVerdict::Unknown)
+        .expect("the existing provider request index admits an accounting record")
+        .with_plugin_input(ProviderPluginInput::Terminal {
+            value: Box::new(fsl_replay::TerminalValue::Declined {
+                cause: ProofRefusalCause::InvalidInput,
+                code: DeclineCode::Fsl(Code::InvalidRequest),
+            }),
+            diagnostic: Some(Box::new(diagnostic)),
+        });
+    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
+    Ok(answer)
+}
+
+/// Represent bounded process-attempt exhaustion with the existing solver
+/// inconclusive answer; no fabricated attempt token or evidence is created.
+#[implements("FR-1065-AC-6", "FR-1065-AC-9")]
+pub fn scalar_smt_attempt_unavailable_answer(
+    selection: &ScalarQuerySelection<'_, '_>,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    let answer = ProviderAnswer::new(selection.request_index(), ProviderVerdict::Unknown)
+        .expect("the selected provider request index admits an accounting record");
+    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
+    Ok(answer)
+}
+
+const SCALAR_MODEL_MAX_BYTES: usize = 1 << 20;
+const SCALAR_MODEL_MAX_NODES: usize = 1 << 16;
+const SCALAR_MODEL_MAX_DEPTH: usize = 64;
+const SCALAR_MODEL_MAX_DIGITS: usize = 4096;
+
+enum ScalarSexp<'a> {
+    Atom(&'a str),
+    List(Vec<ScalarSexp<'a>>),
+}
+
+fn decode_scalar_model(
+    selection: &ScalarQuerySelection<'_, '_>,
+    bytes: &[u8],
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &Cancel,
+) -> Result<Result<Vec<Value>, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure>
+{
+    if bytes.len() > SCALAR_MODEL_MAX_BYTES {
+        return Ok(Err(ScalarSmtModelFailure::TooManyBytes));
+    }
+    if cancel.cause().is_some() {
+        return Ok(Err(ScalarSmtModelFailure::Cancelled));
+    }
+    let Some(node_bound) = bytes
+        .len()
+        .checked_add(1)
+        .filter(|n| *n <= SCALAR_MODEL_MAX_NODES)
+    else {
+        return Ok(Err(ScalarSmtModelFailure::TooComplex));
+    };
+    let scan_work = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    owner.admit_work(scan_work)?;
+    let tree_bytes = node_bound
+        .checked_mul(std::mem::size_of::<ScalarSexp<'_>>() * 3)
+        .unwrap_or(usize::MAX);
+    owner.admit_output_materialization(tree_bytes)?;
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
+    };
+    let model_text = match text.trim_start().strip_prefix("sat") {
+        Some(rest) => rest.trim_start(),
+        None => text.trim_start(),
+    };
+    if model_text.is_empty() {
+        return Ok(Err(ScalarSmtModelFailure::MissingModel));
+    }
+    let mut parser = ScalarSexpParser {
+        text: model_text,
+        offset: 0,
+        nodes: 0,
+        cancel,
+    };
+    let root = match parser.parse(0) {
+        Ok(Some(root)) if parser.skip_space() == model_text.len() => root,
+        Err(ScalarSmtModelFailure::Cancelled) => {
+            return Ok(Err(ScalarSmtModelFailure::Cancelled));
+        }
+        _ => return Ok(Err(ScalarSmtModelFailure::TooComplex)),
+    };
+    let ScalarSexp::List(entries) = root else {
+        return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
+    };
+    let entries = if matches!(entries.first(), Some(ScalarSexp::Atom("model"))) {
+        entries.into_iter().skip(1)
+    } else {
+        entries.into_iter()
+    };
+    let parameters = selection.target().parameters();
+    let assignment_bytes = parameters
+        .len()
+        .checked_mul(std::mem::size_of::<Value>() + std::mem::size_of::<bool>())
+        .unwrap_or(usize::MAX);
+    owner.admit_output_materialization(assignment_bytes)?;
+    let mut assignment = Vec::with_capacity(parameters.len());
+    let mut seen = vec![false; parameters.len()];
+    for entry in entries {
+        if cancel.cause().is_some() {
+            return Ok(Err(ScalarSmtModelFailure::TooComplex));
+        }
+        owner.admit_work(1)?;
+        let ScalarSexp::List(pair) = entry else {
+            return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
+        };
+        let (name, value_sexp) = match pair.as_slice() {
+            [ScalarSexp::Atom(name), value] => (*name, value),
+            [ScalarSexp::Atom("define-fun"), ScalarSexp::Atom(name), ScalarSexp::List(args), ScalarSexp::Atom(sort), value]
+                if args.is_empty() && matches!(*sort, "Int" | "Bool") =>
+            {
+                (*name, value)
+            }
+            _ => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
+        };
+        let Some(index) = name.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()) else {
+            return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
+        };
+        if index >= parameters.len() {
+            return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
+        }
+        if seen[index] {
+            return Ok(Err(ScalarSmtModelFailure::DuplicateParameter));
+        }
+        let value = match parse_scalar_value(value_sexp, SCALAR_MODEL_MAX_DIGITS, owner)? {
+            Ok(value) => value,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        match (parameters[index].domain(), &value) {
+            (fsl_replay::value_check::ParameterDomain::Boolean, Value::Boolean(_))
+            | (fsl_replay::value_check::ParameterDomain::Unbounded, Value::Integer(_))
+            | (fsl_replay::value_check::ParameterDomain::Integers(Some(_)), Value::Integer(_)) => {}
+            (fsl_replay::value_check::ParameterDomain::Integers(None), _) => {
+                return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
+            }
+            (_, Value::Boolean(_)) => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
+            (_, Value::Integer(_)) => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
+            _ => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
+        }
+        seen[index] = true;
+        if assignment.len() <= index {
+            assignment.resize_with(index + 1, || Value::Boolean(false));
+        }
+        assignment[index] = value;
+    }
+    if seen.iter().any(|present| !present) {
+        return Ok(Err(ScalarSmtModelFailure::MissingParameter));
+    }
+    if !selection.target().admits(&assignment) {
+        return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
+    }
+    Ok(Ok(assignment))
+}
+
+fn parse_scalar_value(
+    sexp: &ScalarSexp<'_>,
+    digit_limit: usize,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Result<Value, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure> {
+    match sexp {
+        ScalarSexp::Atom("true") => Ok(Ok(Value::Boolean(true))),
+        ScalarSexp::Atom("false") => Ok(Ok(Value::Boolean(false))),
+        ScalarSexp::Atom(number) => parse_scalar_integer(number, false, digit_limit, owner),
+        ScalarSexp::List(parts)
+            if parts.len() == 2 && matches!(&parts[0], ScalarSexp::Atom("-")) =>
+        {
+            let ScalarSexp::Atom(number) = &parts[1] else {
+                return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
+            };
+            parse_scalar_integer(number, true, digit_limit, owner)
+        }
+        _ => Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
+    }
+}
+
+fn parse_scalar_integer(
+    spelling: &str,
+    negative: bool,
+    digit_limit: usize,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Result<Value, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure> {
+    if spelling.len() > digit_limit {
+        return Ok(Err(ScalarSmtModelFailure::TooManyDigits));
+    }
+    let digits = spelling.strip_prefix('+').unwrap_or(spelling);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
+    }
+    if digits.len() > 1 && digits.starts_with('0') {
+        return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
+    }
+    let limbs = digits
+        .len()
+        .checked_mul(10)
+        .unwrap_or(usize::MAX)
+        .div_ceil(3)
+        .div_ceil(32)
+        .max(1);
+    let initialized = limbs
+        .checked_mul(std::mem::size_of::<u32>())
+        .unwrap_or(usize::MAX);
+    owner.admit_work(u64::try_from(digits.len().saturating_mul(limbs)).unwrap_or(u64::MAX))?;
+    owner.admit_output_materialization(initialized)?;
+    let magnitude = match digits.parse::<filament_exact::Integer>() {
+        Ok(value) => value,
+        Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
+    };
+    let value = if negative { -magnitude } else { magnitude };
+    Ok(Ok(Value::Integer(value)))
+}
+
+struct ScalarSexpParser<'a, 'c> {
+    text: &'a str,
+    offset: usize,
+    nodes: usize,
+    cancel: &'c Cancel,
+}
+
+impl<'a, 'c> ScalarSexpParser<'a, 'c> {
+    fn skip_space(&mut self) -> usize {
+        while self.offset < self.text.len()
+            && self.text.as_bytes()[self.offset].is_ascii_whitespace()
+        {
+            self.offset += 1;
+        }
+        self.offset
+    }
+
+    fn parse(&mut self, depth: usize) -> Result<Option<ScalarSexp<'a>>, ScalarSmtModelFailure> {
+        if self.cancel.cause().is_some() {
+            return Err(ScalarSmtModelFailure::Cancelled);
+        }
+        self.skip_space();
+        if self.offset == self.text.len() {
+            return Ok(None);
+        }
+        if depth > SCALAR_MODEL_MAX_DEPTH || self.nodes >= SCALAR_MODEL_MAX_NODES {
+            return Err(ScalarSmtModelFailure::TooComplex);
+        }
+        self.nodes += 1;
+        if self.text.as_bytes()[self.offset] == b'(' {
+            self.offset += 1;
+            let mut children = Vec::new();
+            loop {
+                self.skip_space();
+                if self.offset >= self.text.len() {
+                    return Err(ScalarSmtModelFailure::TooComplex);
+                }
+                if self.text.as_bytes()[self.offset] == b')' {
+                    self.offset += 1;
+                    return Ok(Some(ScalarSexp::List(children)));
+                }
+                children.push(
+                    self.parse(depth + 1)?
+                        .ok_or(ScalarSmtModelFailure::TooComplex)?,
+                );
+            }
+        }
+        let start = self.offset;
+        while self.offset < self.text.len()
+            && !self.text.as_bytes()[self.offset].is_ascii_whitespace()
+            && !matches!(self.text.as_bytes()[self.offset], b'(' | b')')
+        {
+            self.offset += 1;
+        }
+        if start == self.offset {
+            return Err(ScalarSmtModelFailure::TooComplex);
+        }
+        Ok(Some(ScalarSexp::Atom(&self.text[start..self.offset])))
+    }
+}
+
+/// Encode the FSL-authenticated scalar selection with the original request's
+/// shared output owner. The returned query is immutable and keeps its target
+/// binding private.
+#[implements("FR-1065-AC-1", "FR-1065-AC-4", "FR-1065-AC-9")]
+pub fn encode_scalar_smt_query(
+    selection: &ScalarQuerySelection<'_, '_>,
+    limits: &fsl_replay::SmtEncodingLimits,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &Cancel,
+) -> Result<fsl_replay::ScalarSmtQuery, ScalarQueryEncodingRefusal> {
+    fsl_replay::encode_scalar_smt_query(selection.target(), limits, output_admission, cancel)
+        .map_err(|failure| match failure {
+            fsl_replay::ScalarSmtEncodingRefusal::OutputAdmission(failure) => {
+                ScalarQueryEncodingRefusal::OutputAdmission(failure)
+            }
+            failure => ScalarQueryEncodingRefusal::Encoding(failure),
+        })
 }
 
 /// The typed claim target paired with an FR-331 provider request item.

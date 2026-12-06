@@ -6,7 +6,7 @@
 //! not claim an SMT solver cross-check or genuine CG negotiation coverage.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -69,6 +69,8 @@ fn assert_same_terminal_records(
 
 pub(crate) const EXTERNAL: &str = "fsl.canonical-test-provider";
 const UNBOUNDED: &str = "function q using v(a: Integer, b: Integer): Integer pure { a div b }";
+const DIV14_HOLDING: &str =
+    "function q using v(a: Integer, b: Integer): Integer pure { if b != 0 then a div b else 0 }";
 const FINITE_VIOLATED: &str =
     "function q using v(a: Int[0,3], b: Int[0,1]): Integer pure { a div b }";
 const FINITE_HOLDING: &str =
@@ -297,6 +299,109 @@ impl ExternalProvider for RecordingProvider {
                 .collect()
         })
     }
+}
+
+#[derive(Debug)]
+struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, u64, OccurrenceKey)>>>);
+
+impl ExternalProvider for ScalarQueryProvider {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        if let Some(path) = std::env::var_os("FSL_SCALAR_CHECKED_PACKAGE_OUT") {
+            std::fs::write(path, request.package().bytes())
+                .expect("emit the admitted checked-package bytes for IR's static reader fixture");
+        }
+        let item = request.items().first().expect("one routed scalar item");
+        let selection = request
+            .scalar_query_selection(item.index())
+            .expect("the request pairs this exact value target");
+        let query = provider::encode_scalar_smt_query(
+            &selection,
+            &fsl_replay::SmtEncodingLimits::default(),
+            output_admission,
+            cancel,
+        )
+        .expect("the source-checked div target encodes");
+        *self.0.lock().expect("the query record lock") = Some((
+            query.bytes().to_vec(),
+            output_admission.output_bytes(),
+            selection.item().occurrence().clone(),
+        ));
+        Ok(vec![ProviderAnswer::new(
+            item.index(),
+            ProviderVerdict::Unknown,
+        )
+        .expect("a test request index is an FR-331-safe count")])
+    }
+}
+
+/// FR-1065 derives canonical zero-divisor bytes from the exact provider item
+/// and charges those retained bytes to the original analyze output owner.
+#[trace("FR-1065-AC-1", "FR-1065-AC-4", "FR-1065-AC-9")]
+#[test]
+fn scalar_query_selection_is_request_bound_and_canonical() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let observed = Arc::new(Mutex::new(None));
+    let engine = engines_for(
+        Box::new(ScalarQueryProvider(observed.clone())),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (_, served) = both_entries(
+        &fixture,
+        &engine,
+        ExtentClassification::Unbounded,
+        false,
+        vec![fixture.item(&engine, ExtentClassification::Unbounded)],
+    );
+    assert_eq!(served.records.len(), 1);
+    let recorded = observed.lock().expect("the query record lock").clone();
+    let Some((bytes, charged_bytes, claim)) = recorded else {
+        panic!("the provider encoded its paired scalar query")
+    };
+    assert_eq!(claim, fixture.claim);
+    assert!(charged_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
+    assert_eq!(
+        bytes,
+        b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
+    );
+}
+
+/// DIV-14's holding source keeps its nonzero reachability guard in the actual
+/// query; the optional environment output is the exact reader-admitted v2
+/// package for IR's static fixture.
+#[trace("FR-1065-AC-1", "FR-1065-AC-3", "FR-1065-AC-4", "FR-1065-AC-9")]
+#[test]
+fn div14_holding_query_retains_guard_and_emits_checked_package() {
+    let fixture = Fixture::new(DIV14_HOLDING);
+    let observed = Arc::new(Mutex::new(None));
+    let engine = engines_for(
+        Box::new(ScalarQueryProvider(observed.clone())),
+        false,
+        ProviderOrigin::Process,
+    );
+    let (_, served) = both_entries(
+        &fixture,
+        &engine,
+        ExtentClassification::Unbounded,
+        false,
+        vec![fixture.item(&engine, ExtentClassification::Unbounded)],
+    );
+    assert_eq!(served.records.len(), 1);
+    let recorded = observed.lock().expect("the query record lock").clone();
+    let Some((bytes, _, claim)) = recorded else {
+        panic!("the provider encoded its paired DIV-14 target")
+    };
+    assert_eq!(claim, fixture.claim);
+    let text = std::str::from_utf8(&bytes).expect("canonical SMT-LIB is ASCII");
+    assert!(
+        text.contains("(assert (and (not (= p1 0)) (= p1 0)))"),
+        "{text}"
+    );
 }
 
 pub(crate) fn engines(

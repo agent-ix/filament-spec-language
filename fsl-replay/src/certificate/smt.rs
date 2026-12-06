@@ -30,6 +30,9 @@ use std::cell::Cell;
 
 #[path = "../smt/independent_query/mod.rs"]
 mod independent_query;
+pub use independent_query::scalar::{
+    encode_scalar_smt_query, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
+};
 use independent_query::{encode_refinement_query, encode_smt_query};
 
 use filament_exact::{Cancel, NodeKey};
