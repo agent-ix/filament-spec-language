@@ -254,6 +254,17 @@ pub enum ReplayRefusal {
     /// The request's output owner refused retaining replay's byte materialization.
     #[error("replay output materialization refused: {0:?}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// The host allocator refused the replay materialization's byte copy.
+    #[error(
+        "host allocation failed while materializing replay payload: requested {requested} bytes"
+    )]
+    ReplayMaterializationHostAllocationFailed {
+        /// Bytes requested from the host allocator.
+        requested: usize,
+    },
+    /// The replay materialization's reservation size overflowed `usize`.
+    #[error("replay materialization reservation size overflowed")]
+    ReplayMaterializationReservationSizeOverflow,
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
@@ -870,6 +881,15 @@ impl ReplayRefusal {
             }
             Self::CertificateRetention { failure, .. } => output_admission_catalog(failure).0,
             Self::OutputAdmission(failure) => output_admission_catalog(failure).0,
+            Self::ReplayMaterializationHostAllocationFailed { .. } => {
+                replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation).0
+            }
+            Self::ReplayMaterializationReservationSizeOverflow => {
+                replay_materialization_catalog(
+                    ReplayMaterializationFailure::ReservationSizeOverflow,
+                )
+                .0
+            }
             Self::SourceCount(_) => Code::InvalidRequest,
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
@@ -1130,6 +1150,15 @@ impl ReplayRefusal {
             }
             Self::CertificateRetention { failure, .. } => Some(output_admission_catalog(failure).1),
             Self::OutputAdmission(failure) => Some(output_admission_catalog(failure).1),
+            Self::ReplayMaterializationHostAllocationFailed { .. } => {
+                Some(replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation).1)
+            }
+            Self::ReplayMaterializationReservationSizeOverflow => Some(
+                replay_materialization_catalog(
+                    ReplayMaterializationFailure::ReservationSizeOverflow,
+                )
+                .1,
+            ),
         }
     }
 
@@ -1259,15 +1288,32 @@ fn runtime_value_path_comparison_catalog(
         CompareFailure::ValueFunding(failure) => match failure {
             filament_exact::ValueFundingError::Policy(failure) => output_admission_catalog(failure),
             filament_exact::ValueFundingError::Allocation { .. } => {
-                (Code::ResourceExhausted, "allocation-failed")
+                replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation)
             }
-            filament_exact::ValueFundingError::Capacity { .. } => {
-                (Code::ResourceExhausted, "reservation-size-overflow")
-            }
+            filament_exact::ValueFundingError::Capacity { .. } => replay_materialization_catalog(
+                ReplayMaterializationFailure::ReservationSizeOverflow,
+            ),
         },
         CompareFailure::IncomparableMapKey => (Code::InvalidRuntimeInput, "invalid-value"),
         CompareFailure::InvalidStepRank => {
             (Code::RuntimeInvariant, "established-invariant-broken")
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ReplayMaterializationFailure {
+    HostAllocation,
+    ReservationSizeOverflow,
+}
+
+fn replay_materialization_catalog(failure: ReplayMaterializationFailure) -> (Code, &'static str) {
+    match failure {
+        ReplayMaterializationFailure::HostAllocation => {
+            (Code::ResourceExhausted, "allocation-failed")
+        }
+        ReplayMaterializationFailure::ReservationSizeOverflow => {
+            (Code::ResourceExhausted, "reservation-size-overflow")
         }
     }
 }
