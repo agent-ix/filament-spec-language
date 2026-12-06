@@ -2306,26 +2306,8 @@ impl AnalyzeRefusal {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
                     .with_diagnostics(native.diagnostics().to_vec())
             }
-            Self::HybridCertificateRetention { rejection, failure } => {
+            Self::HybridCertificateRetention { failure, .. } => {
                 let (code, cause) = fsl_replay::output_admission_catalog(failure);
-                let mut details = serde_json::Map::new();
-                details.insert("pointer".to_owned(), rejection.at.as_str().into());
-                let (kind, limit, consumed, requested) = match failure {
-                    fsl_foundation::budget::OutputAdmissionFailure::Work {
-                        limit,
-                        consumed,
-                        requested,
-                    } => ("work", limit, consumed, requested),
-                    fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                        limit,
-                        consumed,
-                        requested,
-                    } => ("output_bytes", limit, consumed, requested),
-                };
-                details.insert("limit_kind".to_owned(), kind.into());
-                details.insert("limit".to_owned(), (*limit).into());
-                details.insert("consumed".to_owned(), (*consumed).into());
-                details.insert("requested".to_owned(), (*requested).into());
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
                         Some(cause),
@@ -2333,7 +2315,7 @@ impl AnalyzeRefusal {
                         None,
                         self.to_string(),
                     )
-                    .with_details(Some(details))])
+                    .with_output_admission_details(failure)])
             }
             Self::HybridCertificationPhase(_)
             | Self::ProtocolCertificationPhase(_)
