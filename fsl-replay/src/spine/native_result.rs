@@ -3499,18 +3499,19 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
 /// [`NativeRunResultError::Counterexample`] when a violated or undefined row
 /// has no counterexample, or the refusal is an internal fault, which has no
 /// `temporal` member.
+#[implements("FR-941-AC-8")]
 pub fn temporal_disposition_json(
     result: Result<
-        &crate::spine_eval_api::SpineEvalTemporalOutcome,
-        &crate::spine_eval_api::SpineEvalTemporalRefusal,
+        crate::spine_eval_api::SpineEvalTemporalOutcome,
+        crate::spine_eval_api::SpineEvalTemporalRefusal,
     >,
     counterexample: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     use super::{TemporalUndefinedCause, TemporalVerdict};
     let (category, basis, truth, outcome, temporal) = match result {
         Ok(evaluated) => {
-            let verdict = super::clause::verdict(evaluated.clone());
-            let category = ClauseDisposition::Temporal(verdict.clone()).category();
+            let verdict = super::clause::verdict(evaluated);
+            let category = verdict.category();
             let basis = verdict.basis().as_str();
             match &verdict {
                 TemporalVerdict::Violated { at } => {
@@ -3552,8 +3553,11 @@ pub fn temporal_disposition_json(
             }
         }
         Err(refused) => {
-            let refusal = super::clause::trace_refusal(refused.clone());
-            let category = ClauseDisposition::TemporalRefusal(refusal.clone()).category();
+            let refusal = super::clause::trace_refusal(refused);
+            let category = Code::from_code(refusal.catalog_code().code()).map_or(
+                filament_semantic_value::catalog::Category::InternalFailure,
+                |code| code.category(),
+            );
             let (wire, outcome) =
                 temporal::refusal_wire(&refusal).ok_or(NativeRunResultError::Counterexample)?;
             (
