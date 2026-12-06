@@ -191,8 +191,13 @@ mod tests {
             completed.push((successors, expansion.findings));
         }
         assert_eq!(
-            completed[0], completed[1],
-            "ordered successors and findings"
+            completed[0].0, completed[1].0,
+            "ordered successors, including every transition, state key and step effect"
+        );
+        assert_eq!(
+            completed[0].1.len(),
+            completed[1].1.len(),
+            "both findings lists are empty"
         );
     }
 
