@@ -1120,21 +1120,25 @@ impl ProtocolWitnessWire {
         if path.object_identity.is_empty() {
             return Err(CauseCodecError::Empty("object_identity"));
         }
-        let position = record
-            .trace_position
-            .as_ref()
-            .ok_or(CauseCodecError::Shape("trace_position"))?;
         let left_node = read_protocol_node(&self.deciding_element, owner)?;
         let right_node = read_protocol_node(node, owner)?;
         let node_equal = protocol_nodes_equal(&left_node, &right_node, owner)?;
-        owner
-            .admit_work(
-                u64::try_from(self.trace_position.len())
-                    .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-            )
-            .map_err(CauseCodecError::OutputAdmission)?;
-        canonical_decimal(&self.trace_position).ok_or(CauseCodecError::Shape("trace_position"))?;
-        let position_equal = text_equal(&self.trace_position, position.as_str(), owner)?;
+        let position_equal = match (&self.trace_position, &record.trace_position) {
+            (Some(wire), Some(native)) => {
+                owner
+                    .admit_work(
+                        u64::try_from(wire.len())
+                            .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
+                    )
+                    .map_err(CauseCodecError::OutputAdmission)?;
+                if canonical_decimal(wire).is_none() {
+                    return Err(CauseCodecError::Shape("trace_position"));
+                }
+                text_equal(wire, native.as_str(), owner)?
+            }
+            (None, None) => true,
+            _ => false,
+        };
         let universe = read_protocol_universe(path.universe, owner)?;
         let universe_equal = universe
             .compare_with_funding(object.universe().root_type(), &mut |event| {
@@ -1181,16 +1185,22 @@ impl ProtocolWitnessWire {
         let ln = read_protocol_node(&self.deciding_element, owner)?;
         let rn = read_protocol_node(&other.deciding_element, owner)?;
         let node = protocol_nodes_equal(&ln, &rn, owner)?;
-        for position in [&self.trace_position, &other.trace_position] {
-            owner
-                .admit_work(
-                    u64::try_from(position.len())
-                        .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-                )
-                .map_err(CauseCodecError::OutputAdmission)?;
-            canonical_decimal(position).ok_or(CauseCodecError::Shape("trace_position"))?;
-        }
-        let position = text_equal(&self.trace_position, &other.trace_position, owner)?;
+        let position = match (&self.trace_position, &other.trace_position) {
+            (Some(left), Some(right)) => {
+                for value in [left, right] {
+                    owner
+                        .admit_work(
+                            u64::try_from(value.len())
+                                .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
+                        )
+                        .map_err(CauseCodecError::OutputAdmission)?;
+                    canonical_decimal(value).ok_or(CauseCodecError::Shape("trace_position"))?;
+                }
+                text_equal(left, right, owner)?
+            }
+            (None, None) => true,
+            _ => false,
+        };
         let lu = read_protocol_universe(left_path.universe, owner)?;
         let ru = read_protocol_universe(right_path.universe, owner)?;
         let universe = lu

@@ -1816,7 +1816,7 @@ mod tests {
         use crate::proof_result::{DeclineCode, ProofRefusalCause, TerminalRecord};
         use filament_semantic_value::catalog::CatalogCode;
         use fsl_foundation::{BackendId, Code, RequestIndex};
-        let prefix = ConformancePrefixOutput {
+        let prefix = || ConformancePrefixOutput {
             observations: 1,
             label: "inconclusive".to_owned(),
             obligations: Vec::new(),
@@ -1824,7 +1824,7 @@ mod tests {
             cause: None,
             diagnostic: None,
         };
-        let terminal = TerminalRecord::declined_with(
+        let mut terminal = TerminalRecord::declined_with(
             RequestIndex::new(0),
             BackendId::new("fsl-analyze"),
             ProofRefusalCause::IncompleteInput,
@@ -1832,17 +1832,17 @@ mod tests {
             CatalogCode::new("invalid_runtime_input", "missing-member"),
         )
         .with_diagnostic_detail(serde_json::Map::new());
-        let projected = prefix
-            .clone()
-            .with_incomplete_input(&terminal)
+        let projected = prefix()
+            .with_incomplete_input(&mut terminal)
             .expect("actual native incomplete terminal");
         let wire = serde_json::to_value(projected).expect("prefix serializes");
         assert_eq!(wire["label"], "declined");
         assert_eq!(wire["cause"]["kind"], "incomplete-input");
         assert_eq!(wire["diagnostic"]["code"], "invalid_runtime_input");
         assert!(wire.get("instance_recovery").is_none());
-        let tested = TerminalRecord::tested(RequestIndex::new(0), BackendId::new("fsl-analyze"));
-        assert!(prefix.with_incomplete_input(&tested).is_none());
+        let mut tested =
+            TerminalRecord::tested(RequestIndex::new(0), BackendId::new("fsl-analyze"));
+        assert!(prefix().with_incomplete_input(&mut tested).is_none());
         let mut value = entry();
         value["prefixes"] = json!([wire]);
         read_recording_result_entry(&value)

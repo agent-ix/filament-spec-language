@@ -166,6 +166,13 @@ impl From<Vec<RecordedWarning>> for TerminalWarnings {
 }
 
 impl TerminalWarnings {
+    pub(super) fn is_empty(&self) -> bool {
+        match self {
+            Self::Owned(warnings) => warnings.is_empty(),
+            Self::Retained(source) => source.0.is_empty(),
+        }
+    }
+
     #[implements("FSpec-FR-331-AC-87")]
     pub(super) fn retained_len(&self) -> usize {
         match self {

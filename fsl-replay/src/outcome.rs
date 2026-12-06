@@ -1970,9 +1970,9 @@ impl<D> OutcomeItem<D> {
     pub fn diagnostic(&self) -> Option<&ItemDiagnostic> {
         self.diagnostic.as_ref()
     }
-    /// Item-owned diagnostics in their original order.
+    /// Ordinary item-owned diagnostics in their original order.
     pub fn diagnostics(&self) -> &[OutcomeDiagnostic] {
-        &self.diagnostics
+        &self.diagnostics.ordinary
     }
     /// The existing native proof basis, when this storage carries one.
     pub fn native_basis(&self) -> Option<&ProofBasis> {
@@ -2227,7 +2227,7 @@ impl<D> OutcomeItem<D> {
 }
 
 /// The extra FSpec FR-059 result members of a `global-conformance` item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ProtocolConformanceOutput {
     /// One result per protocol obligation.
     pub obligations: Vec<ConformanceObligationOutput>,
@@ -3196,7 +3196,7 @@ fn shared_recording_detail<S: serde::Serializer>(
 
 /// A handle over the original funded recording rows and optional native-owned
 /// publication supplements. This representation grants no assessment authority.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct SharedRecordingOutput {
     raw: std::sync::Arc<ProtocolConformanceOutput>,
     global: Option<std::sync::Arc<ConformanceGlobalOutput>>,
@@ -3732,9 +3732,9 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         original,
         cancel,
         filament_contract_model::NativeJoinChargeKind::Work,
-        // The exhaustive pattern below inspects each of ItemCause's 67
+        // The exhaustive pattern below inspects each of ItemCause's 70
         // original fields once, including its six permitted borrowed fields.
-        67,
+        70,
         locus,
     )?;
     // Exhaustive typed admission of the original native header's closed cause.
@@ -3807,6 +3807,9 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         post_state_count: None,
         post_states: None,
         reason: None,
+        fields: None,
+        value_path: None,
+        occurrence_index: None,
     } = cause
     else {
         return Err(crate::NativeProtocolPrefixRefusal::Fault(
@@ -4104,7 +4107,7 @@ impl ConformancePrefixOutput {
     /// Project an actual incomplete-input terminal without changing raw rows.
     /// Other terminal families return `None` rather than manufacturing a disposition.
     #[implements("FR-990-AC-19")]
-    pub fn with_incomplete_input(mut self, terminal: &TerminalRecord) -> Option<Self> {
+    pub fn with_incomplete_input(mut self, terminal: &mut TerminalRecord) -> Option<Self> {
         if !matches!(
             terminal.value(),
             TerminalValue::Declined {
