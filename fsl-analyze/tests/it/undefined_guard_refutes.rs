@@ -196,7 +196,7 @@ fn zone_refutation_settles_refuted_after_replay() {
         &mut output_admission,
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
-        |payload| {
+        |payload, _output_owner| {
             crate::zone_replay::replay(&world, payload).map(|settlement| ModelTraceReplayResult {
                 settlement,
                 hints: Vec::new(),
