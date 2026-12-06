@@ -4892,7 +4892,7 @@ pub enum AnalyzeDocumentError {
     /// The request output owner refused semantic-incomplete materialization.
     #[error("analyze output admission failed: {0:?}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
-    /// A semantic-incomplete result could not be encoded as a typed path.
+    /// The original typed failure from request-funded item, cause or path projection.
     #[error(transparent)]
     CauseCodec(#[from] fsl_replay::CauseCodecError),
     /// A semantic-incomplete result reached output without its owner projection.
@@ -4913,6 +4913,24 @@ pub enum AnalyzeDocumentError {
     /// A temporal SMT outcome could not be joined with the negotiated run.
     #[error(transparent)]
     TemporalSmtOutcome(#[from] TemporalSmtOutcomeRefusal),
+}
+
+/// Retain the native error from the request-funded item projection boundary.
+fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDocumentError {
+    match error {
+        fsl_replay::OutcomeItemError::CauseProjection(original) => {
+            AnalyzeDocumentError::CauseCodec(original)
+        }
+        fsl_replay::OutcomeItemError::PathComparison(original) => {
+            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::ProtocolComparison(
+                fsl_replay::ReplayRefusal::RuntimeValuePathComparison(original),
+            ))
+        }
+        fsl_replay::OutcomeItemError::MissingCounterexample
+        | fsl_replay::OutcomeItemError::CounterexampleAssociation
+        | fsl_replay::OutcomeItemError::CounterexampleBodyMismatch
+        | fsl_replay::OutcomeItemError::Unspelled(_) => AnalyzeDocumentError::Fault,
+    }
 }
 
 /// Why a request-indexed temporal SMT outcome could not be applied.
@@ -6452,7 +6470,7 @@ fn write_run(
         &outcome.item_diagnostics,
         &mut output_admission,
     )
-    .map_err(|_| AnalyzeDocumentError::Fault)?
+    .map_err(outcome_item_document_error)?
     .with_diagnostics(
         outcome
             .diagnostics
@@ -6625,7 +6643,7 @@ fn write_run(
             &routes,
             &mut output_admission,
         )
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+        .map_err(outcome_item_document_error)?;
         category = base.category();
         document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
         document["operation"] =
@@ -6778,7 +6796,7 @@ fn unavailable_graph_item(
         &BTreeMap::new(),
         output_owner,
     )
-    .map_err(|_| AnalyzeDocumentError::Fault)?;
+    .map_err(outcome_item_document_error)?;
     let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
     item_document(
         document["items"][0].clone(),
@@ -7753,5 +7771,89 @@ mod item_notes_tests {
             "{item}"
         );
         assert!(item["record"].get("notes").is_none(), "{item}");
+    }
+}
+
+#[cfg(test)]
+mod funded_projection_error_tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-37", "FSpec-FR-331-AC-87")]
+    fn graph_stop_projection_retains_the_original_output_owner_denial() {
+        let mut record = unavailable_graph_record(
+            RequestIndex::new(3),
+            &super::super::GraphUnavailable::NotEmitted,
+        )
+        .expect("the native unavailable-graph disposition is well formed");
+        let original_category = record.value().category();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10_000,
+            output_bytes: 0,
+        });
+        let error = unavailable_graph_item(&mut record, Value::String("claim".into()), &mut owner)
+            .expect_err("the original request owner refuses item wire materialization");
+        let AnalyzeDocumentError::CauseCodec(original) = &error else {
+            panic!("the item boundary must retain its exact codec error: {error:?}");
+        };
+        let failure = original
+            .output_admission_failure()
+            .expect("original output denial");
+        assert!(matches!(failure, OutputAdmissionFailure::OutputBytes {
+            limit: 0, consumed: 0, requested,
+        } if *requested > 0));
+        let original_failure = std::ptr::from_ref(failure);
+        let diagnostic = fsl_replay::OutcomeDiagnostic::from_cause_codec_error(original);
+        let diagnostic = serde_json::to_value(diagnostic).expect("canonical typed diagnostic");
+        assert_eq!(diagnostic["code"], "stage_limit_exceeded");
+        assert_eq!(diagnostic["cause"], "output-bytes-exceeded");
+        assert_eq!(
+            diagnostic["details"],
+            serde_json::json!({
+                "limit_kind": "output_bytes", "limit": 0, "consumed": 0,
+            })
+        );
+        let AnalyzeDocumentError::CauseCodec(original) = &error else {
+            panic!("diagnostic projection retains its original error");
+        };
+        assert!(std::ptr::eq(
+            original.output_admission_failure().unwrap(),
+            original_failure
+        ));
+        assert_eq!(owner.output_bytes(), 0);
+        assert_eq!(record.request_index(), RequestIndex::new(3));
+        assert!(record.backend().is_none());
+        assert!(record.settled_by_disposition());
+        assert_eq!(record.value().category(), original_category);
+    }
+
+    #[test]
+    #[trace("FR-621-AC-37", "FSpec-FR-331-AC-87")]
+    fn graph_stop_projection_succeeds_with_its_declared_owner_and_keeps_malformed_faults_distinct()
+    {
+        let mut record = unavailable_graph_record(
+            RequestIndex::new(3),
+            &super::super::GraphUnavailable::NotEmitted,
+        )
+        .expect("the native unavailable-graph disposition is well formed");
+        let original_category = record.value().category();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10_000,
+            output_bytes: 4096,
+        });
+        let item = unavailable_graph_item(&mut record, Value::String("claim".into()), &mut owner)
+            .expect("the declared sufficient owner admits the same native projection");
+        assert_eq!(item["request_index"], 3);
+        assert!(owner.output_bytes() > 0);
+        assert_eq!(item["accounting"]["request_index"], 3);
+        assert_eq!(item["record"]["settled_by"], "disposition");
+        assert!(record.settled_by_disposition());
+        assert_eq!(record.value().category(), original_category);
+        assert!(matches!(
+            outcome_item_document_error(fsl_replay::OutcomeItemError::MissingCounterexample),
+            AnalyzeDocumentError::Fault
+        ));
     }
 }
