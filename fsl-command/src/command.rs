@@ -1630,6 +1630,7 @@ pub(crate) fn identity_cause(error: fsl_analyze::analyze::document::HeldIdentity
     }
 }
 
+#[implements("FR-621-AC-36")]
 fn recording_read_code(error: &AnalyzeReadError) -> Code {
     use analyze::AnalyzeMeaningError;
     use AnalyzeReadError as Read;
@@ -1691,6 +1692,7 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
     }
 }
 
+#[implements("FR-621-AC-35")]
 fn recording_canonical_code(error: &filament_canonical::Error) -> Code {
     match error {
         filament_canonical::Error::Limit(_) => Code::StageLimitExceeded,
@@ -1699,6 +1701,7 @@ fn recording_canonical_code(error: &filament_canonical::Error) -> Code {
     }
 }
 
+#[implements("FR-621-AC-34")]
 fn recording_canonical_read_code(error: &filament_canonical::ReadError) -> Code {
     use filament_canonical::ReadError;
     match error {
@@ -1714,6 +1717,7 @@ fn recording_canonical_read_code(error: &filament_canonical::ReadError) -> Code 
     }
 }
 
+#[implements("FR-621-AC-36")]
 fn recording_read_cause(error: &AnalyzeReadError) -> Option<&str> {
     use analyze::AnalyzeMeaningError;
     use AnalyzeReadError as Read;
@@ -1764,6 +1768,7 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&str> {
     }
 }
 
+#[implements("FR-621-AC-35")]
 fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, serde_json::Value> {
     use serde_json::{json, Map, Value};
     use AnalyzeReadError as Read;
@@ -1871,6 +1876,7 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
     details
 }
 
+#[implements("FR-621-AC-35")]
 fn recording_canonical_limit_details(
     limit: &filament_canonical::LimitExceeded,
 ) -> serde_json::Map<String, serde_json::Value> {
