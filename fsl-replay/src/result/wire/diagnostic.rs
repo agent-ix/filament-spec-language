@@ -327,6 +327,10 @@ mod tests {
             let document =
                 serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&refusal))
                     .unwrap();
+            assert_eq!(
+                refusal.native_allocation_requested(),
+                (cause == "allocation-failed").then_some(requested)
+            );
             assert_eq!(document["last_stage"], "S8");
             assert!(document["result"].is_null());
             assert_eq!(document["diagnostics"][0], wire);
