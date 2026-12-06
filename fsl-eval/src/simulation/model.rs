@@ -1957,6 +1957,7 @@ impl ModelSystem<'_> {
 
     /// The actual shared cancellation handle of the active native request.
     /// Cloning the handle neither clears its cause nor replaces its owner.
+    #[implements("FR-226-AC-13")]
     pub fn plan_cancel_handle(&self) -> Option<filament_exact::Cancel> {
         self.request_cancel
             .lock()

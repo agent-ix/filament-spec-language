@@ -4822,6 +4822,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     /// Returns the original construction/admission/cancellation refusal.
+    #[implements("FR-120-AC-42")]
     pub fn concrete_key_with_budget(
         &self,
         state: &ProtocolState<M>,
@@ -4880,6 +4881,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     // This is the sole PS-8 field table. The legacy route retains its trees;
     // the strict route writes the same borrowed entries under original controls.
+    #[implements("FR-205-AC-9")]
     fn borrowed_key_members<'p, A: KeyPartsAdmission>(
         &'p self,
         state: &'p ProtocolState<M>,

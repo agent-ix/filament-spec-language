@@ -1621,6 +1621,7 @@ fn projected_text(
 
 /// Write the existing semantic projection into the caller's admitted writer.
 /// The caller's writer and this arena must use the same operation controls.
+#[implements("FR-120-AC-42")]
 pub(crate) fn write_semantic_into<S: Sink + ?Sized>(
     model: &StateModel,
     state: &ModelState,
@@ -1638,6 +1639,7 @@ pub(crate) fn write_semantic_into<S: Sink + ?Sized>(
 }
 
 /// Write a borrowed value through the existing admission-aware projection.
+#[implements("FR-120-AC-42")]
 pub(crate) fn write_value_into<S: Sink + ?Sized>(
     value: &Value,
     typing: Typing<'_>,
@@ -1653,6 +1655,7 @@ pub(crate) fn write_value_into<S: Sink + ?Sized>(
     write_projected_arena(&sink, writer)
 }
 
+#[implements("FR-120-AC-42")]
 fn write_projected_arena<S: Sink + ?Sized>(
     sink: &Bounded<'_, '_>,
     writer: &mut Writer<'_, S>,
