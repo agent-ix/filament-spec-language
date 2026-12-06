@@ -494,13 +494,15 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         let ReplayResult::Input(result) = replayed.as_ref().expect("request replays") else {
             panic!("input replay")
         };
-        assert_eq!(
-            result.disagreement(),
-            Some(&DisagreementCause::Verdicts {
-                proved: Verdict::from_category(Category::Violation),
-                replayed: Verdict::from_category(Category::Success),
-            }),
-            "{function} replay verdicts"
+        assert!(
+            matches!(
+                result.disagreement(),
+                Some(DisagreementCause::Verdicts { proved, replayed })
+                    if *proved == Verdict::from_category(Category::Violation)
+                        && *replayed == Verdict::from_category(Category::Success),
+            ),
+            "{function} replay verdicts: {:?}",
+            result.disagreement()
         );
         assert_eq!(
             result.value(),
@@ -508,7 +510,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             "{function} replay value"
         );
         let terminal =
-            TerminalRecord::from_plugin_counterexample(member.request_index(), plugin, &replayed);
+            TerminalRecord::from_plugin_counterexample(member.request_index(), plugin, replayed);
         assert_eq!(
             terminal.backend(),
             Some(&BackendId::new("acme")),
