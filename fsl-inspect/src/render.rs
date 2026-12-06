@@ -2024,7 +2024,7 @@ mod tests {
     fn proved_document() -> OutcomeDocument {
         use fsl_replay::{OutcomeItem, RequestIndex, TerminalRecord};
         let backend = || fsl_foundation::backend::BackendId::new("plugin");
-        let item = |record: TerminalRecord| OutcomeItem::from_terminal(&record);
+        let item = |mut record: TerminalRecord| OutcomeItem::from_terminal(&mut record);
         OutcomeDocument::new(fsl_replay::Operation::Prove, None, Category::Success).with_items(
             vec![
                 item(TerminalRecord::proved_by_provider(
