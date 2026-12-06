@@ -10,9 +10,10 @@ use fsl_foundation::canonical_json::{encode_value, CanonicalJsonError};
 use fsl_package::CheckedPackage;
 
 use super::{
-    read_settlement_request_with_budget, settle, Budget, DependencyGraphs, ReadLimits,
-    RequestRefusal, SettleRefusal, SettlementRequest,
+    read_result_entry, read_settlement_request_with_budget, settle, Budget, DependencyGraphs,
+    EntryOrigin, ReadLimits, RequestRefusal, SettleRefusal, SettlementRequest, SlotValue,
 };
+use crate::outcome::ItemLabel;
 use crate::proof_result::CertificationPolicy;
 
 /// The QSL planner result envelope format.
@@ -262,24 +263,7 @@ fn validate_result_shape(request: &Value, result: &Value) -> Result<(), PlannerR
             .get("value")
             .and_then(Value::as_str)
             .ok_or(PlannerResultPairError::Invalid("/result/slots"))?;
-        if !matches!(
-            slot_value,
-            "proved"
-                | "tested"
-                | "refuted"
-                | "declined"
-                | "unsupported"
-                | "incomplete"
-                | "inconclusive"
-                | "failed"
-                | "measured"
-                | "pending"
-                | "indeterminate"
-                | "undefined"
-                | "supplied"
-                | "absent"
-                | "assumption"
-        ) {
+        if !is_slot_value(slot_value) {
             return Err(PlannerResultPairError::Invalid("/result/slots"));
         }
     }
@@ -308,12 +292,12 @@ fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResu
         return Err(PlannerResultPairError::Invalid("/result/certification"));
     }
     if let Some(cause) = result.get("cause") {
-        if !has_nonempty_tag(cause) || !validate_cause_shape(cause) {
+        if !validate_outcome_payload(value, "cause", cause) {
             return Err(PlannerResultPairError::Invalid("/result/cause"));
         }
     }
     if let Some(diagnostic) = result.get("diagnostic") {
-        if !has_nonempty_tag(diagnostic) || !diagnostic.is_object() {
+        if !validate_outcome_payload(value, "diagnostic", diagnostic) {
             return Err(PlannerResultPairError::Invalid("/result/diagnostic"));
         }
     }
@@ -341,40 +325,142 @@ fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResu
     Ok(())
 }
 
-fn has_nonempty_tag(value: &Value) -> bool {
-    ["type", "code"].iter().any(|member| {
-        value
-            .get(*member)
-            .and_then(Value::as_str)
-            .is_some_and(|tag| !tag.is_empty())
-    })
+fn is_slot_value(value: &str) -> bool {
+    serde_json::from_value::<ItemLabel>(Value::String(value.to_owned()))
+        .ok()
+        .is_some_and(|label| SlotValue::Label(label).as_str() == value)
+        || [
+            SlotValue::Supplied,
+            SlotValue::Absent,
+            SlotValue::Assumption,
+        ]
+        .into_iter()
+        .any(|slot_value| slot_value.as_str() == value)
 }
 
-fn validate_cause_shape(cause: &Value) -> bool {
+fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value) -> bool {
+    if member == "cause" {
+        match payload.get("type").and_then(Value::as_str) {
+            Some("premise-unproved" | "transfer-not-preserving" | "proof-not-certified") => {
+                return validate_planner_only_cause(outcome, payload);
+            }
+            _ => {}
+        }
+    }
+    let mut entry = serde_json::json!({
+        "backend": "qsl-planner",
+        "kind": "composition",
+        "request_index": 0,
+        "result": outcome,
+    });
+    entry[member] = payload.clone();
+    read_result_entry(&entry, 0, EntryOrigin::FirstParty).is_ok()
+}
+
+fn validate_planner_only_cause(outcome: &str, cause: &Value) -> bool {
     let Some(cause_type) = cause.get("type").and_then(Value::as_str) else {
         return false;
     };
-    match cause_type {
-        "limit-reached" => {
-            cause.get("limit").and_then(Value::as_str).is_some()
-                && cause.get("value").and_then(Value::as_u64).is_some()
-                && cause.get("setting").and_then(Value::as_str).is_some()
+    match (outcome, cause_type) {
+        ("inconclusive", "premise-unproved") => {
+            let Some(members) = cause.as_object() else {
+                return false;
+            };
+            exact_members(members, &["type", "premise", "result"], "/result/cause").is_ok()
+                && cause.get("premise").is_some_and(Value::is_u64)
+                && cause
+                    .get("result")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| {
+                        value == "absent"
+                            || value == "assumption"
+                            || serde_json::from_value::<ItemLabel>(Value::String(value.to_owned()))
+                                .is_ok()
+                    })
         }
-        "premise-unproved" => {
-            cause.get("premise").and_then(Value::as_u64).is_some()
-                && cause.get("result").and_then(Value::as_str).is_some()
+        ("inconclusive", "transfer-not-preserving") => {
+            let Some(reason) = cause.get("reason").and_then(Value::as_str) else {
+                return false;
+            };
+            let Some(members) = cause.as_object() else {
+                return false;
+            };
+            match reason {
+                "fragment" => {
+                    exact_members(members, &["type", "reason", "operator"], "/result/cause").is_ok()
+                        && cause
+                            .get("operator")
+                            .and_then(Value::as_str)
+                            .is_some_and(|operator| !operator.is_empty())
+                }
+                "fairness" => {
+                    let Some(constraint) = cause.get("constraint") else {
+                        return false;
+                    };
+                    let Some(constraint) = constraint.as_object() else {
+                        return false;
+                    };
+                    exact_members(members, &["type", "reason", "constraint"], "/result/cause")
+                        .is_ok()
+                        && exact_members(
+                            constraint,
+                            &["kind", "granularity", "context", "operation"],
+                            "/result/cause/constraint",
+                        )
+                        .is_ok()
+                        && matches!(
+                            constraint.get("kind").and_then(Value::as_str),
+                            Some("weak" | "strong")
+                        )
+                        && matches!(
+                            constraint.get("granularity").and_then(Value::as_str),
+                            Some("whole" | "each")
+                        )
+                        && constraint.get("context").is_some_and(|context| {
+                            fsl_foundation::node_wire::node_key_from_json(context).is_ok()
+                        })
+                        && constraint
+                            .get("operation")
+                            .and_then(Value::as_str)
+                            .is_some_and(|operation| !operation.is_empty())
+                }
+                "stutter-closure" => {
+                    exact_members(members, &["type", "reason"], "/result/cause").is_ok()
+                }
+                _ => false,
+            }
         }
-        "transfer-not-preserving" => cause
-            .get("reason")
-            .and_then(Value::as_str)
-            .is_some_and(|reason| !reason.is_empty()),
-        "proof-not-certified" => cause
-            .get("certification")
-            .and_then(Value::as_str)
-            .is_some_and(|certification| {
-                matches!(certification, "certified" | "uncertified" | "trusted")
-            }),
-        _ => true,
+        ("inconclusive", "proof-not-certified") => {
+            let Some(members) = cause.as_object() else {
+                return false;
+            };
+            exact_members(
+                members,
+                &["type", "basis", "certification"],
+                "/result/cause",
+            )
+            .is_ok()
+                && cause
+                    .get("basis")
+                    .and_then(Value::as_str)
+                    .is_some_and(|basis| {
+                        matches!(
+                            basis,
+                            "closed-scope"
+                                | "decisive-witness"
+                                | "decisive-counterexample"
+                                | "unsettled"
+                                | "unavailable"
+                        )
+                    })
+                && cause
+                    .get("certification")
+                    .and_then(Value::as_str)
+                    .is_some_and(|certification| {
+                        matches!(certification, "certified" | "uncertified" | "trusted")
+                    })
+        }
+        _ => false,
     }
 }
 

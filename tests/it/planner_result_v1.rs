@@ -88,14 +88,23 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     let mut mismatched_basis = pair_document();
     mismatched_basis["result"]["basis"] = json!("unavailable");
     assert!(PlannerResultPair::read(mismatched_basis).is_err());
+    let mut unknown_slot_value = pair_document();
+    unknown_slot_value["result"]["slots"][0]["value"] = json!("almost-proved");
+    assert!(PlannerResultPair::read(unknown_slot_value).is_err());
 
-    let mut incomplete_without_cause = pair_document();
-    incomplete_without_cause["result"]["value"] = json!("incomplete");
-    incomplete_without_cause["result"]["basis"] = json!("unavailable");
+    let mut incomplete_without_cause = runtime_example::produce_work_limited_prefix()
+        .expect("the producer emits a real incomplete result");
+    incomplete_without_cause["result"]
+        .as_object_mut()
+        .expect("result object")
+        .remove("cause");
     assert!(PlannerResultPair::read(incomplete_without_cause).is_err());
-    let mut refuted_without_mismatch = pair_document();
-    refuted_without_mismatch["result"]["value"] = json!("refuted");
-    refuted_without_mismatch["result"]["basis"] = json!("decisive-counterexample");
+    let (mut refuted_without_mismatch, _) = runtime_example::produce_refuted_with_reference()
+        .expect("the producer emits a real refutation");
+    refuted_without_mismatch["result"]
+        .as_object_mut()
+        .expect("result object")
+        .remove("mismatch");
     assert!(PlannerResultPair::read(refuted_without_mismatch).is_err());
 
     let (mut empty_mismatch, _) = runtime_example::produce_refuted_with_reference()
@@ -103,16 +112,17 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     empty_mismatch["result"]["mismatch"] = json!({});
     assert!(PlannerResultPair::read(empty_mismatch).is_err());
 
-    let mut untyped_cause = pair_document();
-    untyped_cause["result"]["value"] = json!("incomplete");
-    untyped_cause["result"]["basis"] = json!("unavailable");
-    untyped_cause["result"]["cause"] = json!({});
-    assert!(PlannerResultPair::read(untyped_cause).is_err());
-    let mut incomplete_limit_without_fields = pair_document();
-    incomplete_limit_without_fields["result"]["value"] = json!("incomplete");
-    incomplete_limit_without_fields["result"]["basis"] = json!("unavailable");
+    let incomplete = runtime_example::produce_work_limited_prefix()
+        .expect("the producer emits a real incomplete result");
+    let mut invented_cause = incomplete.clone();
+    invented_cause["result"]["cause"] = json!({"type": "invented-cause"});
+    assert!(PlannerResultPair::read(invented_cause).is_err());
+    let mut incomplete_limit_without_fields = incomplete.clone();
     incomplete_limit_without_fields["result"]["cause"] = json!({"type": "limit-reached"});
     assert!(PlannerResultPair::read(incomplete_limit_without_fields).is_err());
+    let mut cancelled_without_source = incomplete;
+    cancelled_without_source["result"]["cause"] = json!({"type": "cancelled"});
+    assert!(PlannerResultPair::read(cancelled_without_source).is_err());
 }
 
 #[trace("FR-530-AC-16", "FR-530-AC-18")]
