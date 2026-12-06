@@ -25,6 +25,11 @@ use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use filament_semantic_value::object_closure::ObjectClosure;
 use ix_trace_rs::implements;
 
+mod projection;
+mod retained;
+pub use projection::ReferenceOriginProjectionError;
+pub use retained::{ReferenceOriginComparison, ReferenceOriginStorageSink};
+
 /// The explicitly selected population of one reference occurrence. These
 /// facts accompany values; constructing this record does not authenticate it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -200,6 +205,25 @@ type FieldOriginIndex = BTreeMap<NodeKey, BTreeMap<String, BTreeMap<FieldRef, Re
 type ContextOriginIndex = BTreeMap<ObjectReference, BTreeMap<FieldRef, ReferenceOrigins>>;
 
 impl ReferenceOrigins {
+    /// Share only this selected view's original backing and locus handles.
+    /// The caller retains their payload separately in the same storage ledger.
+    ///
+    /// # Errors
+    /// The original admission refusal, before either outgoing handle is copied.
+    #[implements("FR-226-AC-13")]
+    pub fn try_clone_with_budget(
+        &self,
+        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
+    ) -> Result<Self, filament_exact::ReservationDenied> {
+        for present in [self.backing.is_some(), self.locus.is_some()] {
+            if present {
+                budget.work(1)?;
+                budget.reserve(8)?;
+            }
+        }
+        Ok(self.clone())
+    }
+
     /// Move existing validated supplied paths into the shared prefix arena.
     pub fn from_parts(
         references: Vec<ReferenceOccurrence>,
