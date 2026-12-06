@@ -2339,6 +2339,18 @@ pub(super) fn statistical_refusal(
         R::Workers => named_decline(INVALID_VALUE, "workers", "0".to_owned()),
         R::RequiresBound(_) => Refusal::RequiresBound,
         R::NotStatistical { .. } => Refusal::NotStatistical,
+        R::PredicateRefused(outcome) if matches!(&outcome, ClauseOutcome::Allocation { .. }) => {
+            unsettled_statistical_refusal(
+                fsl_replay::statistical::UnsettledRefusal::PredicateRefused(outcome),
+            )
+        }
+        R::PredicateShared(outcome)
+            if matches!(outcome.as_ref(), ClauseOutcome::Allocation { .. }) =>
+        {
+            unsettled_statistical_refusal(
+                fsl_replay::statistical::UnsettledRefusal::PredicateShared(outcome),
+            )
+        }
         // FR-192's map settles the rest, a refused predicate by FR-192-AC-7's
         // rows (its own code, or `incomplete`/`limit-reached`).
         settled => match settle_statistical_refusal(settled) {
@@ -2918,6 +2930,54 @@ mod tests {
             Some("invalid_runtime_input/wrong-role-mapping".to_owned())
         );
     }
+    #[trace("FR-192-AC-7", "FSpec-FR-331-AC-74")]
+    #[test]
+    fn allocation_predicate_refusals_keep_the_original_owned_and_shared_source() {
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        use std::sync::Arc;
+
+        let owned_location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);
+        let owned_chain = owned_location.chain_address();
+        let owned = statistical_refusal(StatisticalRefusal::PredicateRefused(
+            ClauseOutcome::Allocation {
+                requested: 41,
+                location: Some(owned_location),
+            },
+        ));
+        let EngineReport::Refused(Refusal::NativeStatistical(original)) = owned else {
+            panic!("an owned allocation predicate must retain its original refusal");
+        };
+        let (requested, location) = original.allocation().expect("allocation metadata");
+        assert_eq!(requested, 41);
+        let location = location.expect("original expression location");
+        assert_eq!(location.chain_address(), owned_chain);
+        assert_eq!(location.origin, ExpressionOwner::Expression);
+        assert_eq!(location.depth(), 2);
+        assert_eq!(location.last_index(), Some(1));
+        assert!(matches!(
+            original,
+            fsl_replay::statistical::UnsettledRefusal::PredicateRefused(
+                ClauseOutcome::Allocation { .. }
+            )
+        ));
+
+        let source = Arc::new(ClauseOutcome::Allocation {
+            requested: 43,
+            location: Some(ExpressionLocation::at(ExpressionOwner::Expression, &[7, 2])),
+        });
+        let shared = statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)));
+        let EngineReport::Refused(Refusal::NativeStatistical(original)) = shared else {
+            panic!("a shared allocation predicate must retain its original refusal");
+        };
+        let (requested, location) = original.allocation().expect("allocation metadata");
+        assert_eq!(requested, 43);
+        assert_eq!(location.unwrap().last_index(), Some(2));
+        let fsl_replay::statistical::UnsettledRefusal::PredicateShared(actual) = original else {
+            panic!("the shared source variant must remain intact");
+        };
+        assert!(Arc::ptr_eq(&actual, &source));
+    }
+
     #[trace("FR-259-AC-7", "FR-259-AC-8")]
     #[test]
     fn identity_resource_refusals_survive_every_translation_wrapper() {
