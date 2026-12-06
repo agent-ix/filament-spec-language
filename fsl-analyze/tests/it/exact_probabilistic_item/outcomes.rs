@@ -15,10 +15,21 @@ fn long_run(name: &str, predicate: &str, bound: &str) -> String {
     )
 }
 
-fn diagnostic_of(record: fsl_analyze::analyze::AnalyzeRecord) -> (TerminalValue, Option<String>) {
+#[derive(Clone, Copy)]
+enum ObservedOutcome {
+    Proved,
+    Incomplete,
+    Other,
+}
+
+fn diagnostic_of(record: fsl_analyze::analyze::AnalyzeRecord) -> (ObservedOutcome, Option<String>) {
     let terminal = terminal_records(vec![record]).remove(0);
     (
-        terminal.value().clone(),
+        match terminal.value().native_value() {
+            TerminalValue::Proved { .. } => ObservedOutcome::Proved,
+            TerminalValue::Incomplete(_) => ObservedOutcome::Incomplete,
+            _ => ObservedOutcome::Other,
+        },
         terminal.diagnostic().map(|code| code.to_string()),
     )
 }
@@ -208,7 +219,10 @@ fn assert_replayed_undefined(
     world: &World,
     claim: &str,
 ) {
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        record.terminal().unwrap().value().native_value(),
+        TerminalValue::Refuted
+    ));
     let token = record
         .probabilistic_counterexample
         .as_ref()
@@ -285,10 +299,7 @@ fn cancelling_a_long_run_claim_at_any_poll_is_never_unbuilt() {
     let live = Cancel::new();
     let _counting = live.count_charges();
     let (control, _) = run(&live);
-    assert!(
-        matches!(control, TerminalValue::Proved { .. }),
-        "{control:?}"
-    );
+    assert!(matches!(control, ObservedOutcome::Proved),);
     let total = live.charges();
     let stride = (total / 40).max(1);
     let mut stopped = 0_u32;
@@ -310,13 +321,10 @@ fn cancelling_a_long_run_claim_at_any_poll_is_never_unbuilt() {
         let (value, diagnostic) = run(&cancel);
         assert_ne!(diagnostic.as_deref(), Some(NOT_YET), "poll {at}: {value:?}");
         assert!(
-            matches!(
-                value,
-                TerminalValue::Proved { .. } | TerminalValue::Incomplete(_)
-            ),
-            "poll {at} of {total}: {value:?} {diagnostic:?}"
+            matches!(value, ObservedOutcome::Proved | ObservedOutcome::Incomplete),
+            "poll {at} of {total}: outcome {diagnostic:?}"
         );
-        stopped += u32::from(matches!(value, TerminalValue::Incomplete(_)));
+        stopped += u32::from(matches!(value, ObservedOutcome::Incomplete));
     }
     assert!(stopped > 0, "some poll must land inside the run");
 }
