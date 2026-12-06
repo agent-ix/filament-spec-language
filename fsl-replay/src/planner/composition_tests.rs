@@ -1523,7 +1523,7 @@ fn require_certified_settles_proved_only_when_every_in_process_premise_is_certif
     }));
     assert_eq!(certified.value, PlannerValue::Proved);
     assert_eq!(certified.certification, Some(Certification::Certified));
-    assert_eq!(certified.cause, None);
+    assert!(certified.cause.is_none());
     assert!(certified.conclusion.is_some());
 
     // One premise `trusted` folds to `trusted`: withheld.
