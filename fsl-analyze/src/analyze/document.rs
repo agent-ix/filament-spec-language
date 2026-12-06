@@ -7321,8 +7321,10 @@ fn item_document(
         .and_then(|detail| detail.finite_replay.as_mut())
     {
         if let Some(evaluation) = finite.evaluation.take() {
+            let owner =
+                output_owner.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
             let disposition =
-                match fsl_replay::temporal_disposition_json(evaluation, spelled.clone()) {
+                match fsl_replay::temporal_disposition_json(evaluation, spelled.clone(), owner) {
                     Ok(disposition) => Some(disposition),
                     Err(fsl_replay::NativeRunResultError::Witness(error)) => {
                         return Err(error.into())
