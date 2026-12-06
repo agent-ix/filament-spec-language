@@ -401,11 +401,8 @@ pub fn check_outcome(source_path: &Path, inputs: &CheckInputs) -> CheckOutcome {
         Ok((document, sources)) => CheckOutcome { document, sources },
         Err(failure) => {
             let (cause, sources) = *failure;
-            let document = RunError {
-                cause,
-                sources: sources.clone(),
-            }
-            .outcome_document(fsl_replay::Operation::Check);
+            let document = RunError::new(cause, sources.clone())
+                .outcome_document(fsl_replay::Operation::Check);
             CheckOutcome { document, sources }
         }
     }
@@ -1966,6 +1963,11 @@ fn native_header_selection_cause(code: Code) -> Option<&'static str> {
 }
 
 impl RunError {
+    /// Preserve an original typed failure and its admitted source provisions.
+    pub fn new(cause: RunCause, sources: crate::Sources) -> Self {
+        Self { cause, sources }
+    }
+
     /// Sources admitted while producing this failure (FR-865).
     pub fn sources(&self) -> &crate::Sources {
         &self.sources
@@ -3110,7 +3112,7 @@ fn run_configured(
     let prepared = prepare_run_with_overrides(path, limits, overrides)?;
     let sources = prepared.admitted_sources();
     execute_prepared(prepared, &settle, execution_backend, execution_backends)
-        .map_err(|cause| Box::new(RunError { cause, sources }))
+        .map_err(|cause| Box::new(RunError::new(cause, sources)))
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -5636,20 +5638,12 @@ fn with_checked_request<T>(
             }),
             cause => cause,
         };
-        Box::new(RunError {
-            cause,
-            sources: crate::Sources::default(),
-        })
+        Box::new(RunError::new(cause, crate::Sources::default()))
     })?;
     check(&bytes)
         .and_then(|()| runtime_sources::validate_bytes(&bytes))
         .and_then(|()| action(path.parent().unwrap_or(Path::new(".")), &bytes))
-        .map_err(|cause| {
-            Box::new(RunError {
-                cause,
-                sources: crate::Sources::default(),
-            })
-        })
+        .map_err(|cause| Box::new(RunError::new(cause, crate::Sources::default())))
 }
 
 /// Request settings a caller supplies beside the request file rather than
@@ -6587,7 +6581,7 @@ pub fn execute_tl_lowering(
     prepared: PreparedLowering,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let sources = prepared.sources.clone();
-    execute_lowering(prepared).map_err(|cause| Box::new(RunError { cause, sources }))
+    execute_lowering(prepared).map_err(|cause| Box::new(RunError::new(cause, sources)))
 }
 
 /// Execute a prepared FR-1039 package call and retain the standard run error
@@ -6601,7 +6595,7 @@ pub fn execute_package_run(
     prepared: PreparedPackageRun,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let sources = prepared.sources();
-    package_run::execute(prepared).map_err(|cause| Box::new(RunError { cause, sources }))
+    package_run::execute(prepared).map_err(|cause| Box::new(RunError::new(cause, sources)))
 }
 
 #[implements("FR-931-AC-15")]
@@ -7247,12 +7241,12 @@ mod tests {
             RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(_))
         ));
         assert_eq!(cause.code(), Code::StageLimitExceeded);
-        let clock = RunError {
-            cause: identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
+        let clock = RunError::new(
+            identity_cause(HeldIdentityError::NoGraph(GraphUnavailable::EmitRefused(
                 Box::new(fsl_package::clock_claim_unnamed()),
             ))),
-            sources: crate::Sources::default(),
-        };
+            crate::Sources::default(),
+        );
         let outcome: serde_json::Value = serde_json::from_slice(
             &clock
                 .outcome_document(fsl_replay::Operation::Analyze)
@@ -7285,27 +7279,27 @@ mod tests {
     }
 
     fn fault_error(stage: &'static str, invariant: &'static str) -> RunError {
-        RunError {
-            cause: RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+        RunError::new(
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                 InternalFault::new(stage, invariant),
             ))),
-            sources: crate::Sources::default(),
-        }
+            crate::Sources::default(),
+        )
     }
 
     #[test]
     #[trace("FR-862-AC-3", "TC-2443")]
     fn replay_row_output_failure_projects_internal_failure_without_partial_result() {
         let codec = fsl_replay::CauseCodecError::Empty("result row");
-        let error = RunError {
-            cause: RunCause::ReplayOutput {
+        let error = RunError::new(
+            RunCause::ReplayOutput {
                 outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
                     1, &codec,
                 )),
                 error: codec,
             },
-            sources: crate::Sources::default(),
-        };
+            crate::Sources::default(),
+        );
         let outcome: serde_json::Value = serde_json::from_slice(
             &error
                 .outcome_document(fsl_replay::Operation::Replay)
@@ -7336,23 +7330,19 @@ mod tests {
     #[test]
     #[trace("FR-286-AC-2")]
     fn a_refused_analyze_package_keeps_its_own_code_cause_pointer_and_exit() {
-        let error = RunError {
-            cause: RunCause::AnalyzeRefused(Box::new(
-                fsl_analyze::analyze::AnalyzeRefusal::Package(
-                    fsl_package::PackageAdmissionRefusal {
-                        limit: None,
-                        code: Code::InvalidPackage,
-                        cause: Some(
-                            filament_contract_model::CheckedPackageRefusalCause::InvalidValue,
-                        ),
-                        pointer: Some("/claim_names/2".to_owned()),
-                        identity: None,
-                        reader_failure: None,
-                    },
-                ),
-            )),
-            sources: crate::Sources::default(),
-        };
+        let error = RunError::new(
+            RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
+                fsl_package::PackageAdmissionRefusal {
+                    limit: None,
+                    code: Code::InvalidPackage,
+                    cause: Some(filament_contract_model::CheckedPackageRefusalCause::InvalidValue),
+                    pointer: Some("/claim_names/2".to_owned()),
+                    identity: None,
+                    reader_failure: None,
+                },
+            ))),
+            crate::Sources::default(),
+        );
         let outcome: serde_json::Value = serde_json::from_slice(
             &error
                 .outcome_document(fsl_replay::Operation::Analyze)

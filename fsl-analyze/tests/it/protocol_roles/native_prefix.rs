@@ -854,3 +854,189 @@ fn native_prefix_path_comparison_keeps_original_callback_allowance_and_cancellat
         }
     }
 }
+
+#[test]
+#[trace("FR-895-AC-56", "FR-895-AC-57", "FSpec-FR-737-AC-7")]
+fn native_prefix_codec_original_records_registration_and_reference_collection() {
+    let body = pay_by_role("scope");
+    let activation = "activate first (f: Boolean) when { f } { }";
+    assert_eq!(body.matches(activation).count(), 1);
+    let body = body.replace(activation,
+        "capture refs: Set<M::Cell> = set[fwd]; capture numeric: Integer = 2; activate first (f: Boolean) when { f } { }");
+    let effect = "effect Paid of Main::C";
+    assert_eq!(body.matches(effect).count(), 1);
+    let body = body.replace(
+        effect,
+        "event Numeric by w as (number: M::Level) { number = 2 }; effect Paid of Main::C",
+    );
+    let world = World::new(&body, &["c"], &[0]);
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let (raw, origin) = raw_path_to_business_effect(&system);
+    let steps = raw.iter().map(read).collect::<Vec<_>>();
+    with_native_protocol_prefix(&system, &allowance, 0, &steps, &cancel, |prefix| {
+        let numeric = (0..prefix.len()).filter_map(|i| prefix.transition(i))
+            .find(|t| t.node() == Some("Main/Numeric")).expect("authored numeric event");
+        assert!(prefix.wire_value_matches(numeric.record_encoding().expect("actual retained numeric record"),
+            &serde_json::json!({"type":"integer","value":"2"})).expect("funded ordinary numeric owner"));
+        let numeric_index = (0..prefix.len()).find(|&i| prefix.transition(i).is_some_and(|t| t.node() == Some("Main/Numeric"))).expect("matched numeric index");
+        assert_eq!(prefix.bound_record_matches(numeric_index, &serde_json::json!({"type":"integer","value":"2"})).expect("actual borrowed Value owner"), Some(true));
+        let control = system.recording_control_node(numeric).expect("actual control slot");
+        let key = &world.checked.graph().protocol_node_keys("R").expect("checked original keys").nodes[&control];
+        let projected = prefix.node_key_json(key).expect("same-scope shared node projection");
+        assert!(projected.is_object());
+        assert!(prefix.wire_value_matches(key, &projected).expect("actual shared NodeKey codec"));
+        let row = system.recording_registrations(prefix.checkpoint(prefix.len()).expect("genuine effect checkpoint"), origin)
+            .expect("original live instance").next().expect("authored registration").expect("genuine template");
+        let registration = serde_json::json!({"type":"registration","template":"R::Refund",
+            "thread":{"type":"thread-path","instance":origin.to_string(),"steps":[]},"ordinal":"0"});
+        assert!(prefix.wire_value_matches(&row, &registration).expect("borrowed actual Registered codec"));
+        let mut foreign = registration;
+        foreign["ordinal"] = Json::from("1");
+        assert!(!prefix.wire_value_matches(&row, &foreign).expect("different reusable slot"));
+        let mut refs = false;
+        let mut integer = false;
+        for capture in row.captures() {
+            prefix.admit_work(1).expect("original capture inspection");
+            if capture.name() == "refs" {
+                let bytes = filament_canonical::to_vec(capture.encoding(), filament_canonical::Limits::new(8_000_000)).expect("legacy actual capture codec oracle");
+                let expected = fsl_replay::shared_wire::typed_value_wire(std::str::from_utf8(&bytes).expect("canonical UTF8")).expect("original shared collection/ref spelling");
+                assert_eq!(expected["type"], "set");
+                assert!(expected.to_string().contains("63"), "original c reference writes UTF8 hex, not native text");
+                assert!(prefix.wire_value_matches(capture.encoding(), &expected).expect("same shared renderer"));
+                refs = true;
+            }
+            if capture.name() == "numeric" {
+                assert!(prefix.wire_value_matches(capture.encoding(), &serde_json::json!({"type":"integer","value":"2"})).expect("ordinary native numeric capture"));
+                integer = true;
+            }
+        }
+        assert!(refs && integer);
+        let mut items = Vec::<u64>::new();
+        prefix.reserve_items(&mut items, 2).expect("original capacity admission");
+        items.extend([1, 2]);
+        prefix.admit_owned_storage(1).expect("separate authentic caller logical transfer");
+    }).expect("genuine native codec binding");
+    let (reached, _) = crate::fill::reachable_with_workers(
+        &system,
+        std::num::NonZeroUsize::new(1).expect("one worker"),
+    );
+    let mut encoded_attempt = false;
+    let mut finished = false;
+    for before in &reached {
+        for (transition, _) in &before.steps {
+            if transition.kind() == StepKind::CAttempt {
+                assert!(transition.binder_record().is_none());
+                assert!(transition.record_encoding().is_some());
+                encoded_attempt = true;
+            }
+            if transition.kind() == StepKind::CEnd && transition.binder_record().is_none() {
+                assert!(
+                    transition.record_encoding().is_none(),
+                    "unread recovery does not fabricate Enc"
+                );
+            }
+            if transition.kind() == StepKind::Finish {
+                assert_eq!(
+                    system.recording_control_node(transition),
+                    world
+                        .checked
+                        .graph()
+                        .protocol("R")
+                        .expect("R")
+                        .finish
+                        .as_ref()
+                        .map(|(node, _)| *node)
+                );
+                finished = true;
+            }
+        }
+    }
+    assert!(encoded_attempt && finished);
+}
+
+#[test]
+#[trace("FR-895-AC-56", "FR-895-AC-57")]
+fn native_prefix_codec_preparse_charge_preserves_actual_locus_and_original_stop() {
+    let world = world();
+    let allowance = budget(0, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(7),
+        form: "recording-raw-prefix",
+    };
+    let denied = fsl_replay::admit_native_protocol_charge(
+        &system,
+        &allowance,
+        &cancel,
+        NativeJoinChargeKind::Work,
+        1,
+        locus,
+    )
+    .expect_err("original zero allowance");
+    assert!(
+        matches!(denied, NativeProtocolPrefixRefusal::Budget { locus: Some(actual), .. } if actual == locus)
+    );
+    cancel.cancel(CancelCause::Requested);
+    assert_eq!(
+        fsl_replay::admit_native_protocol_charge(
+            &system,
+            &allowance,
+            &cancel,
+            NativeJoinChargeKind::Storage,
+            1,
+            locus
+        ),
+        Err(denied),
+        "first unpaid owner precedes later cancellation"
+    );
+    let fresh = budget(WORK, STORAGE);
+    assert_eq!(
+        fsl_replay::admit_native_protocol_charge(
+            &system,
+            &fresh,
+            &cancel,
+            NativeJoinChargeKind::Work,
+            1,
+            locus
+        ),
+        Err(NativeProtocolPrefixRefusal::ForeignBudget)
+    );
+}
+
+#[test]
+#[trace("FR-895-AC-56", "FR-895-AC-57")]
+fn native_prefix_codec_same_scope_admission_latches_cancel_before_capacity() {
+    let world = world();
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let result = with_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
+        let mut list = Vec::<u64>::new();
+        cancel.cancel(CancelCause::Requested);
+        assert!(matches!(
+            prefix.reserve_items(&mut list, 1),
+            Err(NativeProtocolPrefixRefusal::Cancelled(
+                CancelCause::Requested
+            ))
+        ));
+        assert_eq!(list.capacity(), 0, "no allocation after original stop");
+        assert!(matches!(
+            prefix.admit_owned_storage(1),
+            Err(NativeProtocolPrefixRefusal::Cancelled(
+                CancelCause::Requested
+            ))
+        ));
+    });
+    assert!(
+        matches!(
+            result,
+            Err(NativeProtocolPrefixRefusal::Cancelled(
+                CancelCause::Requested
+            ))
+        ),
+        "ignored callback refusal remains latched"
+    );
+}

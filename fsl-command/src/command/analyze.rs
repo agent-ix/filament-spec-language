@@ -173,10 +173,10 @@ mod receipt_failure_tests {
         use fsl_analyze::analyze::document::effect_decision::ReceiptError;
         // Typed failure-boundary projection; host allocator exhaustion is
         // deliberately not induced. This is the actual intake error adapter.
-        let error = RunError {
-            cause: receipt_failure(ReceiptError::Allocation { requested: 8193 }),
-            sources: crate::Sources::default(),
-        };
+        let error = RunError::new(
+            receipt_failure(ReceiptError::Allocation { requested: 8193 }),
+            crate::Sources::default(),
+        );
         assert_eq!(error.category().exit_code(), 22);
         let document =
             serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
@@ -187,10 +187,10 @@ mod receipt_failure_tests {
             serde_json::json!({"requested": "8193"})
         );
         assert_eq!(document["last_stage"], serde_json::Value::Null);
-        let error = RunError {
-            cause: receipt_failure(ReceiptError::Fault),
-            sources: crate::Sources::default(),
-        };
+        let error = RunError::new(
+            receipt_failure(ReceiptError::Fault),
+            crate::Sources::default(),
+        );
         assert_eq!(error.category().exit_code(), 30);
         let document =
             serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
@@ -1705,10 +1705,10 @@ pub fn with_analyze_execution<R>(
     caller
         .require(super::limits::LimitedOperation::Analyze)
         .map_err(|mismatch| {
-            Box::new(RunError {
-                cause: invalid("limits", mismatch.to_string()),
-                sources: crate::Sources::default(),
-            })
+            Box::new(RunError::new(
+                invalid("limits", mismatch.to_string()),
+                crate::Sources::default(),
+            ))
         })?;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
         match read(

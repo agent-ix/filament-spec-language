@@ -184,12 +184,8 @@ impl<'a> AnalyzeCompute<'a> {
     /// Preserves the original cause and source provisions.
     #[implements("FR-620-AC-18", "FR-621-AC-36")]
     pub fn execute_with_facts(self) -> Result<(RunResult, AnalyzeFacts), Box<RunError>> {
-        let settled = (self.execute)().map_err(|cause| {
-            Box::new(RunError {
-                cause,
-                sources: self.sources.clone(),
-            })
-        })?;
+        let settled = (self.execute)()
+            .map_err(|cause| Box::new(RunError::new(cause, self.sources.clone())))?;
         let origins = settled
             .records
             .iter()
@@ -306,10 +302,10 @@ struct ReadItem {
 impl<'a> AnalyzeReadContext<'a> {
     #[implements("FR-621-AC-35", "FR-621-AC-36")]
     pub(super) fn recording_result_error(&self, error: AnalyzeReadError) -> Box<RunError> {
-        Box::new(RunError {
-            cause: RunCause::RecordingResultRead(error),
-            sources: self.sources.clone(),
-        })
+        Box::new(RunError::new(
+            RunCause::RecordingResultRead(error),
+            self.sources.clone(),
+        ))
     }
 
     #[implements("FR-621-AC-34")]

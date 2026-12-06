@@ -812,16 +812,106 @@ pub enum NativeProtocolPrefixRefusal {
 /// Read-only checkpoints from a fully matched native prefix. This view has
 /// no constructor, decoder, mutable state, registry or caller-supplied facts.
 pub struct NativeProtocolPrefixView<'p, M: MemoryModel> {
+    system: &'p ProtocolSystem<'p, M>,
     positions: &'p [Position<ProtocolState<M>>],
     transitions: &'p [ProtocolTransition],
     scope: &'p NativeProtocolPrefixScope<'p>,
 }
 impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
-    /// Compare an original business effect's actual thread path with its
-    /// supplied raw JSON, using the same prefix's ledger, token and ceiling.
-    /// None means the selected transition has no business effect. A false
-    /// comparison grants no occurrence binding; typed stops remain latched
-    /// on the original scope even if the callback ignores this Result.
+    /// Compare an actual matched binder record through the original native
+    /// typing owner. None preserves genuine absence, including unread CEnd.
+    pub fn bound_record_matches(
+        &self,
+        step: usize,
+        supplied: &Json,
+    ) -> Result<Option<bool>, NativeProtocolPrefixRefusal> {
+        self.scope.work(1)?;
+        let Some(transition) = self.transitions.get(step) else {
+            return Ok(None);
+        };
+        let Some(native) = self
+            .scope
+            .key(self.system.recording_bound_record_bytes_with_budget(
+                transition,
+                self.scope.original.1,
+                &mut NativeProtocolPrefixModelBudget(self.scope),
+                self.scope.cancel,
+            ))?
+        else {
+            return Ok(None);
+        };
+        let written = self
+            .scope
+            .key(crate::shared_wire::protocol_wire_from_native(
+                &native,
+                self.scope.original.1,
+                &mut NativeProtocolPrefixModelBudget(self.scope),
+                self.scope.cancel,
+            ))?;
+        self.scope.same_wire(&written, supplied).map(Some)
+    }
+
+    /// Admit original work before inspecting the next native entry.
+    pub fn admit_work(&self, units: u128) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.scope
+            .charge(filament_contract_model::NativeJoinChargeKind::Work, units)
+    }
+    /// Admit and reserve a retained vector's actual capacity before growth.
+    pub fn reserve_items<T>(
+        &self,
+        items: &mut Vec<T>,
+        additional: usize,
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.scope.work(1)?;
+        self.scope.remember(self.scope.reserve(items, additional))
+    }
+    /// Admit logical ownership transfer, separate from already funded capacity.
+    /// The caller supplies its authentic owner tariff, never a clone estimate.
+    pub fn admit_owned_storage(&self, units: u128) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.scope.charge(
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            units,
+        )
+    }
+    /// Project a borrowed checked node through its original shared codec and
+    /// admitted JSON reader. Codec projection does not grant native authority.
+    pub fn node_key_json(
+        &self,
+        node: &filament_exact::NodeKey,
+    ) -> Result<Json, NativeProtocolPrefixRefusal> {
+        self.scope.work(1)?;
+        let bytes = self.scope.native_wire_bytes(node)?;
+        self.scope
+            .key(crate::reference_codec::native_json_with_budget(
+                &bytes,
+                &mut NativeProtocolPrefixModelBudget(self.scope),
+                self.scope.cancel,
+            ))
+    }
+
+    /// Compare a built-in codec value with the shared protocol wire spelling
+    /// on this same original scope. This proves codec equality only: callers
+    /// obtain occurrence authority separately from authenticated native views.
+    pub fn wire_value_matches<T: fsl_eval::simulation::protocol::ProtocolWireEncode + ?Sized>(
+        &self,
+        value: &T,
+        supplied: &Json,
+    ) -> Result<bool, NativeProtocolPrefixRefusal> {
+        self.scope.work(1)?;
+        let native = self.scope.native_wire_bytes(value)?;
+        let written = self
+            .scope
+            .key(crate::shared_wire::protocol_wire_from_native(
+                &native,
+                self.scope.original.1,
+                &mut NativeProtocolPrefixModelBudget(self.scope),
+                self.scope.cancel,
+            ))?;
+        self.scope.same_wire(&written, supplied)
+    }
+
+    /// Compare the selected genuine business effect's thread path. None
+    /// means no BEO at that step; false grants no occurrence association.
     #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn business_effect_path_matches(
         &self,
@@ -836,8 +926,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
         else {
             return Ok(None);
         };
-        let written = self.scope.thread_path_bytes(effect.path())?;
-        self.scope.same_wire(&written, supplied).map(Some)
+        self.wire_value_matches(effect.path(), supplied).map(Some)
     }
 
     /// Number of genuinely matched transitions.
@@ -936,6 +1025,21 @@ impl NativeProtocolPrefixScope<'_> {
         kind: filament_contract_model::NativeJoinChargeKind,
         amount: u128,
     ) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.charge_at(
+            kind,
+            amount,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: self.form.get(),
+            },
+        )
+    }
+    fn charge_at(
+        &self,
+        kind: filament_contract_model::NativeJoinChargeKind,
+        amount: u128,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
         self.poll()?;
         let result = {
             let mut budget = self
@@ -947,14 +1051,7 @@ impl NativeProtocolPrefixScope<'_> {
                 Err(error)
             } else {
                 budget
-                    .accounted_charge(
-                        kind,
-                        amount,
-                        filament_contract_model::NativeJoinLocus {
-                            source: filament_contract_model::NativeJoinLocusSource::Package,
-                            form: self.form.get(),
-                        },
-                    )
+                    .accounted_charge(kind, amount, locus)
                     .map_err(|denied| NativeProtocolPrefixRefusal::Budget {
                         denied,
                         consumed: budget.consumed(),
@@ -1053,21 +1150,29 @@ impl NativeProtocolPrefixScope<'_> {
             other => NativeProtocolPrefixRefusal::Expansion(other),
         })
     }
-    fn thread_path_bytes(
+    fn native_wire_bytes<T: fsl_eval::simulation::protocol::ProtocolWireEncode + ?Sized>(
         &self,
-        path: &fsl_eval::simulation::protocol::ThreadPath,
+        value: &T,
     ) -> Result<Vec<u8>, NativeProtocolPrefixRefusal> {
         self.poll()?;
         let mut output = NativeProtocolPrefixOutput {
             scope: self,
             bytes: Vec::new(),
         };
-        let result = filament_canonical::encode_with_reservation(
+        let mut reservation = NativeProtocolPrefixReservation(self);
+        let mut writer = filament_canonical::Writer::with_reservation(
             &mut output,
-            path,
             filament_canonical::Limits::new(self.original.1.input_bytes),
-            &mut NativeProtocolPrefixReservation(self),
+            &mut reservation,
         );
+        let result = value
+            .encode_protocol_wire_into(&mut writer, &mut |reason| {
+                let _ = self.remember::<()>(Err(NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Unsupported(reason),
+                )));
+                filament_canonical::Error::ReservationDenied { requested: 0 }
+            })
+            .and_then(|()| writer.finish());
         if let Some(first) = self.refused.borrow().as_ref() {
             return Err(first.clone());
         }
@@ -1088,7 +1193,9 @@ impl NativeProtocolPrefixScope<'_> {
                         fsl_eval::simulation::model::ModelKeyError::Denied,
                     )
                 }
-                _ => NativeProtocolPrefixRefusal::Fault("the original ThreadPath codec encodes"),
+                _ => NativeProtocolPrefixRefusal::Fault(
+                    "the original built-in protocol codec encodes",
+                ),
             })),
         }
     }
@@ -1204,9 +1311,8 @@ impl NativeProtocolPrefixScope<'_> {
     }
 }
 
-// The existing ThreadPath encoder writes through the original prefix's
-// admission; it contains only coordinates/text, so the shared wire's
-// reference/collection respelling is inapplicable to every PathStep variant.
+// Built-in codecs write through the same original prefix admission. The
+// shared wire owner subsequently applies its original identity respelling.
 struct NativeProtocolPrefixOutput<'s, 'a> {
     scope: &'s NativeProtocolPrefixScope<'a>,
     bytes: Vec<u8>,
@@ -1316,26 +1422,7 @@ pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
     cancel: &filament_exact::Cancel,
     visit: impl for<'p> FnOnce(NativeProtocolPrefixView<'p, M>) -> R,
 ) -> Result<R, NativeProtocolPrefixRefusal> {
-    let Some((actual, identity)) = system.model().input().reference_budget() else {
-        return Err(NativeProtocolPrefixRefusal::MissingBudget);
-    };
-    if !std::sync::Arc::ptr_eq(actual, &original.0) {
-        return Err(NativeProtocolPrefixRefusal::ForeignBudget);
-    }
-    if identity != original.1 || system.identity_limits() != original.1 {
-        return Err(NativeProtocolPrefixRefusal::IdentityPolicy {
-            expected: original.1,
-            input: identity,
-            system: system.identity_limits(),
-        });
-    }
-    let actual_cancel = system
-        .model()
-        .plan_cancel_handle()
-        .ok_or(NativeProtocolPrefixRefusal::MissingCancellation)?;
-    if actual_cancel != *cancel {
-        return Err(NativeProtocolPrefixRefusal::ForeignCancellation);
-    }
+    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
     let scope = NativeProtocolPrefixScope {
         original,
         cancel: &actual_cancel,
@@ -1476,6 +1563,7 @@ pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
     scope.form.set("protocol-native-prefix-callback");
     scope.poll()?;
     let result = visit(NativeProtocolPrefixView {
+        system,
         positions: &positions,
         transitions: &transitions,
         scope: &scope,
@@ -1497,4 +1585,54 @@ fn admit_native_prefix_transfer<M: MemoryModel + 'static>(
         &mut NativeProtocolPrefixModelBudget(scope),
         scope.cancel,
     ))
+}
+
+fn verify_native_protocol_owner<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<filament_exact::Cancel, NativeProtocolPrefixRefusal> {
+    let Some((actual, identity)) = system.model().input().reference_budget() else {
+        return Err(NativeProtocolPrefixRefusal::MissingBudget);
+    };
+    if !std::sync::Arc::ptr_eq(actual, &original.0) {
+        return Err(NativeProtocolPrefixRefusal::ForeignBudget);
+    }
+    if identity != original.1 || system.identity_limits() != original.1 {
+        return Err(NativeProtocolPrefixRefusal::IdentityPolicy {
+            expected: original.1,
+            input: identity,
+            system: system.identity_limits(),
+        });
+    }
+    let actual_cancel = system
+        .model()
+        .plan_cancel_handle()
+        .ok_or(NativeProtocolPrefixRefusal::MissingCancellation)?;
+    if actual_cancel != *cancel {
+        return Err(NativeProtocolPrefixRefusal::ForeignCancellation);
+    }
+    Ok(actual_cancel)
+}
+
+/// Admit a pre-prefix native read/retention charge on the genuine original
+/// operation. This does not select an initial state or establish provenance.
+/// The real caller locus is retained unchanged on the first unpaid charge.
+pub fn admit_native_protocol_charge<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    kind: filament_contract_model::NativeJoinChargeKind,
+    amount: u128,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.charge_at(kind, amount, locus)
 }

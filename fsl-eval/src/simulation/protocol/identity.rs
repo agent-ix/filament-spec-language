@@ -16,7 +16,7 @@ use ix_trace_rs::implements;
 
 use super::memory::{MemoryChoice, MemoryStepId};
 use super::race::{AccessRecord, DataRace};
-use crate::simulation::model::encode::{reference_enc, Enc};
+use crate::simulation::model::encode::{reference_enc, Enc, EncodeAdmission};
 
 // The retained tree and the borrowed writer consume this one field projection.
 // These private events borrow existing identities; they carry no runtime state.
@@ -78,6 +78,14 @@ pub(super) fn write_projected<S: Sink + ?Sized>(
     value: &impl IdentityProjection,
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
+    write_projected_admitted(value, writer, &mut EncodeAdmission::Legacy)
+}
+
+fn write_projected_admitted<S: Sink + ?Sized>(
+    value: &impl IdentityProjection,
+    writer: &mut Writer<'_, S>,
+    admission: &mut EncodeAdmission<'_>,
+) -> Result<(), Error> {
     writer.begin_object()?;
     if let Some(tag) = projection_tag(value) {
         writer.name("type")?;
@@ -85,7 +93,7 @@ pub(super) fn write_projected<S: Sink + ?Sized>(
     }
     value.fields(|name, value| {
         writer.name(name)?;
-        value.write(writer)
+        value.write_admitted(writer, admission)
     })?;
     writer.end_object()
 }
@@ -133,7 +141,18 @@ impl IdentityValue<'_> {
         }
     }
 
-    pub(super) fn write<S: Sink + ?Sized>(self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+    pub(super) fn write_funded<S: Sink + ?Sized>(
+        self,
+        writer: &mut Writer<'_, S>,
+        reject: &mut dyn FnMut(&'static str) -> Error,
+    ) -> Result<(), Error> {
+        self.write_admitted(writer, &mut EncodeAdmission::Funded(reject))
+    }
+    fn write_admitted<S: Sink + ?Sized>(
+        self,
+        writer: &mut Writer<'_, S>,
+        admission: &mut EncodeAdmission<'_>,
+    ) -> Result<(), Error> {
         match self {
             Self::Null => writer.null(),
             Self::Text(text) => writer.string(text),
@@ -154,58 +173,67 @@ impl IdentityValue<'_> {
                     .map_err(|_| Error::Serialize("decimal digits are UTF-8".into()))?;
                 writer.string(text)
             }
-            Self::Tree(tree) => tree.encode_into(writer),
+            Self::Tree(tree) => tree.encode_admitted(writer, admission),
             Self::Trees(trees) => {
                 writer.begin_array()?;
                 for tree in trees {
-                    tree.encode_into(writer)?;
+                    tree.encode_admitted(writer, admission)?;
                 }
                 writer.end_array()
             }
             Self::Reference(reference) => {
                 crate::simulation::model::encode::write_reference(reference, writer)
             }
-            Self::Thread(value) => write_projected(value, writer),
+            Self::Thread(value) => write_projected_admitted(value, writer, admission),
             Self::Steps(steps) => {
                 writer.begin_array()?;
                 for step in steps {
-                    write_projected(step, writer)?;
+                    write_projected_admitted(step, writer, admission)?;
                 }
                 writer.end_array()
             }
-            Self::Message(value) => write_projected(value, writer),
-            Self::Delivery(value) => write_projected(value, writer),
-            Self::Effect(value) => write_projected(value, writer),
-            Self::Registration(value) => write_projected(value, writer),
-            Self::RegistrationParts(template, thread, ordinal) => write_projected(
+            Self::Message(value) => write_projected_admitted(value, writer, admission),
+            Self::Delivery(value) => write_projected_admitted(value, writer, admission),
+            Self::Effect(value) => write_projected_admitted(value, writer, admission),
+            Self::Registration(value) => write_projected_admitted(value, writer, admission),
+            Self::RegistrationParts(template, thread, ordinal) => write_projected_admitted(
                 &RegistrationIdentity {
                     template,
                     thread,
                     ordinal,
                 },
                 writer,
+                admission,
             ),
-            Self::Rest(kind, node) => write_projected(&RestIdentity { kind, node }, writer),
-            Self::Memory(value) => write_projected(value, writer),
-            Self::Choice(value) => write_projected(value, writer),
-            Self::Channel(name, instance) => {
-                write_projected(&ChannelIdentity { name, instance }, writer)
+            Self::Rest(kind, node) => {
+                write_projected_admitted(&RestIdentity { kind, node }, writer, admission)
             }
-            Self::Recommendation(value) => write_projected(&RecommendationIdentity(value), writer),
+            Self::Memory(value) => write_projected_admitted(value, writer, admission),
+            Self::Choice(value) => write_projected_admitted(value, writer, admission),
+            Self::Channel(name, instance) => {
+                write_projected_admitted(&ChannelIdentity { name, instance }, writer, admission)
+            }
+            Self::Recommendation(value) => {
+                write_projected_admitted(&RecommendationIdentity(value), writer, admission)
+            }
             Self::Entries(outcomes, displacements) => {
                 writer.begin_array()?;
                 for (outcome, displaced) in outcomes.iter().zip(displacements) {
-                    write_projected(
+                    write_projected_admitted(
                         &SendEntryIdentity {
                             outcome: *outcome,
                             displaced: displaced.as_ref(),
                         },
                         writer,
+                        admission,
                     )?;
                 }
                 writer.end_array()
             }
-            Self::Unsupported(reason) => Enc::Unencodable(reason).encode_into(writer),
+            Self::Unsupported(reason) => match admission {
+                EncodeAdmission::Legacy => Enc::Unencodable(reason).encode_into(writer),
+                EncodeAdmission::Funded(reject) => Err(reject(reason)),
+            },
         }
     }
 }
@@ -2030,6 +2058,19 @@ impl ProtocolTransition {
         }
     }
 
+    /// The actual retained record encoding. An unread recovery record stays
+    /// absent; this does not reconstruct a semantic Value or establish origin.
+    pub fn record_encoding(&self) -> Option<&(impl Encode + ProtocolWireEncode)> {
+        match &self.members {
+            Members::Record { record, .. }
+            | Members::CAttempt { record, .. }
+            | Members::COutcome { record, .. } => Some(record),
+            Members::Channel { entry, .. } => Some(entry),
+            Members::CEnd { record, .. } => record.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The recovery summary retained by the actual native Finish step.
     /// The successor may already have removed that instance. No other step
     /// acquires a summary, and no record Boolean is classified here.
@@ -2039,7 +2080,9 @@ impl ProtocolTransition {
             return None;
         }
         match &self.members {
-            Members::Record { recovery_summary, .. } => recovery_summary.as_deref(),
+            Members::Record {
+                recovery_summary, ..
+            } => recovery_summary.as_deref(),
             _ => None,
         }
     }
@@ -2959,5 +3002,83 @@ pub(super) fn own_location(
             ProtocolLocation::Registration { key, .. } => return key.admit_prefix_ownership(scope),
             ProtocolLocation::Role { role, .. } => return scope.text(|| role),
         }
+    }
+}
+
+mod protocol_wire_sealed {
+    pub trait Sealed {}
+}
+
+/// A built-in protocol codec with an admission-aware original owner route.
+/// This is codec capability only, not native origin or occurrence authority.
+/// Arbitrary external Encode implementations cannot enter this boundary.
+pub trait ProtocolWireEncode: protocol_wire_sealed::Sealed {
+    /// Write through the original borrowed field table and supplied writer.
+    /// A missing lower capability calls reject before its unadmitted path;
+    /// the caller retains the typed cause on its original scope.
+    fn encode_protocol_wire_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        reject: &mut dyn FnMut(&'static str) -> Error,
+    ) -> Result<(), Error>;
+}
+macro_rules! protocol_wire_projection {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl protocol_wire_sealed::Sealed for $ty {}
+        impl ProtocolWireEncode for $ty {
+            fn encode_protocol_wire_into<S: Sink + ?Sized>(
+                &self, writer: &mut Writer<'_, S>, reject: &mut dyn FnMut(&'static str) -> Error,
+            ) -> Result<(), Error> {
+                write_projected_admitted(self, writer, &mut EncodeAdmission::Funded(reject))
+            }
+        }
+    )+};
+}
+protocol_wire_projection!(
+    ThreadPath,
+    BusinessEffectOccurrence,
+    MessageOccurrence,
+    DeliveryIdentity,
+    RegistrationKey,
+    ProtocolTransition,
+    SendRecord
+);
+impl protocol_wire_sealed::Sealed for Enc {}
+impl ProtocolWireEncode for Enc {
+    fn encode_protocol_wire_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        reject: &mut dyn FnMut(&'static str) -> Error,
+    ) -> Result<(), Error> {
+        self.encode_admitted(writer, &mut EncodeAdmission::Funded(reject))
+    }
+}
+
+impl protocol_wire_sealed::Sealed for filament_exact::NodeKey {}
+impl ProtocolWireEncode for filament_exact::NodeKey {
+    fn encode_protocol_wire_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        _: &mut dyn FnMut(&'static str) -> Error,
+    ) -> Result<(), Error> {
+        fsl_foundation::node_wire::encode_node_key(self, writer)
+    }
+}
+impl protocol_wire_sealed::Sealed for super::recording_view::RecordingRegistrationView<'_> {}
+impl ProtocolWireEncode for super::recording_view::RecordingRegistrationView<'_> {
+    fn encode_protocol_wire_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        reject: &mut dyn FnMut(&'static str) -> Error,
+    ) -> Result<(), Error> {
+        write_projected_admitted(
+            &RegistrationIdentity {
+                template: self.template(),
+                thread: self.thread(),
+                ordinal: self.ordinal(),
+            },
+            writer,
+            &mut EncodeAdmission::Funded(reject),
+        )
     }
 }

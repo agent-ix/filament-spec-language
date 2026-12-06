@@ -37,10 +37,10 @@ impl super::AnalyzeExecution<'_> {
     ) -> Result<fsl_replay::planner::PlannerResult, Box<crate::command::RunError>> {
         let dependencies = self.composition_dependency_graphs(request_index)?;
         let fail = |refusal| {
-            Box::new(crate::command::RunError {
-                cause: crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
-                sources: self.sources.clone(),
-            })
+            Box::new(crate::command::RunError::new(
+                crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
+                self.sources.clone(),
+            ))
         };
         match &self.inputs.package {
             Package::Source(package) => self
@@ -83,10 +83,10 @@ impl super::AnalyzeExecution<'_> {
                 .admitted_composition_dependency_graphs(request_index, package, bytes, artifacts),
         };
         result.map_err(|refusal| {
-            Box::new(crate::command::RunError {
-                cause: crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
-                sources: self.sources.clone(),
-            })
+            Box::new(crate::command::RunError::new(
+                crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
+                self.sources.clone(),
+            ))
         })
     }
 }

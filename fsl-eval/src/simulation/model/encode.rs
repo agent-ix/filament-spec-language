@@ -79,7 +79,26 @@ enum Step<'a> {
     Text(&'static str),
 }
 
+// The original walker is shared; strict callers reject a missing lower
+// capability before entering its unadmitted diagnostic/number operations.
+pub(crate) enum EncodeAdmission<'a> {
+    Legacy,
+    Funded(&'a mut dyn FnMut(&'static str) -> Error),
+}
+impl EncodeAdmission<'_> {
+    pub(crate) fn unsupported(&mut self, reason: &'static str) -> Error {
+        match self {
+            Self::Legacy => unencodable(reason),
+            Self::Funded(reject) => reject(reason),
+        }
+    }
+}
 impl Encode for Enc {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        self.encode_admitted(writer, &mut EncodeAdmission::Legacy)
+    }
+}
+impl Enc {
     /// Writes the tree with an explicit step stack, so the depth of a
     /// recursive record (FR-262 Behavior 1, 3 and 4) costs heap and never
     /// thread stack. A map's keys are encoded to order the entries, by
@@ -87,7 +106,11 @@ impl Encode for Enc {
     /// no native frame either, and a map of one entry or none needs no key
     /// bytes at all.
     #[implements("FR-120-AC-42")]
-    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+    pub(crate) fn encode_admitted<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+        admission: &mut EncodeAdmission<'_>,
+    ) -> Result<(), Error> {
         let limits = Limits::new(u64::MAX);
         let canonical = Canonicalizer::default();
         let mut orders = Orders::new();
@@ -130,7 +153,12 @@ impl Encode for Enc {
                 Self::Null => writer.null()?,
                 Self::Bool(value) => writer.bool(*value)?,
                 Self::Str(value) => writer.string(value)?,
-                Self::Json(value) => value.encode_into(writer)?,
+                Self::Json(value) => match admission {
+                    EncodeAdmission::Legacy => value.encode_into(writer)?,
+                    EncodeAdmission::Funded(reject) => {
+                        return Err(reject("JSON AST numeric codec has no funded admission"))
+                    }
+                },
                 Self::Array(items) => {
                     let count = items.len().checked_add(2).ok_or(Error::Allocation {
                         requested: usize::MAX,
@@ -183,7 +211,8 @@ impl Encode for Enc {
                 Self::Map(entries) => {
                     // A key with no encoding sorts first, so writing it
                     // refuses before any other entry is written.
-                    let order = map_order(entries, &mut orders, &canonical, limits, writer)?;
+                    let order =
+                        map_order(entries, &mut orders, &canonical, limits, writer, admission)?;
                     let count = entries
                         .len()
                         .checked_mul(6)
@@ -216,7 +245,7 @@ impl Encode for Enc {
                     events.push(Step::Text("map"));
                     events.push(Step::EndObject);
                 }
-                Self::Unencodable(what) => return Err(unencodable(what)),
+                Self::Unencodable(what) => return Err(admission.unsupported(what)),
             }
             writer.reserve_list(&mut steps, events.len())?;
             writer.admit_initialized(
@@ -1011,6 +1040,7 @@ fn map_order<S: Sink + ?Sized>(
     canonical: &Canonicalizer,
     limits: Limits,
     writer: &mut Writer<'_, S>,
+    admission: &mut EncodeAdmission<'_>,
 ) -> Result<Vec<usize>, Error> {
     let mut scratch = Scratch::admitted(writer);
     let result = (|| {
@@ -1039,7 +1069,7 @@ fn map_order<S: Sink + ?Sized>(
     })();
     match scratch.refusal {
         Some(error) => Err(error),
-        None => result.ok_or_else(|| unencodable("map ordering")),
+        None => result.ok_or_else(|| admission.unsupported("map ordering")),
     }
 }
 
@@ -2925,6 +2955,70 @@ mod tests {
                 Ok(())
             }
         }
+    }
+
+    #[test]
+    #[trace("FR-120-AC-42", "FR-895-AC-57")]
+    fn funded_protocol_codec_rejects_legacy_json_and_diagnostic_without_hidden_allocation() {
+        use crate::simulation::protocol::ProtocolWireEncode;
+        // Actual owned legacy AST/diagnostic variants, constructed before
+        // counting. Ordinary native value projection does not produce Json.
+        let json = Enc::Json(serde_json::from_str("9999999999999999999999999999999999999999999999999999999999999999999999999999999999").expect("arbitrary-precision JSON number"));
+        let unavailable = Enc::Unencodable("known native boundary");
+        for value in [&json, &unavailable] {
+            let mut bytes = Vec::new();
+            let mut budget = TreeAdmission::funded();
+            let mut rejected = None;
+            let mut writer = Writer::with_reservation(&mut bytes, Limits::new(4096), &mut budget);
+            fsv_failing_allocator::begin_counting();
+            let result = value.encode_protocol_wire_into(&mut writer, &mut |reason| {
+                rejected = Some(reason);
+                Error::ReservationDenied { requested: 0 }
+            });
+            let allocations = fsv_failing_allocator::end_counting();
+            drop(writer);
+            assert!(matches!(result, Err(Error::ReservationDenied { .. })));
+            assert!(
+                rejected.is_some(),
+                "typed missing capability before legacy number/format path"
+            );
+            assert_eq!(allocations, 1, "only the original admitted Encode task stack allocates; no JSON literal copy or format diagnostic");
+            assert_eq!(budget.document_work, 1);
+            assert!(bytes.is_empty());
+        }
+    }
+
+    #[test]
+    #[trace("FR-120-AC-42", "FR-895-AC-57")]
+    fn funded_protocol_codec_denial_precedes_owner_visit_and_any_allocation() {
+        use crate::simulation::protocol::ProtocolWireEncode;
+        let value = held_ordering_value();
+        let mut bytes = Vec::new();
+        let mut budget = TreeAdmission {
+            deny_capacity: true,
+            ..TreeAdmission::funded()
+        };
+        let mut rejected = false;
+        let mut writer = Writer::with_reservation(&mut bytes, Limits::new(4096), &mut budget);
+        fsv_failing_allocator::begin_counting();
+        let result = value.encode_protocol_wire_into(&mut writer, &mut |_| {
+            rejected = true;
+            Error::ReservationDenied { requested: 0 }
+        });
+        let allocations = fsv_failing_allocator::end_counting();
+        drop(writer);
+        assert!(matches!(result, Err(Error::ReservationDenied { .. })));
+        assert_eq!(
+            allocations, 0,
+            "first working-storage refusal is before physical allocation"
+        );
+        assert_eq!(budget.document_work, 0);
+        assert_eq!(budget.after_denial, 0);
+        assert!(
+            !rejected,
+            "the original unpaid charge stops before unsupported-leaf inspection"
+        );
+        assert!(bytes.is_empty());
     }
 
     fn held_ordering_value() -> Enc {

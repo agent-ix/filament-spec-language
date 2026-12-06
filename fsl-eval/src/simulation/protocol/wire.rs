@@ -129,7 +129,11 @@ pub fn transition_bytes_with_budget(
         identity,
         refused: std::cell::RefCell::new(None),
     };
-    scope.canonical(|writer| filament_canonical::Encode::encode_into(transition, writer))
+    scope.canonical(|writer| {
+        super::ProtocolWireEncode::encode_protocol_wire_into(transition, writer, &mut |reason| {
+            scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
+        })
+    })
 }
 
 /// A native send record through its original borrowed codec and controls.
@@ -149,5 +153,44 @@ pub fn send_record_bytes_with_budget(
         identity,
         refused: std::cell::RefCell::new(None),
     };
-    scope.canonical(|writer| filament_canonical::Encode::encode_into(record, writer))
+    scope.canonical(|writer| {
+        super::ProtocolWireEncode::encode_protocol_wire_into(record, writer, &mut |reason| {
+            scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
+        })
+    })
+}
+
+impl<M: super::MemoryModel> super::ProtocolSystem<'_, M> {
+    /// Project only an actual retained binder Value through this original
+    /// model's admitted typing/value owner. Absent unread binders stay absent.
+    pub fn recording_bound_record_bytes_with_budget(
+        &self,
+        transition: &ProtocolTransition,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Vec<u8>>, crate::simulation::model::ModelKeyError> {
+        let Some(value) = transition.binder_record() else {
+            return Ok(None);
+        };
+        let scope = super::ProtocolKeyScope {
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            identity,
+            refused: std::cell::RefCell::new(None),
+        };
+        scope
+            .canonical(|writer| {
+                crate::simulation::model::encode::write_value_into(
+                    value,
+                    self.model.typing(),
+                    identity,
+                    &mut super::ProtocolModelBudget(&scope),
+                    cancel,
+                    writer,
+                )
+                .map_err(|error| scope.fail(error))
+            })
+            .map(Some)
+    }
 }

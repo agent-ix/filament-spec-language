@@ -103,6 +103,8 @@ pub use identity::{
     MessageOccurrence, PathStep, PositionAnchor, ProtocolRecommendation, ProtocolTransition,
     QueueFlow, RegistrationKey, RestKind, RestPoint, SendOutcome, SendRecord, StepKind, ThreadPath,
     WaitCause,
+    ProtocolWireEncode, QueueFlow, RegistrationKey, RestKind, RestPoint, SendOutcome, SendRecord,
+    StepKind, ThreadPath, VisibilityRead, WaitCause,
 };
 pub use memory::{
     Access, CarriedKey, Chosen, FootprintStep, GatedStep, MemoryBranch, MemoryChoice, MemoryModel,
@@ -4725,8 +4727,12 @@ impl BorrowedKeyPart<'_> {
             Self::Null => writer.null(),
             Self::Bool(value) => writer.bool(*value),
             Self::Text(value) => writer.string(value),
-            Self::Identity(value) => value.write(writer),
-            Self::Tree(value) => value.encode_into(writer),
+            Self::Identity(value) => value.write_funded(writer, &mut |reason| {
+                scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
+            }),
+            Self::Tree(value) => value.encode_protocol_wire_into(writer, &mut |reason| {
+                scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
+            }),
             Self::Value(value) => {
                 let cancel = scope.cancel;
                 encode::write_value_into(
@@ -4809,7 +4815,9 @@ impl BorrowedKeyPart<'_> {
                     "memory access/carried-view identity projection",
                 ),
             )),
-            Self::Unsupported(reason) => Enc::Unencodable(reason).encode_into(writer),
+            Self::Unsupported(reason) => {
+                Err(scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason)))
+            }
         }
     }
 }

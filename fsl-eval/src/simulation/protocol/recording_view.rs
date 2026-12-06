@@ -5,6 +5,7 @@
 //! coverage. The recording owner obtains the state from the original system's
 //! verified prefix and retains its own workflow and observation bindings.
 
+use super::identity::ProtocolWireEncode;
 use filament_canonical::Encode;
 use filament_exact::{NodeKey, Value, ValueType};
 use ix_trace_rs::implements;
@@ -133,7 +134,7 @@ impl<'view> RecordingCaptureView<'view> {
     }
 
     /// The original encoding, borrowed without rebuilding its value tree.
-    pub fn encoding(&self) -> &'view impl Encode {
+    pub fn encoding(&self) -> &'view (impl Encode + ProtocolWireEncode) {
         &self.bound.enc
     }
 }
@@ -146,7 +147,7 @@ pub struct RecordingAttemptView<'view> {
 
 impl<'view> RecordingAttemptView<'view> {
     /// The original attempt record, without allocating or decoding a copy.
-    pub fn record(&self) -> &'view impl Encode {
+    pub fn record(&self) -> &'view (impl Encode + ProtocolWireEncode) {
         &self.attempt.record
     }
 
@@ -194,7 +195,7 @@ impl<'view> RecordingCompensationThreadView<'view> {
     }
 
     /// The current attempt's original encoding, when retained.
-    pub fn attempt_record(&self) -> Option<&'view impl Encode> {
+    pub fn attempt_record(&self) -> Option<&'view (impl Encode + ProtocolWireEncode)> {
         self.compensating.attempt.as_ref().map(|bound| &bound.enc)
     }
 }
@@ -209,6 +210,18 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &'state ProtocolState<M>,
     ) -> impl Iterator<Item = u64> + 'state {
         state.instances.keys().copied()
+    }
+
+    /// The authentic checked control slot held by this original program.
+    /// Finish is retained separately from the ordinary control table.
+    pub fn recording_control_node(
+        &self,
+        transition: &ProtocolTransition,
+    ) -> Option<fsl_semantics::source::ProtocolNodeId> {
+        if transition.kind() == StepKind::Finish {
+            return Some(self.program.finish.node);
+        }
+        self.program.node_of_text(transition.node()?)
     }
 
     /// The applicable declared record type in this original native program.

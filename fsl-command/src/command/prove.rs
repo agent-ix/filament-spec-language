@@ -172,12 +172,12 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-833-AC-20")]
     fn a_typed_shared_analyze_refusal_keeps_the_prove_operation_and_root_members() {
-        let error = RunError {
-            cause: super::super::RunCause::AnalyzeRefused(Box::new(
+        let error = RunError::new(
+            super::super::RunCause::AnalyzeRefused(Box::new(
                 fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired,
             )),
-            sources: crate::Sources::default(),
-        };
+            crate::Sources::default(),
+        );
         let document = error.outcome_document(fsl_replay::Operation::Prove);
         let bytes = fsl_foundation::canonical_json::encode(&document).unwrap();
         let read = read_outcome_document(&bytes).expect("the prove refusal matches the schema");

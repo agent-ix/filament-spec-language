@@ -36,7 +36,7 @@ pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
 pub(crate) use transition::{
     identity_digits, identity_from_wire, identity_octets, protocol_send_record_wire_with_budget,
-    protocol_transition_wire_with_budget, write_reference_identities,
+    protocol_transition_wire_with_budget, protocol_wire_from_native, write_reference_identities,
 };
 pub use transition::{
     protocol_send_record_wire, protocol_transition_wire, typed_value_wire, TransitionIdentity,

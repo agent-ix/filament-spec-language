@@ -61,13 +61,13 @@ pub fn replay_with_limits(
     caller
         .require(super::limits::LimitedOperation::Replay)
         .map_err(|mismatch| {
-            Box::new(RunError {
-                cause: RunCause::ClauseRequest {
+            Box::new(RunError::new(
+                RunCause::ClauseRequest {
                     member: "limits".to_owned(),
                     reason: mismatch.to_string(),
                 },
-                sources: crate::Sources::default(),
-            })
+                crate::Sources::default(),
+            ))
         })?;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
         if let Some(format) = request_format(bytes) {
