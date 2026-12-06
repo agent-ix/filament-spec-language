@@ -565,6 +565,7 @@ impl RecordingRefusal {
         }
     }
 
+    #[implements("FR-895-AC-57")]
     fn native_prefix_classification(
         failure: &fsl_replay::NativeProtocolPrefixRefusal,
     ) -> (RefusalKind, CatalogCode) {

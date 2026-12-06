@@ -167,16 +167,19 @@ impl<'d> NumberHints<'d> {
     fn enter(&mut self, admission: &Admission<'_>) -> Result<(), ModelKeyError> {
         admission.push(&mut self.parents, self.current)
     }
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn finish(&mut self, admission: &Admission<'_>) -> Result<(), ModelKeyError> {
         admission.work(1)?;
         self.parents.pop();
         Ok(())
     }
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn leave_child(&mut self, admission: &Admission<'_>) -> Result<(), ModelKeyError> {
         admission.work(1)?;
         self.path.pop();
         Ok(())
     }
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn array_child(
         &mut self,
         admission: &Admission<'_>,
@@ -192,6 +195,7 @@ impl<'d> NumberHints<'d> {
             .and_then(|items| items.get(index));
         admission.push(&mut self.path, HintPath::Index(index))
     }
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn object_child(
         &mut self,
         admission: &Admission<'_>,
@@ -227,6 +231,7 @@ impl<'d> NumberHints<'d> {
         }
         admission.push(&mut self.path, HintPath::Name(name))
     }
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn pointer(&self, admission: &Admission<'_>) -> Result<String, ModelKeyError> {
         use std::fmt::Write;
         let mut pointer = String::new();
@@ -276,6 +281,7 @@ impl<'d> NumberHints<'d> {
         }
         Ok(pointer)
     }
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn number(
         &self,
         admission: &Admission<'_>,
@@ -346,6 +352,7 @@ impl Admission<'_> {
     /// Materialize only exact integral values from the original canonical writer.
     /// Its integer owner admits magnitudes through 2^53 inclusive; tagged semantic
     /// numeric values remain strings. This never parses arbitrary numeric text.
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     pub(super) fn json_written_integer(
         &self,
         number: filament_canonical::Number<'_>,
@@ -468,6 +475,7 @@ impl Admission<'_> {
         })
     }
 
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     pub(super) fn recording_json_document<'d>(
         &self,
         document: &'d filament_canonical::Document,
@@ -481,6 +489,7 @@ impl Admission<'_> {
         )
     }
 
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn build_json<'d>(
         &self,
         input: Input<'d>,

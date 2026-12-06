@@ -4357,6 +4357,7 @@ pub(crate) use json::RecordingJsonBuildError;
 
 /// Materialize one already-admitted canonical document with privately held
 /// original number ownership hints. Hints confer no result/native authority.
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 pub(crate) fn materialize_recording_document_with_budget(
     document: &filament_canonical::Document,
     original: &Value,
