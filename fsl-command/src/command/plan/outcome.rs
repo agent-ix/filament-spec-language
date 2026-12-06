@@ -250,14 +250,16 @@ fn step_value(step: &StepDisposition) -> Value {
 /// # Errors
 ///
 /// A terminal record that does not serialize.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
-) -> Result<Vec<StepDisposition>, serde_json::Error> {
+) -> Result<Vec<StepDisposition>, fsl_replay::spine::NativeRunResultError> {
+    let mut output_owner = outcome.output_admission;
     outcome
         .dispositions
         .into_iter()
-        .map(|(name, disposition)| {
+        .map(|(name, mut disposition)| {
             let status = status(&disposition);
             Ok(StepDisposition {
                 name,
@@ -267,8 +269,8 @@ pub fn dispositions(
                 blocked_by: disposition.blocked_by,
                 result: disposition
                     .result
-                    .as_ref()
-                    .map(|result| result_value(result, package))
+                    .as_mut()
+                    .map(|result| result_value(result, package, &mut output_owner))
                     .transpose()?,
             })
         })
@@ -299,11 +301,16 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// decision at `verdict.decision.type`, simulation runs as FR-181 writes
 /// them, and a `model_based_test` step's FR-190 record.
 #[implements("FR-753-AC-6", "FR-752-AC-12")]
-#[implements("FR-262-AC-14")]
-fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json::Error> {
+#[implements("FR-262-AC-14", "FSpec-FR-331-AC-87")]
+fn result_value(
+    result: &mut PlanResult,
+    package: &str,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Value, fsl_replay::spine::NativeRunResultError> {
     Ok(match result {
         PlanResult::Analysis(record) => {
-            let mut entry = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(record))?;
+            let mut entry =
+                fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())
             {
@@ -317,29 +324,20 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
             entry
         }
         PlanResult::Simulation(runs) => runs.clone(),
-        PlanResult::NativeEvaluation(original) => match original {
-            fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                requested,
-                location,
-            } => serde_json::to_value(fsl_replay::OutcomeDocument::native_allocation(
-                fsl_replay::Operation::Analyze,
-                *requested,
-                location.as_ref(),
-            ))?,
-            _ => {
-                return Err(serde::ser::Error::custom(
-                    "the original native failure is not an allocation outcome",
-                ))
-            }
-        },
+        PlanResult::NativeEvaluation(original) => native_evaluation_value(original)?,
+        PlanResult::NativeEvaluationShared(original) => native_evaluation_value(original.as_ref())?,
+        PlanResult::AnalyzeRefused(refusal) => {
+            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Analyze))?
+        }
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();
             json!({"refusal": {"code":code.code(), "cause":code.cause(),
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package)
-                .map_err(|_| serde::ser::Error::custom("the run selected no clause node"))?,
+            super::super::model_based_test::result_record(record, package).map_err(|_| {
+                <serde_json::Error as serde::ser::Error>::custom("the run selected no clause node")
+            })?,
         )?,
         PlanResult::NotRun {
             code,
@@ -360,6 +358,27 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
                 refusal["details"] = json!({"domains":domains});
             }
             json!({"refusal":refusal})
+        }
+    })
+}
+
+#[implements("FR-262-AC-14")]
+fn native_evaluation_value(
+    original: &fsl_eval::simulation::model::ClauseOutcome,
+) -> Result<Value, serde_json::Error> {
+    Ok(match original {
+        fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            requested,
+            location,
+        } => serde_json::to_value(fsl_replay::OutcomeDocument::native_allocation(
+            fsl_replay::Operation::Analyze,
+            *requested,
+            location.as_ref(),
+        ))?,
+        _ => {
+            return Err(serde::ser::Error::custom(
+                "the original native failure is not an allocation outcome",
+            ))
         }
     })
 }

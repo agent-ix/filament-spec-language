@@ -1284,7 +1284,7 @@ fn an_undetermined_step_is_undecided_whatever_its_post_state() {
 /// The record `analyze` settles for `world`'s one refinement on EN-6,
 /// through `timed_refinement_item` and FR-145's replay over FR-241's delays.
 pub(crate) fn analyzed(world: &Refining) -> fsl_analyze::analyze::AnalyzeRecord {
-    analyzed_with_reference_budget(world, None)
+    analyzed_with_reference_budget(world, None).0
 }
 
 fn analyzed_with_reference_budget(
@@ -1293,7 +1293,10 @@ fn analyzed_with_reference_budget(
         std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
         filament_semantic_value::identity_limits::IdentityLimits,
     )>,
-) -> fsl_analyze::analyze::AnalyzeRecord {
+) -> (
+    fsl_analyze::analyze::AnalyzeRecord,
+    fsl_foundation::budget::OutputAdmission,
+) {
     use fsl_analyze::analyze::{
         analyze_items, timed_refinement_item, Engines, TimedRefinementItem,
     };
@@ -1315,8 +1318,15 @@ fn analyzed_with_reference_budget(
         request,
         certificate,
         certificate_limits: fsl_replay::CertificateCheckLimits::default(),
-        replay: Box::new(move |payload| replay_timed_refinement_trace(&replay, payload)),
+        replay: Box::new(move |payload, _cancel, _owner| {
+            replay_timed_refinement_trace(&replay, payload)
+        }),
     };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let mut records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![timed_refinement_item(
@@ -1325,9 +1335,11 @@ fn analyzed_with_reference_budget(
         )],
         &replay_cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     assert_eq!(records.len(), 1);
-    records.remove(0)
+    (records.remove(0), output_admission)
 }
 
 #[test]
@@ -1346,11 +1358,12 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     let budget = std::sync::Arc::new(std::sync::Mutex::new(
         fsl_package::V2ReadLimits::fixture().native_join_budget(),
     ));
-    let record = analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
-    assert_eq!(
+    let (record, _output_admission) =
+        analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
+    assert!(matches!(
         record.terminal().expect("settled").value(),
-        &fsl_replay::TerminalValue::Refuted
-    );
+        fsl_replay::TerminalValue::Refuted
+    ));
     assert_eq!(record.counterexample(), Some(&original_trace));
     let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
     let [found] = counterexamples.as_slice() else {
@@ -1368,7 +1381,7 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     let budget = std::sync::Arc::new(std::sync::Mutex::new(
         fsl_package::V2ReadLimits::fixture().native_join_budget(),
     ));
-    let limited =
+    let (limited, _output_admission) =
         analyzed_with_reference_budget(&world, Some((budget, IdentityLimits { input_bytes: 1 })));
     assert!(
         limited.reference_output_error.is_some(),
@@ -1400,16 +1413,16 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     let body = refinement("self.inflight").replace("-> A::Call::send(self)", "-> stutter");
     let violated = refining(&req(), &treq(), &format!("{DENSE}{CONTRACTS}{body}"))
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    let record = analyzed(&violated);
+    let (record, mut output_admission) = analyzed_with_reference_budget(&violated, None);
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(*terminal.value(), TerminalValue::Refuted);
+    assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(
         terminal.backend().map(fsl_foundation::BackendId::as_str),
         Some(BACKEND_ID)
     );
     // The refuted item is spelled with FR-379's `refinement_failure`, its
     // timed steps carrying their delays, and `analyze` writes it.
-    let (terminals, counterexamples) =
+    let (mut terminals, counterexamples) =
         fsl_analyze::analyze::split_records(vec![record], &violated.package);
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
@@ -1422,8 +1435,12 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
         wire["refinement_failure"]["kind"].is_string(),
         "the failure kind: {wire}"
     );
-    let document = fsl_analyze::analyze::analyze_document(&terminals, &counterexamples)
-        .expect("the refuted item carries its counterexample");
+    let document = fsl_analyze::analyze::analyze_document(
+        &mut terminals,
+        &counterexamples,
+        &mut output_admission,
+    )
+    .expect("the refuted item carries its counterexample");
     let written = serde_json::to_value(&document).expect("serializes");
     assert_eq!(written["items"][0]["counterexample"], *wire);
 
@@ -1432,13 +1449,13 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     let Settlement::Terminal(terminal) = &record.settlement else {
         panic!("a terminal record: {:?}", record.settlement);
     };
-    assert_eq!(
-        *terminal.value(),
+    assert!(matches!(
+        terminal.value(),
         TerminalValue::Proved {
             basis: ProofBasis::ZoneCertified,
             certification: Certification::Certified,
         }
-    );
+    ));
     assert_eq!(
         terminal.backend().map(fsl_foundation::BackendId::as_str),
         Some(BACKEND_ID)

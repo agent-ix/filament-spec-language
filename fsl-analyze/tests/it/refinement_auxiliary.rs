@@ -6,6 +6,7 @@
 
 use filament_exact::{Cancel, Undefined};
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
+use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
@@ -79,7 +80,7 @@ fn replay(
     )
 }
 
-fn settle(world: &World<'_>, outcome: &SafetyOutcome) -> ModelCheckRecord {
+fn settle(world: &World<'_>, outcome: SafetyOutcome) -> ModelCheckRecord {
     let certified = SimulationCertificateRequest {
         concrete: fsl_analyze::analyze::checked_subject(
             &world.concrete_request(UNLIMITED),
@@ -89,10 +90,13 @@ fn settle(world: &World<'_>, outcome: &SafetyOutcome) -> ModelCheckRecord {
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     settle_refinement_safety(
         outcome,
         &ModelCheckLimits::default(),
         &certified,
+        &mut output_admission,
         &Cancel::new(),
         |payload| replay(world, payload),
     )
@@ -335,17 +339,17 @@ fn an_undefined_update_replays_and_a_changed_cause_disagrees() {
 fn history_failures_settle_as_their_kind_says() {
     let unit = Unit::register();
     let world = unit.world(&register_history(&format!("{LAST}\n{WRITES}")));
-    let record = settle(&world, &run(&world));
-    assert_eq!(
+    let record = settle(&world, run(&world));
+    assert!(matches!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::MappingUndetermined)
-    );
+    ));
     assert_eq!(record.basis, SettlementBasis::Unsettled);
     assert_eq!(record.label, ResultLabel::Inconclusive);
 
     let world = unit.world(&register_history(&format!("{LAST}\n{INV}")));
-    let record = settle(&world, &run(&world));
-    assert_eq!(record.value, TerminalValue::Refuted);
+    let record = settle(&world, run(&world));
+    assert!(matches!(record.value, TerminalValue::Refuted));
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
     assert!(matches!(
         record.counterexample.map(|payload| payload.kind),
@@ -555,7 +559,10 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
     else {
         panic!("the opening stops on the candidate bound: {safety:?}");
     };
-    assert_eq!(cause, fsl_replay::IncompleteCause::ResourceExhausted);
+    assert!(matches!(
+        cause,
+        fsl_replay::IncompleteCause::ResourceExhausted
+    ));
     assert_eq!(reached.limit, fsl_replay::ModelCheckLimit::MaxCandidates);
     assert_eq!(reached.value, 1);
     assert_eq!(reached.limit.setting(), "expansion.max_candidates");

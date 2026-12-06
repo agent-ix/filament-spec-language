@@ -206,9 +206,10 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
             .expect("original clock identity")
     );
     assert_eq!(read.lu_bounds, built.lu_bounds);
-    assert_eq!(
-        verdict(&world, "NFp", &read, CertificateCheckLimits::default()),
-        Ok(ZoneCertificateVerdict::Accepted)
+    crate::zone_certificate::assert_verdict(
+        &verdict(&world, "NFp", &read, CertificateCheckLimits::default())
+            .expect("the actual certificate check completes"),
+        &ZoneCertificateVerdict::Accepted,
     );
     let decode = |wire: &Value| {
         ZoneCertificate::from_wire_with_source(wire, built.obligation.clone(), product.source())
@@ -327,9 +328,10 @@ fn the_no_reachable_release_producer_certificate_is_accepted_from_its_json() {
         );
         let (_, read) = read_back_unchanged(&built, json!({}), &built.obligation)
             .expect("wire reads unchanged");
-        assert_eq!(
-            verdict(&world, "NFp", &read, CertificateCheckLimits::default()),
-            Ok(ZoneCertificateVerdict::Accepted)
+        crate::zone_certificate::assert_verdict(
+            &verdict(&world, "NFp", &read, CertificateCheckLimits::default())
+                .expect("the actual certificate check completes"),
+            &ZoneCertificateVerdict::Accepted,
         );
     }
     for world in [releasable(), release_after_enable()] {
@@ -542,7 +544,7 @@ fn checker_shape(world: &World, claim: &str, certificate: &Certificate) -> Shape
         &Cancel::new(),
     )
     .expect("the actual independent check completes");
-    assert_eq!(verdict, ZoneCertificateVerdict::Accepted);
+    crate::zone_certificate::assert_verdict(&verdict, &ZoneCertificateVerdict::Accepted);
     let quotient = quotient.expect("the accepted task-product check returns its actual graph");
     let at = |index: usize| {
         let vertex = &quotient.vertices[index];
@@ -664,20 +666,18 @@ fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
             max_check_work: TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
             ..CertificateCheckLimits::default()
         };
-        assert_eq!(
-            verdict(&world, claim, &certificate, check_limits).expect("the check runs"),
-            ZoneCertificateVerdict::Accepted,
-            "{claim}"
+        crate::zone_certificate::assert_verdict(
+            &verdict(&world, claim, &certificate, check_limits).expect("the check runs"),
+            &ZoneCertificateVerdict::Accepted,
         );
         let wire = certificate.to_wire(json!({})).expect("a wire");
         let (read, _) =
             ZoneCertificate::<OccurrenceKey>::from_wire(&wire, certificate.obligation.clone())
                 .expect("the wire reads");
         assert_eq!(read.to_wire(json!({})).expect("a wire"), wire, "{claim}");
-        assert_eq!(
-            verdict(&world, claim, &read, check_limits).expect("the check runs"),
-            ZoneCertificateVerdict::Accepted,
-            "{claim}"
+        crate::zone_certificate::assert_verdict(
+            &verdict(&world, claim, &read, check_limits).expect("the check runs"),
+            &ZoneCertificateVerdict::Accepted,
         );
     }
 }

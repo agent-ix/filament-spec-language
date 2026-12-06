@@ -315,13 +315,17 @@ mod tests {
         let world = world(SAFETY, (0, 1));
         let versions = versions_of(&world);
         let transition = some_transition(&world);
+        let original = fsl_eval::simulation::model::SharedClauseOutcome::from_shared(
+            "Guard".to_owned(),
+            std::sync::Arc::new(ClauseOutcome::NotBoolean),
+        );
         let _script = Scripted::install(move |state| {
             (versions(state) == (1, 1)).then(|| {
                 Script::Finding(ModelFinding::ContractUndetermined {
                     transition: transition.clone(),
                     candidate: None,
                     clause: "Guard".to_owned(),
-                    evaluation: ClauseOutcome::NotBoolean,
+                    evaluation: original.clone(),
                 })
             })
         });

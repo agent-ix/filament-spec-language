@@ -168,7 +168,8 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         ),
     );
     assert_eq!(
-        omitted, stated,
+        omitted.supplied_limits(),
+        stated.supplied_limits(),
         "defaulting does not change request identity"
     );
     assert_eq!(
@@ -184,7 +185,11 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         vec![booleans(2)],
         SuppliedLimits::default().with_numeric_magnitude_bits(4096),
     ));
-    assert_eq!(omitted, stated_b, "omitted B is the stated default 4096");
+    assert_eq!(
+        omitted.supplied_limits(),
+        stated_b.supplied_limits(),
+        "omitted B is the stated default 4096"
+    );
     let other_b = |bits| {
         decode(unit.with(
             "seq",
@@ -192,14 +197,26 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
             SuppliedLimits::default().with_numeric_magnitude_bits(bits),
         ))
     };
-    assert_ne!(omitted, other_b(4095), "B is part of the request");
-    assert_ne!(omitted, other_b(4097));
+    assert_ne!(
+        omitted.supplied_limits(),
+        other_b(4095).supplied_limits(),
+        "B is part of the request"
+    );
+    assert_ne!(omitted.supplied_limits(), other_b(4097).supplied_limits());
 
     let raised_a = decode(unit.with("seq", vec![booleans(2)], only_a(16_777_217)));
     let raised_h = decode(unit.with("seq", vec![booleans(2)], only_h(16_777_217)));
-    assert_ne!(omitted, raised_a, "A is part of the request");
-    assert_ne!(omitted, raised_h, "H is part of the request");
-    assert_ne!(raised_a, raised_h);
+    assert_ne!(
+        omitted.supplied_limits(),
+        raised_a.supplied_limits(),
+        "A is part of the request"
+    );
+    assert_ne!(
+        omitted.supplied_limits(),
+        raised_h.supplied_limits(),
+        "H is part of the request"
+    );
+    assert_ne!(raised_a.supplied_limits(), raised_h.supplied_limits());
     assert_eq!(
         raised_a.supplied_limits().conversion_work_units(),
         16_777_216

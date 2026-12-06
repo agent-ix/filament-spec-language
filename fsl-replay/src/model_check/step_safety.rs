@@ -22,7 +22,7 @@ use crate::certificate::smt::{
     check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
 };
 use crate::certificate::zone_certificate::CertificateCheckLimits;
-use crate::certificate::{CertificateLocus, QueryPart};
+use crate::certificate::{CertificateLocus, CertificateRule, QueryPart};
 use crate::execute::ReplayRefusal;
 use crate::model_check::refinement_replay::RefinementTraceSettlement;
 use crate::model_check::settle::Row;
@@ -32,9 +32,12 @@ use crate::model_check::step_settle::{
 };
 use crate::outcome::ItemLabel;
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    SharedCertificateLocus, TerminalValue,
 };
+use crate::Truth;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use ix_trace_rs::implements;
 use std::sync::Arc;
 
 /// What the SMT backend returned for one per-step simulation record, before
@@ -50,6 +53,22 @@ pub enum StepRecordVerdict {
     /// The backend settled the obligation neither way (FSpec FR-468 "Other
     /// backend results").
     Other(OtherBackendResult),
+    /// A shared or proof-capped backend value retained through its original
+    /// storage handle.
+    SharedOther(SharedOtherBackendResult),
+}
+
+/// A backend value already checked through its original shared terminal
+/// wrapper or proof-cap view. The private field keeps invalid verdicts from
+/// bypassing `StepRecordVerdict::of_backend`'s classification.
+#[derive(Debug)]
+pub struct SharedOtherBackendResult(TerminalValue);
+
+enum BackendTerminalKind {
+    Holds,
+    Counterexample,
+    Other,
+    NotBackendResult,
 }
 
 impl StepRecordVerdict {
@@ -59,27 +78,66 @@ impl StepRecordVerdict {
     /// `failed` are other results. `None` for `tested`, `measured` and
     /// `declined`, which a backend never returns for an
     /// `operation-contract` obligation.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn of_backend(value: TerminalValue) -> Option<Self> {
-        Some(match value {
-            TerminalValue::Proved { .. } => Self::Holds,
-            TerminalValue::Refuted => Self::Counterexample,
-            TerminalValue::Inconclusive(cause) => {
-                Self::Other(OtherBackendResult::Inconclusive(cause))
-            }
-            TerminalValue::Incomplete(cause) => Self::Other(OtherBackendResult::Incomplete(cause)),
-            TerminalValue::IncompleteShared(cause) => {
-                Self::Other(OtherBackendResult::IncompleteShared(cause))
-            }
-            TerminalValue::Unsupported(cause) => {
-                Self::Other(OtherBackendResult::Unsupported(cause))
-            }
-            TerminalValue::Failed
-            | TerminalValue::SpillStorageFailed(_)
-            | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
+        if value.proof_view().is_some()
+            && matches!(value.native_value(), TerminalValue::ProofView(_))
+        {
+            // Keep the proof-cap value in the existing checked source holder;
+            // rebuilding Proved from its borrowed basis would erase the cap.
+            return Some(Self::SharedOther(SharedOtherBackendResult(value)));
+        }
+        let kind = match value.native_value() {
+            TerminalValue::Proved { .. } => BackendTerminalKind::Holds,
+            TerminalValue::Refuted => BackendTerminalKind::Counterexample,
             TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Declined { .. } => {
-                return None
+                BackendTerminalKind::NotBackendResult
             }
-        })
+            TerminalValue::Inconclusive(_)
+            | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_)
+            | TerminalValue::Unsupported(_)
+            | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => BackendTerminalKind::Other,
+            TerminalValue::ProofView(_) => {
+                unreachable!("proof views are retained before backend classification")
+            }
+            TerminalValue::Shared(_) => unreachable!("native_value resolves shared wrappers"),
+        };
+        match kind {
+            BackendTerminalKind::Holds => Some(Self::Holds),
+            BackendTerminalKind::Counterexample => Some(Self::Counterexample),
+            BackendTerminalKind::NotBackendResult => None,
+            BackendTerminalKind::Other => Some(match value {
+                TerminalValue::Shared(original) => {
+                    Self::SharedOther(SharedOtherBackendResult(TerminalValue::Shared(original)))
+                }
+                TerminalValue::Inconclusive(cause) => {
+                    Self::Other(OtherBackendResult::Inconclusive(cause))
+                }
+                TerminalValue::Incomplete(cause) => {
+                    Self::Other(OtherBackendResult::Incomplete(cause))
+                }
+                TerminalValue::IncompleteShared(cause) => {
+                    Self::Other(OtherBackendResult::IncompleteShared(cause))
+                }
+                TerminalValue::Unsupported(cause) => {
+                    Self::Other(OtherBackendResult::Unsupported(cause))
+                }
+                TerminalValue::Failed
+                | TerminalValue::SpillStorageFailed(_)
+                | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
+                TerminalValue::Proved { .. }
+                | TerminalValue::Refuted
+                | TerminalValue::ProofView(_)
+                | TerminalValue::Tested
+                | TerminalValue::Measured(_)
+                | TerminalValue::Declined { .. } => {
+                    unreachable!("the borrowed terminal classification remains unchanged")
+                }
+            }),
+        }
     }
 }
 
@@ -90,23 +148,35 @@ pub struct StepCertification {
     standing: BackendCertificate,
     /// The rejection, and the index of the record of its part (0 the
     /// `Initial` record, `r + 1` row `r`'s) when it has one.
-    rejected: Option<(CertificateRejection, Option<usize>)>,
+    rejected: Option<(CertificateRule, SharedCertificateLocus, Option<usize>)>,
     /// The one owner retained through terminal projection of every row.
     output_owner: OutputAdmission,
 }
 
 /// Why certificate checking or owner-funded retention stopped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum StepCertificationError {
     /// Native query construction stopped.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
-    /// The output owner could not fund the one shared stopped cause.
+    /// The output owner could not fund one shared stopped cause.
     OutputAdmission(OutputAdmissionFailure),
+    /// The output owner could not retain the rejected certificate locus.
+    /// Preserve the original rule and locus so the caller can report the
+    /// native rejection even when its shared output carrier cannot be funded.
+    RejectedLocusAdmission {
+        /// The original certificate rejection, including its native locus.
+        rejection: CertificateRejection,
+        /// The record the original locus names, when it has one.
+        record: Option<usize>,
+        /// Why the output owner could not retain the shared locus.
+        failure: OutputAdmissionFailure,
+    },
 }
 
 impl StepCertification {
     /// The certification of `check`, the result of checking a refinement's
     /// certificate against `rows` step rows; `None` when no certificate came.
+    #[implements("FR-146-AC-7", "FR-146-AC-8")]
     pub fn of_check(
         check: Option<Result<SmtProofCheck, CertificateRejection>>,
         rows: usize,
@@ -138,7 +208,15 @@ impl StepCertification {
                     }
                     _ => None,
                 };
-                Some((rejection, record))
+                let CertificateRejection { rule, at } = rejection;
+                let at = SharedCertificateLocus::try_new(at, &mut output_owner).map_err(
+                    |(at, failure)| StepCertificationError::RejectedLocusAdmission {
+                        rejection: CertificateRejection { rule, at },
+                        record,
+                        failure,
+                    },
+                )?;
+                Some((rule, at, record))
             }
             None => None,
         };
@@ -153,9 +231,9 @@ impl StepCertification {
     /// `r + 1` row `r`'s).
     pub fn certificate(&self, index: usize) -> BackendCertificate {
         match &self.rejected {
-            Some((rejection, Some(record))) if *record == index => BackendCertificate::Rejected {
-                rule: rejection.rule,
-                at: rejection.at.clone(),
+            Some((rule, at, Some(record))) if *record == index => BackendCertificate::Rejected {
+                rule: *rule,
+                at: at.clone(),
             },
             _ => match &self.standing {
                 BackendCertificate::StoppedShared(cause) => {
@@ -204,8 +282,9 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
 /// `steps` has `rows` rows; no certificate leaves every record `Uncertified`.
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
-/// a terminal record; a configured limit keeps its existing settlement rule.
+/// Returns the original physical native construction failure or typed replay
+/// output-materialization refusal before publishing a terminal record; a
+/// configured limit keeps its existing settlement rule.
 pub fn certify_step_records(
     request: &RefinementSmtRequest<'_>,
     certificate: Option<&RefinementSmtCertificate>,
@@ -220,6 +299,93 @@ pub fn certify_step_records(
         rows,
         output_owner,
     )
+}
+
+#[cfg(test)]
+mod rejection_admission_tests {
+    use super::*;
+    use filament_exact::CancelCause;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn shared_other_backend_result_keeps_its_original_terminal_handle() {
+        let source = Arc::new(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }));
+        let verdict = StepRecordVerdict::of_backend(TerminalValue::Shared(Arc::clone(&source)))
+            .expect("an incomplete backend result is applicable to a step record");
+        let StepRecordVerdict::SharedOther(retained) = verdict else {
+            panic!("the other backend result retains its shared terminal handle")
+        };
+        let TerminalValue::Shared(retained_source) = &retained.0 else {
+            panic!("the holder keeps the original shared terminal wrapper")
+        };
+        assert!(Arc::ptr_eq(&source, retained_source));
+
+        let settled = settle_shared_other(retained);
+        assert_eq!(settled.basis, SettlementBasis::Unavailable);
+        assert_eq!(settled.truth, Truth::Unavailable);
+        let TerminalValue::Shared(retained) = settled.value else {
+            panic!("the step record preserves the shared terminal wrapper")
+        };
+        assert!(Arc::ptr_eq(&source, &retained));
+
+        let source = Arc::new(TerminalValue::Inconclusive(
+            InconclusiveCause::UndecidedSuccessor,
+        ));
+        let verdict = StepRecordVerdict::of_backend(TerminalValue::Shared(Arc::clone(&source)))
+            .expect("an inconclusive backend result is applicable to a step record");
+        let StepRecordVerdict::SharedOther(retained) = verdict else {
+            panic!("the inconclusive result retains its shared terminal handle")
+        };
+        let settled = settle_shared_other(retained);
+        assert_eq!(settled.basis, SettlementBasis::Unsettled);
+        assert_eq!(settled.truth, Truth::Pending);
+        let TerminalValue::Shared(retained) = settled.value else {
+            panic!("the step record preserves the inconclusive shared wrapper")
+        };
+        assert!(Arc::ptr_eq(&source, &retained));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn rejected_locus_admission_preserves_the_original_rejection_and_record() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+
+        let error = StepCertification::of_check(
+            Some(Err(CertificateRejection {
+                rule: CertificateRule::ProofStepInvalid,
+                at: CertificateLocus::ProofStep {
+                    part: QueryPart::Step { row: Some(0) },
+                    index: 7,
+                },
+            })),
+            1,
+            owner,
+        )
+        .expect_err("the zero-capacity owner cannot retain the rejected locus");
+
+        let StepCertificationError::RejectedLocusAdmission {
+            rejection, record, ..
+        } = error
+        else {
+            panic!("the retention error preserves the native rejection")
+        };
+        assert_eq!(rejection.rule, CertificateRule::ProofStepInvalid);
+        assert_eq!(record, Some(1));
+        let CertificateLocus::ProofStep {
+            part: QueryPart::Step { row: Some(0) },
+            index: 7,
+        } = rejection.at
+        else {
+            panic!("the original typed proof-step locus remains available")
+        };
+    }
 }
 
 /// A refinement's per-step simulation records and its safety half, settled.
@@ -269,19 +435,23 @@ pub fn settle_step_records(
     certification: StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepRecordsSettlement, fsl_eval::simulation::ExpansionStop> {
+) -> Result<StepRecordsSettlement, super::settle::ModelCheckSettlementError> {
     let records: Vec<_> = verdicts
         .into_iter()
         .enumerate()
-        .map(|(index, verdict)| {
-            settle_step_simulation(match verdict {
+        .map(|(index, verdict)| match verdict {
+            StepRecordVerdict::SharedOther(original) => settle_shared_other(original),
+            verdict => settle_step_simulation(match verdict {
                 StepRecordVerdict::NoCandidate => StepBackendOutcome::NoCandidate,
                 StepRecordVerdict::Holds => StepBackendOutcome::Holds {
                     certificate: certification.certificate(index),
                 },
                 StepRecordVerdict::Counterexample => StepBackendOutcome::Counterexample,
                 StepRecordVerdict::Other(other) => StepBackendOutcome::Other(other),
-            })
+                StepRecordVerdict::SharedOther(_) => {
+                    unreachable!("shared values are settled before backend conversion")
+                }
+            }),
         })
         .collect();
     let safety = safety_of(&records, &certification, hypotheses, replay_initial)?;
@@ -290,6 +460,39 @@ pub fn settle_step_records(
         safety,
         output_owner: certification.output_owner,
     })
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn settle_shared_other(original: SharedOtherBackendResult) -> StepSimulationSettlement {
+    let value = original.0;
+    let (basis, truth) = match value.native_value() {
+        TerminalValue::ProofView(_) => {
+            let Some((_, _effective_certification)) = value.proof_view() else {
+                unreachable!("a native proof view exposes its effective proof")
+            };
+            (SettlementBasis::DecisiveWitness, Truth::Satisfied)
+        }
+        TerminalValue::Inconclusive(_) => (SettlementBasis::Unsettled, Truth::Pending),
+        TerminalValue::Incomplete(_)
+        | TerminalValue::IncompleteShared(_)
+        | TerminalValue::Unsupported(_)
+        | TerminalValue::Failed
+        | TerminalValue::SpillStorageFailed(_)
+        | TerminalValue::ToolFailed(_) => (SettlementBasis::Unavailable, Truth::Unavailable),
+        TerminalValue::Proved { .. }
+        | TerminalValue::Refuted
+        | TerminalValue::Tested
+        | TerminalValue::Measured(_)
+        | TerminalValue::Declined { .. } => {
+            unreachable!("only other backend results use shared-other settlement")
+        }
+        TerminalValue::Shared(_) => unreachable!("native_value resolves shared wrappers"),
+    };
+    StepSimulationSettlement {
+        value,
+        basis,
+        truth,
+    }
 }
 
 /// The settlement of `row`.
@@ -313,7 +516,7 @@ fn safety_of(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepSafety, fsl_eval::simulation::ExpansionStop> {
+) -> Result<StepSafety, super::settle::ModelCheckSettlementError> {
     if let Some(row) = decisive_row(records, certification, hypotheses, replay_initial)? {
         return Ok(StepSafety::Settlement(settled(row)));
     }
@@ -323,7 +526,7 @@ fn safety_of(
     Ok(
         match records
             .iter()
-            .position(|record| !matches!(record.value, TerminalValue::Proved { .. }))
+            .position(|record| record.value.proof_view().is_none())
         {
             Some(index) => StepSafety::Record(index),
             None => StepSafety::Settlement(settled(proof_row(records, hypotheses))),
@@ -337,10 +540,10 @@ fn decisive_row(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<Option<Row>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Option<Row>, super::settle::ModelCheckSettlementError> {
     if records
         .first()
-        .is_some_and(|record| matches!(record.value, TerminalValue::Refuted))
+        .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
     {
         return Ok(Some(match replay_initial() {
             Ok(RefinementTraceSettlement::Reproduced { .. }) => {
@@ -352,7 +555,7 @@ fn decisive_row(
             Ok(RefinementTraceSettlement::Stopped(reached)) => {
                 Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
-            Err(refusal) => Row::refused(&refusal)?,
+            Err(refusal) => Row::refused(refusal)?,
         }));
     }
     if let Some((hypothesis, result)) = hypotheses
@@ -370,7 +573,7 @@ fn decisive_row(
     if records
         .iter()
         .skip(1)
-        .any(|record| matches!(record.value, TerminalValue::Refuted))
+        .any(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
     {
         return Ok(Some(Row::inconclusive(
             InconclusiveCause::InductionNotClosed {
@@ -378,11 +581,11 @@ fn decisive_row(
             },
         )));
     }
-    if let Some((rejection, _)) = &certification.rejected {
+    if let Some((rule, at, _)) = &certification.rejected {
         return Ok(Some(Row::inconclusive(
             InconclusiveCause::CertificateRejected {
-                rule: rejection.rule,
-                at: rejection.at.clone(),
+                rule: *rule,
+                at: at.clone(),
             },
         )));
     }
@@ -396,13 +599,9 @@ fn proof_row(records: &[StepSimulationSettlement], hypotheses: &[(NodeKey, Termi
         .map(|record| &record.value)
         .chain(hypotheses.iter().map(|(_, value)| value))
         .all(|value| {
-            matches!(
-                value,
-                TerminalValue::Proved {
-                    certification: Certification::Certified,
-                    ..
-                }
-            )
+            value
+                .proof_view()
+                .is_some_and(|(_, certification)| certification == Certification::Certified)
         });
     Row::proof(
         ProofBasis::Inductive {

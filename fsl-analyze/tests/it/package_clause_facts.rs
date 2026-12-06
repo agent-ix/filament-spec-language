@@ -615,7 +615,7 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         .result
         .expect("the existing package-only evaluator settles");
     match source.exit {
-        0 => assert_eq!(evaluation.verdict, WindowVerdict::Holds),
+        0 => assert!(matches!(evaluation.verdict, WindowVerdict::Holds)),
         10 => {
             assert!(matches!(evaluation.verdict, WindowVerdict::Violated { at } if at.index() == 0))
         }

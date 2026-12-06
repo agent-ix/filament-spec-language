@@ -138,7 +138,7 @@ pub enum TemporalCounterexampleReadRefusal {
 
 /// Why a typed task-product counterexample could not be replayed against its
 /// rebuilt product.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum TaskProductTraceReplayRefusal {
     /// The native claim does not select one release-backed task set in the
     /// checked source package.

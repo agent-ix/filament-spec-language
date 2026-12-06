@@ -379,6 +379,10 @@ fn reductions_respect_max_states_during_initial_admission() {
 #[trace("FR-161-AC-4")]
 #[test]
 fn concrete_constraint_and_partial_order_refutations_keep_the_unreduced_witness() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = count(&[infinite("always holds(x.v <= 0)")]);
     let atoms = || vec![atom(|v| Some(v <= 0))];
     let plain = run(&world, Some(0), atoms(), Reductions::default());
@@ -398,10 +402,13 @@ fn concrete_constraint_and_partial_order_refutations_keep_the_unreduced_witness(
             expected,
             "a concrete path must not be rebuilt"
         );
-        let record = world.settle_clause(0, atoms(), &outcome);
-        assert_eq!(record.value, TerminalValue::Refuted);
+        let record = world.settle_clause(0, atoms(), outcome, &mut output_owner);
+        assert!(matches!(
+            record.value.native_value(),
+            TerminalValue::Refuted
+        ));
         assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-        assert_eq!(record.counterexample.as_ref(), Some(expected));
+        assert_eq!(record.counterexample.as_deref(), Some(expected));
     }
 }
 
@@ -1054,15 +1061,18 @@ fn a_constraint_reports_real_violations_and_never_proves_past_its_boundary() {
     }
     let outcome = run(&world, Some(1), two(), constraint("Low"));
     assert_eq!(outcome.stats().product_states, 20);
-    assert_eq!(
+    assert!(matches!(
         outcome,
         ModelCheckOutcome::Reduction {
             cause: ReductionCause::ConstraintReached {
                 boundary_states: 12
             },
-            stats: outcome.stats(),
+            stats: RunStats {
+                product_states: 20,
+                ..
+            },
         }
-    );
+    ));
     let unconstrained = run(&world, Some(1), two(), Reductions::default());
     assert_eq!(path(&world, &unconstrained).last(), Some(&(3, 0, 0)));
     let deadlock = run(&world, None, Vec::new(), constraint("Low"));
@@ -1098,13 +1108,9 @@ fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
     };
     assert!(matches!(claimed.site.locus, UndefinedLocus::Atom(_)));
     assert_eq!(claimed.site.position, 2);
-    assert_eq!(
-        world.replay_clause(0, payload.clone()),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Undefined(claimed.clone()),
-            trace_position: payload.trace_position(),
-        }
-    );
+    assert!(matches!(world.replay_clause(0, payload.clone()),
+        ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+            if actual == claimed && trace_position == payload.trace_position()));
     let mut at_constraint = payload.clone();
     let mut constrained = claimed;
     constrained.site.locus = UndefinedLocus::Constraint("Odd".to_owned());
@@ -1167,13 +1173,9 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
         claimed.site.locus,
         UndefinedLocus::Constraint("Odd".to_owned())
     );
-    assert_eq!(
-        world.replay(counterexample.clone()),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Undefined(claimed.clone()),
-            trace_position: counterexample.trace_position(),
-        }
-    );
+    assert!(matches!(world.replay(counterexample.clone()),
+        ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+            if actual == *claimed && trace_position == counterexample.trace_position()));
     match world.run(
         Some(0),
         wide(),
@@ -1227,7 +1229,30 @@ fn a_constrained_run_is_deterministic() {
         vec![atom(|v| Some(v <= 2))],
         constraint("Low"),
     );
-    assert_eq!(first, second);
+    assert!(matches!(
+        first,
+        ModelCheckOutcome::Reduction {
+            cause: ReductionCause::ConstraintReached {
+                boundary_states: 12
+            },
+            stats: RunStats {
+                product_states: 20,
+                ..
+            },
+        }
+    ));
+    assert!(matches!(
+        second,
+        ModelCheckOutcome::Reduction {
+            cause: ReductionCause::ConstraintReached {
+                boundary_states: 12
+            },
+            stats: RunStats {
+                product_states: 20,
+                ..
+            },
+        }
+    ));
     assert!(matches!(
         first,
         ModelCheckOutcome::Reduction {
@@ -1301,7 +1326,36 @@ fn two_ac1_runs_have_equal_outcomes_and_counterexample_paths() {
         vec![atom(|v| Some(v <= 1))],
         constraint("Low"),
     );
-    assert_eq!(first, second, "repeating AC-1 gives an equal outcome");
+    assert!(
+        matches!(
+            first,
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::ConstraintReached {
+                    boundary_states: 12
+                },
+                stats: RunStats {
+                    product_states: 20,
+                    ..
+                },
+            }
+        ),
+        "first AC-1 outcome: {first:?}"
+    );
+    assert!(
+        matches!(
+            second,
+            ModelCheckOutcome::Reduction {
+                cause: ReductionCause::ConstraintReached {
+                    boundary_states: 12
+                },
+                stats: RunStats {
+                    product_states: 20,
+                    ..
+                },
+            }
+        ),
+        "repeated AC-1 outcome: {second:?}"
+    );
     let first_path = path(&world, &first);
     let second_path = path(&world, &second);
     assert_eq!(
@@ -1477,10 +1531,9 @@ fn a_reduction_the_system_does_not_offer_settles_unsupported() {
             cause: ReductionCause::Unsupported { reduction },
             stats: RunStats::default(),
         };
-        let record = settle(&world, &outcome);
-        assert_eq!(
-            record.value,
-            TerminalValue::Unsupported(UnavailabilityCause::UnsupportedReduction { reduction })
+        let record = settle(&world, outcome);
+        assert!(
+            matches!(record.value, TerminalValue::Unsupported(UnavailabilityCause::UnsupportedReduction { reduction: actual }) if actual == reduction)
         );
         assert_eq!(record.label, ResultLabel::Unsupported);
         assert_eq!(record.value.category(), Category::Unsupported);
@@ -1508,14 +1561,14 @@ fn model_hooks_answer_and_simulation_stays_unreduced() {
         ));
     }
     assert!(system.canonical(state, &group(&[&["a", "b"]])).is_some());
-    assert_eq!(
+    assert!(matches!(
         system.holds_constraint(state, "Low"),
         Some(Ok(ConstraintValue::Holds))
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         system.holds_constraint(state, "Started"),
         Some(Ok(ConstraintValue::Boundary))
-    );
+    ));
     for symmetric in [true, false] {
         let world = cycle(symmetric, &[[0, 0, 0]], &[]);
         let system = world.system();
@@ -1553,7 +1606,7 @@ fn boundary_states_count_toward_max_states() {
             limits,
         )
         .expect("checked");
-    assert_eq!(
+    assert!(matches!(
         outcome,
         ModelCheckOutcome::Stopped {
             cause: IncompleteCause::ResourceExhausted,
@@ -1561,14 +1614,21 @@ fn boundary_states_count_toward_max_states() {
                 limit: ModelCheckLimit::MaxStates,
                 value: 5
             }),
-            stats: outcome.stats(),
+            stats: RunStats {
+                product_states: 5,
+                ..
+            },
         }
-    );
+    ));
     assert_eq!(outcome.stats().product_states, 5);
 }
 
 /// FR-127's map over a reduced outcome of `world`'s subject.
-fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckRecord {
+fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRecord {
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
@@ -1580,8 +1640,9 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause"),
+        &mut output_admission,
         &Cancel::new(),
-        |_| panic!("a reduced outcome settles without a replay"),
+        |_, _| panic!("a reduced outcome settles without a replay"),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -1610,20 +1671,15 @@ fn reduced_outcomes_settle_through_the_one_map() {
         vec![atom(|v| Some(v <= 2))],
         symmetry(&[&["a", "b", "c"]]),
     );
-    let record = settle(&world, &outcome);
-    assert_eq!(
-        record.value,
-        TerminalValue::Proved {
-            basis: ProofBasis::Reduced {
-                reductions: vec![AppliedReduction::Symmetry {
-                    groups: vec![class(&counters(), &["a", "b", "c"])],
-                    orbit: keys(&["a", "b", "c"]),
-                    stabiliser: vec![class(&counters(), &["b", "c"])],
-                }],
-            },
-            certification: Certification::Uncertified,
-        }
-    );
+    let record = settle(&world, outcome);
+    assert!(matches!(&record.value, TerminalValue::Proved {
+        basis: ProofBasis::Reduced { reductions: actual },
+        certification: Certification::Uncertified,
+    } if actual == &vec![AppliedReduction::Symmetry {
+        groups: vec![class(&counters(), &["a", "b", "c"])],
+        orbit: keys(&["a", "b", "c"]),
+        stabiliser: vec![class(&counters(), &["b", "c"])],
+    }]));
     assert_eq!(record.label, ResultLabel::Proved);
     assert_eq!(record.basis, SettlementBasis::ClosedScope);
     assert_eq!(record.value.category(), Category::Success);
@@ -1634,40 +1690,35 @@ fn reduced_outcomes_settle_through_the_one_map() {
         vec![atom(|v| Some(v == 0))],
         partial_order(),
     );
-    let record = settle(&bounded, &refused);
-    assert_eq!(
+    let record = settle(&bounded, refused);
+    assert!(matches!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReductionNotPreserving {
             reduction: ReductionKind::PartialOrder,
             form: PropertyForm::BoundedMltl,
         })
-    );
+    ));
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert_eq!(record.basis, SettlementBasis::Unsettled);
 
     let broken = cycle(true, &[[1, 0, 0]], &[]);
     let outcome = run(&broken, None, Vec::new(), symmetry(&[&["a", "b", "c"]]));
-    let record = settle(&broken, &outcome);
-    assert_eq!(
-        record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::SymmetryBroken {
-            population: counters(),
-            cause: SymmetryBrokenCause::InitialStatesNotClosed {
-                initial: 0,
-                generator: swap("a", "b"),
-            },
-        })
+    let record = settle(&broken, outcome);
+    assert!(
+        matches!(&record.value, TerminalValue::Inconclusive(InconclusiveCause::SymmetryBroken {
+        population, cause: SymmetryBrokenCause::InitialStatesNotClosed { initial: 0, generator },
+    }) if population == &counters() && generator == &swap("a", "b"))
     );
     assert_eq!(record.value.category(), Category::Inconclusive);
 
     let counted = count(&[]);
     let outcome = run(&counted, None, Vec::new(), constraint("Low"));
-    assert_eq!(
-        settle(&counted, &outcome).value,
+    assert!(matches!(
+        settle(&counted, outcome).value,
         TerminalValue::Inconclusive(InconclusiveCause::ConstraintReached {
             boundary_states: 12
         })
-    );
+    ));
 }
 
 /// FR-160-AC-2 (TC-584): the `Wide` constraint proves the full finite subject
@@ -1684,22 +1735,26 @@ fn a_constraint_only_proof_is_exhaustive_and_constraint_reached_wins_over_the_ho
     let wide = wide
         .model_check
         .expect("the analyze record has its model result");
-    assert_eq!(
+    assert!(matches!(
         wide.value,
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
-            certification: Certification::Uncertified,
+            certification: Certification::Uncertified
         }
-    );
+    ));
     assert_eq!(wide.method, "explicit-state (constraint: Wide)");
 
     let low = world.analyze_clause(1, vec![atom(|v| Some(v <= 2))], constraint("Low"), Some(2));
     let low = low
         .model_check
         .expect("the analyze record has its model result");
-    assert_eq!(
-        low.value,
-        TerminalValue::Inconclusive(InconclusiveCause::ConstraintReached { boundary_states: 3 }),
+    assert!(
+        matches!(
+            low.value,
+            TerminalValue::Inconclusive(InconclusiveCause::ConstraintReached {
+                boundary_states: 3
+            })
+        ),
         "the boundary states at depth two take precedence over the horizon"
     );
     assert_eq!(low.method, "explicit-state (constraint: Low)");
@@ -1720,10 +1775,10 @@ fn a_symmetry_run_to_its_horizon_settles_bound_reached() {
             ModelCheckLimits::default(),
         )
         .expect("checked");
-    assert_eq!(
-        settle(&world, &outcome).value,
+    assert!(matches!(
+        settle(&world, outcome).value,
         TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 })
-    );
+    ));
 }
 
 /// FR-160-AC-5: over the annotated §7.1 subject
@@ -1735,6 +1790,10 @@ fn a_symmetry_run_to_its_horizon_settles_bound_reached() {
 #[trace("TC-588", "FR-160-AC-5")]
 #[test]
 fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = cycle(
         true,
         &[[0, 0, 0]],
@@ -1762,24 +1821,24 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
         );
         let positions = world.positions(counterexample);
         assert_eq!(positions.last().map(|state| value(state, "a")), Some(2));
-        assert_eq!(
-            world.replay_clause(0, counterexample.clone()),
-            ModelTraceSettlement::Reproduced {
-                value: ModelTraceValue::Undefined(evaluation.clone()),
-                trace_position: counterexample.trace_position(),
-            }
-        );
+        assert!(matches!(world.replay_clause(0, counterexample.clone()),
+            ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+                if actual == *evaluation && trace_position == counterexample.trace_position()));
     }
-    let (record, replay_calls) = world.settle_clause_with_replay_count(0, undefined(), &reduced);
+    let (record, replay_calls) =
+        world.settle_clause_with_replay_count(0, undefined(), reduced, &mut output_owner);
     assert_eq!(replay_calls, 1, "the settlement replay callback runs once");
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(
+        record.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
     assert_eq!(record.method, "explicit-state");
     let settled_witness = record
         .counterexample
         .expect("refutation retains replayed witness");
-    assert_eq!(settled_witness, *violation(&unreduced));
+    assert_eq!(settled_witness.as_ref(), violation(&unreduced));
 }
 
 /// FR-161's start and step rules on a prefix through moved keys: the
@@ -1799,13 +1858,13 @@ fn a_reduced_prefix_concretises_to_a_subject_path() {
     assert_eq!(states.len(), 7);
     assert_eq!(states.first(), Some(&(0, 0, 0)));
     assert_eq!(states.last(), Some(&(2, 2, 2)));
-    assert_eq!(
+    assert!(matches!(
         world.replay(violation(&reduced).clone()),
         ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
-            trace_position: None,
+            trace_position: None
         }
-    );
+    ));
     let unreduced = run(&world, None, Vec::new(), Reductions::default());
     assert_eq!(violation(&unreduced).prefix.len(), 6);
     assert!(reduced.stats().product_states < unreduced.stats().product_states);

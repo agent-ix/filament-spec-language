@@ -13,15 +13,24 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 fn produce(world: &World, name: &str) -> Vec<u8> {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            fsl_foundation::RequestIndex::new(0),
-            world.request(name, fsl_replay::ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                fsl_foundation::RequestIndex::new(0),
+                world.request(name, fsl_replay::ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     records[0]
         .terminal()
         .and_then(|t| t.exact_certificate_document())
@@ -55,6 +64,16 @@ fn model(op: &str, target: &str) -> Model {
         body:format!("pre A using v on M::Item::a {{ self.phase = 0 }}\npost AD using v on M::Item::a {{ {post} }}\npre B using v on M::Item::b {{ self.phase = 0 }}\npost BD using v on M::Item::b {{ {post} }}\npre After using v on M::Item::after {{ self.phase = 1 or self.phase = 3 }}\npost AfterD using v on M::Item::after {{ self.phase - (if pre(self.phase) = 1 then 3 else 1) = 0 }}\n{zero_mod}random Item::a(outcome) ~ {{ 0: 5, 1: 2, 2: 3 }};\nrandom Item::b(outcome) ~ {{ 0: 5, 1: 4, 2: 1 }};\nterminal Stop using v on M when {{ self.phase = 2 }};\nprobabilistic Likely using inf on M over (x: M::Item) under every scheduler on origin {{ probability {op} {threshold} [ eventually holds({target}) ] }}\n"),
         initial:serde_json::json!({"phase":{"integer":"0"}}),
     }
+}
+
+fn assert_cancelled<T: std::fmt::Debug>(
+    result: Result<T, ProbabilityDocumentError>,
+    expected: CancelCause,
+) {
+    let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
+        panic!("expected cancellation {expected:?}, got {result:?}");
+    };
+    assert_eq!(actual, expected);
 }
 pub(super) fn world(op: &str, target: &str) -> World {
     World::new(&model(op, target))
@@ -119,7 +138,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "{phase:?}");
-            assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
+            assert_cancelled(result, cause);
         }
     }
     for tiny in [0, 1, 128] {
@@ -153,7 +172,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
             &mut probe,
         );
         assert!(probe.has_reached(P::ZeroSupport));
-        assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause)));
+        assert_cancelled(result, cause);
     }
     let result = subject.check_cyclic_mdp_with_identity(
         claims,

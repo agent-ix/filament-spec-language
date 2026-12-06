@@ -58,12 +58,756 @@ pub(crate) mod replay_route_rules;
 
 pub(crate) const AB: &[&str] = &["a", "b"];
 
-pub(crate) fn run(request: StateGraphRequest<'_>) -> StateGraphRun {
-    check_state_graph(request, &Cancel::new()).expect("the subject is checked")
+pub(crate) fn run(
+    request: StateGraphRequest<'_>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> StateGraphRun {
+    check_state_graph(request, output_owner, &Cancel::new()).expect("the subject is checked")
+}
+
+// These assertions inspect native fields; they do not supply Eq on runtime carriers.
+pub(crate) fn assert_incomplete_fields(
+    actual: &IncompleteCause,
+    expected: &IncompleteCause,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    if let (Some(actual), Some(expected)) = (actual.semantic_cause(), expected.semantic_cause()) {
+        assert!(
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
+                actual, expected, owner
+            )
+            .expect("the same request funds typed cause comparison")
+        );
+        return;
+    }
+    match (actual, expected) {
+        (IncompleteCause::TimedOut, IncompleteCause::TimedOut)
+        | (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted)
+        | (IncompleteCause::UnresolvedDynamics, IncompleteCause::UnresolvedDynamics)
+        | (IncompleteCause::CertificateUnchecked, IncompleteCause::CertificateUnchecked)
+        | (
+            IncompleteCause::RouteUnavailableRegionMdp,
+            IncompleteCause::RouteUnavailableRegionMdp,
+        ) => {}
+        (
+            IncompleteCause::Cancelled { source: actual },
+            IncompleteCause::Cancelled { source: expected },
+        ) => assert_eq!(actual, expected),
+        (
+            IncompleteCause::LimitReached {
+                limit: al,
+                value: av,
+                required: ar,
+            },
+            IncompleteCause::LimitReached {
+                limit: el,
+                value: ev,
+                required: er,
+            },
+        ) => {
+            assert_eq!(al, el);
+            assert_eq!(av, ev);
+            assert_eq!(ar, er);
+        }
+        (
+            IncompleteCause::PrecisionBudget {
+                lower: al,
+                upper: au,
+            },
+            IncompleteCause::PrecisionBudget {
+                lower: el,
+                upper: eu,
+            },
+        ) => {
+            assert_eq!(
+                al.value()
+                    .compare_with_funding(el.value(), &mut |charge| owner
+                        .admit_value_funding(charge))
+                    .expect("the parent owner admits exact endpoint comparison"),
+                std::cmp::Ordering::Equal
+            );
+            assert_eq!(
+                au.value()
+                    .compare_with_funding(eu.value(), &mut |charge| owner
+                        .admit_value_funding(charge))
+                    .expect("the parent owner admits exact endpoint comparison"),
+                std::cmp::Ordering::Equal
+            );
+        }
+        (
+            IncompleteCause::IdleTailUndecided(actual),
+            IncompleteCause::IdleTailUndecided(expected),
+        ) => {
+            assert_eq!(actual.state, expected.state);
+            assert_eq!(actual.reason, expected.reason);
+        }
+        _ => panic!("the native incomplete variants must match"),
+    }
+}
+
+pub(crate) fn assert_end_fields(
+    actual: &RunEnd,
+    expected: &RunEnd,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    fn stopped(end: &RunEnd) -> Option<(&IncompleteCause, &Option<ReachedLimit>)> {
+        match end {
+            RunEnd::Completed => None,
+            RunEnd::Stopped { cause, limit } => Some((cause, limit)),
+            RunEnd::StoppedShared { cause, limit } => Some((cause.as_ref(), limit)),
+        }
+    }
+    match (stopped(actual), stopped(expected)) {
+        (None, None) => {}
+        (Some((actual, al)), Some((expected, el))) => {
+            assert_eq!(al, el);
+            assert_incomplete_fields(actual, expected, owner);
+        }
+        _ => panic!("completed and stopped ends must remain distinct"),
+    }
+}
+
+pub(crate) fn assert_terminal_fields(
+    actual: &TerminalValue,
+    expected: &TerminalValue,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_replay::InconclusiveCause as Cause;
+    match (actual.incomplete_cause(), expected.incomplete_cause()) {
+        (Some(actual), Some(expected)) => {
+            assert_incomplete_fields(actual, expected, owner);
+            return;
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            panic!("only an incomplete value may carry an incomplete cause")
+        }
+        (None, None) => {}
+    }
+    match (actual.native_value(), expected.native_value()) {
+        (
+            TerminalValue::Proved {
+                basis: ab,
+                certification: ac,
+            },
+            TerminalValue::Proved {
+                basis: eb,
+                certification: ec,
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(ac, ec);
+        }
+        (TerminalValue::Refuted, TerminalValue::Refuted)
+        | (TerminalValue::Failed, TerminalValue::Failed)
+        | (TerminalValue::Tested, TerminalValue::Tested) => {}
+        (TerminalValue::Inconclusive(actual), TerminalValue::Inconclusive(expected)) => {
+            match (actual, expected) {
+                (Cause::NoInitialState, Cause::NoInitialState)
+                | (Cause::NoInstance, Cause::NoInstance)
+                | (Cause::UndecidedSuccessor, Cause::UndecidedSuccessor) => {}
+                (
+                    Cause::BoundReached { depth: actual },
+                    Cause::BoundReached { depth: expected },
+                ) => assert_eq!(actual, expected),
+                (
+                    Cause::ConstraintReached {
+                        boundary_states: actual,
+                    },
+                    Cause::ConstraintReached {
+                        boundary_states: expected,
+                    },
+                ) => assert_eq!(actual, expected),
+                (
+                    Cause::WellDefinednessUnchecked { sources: actual },
+                    Cause::WellDefinednessUnchecked { sources: expected },
+                ) => assert_eq!(actual, expected),
+                (
+                    Cause::StateGraphReductionNotPreserving {
+                        reduction: ar,
+                        form: af,
+                    },
+                    Cause::StateGraphReductionNotPreserving {
+                        reduction: er,
+                        form: ef,
+                    },
+                ) => {
+                    assert_eq!(ar, er);
+                    assert_eq!(af, ef);
+                }
+                (
+                    Cause::CertificateRejected { rule: ar, at: aa },
+                    Cause::CertificateRejected { rule: er, at: ea },
+                ) => {
+                    assert_eq!(ar, er);
+                    assert_graph_locus_fields(aa.as_locus(), ea.as_locus());
+                }
+                _ => panic!("the native inconclusive fields must match the authored control"),
+            }
+        }
+        _ => panic!("the native terminal variant must match the authored control"),
+    }
+}
+
+pub(crate) fn assert_outcome_fields(
+    actual: &StateGraphOutcome,
+    expected: &StateGraphOutcome,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (
+            StateGraphOutcome::Witnessed {
+                paths: ap,
+                certificate: ac,
+            },
+            StateGraphOutcome::Witnessed {
+                paths: ep,
+                certificate: ec,
+            },
+        ) => {
+            assert_eq!(ap, ep);
+            assert_eq!(ac, ec);
+        }
+        (
+            StateGraphOutcome::WitnessedUnchecked {
+                paths: ap,
+                end: ae,
+                open: ao,
+            },
+            StateGraphOutcome::WitnessedUnchecked {
+                paths: ep,
+                end: ee,
+                open: eo,
+            },
+        ) => {
+            assert_eq!(ap, ep);
+            assert_eq!(ao, eo);
+            assert_end_fields(ae, ee, owner);
+        }
+        (
+            StateGraphOutcome::Trapped { stem: actual },
+            StateGraphOutcome::Trapped { stem: expected },
+        ) => assert_eq!(actual, expected),
+        (
+            StateGraphOutcome::PathPair {
+                stem: as_,
+                first: af,
+                second: at,
+            },
+            StateGraphOutcome::PathPair {
+                stem: es,
+                first: ef,
+                second: et,
+            },
+        ) => {
+            assert_eq!(as_, es);
+            assert_eq!(af, ef);
+            assert_eq!(at, et);
+        }
+        (
+            StateGraphOutcome::Holds {
+                certificate: actual,
+            },
+            StateGraphOutcome::Holds {
+                certificate: expected,
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            StateGraphOutcome::HoldsReduced {
+                reductions: ar,
+                witnesses: aw,
+            },
+            StateGraphOutcome::HoldsReduced {
+                reductions: er,
+                witnesses: ew,
+            },
+        ) => {
+            assert_eq!(ar, er);
+            assert_eq!(aw, ew);
+        }
+        (
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: ab,
+                fingerprint_seed: as_,
+                fingerprint_key_inputs: ai,
+            },
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: eb,
+                fingerprint_seed: es,
+                fingerprint_key_inputs: ei,
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(as_, es);
+            assert_eq!(ai, ei);
+        }
+        (
+            StateGraphOutcome::ReductionNotPreserving {
+                reduction: ar,
+                form: af,
+            },
+            StateGraphOutcome::ReductionNotPreserving {
+                reduction: er,
+                form: ef,
+            },
+        ) => {
+            assert_eq!(ar, er);
+            assert_eq!(af, ef);
+        }
+        (
+            StateGraphOutcome::NoDecision { end: ae, open: ao },
+            StateGraphOutcome::NoDecision { end: ee, open: eo },
+        ) => {
+            assert_eq!(ao, eo);
+            assert_end_fields(ae, ee, owner);
+        }
+        (
+            StateGraphOutcome::Undefined {
+                stem: as_,
+                undefined: au,
+            },
+            StateGraphOutcome::Undefined {
+                stem: es,
+                undefined: eu,
+            },
+        ) => {
+            assert_eq!(as_, es);
+            assert_eq!(au, eu);
+        }
+        (StateGraphOutcome::NoInitialState, StateGraphOutcome::NoInitialState)
+        | (StateGraphOutcome::NoInstance, StateGraphOutcome::NoInstance) => {}
+        _ => panic!("the native state-graph decision variant must match"),
+    }
+}
+
+pub(crate) fn assert_item_fields(
+    actual: &[Vec<fsl_replay::StateGraphInstanceOutcome>],
+    expected: &[Vec<fsl_replay::StateGraphInstanceOutcome>],
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert_eq!(actual.over, expected.over);
+            assert_eq!(actual.sampled, expected.sampled);
+            assert_eq!(actual.walks_stopped, expected.walks_stopped);
+            assert_eq!(actual.boundary_states, expected.boundary_states);
+            assert_outcome_fields(&actual.outcome, &expected.outcome, owner);
+        }
+    }
+}
+
+pub(crate) fn assert_graph_fields(
+    actual: &fsl_analyze::model_check::ExploredStateGraph,
+    expected: &fsl_analyze::model_check::ExploredStateGraph,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_eval::simulation::model::{ClauseOutcome, PredicateReading};
+    assert_eq!(actual.nodes.len(), expected.nodes.len());
+    for (actual, expected) in actual.nodes.iter().zip(&expected.nodes) {
+        assert_eq!(actual.key, expected.key);
+        assert_eq!(actual.identity, expected.identity);
+        assert_eq!(actual.depth, expected.depth);
+        assert_eq!(actual.labels.len(), expected.labels.len());
+        for (actual, expected) in actual.labels.iter().zip(&expected.labels) {
+            assert_eq!(actual.item, expected.item);
+            assert_eq!(actual.instance, expected.instance);
+            assert_eq!(actual.role, expected.role);
+            match (&actual.reading, &expected.reading) {
+                (PredicateReading::True, PredicateReading::True)
+                | (PredicateReading::False, PredicateReading::False) => {}
+                (
+                    PredicateReading::Undefined {
+                        cause: ac,
+                        location: al,
+                    },
+                    PredicateReading::Undefined {
+                        cause: ec,
+                        location: el,
+                    },
+                ) => {
+                    assert_eq!(ac, ec);
+                    assert_eq!(al, el);
+                }
+                (PredicateReading::Refused(actual), PredicateReading::Refused(expected)) => {
+                    match (actual.as_ref(), expected.as_ref()) {
+                        (
+                            ClauseOutcome::Allocation {
+                                requested: ar,
+                                location: al,
+                            },
+                            ClauseOutcome::Allocation {
+                                requested: er,
+                                location: el,
+                            },
+                        ) => {
+                            assert_eq!(ar, er);
+                            assert_eq!(al, el);
+                        }
+                        (
+                            ClauseOutcome::KernelUndefined(actual),
+                            ClauseOutcome::KernelUndefined(expected),
+                        ) => assert_eq!(actual, expected),
+                        (
+                            ClauseOutcome::KernelRefused(actual),
+                            ClauseOutcome::KernelRefused(expected),
+                        ) => assert_eq!(actual, expected),
+                        (
+                            ClauseOutcome::FamilyUndefined(actual),
+                            ClauseOutcome::FamilyUndefined(expected),
+                        ) => assert_eq!(actual, expected),
+                        (
+                            ClauseOutcome::FamilyRefused(actual),
+                            ClauseOutcome::FamilyRefused(expected),
+                        )
+                        | (ClauseOutcome::Stopped(actual), ClauseOutcome::Stopped(expected)) => {
+                            assert_eq!(actual, expected)
+                        }
+                        (
+                            ClauseOutcome::Incomplete(actual),
+                            ClauseOutcome::Incomplete(expected),
+                        ) => {
+                            assert_eq!(actual, expected)
+                        }
+                        (ClauseOutcome::NotBoolean, ClauseOutcome::NotBoolean) => {}
+                        (
+                            ClauseOutcome::FamilyIncomplete(actual),
+                            ClauseOutcome::FamilyIncomplete(expected),
+                        ) => assert!(
+                        fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
+                            actual, expected, owner
+                        )
+                        .expect("the parent owner funds exact clause-cause comparison")
+                    ),
+                        _ => panic!("the native predicate refusal variants must match"),
+                    }
+                }
+                _ => panic!("the native predicate reading variants must match"),
+            }
+        }
+    }
+    assert_eq!(actual.edges, expected.edges);
+    assert_eq!(actual.open, expected.open);
+    assert_eq!(actual.stats, expected.stats);
+    assert_eq!(actual.fingerprint, expected.fingerprint);
+    assert_eq!(actual.transitions(), expected.transitions());
+    assert_eq!(actual.initial(), expected.initial());
+    let handles = actual
+        .initial()
+        .iter()
+        .copied()
+        .chain(
+            actual
+                .edges
+                .iter()
+                .flat_map(|edge| [edge.source, edge.target]),
+        )
+        .chain(actual.open.keys().copied());
+    for node in handles {
+        assert_eq!(
+            actual.outgoing(node).count(),
+            expected.outgoing(node).count()
+        );
+        for (actual, expected) in actual.outgoing(node).zip(expected.outgoing(node)) {
+            assert_eq!(actual, expected);
+        }
+    }
+    assert_end_fields(&actual.end, &expected.end, owner);
+}
+
+pub(crate) fn assert_model_outcome_fields(
+    actual: &fsl_replay::ModelCheckOutcome,
+    expected: &fsl_replay::ModelCheckOutcome,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_replay::ModelCheckOutcome as Outcome;
+    assert_eq!(actual.stats(), expected.stats());
+    match (actual, expected) {
+        (
+            Outcome::Holds {
+                certificate: actual,
+                ..
+            },
+            Outcome::Holds {
+                certificate: expected,
+                ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::HoldsReduced {
+                reductions: actual, ..
+            },
+            Outcome::HoldsReduced {
+                reductions: expected,
+                ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::FingerprintComplete {
+                fingerprint_bits: ab,
+                fingerprint_seed: as_,
+                fingerprint_key_inputs: ai,
+                ..
+            },
+            Outcome::FingerprintComplete {
+                fingerprint_bits: eb,
+                fingerprint_seed: es,
+                fingerprint_key_inputs: ei,
+                ..
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(as_, es);
+            assert_eq!(ai, ei);
+        }
+        (
+            Outcome::Reduction { cause: actual, .. },
+            Outcome::Reduction {
+                cause: expected, ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Memory { cause: actual, .. },
+            Outcome::Memory {
+                cause: expected, ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::RecoveryView {
+                predicate: actual, ..
+            },
+            Outcome::RecoveryView {
+                predicate: expected,
+                ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Violated {
+                counterexample: actual,
+                ..
+            },
+            Outcome::Violated {
+                counterexample: expected,
+                ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::RefutedIgnoringConstraints { .. },
+            Outcome::RefutedIgnoringConstraints { .. },
+        ) => {}
+        (
+            Outcome::BoundReached { depth: actual, .. },
+            Outcome::BoundReached {
+                depth: expected, ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Undecided { cause: actual, .. },
+            Outcome::Undecided {
+                cause: expected, ..
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            Outcome::Stopped {
+                cause: actual,
+                limit: al,
+                ..
+            },
+            Outcome::Stopped {
+                cause: expected,
+                limit: el,
+                ..
+            },
+        ) => {
+            assert_eq!(al, el);
+            assert_incomplete_fields(actual, expected, owner);
+        }
+        (
+            Outcome::StoppedShared {
+                cause: actual,
+                limit: al,
+                ..
+            },
+            Outcome::StoppedShared {
+                cause: expected,
+                limit: el,
+                ..
+            },
+        ) => {
+            assert_eq!(al, el);
+            assert_incomplete_fields(actual, expected, owner);
+        }
+        (
+            Outcome::Stopped {
+                cause: actual,
+                limit: al,
+                ..
+            },
+            Outcome::StoppedShared {
+                cause: expected,
+                limit: el,
+                ..
+            },
+        )
+        | (
+            Outcome::StoppedShared {
+                cause: expected,
+                limit: el,
+                ..
+            },
+            Outcome::Stopped {
+                cause: actual,
+                limit: al,
+                ..
+            },
+        ) => {
+            assert_eq!(al, el);
+            assert_incomplete_fields(actual, expected, owner);
+        }
+        _ => panic!("the native model outcome variants must match"),
+    }
+}
+
+pub(crate) fn assert_run_fields(
+    actual: &StateGraphRun,
+    expected: &StateGraphRun,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_graph_fields(&actual.graph, &expected.graph, owner);
+    assert_item_fields(&actual.items, &expected.items, owner);
+    assert_eq!(actual.seed, expected.seed);
+    assert_eq!(actual.phase_zero_started, expected.phase_zero_started);
+    assert_eq!(actual.exploration_started, expected.exploration_started);
+    assert_eq!(
+        actual.fingerprint_key_inputs,
+        expected.fingerprint_key_inputs
+    );
+    match (&actual.deadlock, &expected.deadlock) {
+        (Some(actual), Some(expected)) => assert_model_outcome_fields(actual, expected, owner),
+        (None, None) => {}
+        _ => panic!("the deadlock item presence must match"),
+    }
+}
+
+pub(crate) fn assert_optional_end_fields(
+    actual: &Option<RunEnd>,
+    expected: &Option<RunEnd>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (Some(actual), Some(expected)) => assert_end_fields(actual, expected, owner),
+        (None, None) => {}
+        _ => panic!("the native terminal end presence must match"),
+    }
+}
+
+pub(crate) fn assert_deadlock_fields(
+    actual: &Option<ModelCheckOutcome>,
+    expected: &Option<ModelCheckOutcome>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (Some(actual), Some(expected)) => assert_model_outcome_fields(actual, expected, owner),
+        (None, None) => {}
+        _ => panic!("the native deadlock outcome presence must match"),
+    }
+}
+
+pub(crate) fn assert_graph_locus_fields(
+    actual: &fsl_replay::CertificateLocus,
+    expected: &fsl_replay::CertificateLocus,
+) {
+    use fsl_replay::CertificateLocus as Locus;
+    match (actual, expected) {
+        (Locus::ModelKey(actual), Locus::ModelKey(expected))
+        | (Locus::ModelState(actual), Locus::ModelState(expected)) => assert_eq!(actual, expected),
+        (Locus::Entry { index: actual }, Locus::Entry { index: expected }) => {
+            assert_eq!(actual, expected)
+        }
+        (Locus::Query { part: actual }, Locus::Query { part: expected }) => {
+            assert_eq!(actual, expected)
+        }
+        _ => panic!("the graph certificate rule must retain its complete typed locus"),
+    }
+}
+
+pub(crate) fn assert_certificate_fields(
+    actual: &fsl_replay::TemporalCertificateCheck,
+    expected: &fsl_replay::TemporalCertificateCheck,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_replay::TemporalCertificateCheck as Check;
+    match (actual, expected) {
+        (Check::Accepted, Check::Accepted) => {}
+        (Check::Rejected(actual), Check::Rejected(expected)) => {
+            assert_eq!(actual.rule, expected.rule);
+            assert_graph_locus_fields(&actual.at, &expected.at);
+        }
+        (Check::Stopped(actual), Check::Stopped(expected)) => {
+            assert_incomplete_fields(actual, expected, owner)
+        }
+        (Check::FamilyIncomplete(actual), Check::FamilyIncomplete(expected)) => assert!(
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
+                actual, expected, owner
+            )
+            .expect("the parent owner funds exact checker-cause comparison")
+        ),
+        (
+            Check::MemoryBoundReached {
+                bound: ab,
+                states: ac,
+            },
+            Check::MemoryBoundReached {
+                bound: eb,
+                states: ec,
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(ac, ec);
+        }
+        (
+            Check::InstanceBoundReached {
+                bound: ab,
+                states: ac,
+            },
+            Check::InstanceBoundReached {
+                bound: eb,
+                states: ec,
+            },
+        ) => {
+            assert_eq!(ab, eb);
+            assert_eq!(ac, ec);
+        }
+        _ => panic!("the native checker status must match its original control"),
+    }
 }
 
 pub(crate) fn system<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
     ModelSystem::new(world.subject(keys, UNLIMITED).simulation).expect("admits")
+}
+
+fn assert_sample_trace_fields(
+    system: &ModelSystem<'_>,
+    actual: &fsl_eval::simulation::Trace<
+        filament_semantic_value::model_transition::ModelTransition,
+        fsl_eval::simulation::model::ModelFinding,
+    >,
+    expected: &fsl_eval::simulation::Trace<
+        filament_semantic_value::model_transition::ModelTransition,
+        fsl_eval::simulation::model::ModelFinding,
+    >,
+) {
+    assert_eq!(actual.initial, expected.initial);
+    assert_eq!(actual.steps, expected.steps);
+    assert_eq!(actual.provenance, expected.provenance);
+    assert_eq!(actual.findings.len(), expected.findings.len());
+    for (actual, expected) in actual.findings.iter().zip(&expected.findings) {
+        assert_eq!(actual.state, expected.state);
+        assert_eq!(actual.depth, expected.depth);
+        assert!(system
+            .findings_equal(&actual.findings, &expected.findings)
+            .expect("the original model request funds complete typed finding comparison"));
+    }
 }
 
 /// Canonical expansion reuse preserves every draw, ordinal, state key,
@@ -111,7 +855,7 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
             |_, _| false,
         )
         .expect("keyed walk");
-        assert_eq!(keyed, ordinary);
+        assert_sample_trace_fields(&system, &keyed, &ordinary);
         assert_eq!(keyed.steps.len(), 12);
         assert_eq!(
             keyed.provenance.as_ref().expect("provenance").stopped,
@@ -171,7 +915,7 @@ fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
         .expect("ordinary walk");
         let keyed = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
             .expect("keyed walk");
-        assert_eq!(keyed, ordinary);
+        assert_sample_trace_fields(&system, &keyed, &ordinary);
         assert_eq!(keyed.steps.len(), 12);
         cancel.cancel(CancelCause::Requested);
         let stopped = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
@@ -245,11 +989,17 @@ fn game_and_job_state_graph_claims_check_at_s3() {
 #[trace("TC-592", "FR-167-AC-4")]
 #[test]
 fn partial_order_reduction_refuses_unique_path_before_expansion() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let job = job_world(false, false);
     let mut request = job.request(&["j"], vec![job.item("InOneWay")], no_samples());
     request.reductions.partial_order = true;
 
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     assert!(
         result.graph.nodes.is_empty(),
         "the refusal precedes expansion"
@@ -268,6 +1018,12 @@ fn partial_order_reduction_refuses_unique_path_before_expansion() {
 #[trace("TC-592", "FR-167-AC-4")]
 #[test]
 fn symmetry_reduction_refuses_unique_path_before_expansion() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::symmetric_config_world_over(
         "",
         "unique path Once using v over (c: Config::ConfigVersion) from (c.versionNumber = 0) to (c.versionNumber = 2);\n",
@@ -286,7 +1042,7 @@ fn symmetry_reduction_refuses_unique_path_before_expansion() {
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
 
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     assert!(
         result.graph.nodes.is_empty(),
         "the refusal precedes expansion"
@@ -305,6 +1061,12 @@ fn symmetry_reduction_refuses_unique_path_before_expansion() {
 #[trace("TC-592", "FR-167-AC-4")]
 #[test]
 fn partial_order_reduction_filters_claims_before_shared_exploration() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let job = job_world_with_claims(
         false,
         false,
@@ -317,7 +1079,7 @@ fn partial_order_reduction_filters_claims_before_shared_exploration() {
     );
     request.reductions.partial_order = true;
 
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     assert!(
         !result.graph.nodes.is_empty(),
         "the admitted claim explores"
@@ -341,11 +1103,17 @@ fn partial_order_reduction_filters_claims_before_shared_exploration() {
 #[trace("TC-592", "FR-167-AC-4")]
 #[test]
 fn partial_order_reduction_is_applied_by_the_state_graph_engine() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let mut request = world.request(AB, Vec::new(), no_samples());
     request.deadlock_freedom = true;
     request.reductions.partial_order = true;
-    let reduced = run(request);
+    let reduced = run(request, &mut graph_output_owner);
 
     assert!(matches!(
         reduced.deadlock,
@@ -361,6 +1129,12 @@ fn partial_order_reduction_is_applied_by_the_state_graph_engine() {
 #[trace("TC-593", "FR-168-AC-14")]
 #[test]
 fn possible_under_por_returns_holds_reduced_with_witnesses() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::config_world_over(
         "pre CanAdvance using v on Config::ConfigVersion::attemptUpdate { self.versionNumber < 2 }\n",
         "possible Anything using v { true }\n\
@@ -371,8 +1145,11 @@ fn possible_under_por_returns_holds_reduced_with_witnesses() {
     let mut request = world.request(&["a", "b", "c"], vec![world.item("Anything")], no_samples());
     request.reductions.partial_order = true;
 
-    let result = run(request);
-    let plain = run(world.request(&["a", "b", "c"], vec![world.item("Anything")], no_samples()));
+    let mut result = run(request, &mut graph_output_owner);
+    let plain = run(
+        world.request(&["a", "b", "c"], vec![world.item("Anything")], no_samples()),
+        &mut graph_output_owner,
+    );
     assert_eq!((plain.graph.stats.nodes, plain.graph.stats.edges), (27, 54));
     assert_eq!((result.graph.stats.nodes, result.graph.stats.edges), (7, 6));
     assert_eq!(
@@ -408,7 +1185,7 @@ fn possible_under_por_returns_holds_reduced_with_witnesses() {
         no_samples(),
     );
     always.reductions.partial_order = true;
-    let refused = run(always);
+    let refused = run(always, &mut graph_output_owner);
     assert!(
         refused.graph.nodes.is_empty(),
         "non-preserving POR refuses before expansion"
@@ -427,6 +1204,12 @@ fn possible_under_por_returns_holds_reduced_with_witnesses() {
 #[trace("TC-593", "FR-168-AC-14")]
 #[test]
 fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = por_reachestwo_world();
     let binding = ModelInstance {
         population: filament_checked::key::DeclarationKey {
@@ -459,12 +1242,15 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
         3,
         "the unreduced root has three enabled successors"
     );
-    let result = run(request);
-    let exhaustive = run(world.request(
-        &["a", "b", "c"],
-        vec![world.item("ReachesTwo")],
-        no_samples(),
-    ));
+    let mut result = run(request, &mut graph_output_owner);
+    let exhaustive = run(
+        world.request(
+            &["a", "b", "c"],
+            vec![world.item("ReachesTwo")],
+            no_samples(),
+        ),
+        &mut graph_output_owner,
+    );
     assert_eq!(
         (exhaustive.graph.stats.nodes, exhaustive.graph.stats.edges),
         (27, 54)
@@ -529,12 +1315,12 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
             witness.path.clone(),
             witness.source.clone(),
             &["a", "b", "c"],
+            &mut graph_output_owner,
         );
-        assert_eq!(
-            replay.settlement,
-            fsl_replay::GraphReplaySettlement::Reproduced,
-            "each returned path reproduces with its evaluated witness"
-        );
+        assert!(matches!(
+            &(replay.settlement),
+            fsl_replay::GraphReplaySettlement::Reproduced
+        ));
         assert_eq!(replay.evaluated_predicates, [(PredicateRole::Target, true)]);
     }
 }
@@ -544,6 +1330,12 @@ fn possible_reachestwo_for_one_binding_uses_the_por_ample_set() {
 #[trace("TC-592", "FR-167-AC-6")]
 #[test]
 fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::symmetric_config_world_over(
         "",
         REACHES_TWO,
@@ -566,12 +1358,15 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
 
-    let reduced = run(request);
-    let plain = run(world.request(
-        &["a", "b", "c"],
-        vec![world.item("ReachesTwo")],
-        no_samples(),
-    ));
+    let reduced = run(request, &mut graph_output_owner);
+    let plain = run(
+        world.request(
+            &["a", "b", "c"],
+            vec![world.item("ReachesTwo")],
+            no_samples(),
+        ),
+        &mut graph_output_owner,
+    );
     assert_eq!(reduced.graph.stats.nodes, 18);
     assert_eq!(plain.graph.stats.nodes, 27);
     assert_eq!(reduced.graph.stats.edges, 54);
@@ -646,12 +1441,12 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
             witness.path.clone(),
             witness.source.clone(),
             &["a", "b", "c"],
+            &mut graph_output_owner,
         );
-        assert_eq!(
-            replay.settlement,
-            fsl_replay::GraphReplaySettlement::Reproduced,
-            "each symmetric witness reproduces with its evaluated target"
-        );
+        assert!(matches!(
+            &(replay.settlement),
+            fsl_replay::GraphReplaySettlement::Reproduced
+        ));
         assert_eq!(replay.evaluated_predicates, [(PredicateRole::Target, true)]);
     }
 }
@@ -661,6 +1456,12 @@ fn symmetry_reduction_quotients_state_graph_and_marks_the_proof_reduced() {
 #[trace("TC-593", "FR-168-AC-14")]
 #[test]
 fn always_possible_under_symmetry_returns_holds_reduced_without_witnesses() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::symmetric_config_world_over(
         "",
         "always possible AlwaysReachesTwo using v over (c: Config::ConfigVersion) { c.versionNumber = 2 }\n",
@@ -683,7 +1484,7 @@ fn always_possible_under_symmetry_returns_holds_reduced_without_witnesses() {
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
 
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     let instance = &result.items[0][0];
     assert!(
         instance.over.is_some(),
@@ -727,6 +1528,12 @@ fn always_possible_under_symmetry_returns_holds_reduced_without_witnesses() {
 #[trace("TC-593", "FR-168-AC-14")]
 #[test]
 fn combined_reductions_are_reported_in_canonical_order() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::symmetric_config_world_over(
         "pre CanAdvance using v on Config::ConfigVersion::attemptUpdate { self.versionNumber < 2 }\n",
         "possible Anything using v { true }\n",
@@ -746,8 +1553,11 @@ fn combined_reductions_are_reported_in_canonical_order() {
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
 
-    let result = run(request);
-    let plain = run(world.request(&["a", "b", "c"], vec![world.item("Anything")], no_samples()));
+    let mut result = run(request, &mut graph_output_owner);
+    let plain = run(
+        world.request(&["a", "b", "c"], vec![world.item("Anything")], no_samples()),
+        &mut graph_output_owner,
+    );
     let mut symmetry_request =
         world.request(&["a", "b", "c"], vec![world.item("Anything")], no_samples());
     symmetry_request
@@ -760,7 +1570,7 @@ fn combined_reductions_are_reported_in_canonical_order() {
             },
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
-    let symmetry = run(symmetry_request);
+    let symmetry = run(symmetry_request, &mut graph_output_owner);
     assert_eq!((plain.graph.stats.nodes, plain.graph.stats.edges), (27, 54));
     assert_eq!(
         (symmetry.graph.stats.nodes, symmetry.graph.stats.edges),
@@ -782,12 +1592,12 @@ fn combined_reductions_are_reported_in_canonical_order() {
             witness.path.clone(),
             witness.source.clone(),
             &["a", "b", "c"],
+            &mut graph_output_owner,
         );
-        assert_eq!(
-            replay.settlement,
-            fsl_replay::GraphReplaySettlement::Reproduced,
-            "each combined-reduction witness reproduces with its evaluated target"
-        );
+        assert!(matches!(
+            &(replay.settlement),
+            fsl_replay::GraphReplaySettlement::Reproduced
+        ));
         assert_eq!(replay.evaluated_predicates, [(PredicateRole::Target, true)]);
     }
     assert!(matches!(
@@ -1052,11 +1862,17 @@ fn expected_steps(
 #[trace("TC-592", "FR-167-AC-1")]
 #[test]
 fn each_worked_example_explores_once_to_its_graph() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
     let items = vec![world.item("ReachesTwo"), world.item("ReachesThree")];
     let mut request = world.request(AB, items, no_samples());
     request.deadlock_freedom = true;
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     let (states, edges) = reachable(&world, AB);
     assert_eq!((states.len(), edges), (9, 18));
     assert_eq!(result.graph.nodes.len(), 9);
@@ -1070,7 +1886,11 @@ fn each_worked_example_explores_once_to_its_graph() {
     assert_eq!(result.graph.stats.nodes, 9);
     assert_eq!(result.graph.stats.edges, 18);
     assert!(result.graph.open.is_empty(), "{:?}", result.graph.open);
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let keys: BTreeSet<_> = result
         .graph
         .nodes
@@ -1080,7 +1900,10 @@ fn each_worked_example_explores_once_to_its_graph() {
     assert_eq!(keys, states.keys().cloned().collect());
 
     let game = game_world(false, false, CAN_STILL_WIN);
-    let result = run(game.request(&["g"], vec![game.item("CanStillWin")], no_samples()));
+    let mut result = run(
+        game.request(&["g"], vec![game.item("CanStillWin")], no_samples()),
+        &mut graph_output_owner,
+    );
     assert_eq!((result.graph.nodes.len(), result.graph.edges.len()), (4, 3));
     let (states, _) = reachable(&game, &["g"]);
     let phases: Vec<i64> = result
@@ -1100,7 +1923,10 @@ fn each_worked_example_explores_once_to_its_graph() {
     assert!(result.graph.open.is_empty());
 
     let job = job_world(false, false);
-    let result = run(job.request(&["j"], vec![job.item("InOneWay")], no_samples()));
+    let mut result = run(
+        job.request(&["j"], vec![job.item("InOneWay")], no_samples()),
+        &mut graph_output_owner,
+    );
     assert_eq!((result.graph.nodes.len(), result.graph.edges.len()), (5, 5));
     assert_eq!(reachable(&job, &["j"]).1, 5);
 }
@@ -1112,6 +1938,12 @@ fn each_worked_example_explores_once_to_its_graph() {
 #[trace("TC-592", "FR-167-AC-2")]
 #[test]
 fn a_horizon_and_a_state_limit_leave_their_nodes_open() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let at = |va, vb| {
         state_key_where(&world, AB, |state| {
@@ -1121,8 +1953,12 @@ fn a_horizon_and_a_state_limit_leave_their_nodes_open() {
     };
     let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
     request.max_depth = Some(1);
-    let result = run(request);
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    let mut result = run(request, &mut graph_output_owner);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let open: BTreeMap<StateKey, OpenCause> = result
         .graph
         .open
@@ -1151,8 +1987,12 @@ fn a_horizon_and_a_state_limit_leave_their_nodes_open() {
         vec![world.item("ReachesTwo")],
         max_states(no_samples(), 3),
     );
-    let result = run(request);
-    assert_eq!(result.graph.end, stopped_at(ModelCheckLimit::MaxStates, 3));
+    let mut result = run(request, &mut graph_output_owner);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(stopped_at(ModelCheckLimit::MaxStates, 3)),
+        &mut graph_output_owner,
+    );
     // (0, 0) expanded to (1, 0) and (0, 1); (1, 0)'s expansion found (2, 0)
     // with the state budget spent: it and (0, 1) were never fully expanded.
     assert_eq!(result.graph.nodes.len(), 3);
@@ -1173,11 +2013,24 @@ fn a_horizon_and_a_state_limit_leave_their_nodes_open() {
 #[trace("TC-592", "FR-167-AC-2")]
 #[test]
 fn an_undecided_contract_conjunction_leaves_only_its_node_open() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let guard = "post Guard using v on Config::ConfigVersion::attemptUpdate { \
                  quotient(2 - self.versionNumber) >= 1 }\n";
     let world = config_kernel_world_over(guard, REACHES_TWO, &["a"], &[vec![0]]);
-    let result = run(world.request(&["a"], vec![world.item("ReachesTwo")], no_samples()));
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    let mut result = run(
+        world.request(&["a"], vec![world.item("ReachesTwo")], no_samples()),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let (states, _) = reachable(&world, &["a"]);
     assert_eq!(result.graph.nodes.len(), states.len());
     let versions: Vec<i64> = result
@@ -1211,10 +2064,16 @@ fn an_undecided_contract_conjunction_leaves_only_its_node_open() {
 #[trace("TC-592", "FR-167-AC-3")]
 #[test]
 fn the_deadlock_item_and_the_subject_refusals() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let game = game_world(false, false, CAN_STILL_WIN);
     let mut request = game.request(&["g"], vec![game.item("CanStillWin")], no_samples());
     request.deadlock_freedom = true;
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     let mut foreign_edge = result.graph.edges[0].clone();
     foreign_edge.transition = usize::MAX;
     assert_eq!(result.graph.transition(&foreign_edge), None);
@@ -1232,7 +2091,7 @@ fn the_deadlock_item_and_the_subject_refusals() {
 
     let mut request = game.request(&["g"], Vec::new(), no_samples());
     request.deadlock_freedom = true;
-    let path_only = run(request);
+    let path_only = run(request, &mut graph_output_owner);
     assert!(path_only.graph.edges.is_empty());
     assert_eq!(path_only.graph.transition_count(), 3);
     assert_eq!(path_only.graph.stats.edges, 3);
@@ -1245,7 +2104,7 @@ fn the_deadlock_item_and_the_subject_refusals() {
     let cycling = game_world(false, true, "");
     let mut request = cycling.request(&["g"], Vec::new(), no_samples());
     request.deadlock_freedom = true;
-    let path_only = run(request);
+    let path_only = run(request, &mut graph_output_owner);
     assert_eq!(path_only.graph.stats.edges, 4);
     assert_eq!(path_only.graph.transition_count(), 3);
 
@@ -1256,9 +2115,13 @@ fn the_deadlock_item_and_the_subject_refusals() {
     );
     let mut request = empty.request(AB, vec![empty.item("ReachesTwo")], no_samples());
     request.deadlock_freedom = true;
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     for instance in &result.items[0] {
-        assert_eq!(instance.outcome, StateGraphOutcome::NoInitialState);
+        crate::state_graph::assert_outcome_fields(
+            &(instance.outcome),
+            &(StateGraphOutcome::NoInitialState),
+            &mut graph_output_owner,
+        );
     }
     assert!(matches!(
         result.deadlock,
@@ -1290,6 +2153,7 @@ fn the_deadlock_item_and_the_subject_refusals() {
     );
     let refusal = check_state_graph(
         world.request(&["c"], vec![world.item("Big")], no_samples()),
+        &mut graph_output_owner,
         &Cancel::new(),
     )
     .expect_err("an unbounded root refuses");
@@ -1304,10 +2168,25 @@ fn the_deadlock_item_and_the_subject_refusals() {
 #[trace("TC-592", "FR-167-AC-5")]
 #[test]
 fn the_explored_graph_is_a_function_of_the_request() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let game = game_world(false, false, CAN_STILL_WIN);
-    let once = || run(game.request(&["g"], vec![game.item("CanStillWin")], no_samples()));
+    let mut once = || {
+        run(
+            game.request(&["g"], vec![game.item("CanStillWin")], no_samples()),
+            &mut graph_output_owner,
+        )
+    };
     let (first, second) = (once(), once());
-    assert_eq!(first.graph, second.graph);
+    crate::state_graph::assert_graph_fields(
+        &(first.graph),
+        &(second.graph),
+        &mut graph_output_owner,
+    );
     assert!(first.graph.nodes.iter().all(|node| !node.labels.is_empty()));
 }
 
@@ -1317,28 +2196,47 @@ fn the_explored_graph_is_a_function_of_the_request() {
 #[trace("TC-3245", "FR-126-AC-34")]
 #[test]
 fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let counter = counter_kernel_world("", "");
     let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid seed");
-    let run = |spill_memory_ceiling_bytes, fingerprint| {
+    let run = |spill_memory_ceiling_bytes, fingerprint, output_owner| {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
         request.fingerprint = fingerprint;
-        check_state_graph(request, &Cancel::new()).expect("the state graph is explored")
+        check_state_graph(request, output_owner, &Cancel::new())
+            .expect("the state graph is explored")
     };
-    let exact_memory = run(None, None);
-    let exact_spill = run(Some(1024), None);
-    assert_eq!(exact_spill.graph, exact_memory.graph);
-    assert_eq!(exact_spill.items, exact_memory.items);
-    assert_eq!(exact_spill.deadlock, exact_memory.deadlock);
+    let exact_memory = run(None, None, &mut graph_output_owner);
+    let exact_spill = run(Some(1024), None, &mut graph_output_owner);
+    crate::state_graph::assert_graph_fields(
+        &(exact_spill.graph),
+        &(exact_memory.graph),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_item_fields(
+        &(exact_spill.items),
+        &(exact_memory.items),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_deadlock_fields(
+        &(exact_spill.deadlock),
+        &(exact_memory.deadlock),
+        &mut graph_output_owner,
+    );
 
     let fingerprint = Some(FingerprintOptions {
         bits: FingerprintBits::Bits64,
         seed,
     });
-    let fingerprint_memory = run(None, fingerprint);
-    let fingerprint_spill = run(Some(1024), fingerprint);
+    let fingerprint_memory = run(None, fingerprint, &mut graph_output_owner);
+    let fingerprint_spill = run(Some(1024), fingerprint, &mut graph_output_owner);
     assert!(
         fingerprint_memory
             .graph
@@ -1355,14 +2253,27 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
             .all(|node| node.key.is_none()
                 && node.identity.as_ref().is_some_and(|key| key.len() == 8))
     );
-    assert_eq!(fingerprint_spill.graph, fingerprint_memory.graph);
-    assert_eq!(fingerprint_spill.items, fingerprint_memory.items);
-    assert_eq!(fingerprint_spill.deadlock, fingerprint_memory.deadlock);
+    crate::state_graph::assert_graph_fields(
+        &(fingerprint_spill.graph),
+        &(fingerprint_memory.graph),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_item_fields(
+        &(fingerprint_spill.items),
+        &(fingerprint_memory.items),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_deadlock_fields(
+        &(fingerprint_spill.deadlock),
+        &(fingerprint_memory.deadlock),
+        &mut graph_output_owner,
+    );
 
-    let too_small = run(Some(1), None);
-    assert_eq!(
-        too_small.graph.end,
-        stopped_at(ModelCheckLimit::SpillMemoryBytes, 1)
+    let too_small = run(Some(1), None, &mut graph_output_owner);
+    crate::state_graph::assert_end_fields(
+        &(too_small.graph.end),
+        &(stopped_at(ModelCheckLimit::SpillMemoryBytes, 1)),
+        &mut graph_output_owner,
     );
     assert!(matches!(
         too_small.deadlock,
@@ -1382,6 +2293,12 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
 #[trace("TC-3245", "FR-126-AC-34", "NFR-139-AC-3")]
 #[test]
 fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     const CHILD: &str = "QSL3542_SPILL_SCRATCH_CHILD";
     const TEST: &str = "state_graph::state_graph_spill_scratch_is_lazy_and_cleaned_up";
     const FINISHED: &str = "QSL3542_SPILL_LAZY_AND_CLEANUP_CHECKED";
@@ -1425,11 +2342,12 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
             .collect()
     };
     let counter = counter_kernel_world("", "");
-    let run = |spill_memory_ceiling_bytes| {
+    let mut run = |spill_memory_ceiling_bytes| {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
-        check_state_graph(request, &Cancel::new()).expect("the state graph is explored")
+        check_state_graph(request, &mut graph_output_owner, &Cancel::new())
+            .expect("the state graph is explored")
     };
 
     let before = scratch_paths();
@@ -1455,6 +2373,12 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
 #[trace("TC-3245", "FR-126-AC-35")]
 #[test]
 fn spill_storage_operation_failures_are_typed_refusals() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let counter = counter_kernel_world("", "");
     for (store, operation) in [
@@ -1476,7 +2400,7 @@ fn spill_storage_operation_failures_are_typed_refusals() {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = Some(1024);
-        let refusal = check_state_graph(request, &Cancel::new())
+        let refusal = check_state_graph(request, &mut graph_output_owner, &Cancel::new())
             .expect_err("an injected scratch failure refuses the check");
         let ModelCheckRefusal::SpillStorage(error) = refusal else {
             panic!("typed spill storage refusal: {refusal:?}");
@@ -1496,12 +2420,21 @@ fn spill_storage_operation_failures_are_typed_refusals() {
 #[trace("TC-591", "FR-166-AC-1")]
 #[test]
 fn default_phase_zero_samples_a_witness_for_each_instance() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
-    let result = run(world.request(
-        AB,
-        vec![world.item("ReachesTwo")],
-        ModelCheckLimits::default(),
-    ));
+    let mut result = run(
+        world.request(
+            AB,
+            vec![world.item("ReachesTwo")],
+            ModelCheckLimits::default(),
+        ),
+        &mut graph_output_owner,
+    );
     assert_eq!(result.seed, DEFAULT_WITNESS_SEED);
     assert_eq!(result.items[0].len(), 2, "one instance per universe key");
     for (instance, key) in result.items[0].iter().zip(["a", "b"]) {
@@ -1531,8 +2464,17 @@ fn default_phase_zero_samples_a_witness_for_each_instance() {
 #[trace("TC-591", "FR-166-AC-2")]
 #[test]
 fn phase_zero_off_and_a_target_no_walk_reaches() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
-    let result = run(world.request(AB, vec![world.item("ReachesTwo")], no_samples()));
+    let mut result = run(
+        world.request(AB, vec![world.item("ReachesTwo")], no_samples()),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
         assert!(instance.sampled.is_empty());
         assert_eq!(instance.walks_stopped, 0);
@@ -1540,7 +2482,10 @@ fn phase_zero_off_and_a_target_no_walk_reaches() {
             assert_eq!(witness.source, WitnessSource::Explored);
         }
     }
-    let result = run(world.request(AB, vec![world.item("ReachesThree")], short_walks()));
+    let mut result = run(
+        world.request(AB, vec![world.item("ReachesThree")], short_walks()),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
         assert_eq!(instance.sampled, vec![None]);
         assert_eq!(instance.walks_stopped, 58);
@@ -1556,12 +2501,21 @@ fn phase_zero_off_and_a_target_no_walk_reaches() {
 #[trace("FR-166-AC-2", "FR-166-AC-7")]
 #[test]
 fn default_phase_zero_closes_cyclic_walks_without_budget_stops() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_THREE, &[(0, 0)]);
-    let result = run(world.request(
-        AB,
-        vec![world.item("ReachesThree")],
-        ModelCheckLimits::default(),
-    ));
+    let mut result = run(
+        world.request(
+            AB,
+            vec![world.item("ReachesThree")],
+            ModelCheckLimits::default(),
+        ),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
         assert_eq!(instance.sampled, vec![None]);
         assert_eq!(instance.walks_stopped, 0);
@@ -1582,17 +2536,23 @@ fn default_phase_zero_closes_cyclic_walks_without_budget_stops() {
 #[trace("TC-591", "FR-166-AC-3")]
 #[test]
 fn trace_indices_and_seeds_name_each_walk() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0), (1, 1)]);
-    let request = |seed| {
+    let request = |seed, output_owner| {
         let mut request = world.request(
             AB,
             vec![world.item("ReachesTwo")],
             ModelCheckLimits::default(),
         );
         request.seed = seed;
-        run(request)
+        run(request, output_owner)
     };
-    let unseeded = request(None);
+    let unseeded = request(None, &mut graph_output_owner);
     assert_eq!(unseeded.seed, DEFAULT_WITNESS_SEED);
     for instance in &unseeded.items[0] {
         let paths = witnesses(&instance.outcome);
@@ -1607,8 +2567,12 @@ fn trace_indices_and_seeds_name_each_walk() {
             provenance.trace
         );
     }
-    assert_eq!(unseeded.items, request(None).items);
-    let seeded = request(Some(7));
+    crate::state_graph::assert_item_fields(
+        &(unseeded.items),
+        &(request(None, &mut graph_output_owner).items),
+        &mut graph_output_owner,
+    );
+    let seeded = request(Some(7), &mut graph_output_owner);
     assert_eq!(seeded.seed, 7);
     for instance in &seeded.items[0] {
         for witness in witnesses(&instance.outcome) {
@@ -1626,27 +2590,40 @@ fn trace_indices_and_seeds_name_each_walk() {
 #[trace("TC-591", "FR-166-AC-4")]
 #[test]
 fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0), (1, 1)]);
     let limits = ModelCheckLimits {
         witness_samples: u64::MAX,
         ..ModelCheckLimits::default()
     };
-    let result = run(world.request(AB, vec![world.item("ReachesTwo")], limits));
+    let mut result = run(
+        world.request(AB, vec![world.item("ReachesTwo")], limits),
+        &mut graph_output_owner,
+    );
     let end = stopped_at(ModelCheckLimit::WitnessSamples, u64::MAX);
-    assert_eq!(result.graph.end, end);
+    crate::state_graph::assert_end_fields(&(result.graph.end), &(end), &mut graph_output_owner);
     assert!(result.graph.nodes.is_empty());
     assert_eq!(
         ModelCheckLimit::WitnessSamples.setting(),
         "model_check.witness_samples"
     );
     for instance in &result.items[0] {
-        assert_eq!(
-            instance.outcome,
-            StateGraphOutcome::NoDecision {
-                end: end.clone(),
-                open: BTreeSet::new()
-            }
-        );
+        {
+            let StateGraphOutcome::NoDecision {
+                end: native_end,
+                open: native_open,
+            } = &(instance.outcome)
+            else {
+                panic!("the original outcome must remain undecided");
+            };
+            crate::state_graph::assert_end_fields(native_end, &end, &mut graph_output_owner);
+            assert_eq!(native_open, &(BTreeSet::new()));
+        };
     }
 
     let cancel = Cancel::new();
@@ -1657,6 +2634,7 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
             vec![world.item("ReachesTwo")],
             ModelCheckLimits::default(),
         ),
+        &mut graph_output_owner,
         &cancel,
     )
     .expect("checked");
@@ -1666,7 +2644,11 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
         },
         limit: None,
     };
-    assert_eq!(result.graph.end, cancelled);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(cancelled),
+        &mut graph_output_owner,
+    );
     assert!(result.graph.nodes.is_empty());
     for instance in &result.items[0] {
         assert!(instance.sampled.is_empty());
@@ -1682,15 +2664,28 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
 #[trace("TC-613", "FR-168-AC-7")]
 #[test]
 fn a_sampled_witness_never_hides_an_undefined_target() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_kernel_world(&format!("{REACHES_TWO}{DIVIDES}"), &[(0, 0)]);
-    let result = run(world.request(AB, vec![world.item("Divides")], ModelCheckLimits::default()));
+    let mut result = run(
+        world.request(AB, vec![world.item("Divides")], ModelCheckLimits::default()),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let [Some(sampled)] = instance.sampled.as_slice() else {
         panic!("a sampled witness: {:?}", instance.sampled);
     };
     assert!(matches!(sampled.source, WitnessSource::Sampled(_)));
     assert_eq!(versions(&world, &sampled.path).last().map(|v| v.0), Some(1));
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     assert_eq!(result.graph.nodes.len(), 9);
     let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
         panic!("undefined: {:?}", instance.outcome);
@@ -1702,13 +2697,20 @@ fn a_sampled_witness_never_hides_an_undefined_target() {
         fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
 
-    let result = run(world.request(
-        AB,
-        vec![world.item("ReachesTwo")],
-        ModelCheckLimits::default(),
-    ));
+    let mut result = run(
+        world.request(
+            AB,
+            vec![world.item("ReachesTwo")],
+            ModelCheckLimits::default(),
+        ),
+        &mut graph_output_owner,
+    );
     assert!(result.graph.open.is_empty());
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
         let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
             panic!("witnessed: {:?}", instance.outcome);
@@ -1725,13 +2727,22 @@ fn a_sampled_witness_never_hides_an_undefined_target() {
 #[trace("TC-614", "FR-166-AC-6", "FR-168-AC-8")]
 #[test]
 fn a_stopped_exploration_leaves_sampled_witnesses_unchecked() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let end = stopped_at(ModelCheckLimit::MaxStates, 2);
-    let result = run(world.request(
-        AB,
-        vec![world.item("ReachesTwo")],
-        max_states(ModelCheckLimits::default(), 2),
-    ));
+    let mut result = run(
+        world.request(
+            AB,
+            vec![world.item("ReachesTwo")],
+            max_states(ModelCheckLimits::default(), 2),
+        ),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
         let StateGraphOutcome::WitnessedUnchecked {
             paths,
@@ -1741,23 +2752,30 @@ fn a_stopped_exploration_leaves_sampled_witnesses_unchecked() {
         else {
             panic!("unchecked: {:?}", instance.outcome);
         };
-        assert_eq!(*ended, end);
+        crate::state_graph::assert_end_fields(&(*ended), &(end), &mut graph_output_owner);
         assert_eq!(*open, BTreeSet::from([OpenCause::NotExpanded]));
         assert!(matches!(paths[0].source, WitnessSource::Sampled(_)));
     }
-    let result = run(world.request(
-        AB,
-        vec![world.item("ReachesTwo")],
-        max_states(no_samples(), 2),
-    ));
+    let mut result = run(
+        world.request(
+            AB,
+            vec![world.item("ReachesTwo")],
+            max_states(no_samples(), 2),
+        ),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
-        assert_eq!(
-            instance.outcome,
-            StateGraphOutcome::NoDecision {
-                end: end.clone(),
-                open: BTreeSet::from([OpenCause::NotExpanded])
-            }
-        );
+        {
+            let StateGraphOutcome::NoDecision {
+                end: native_end,
+                open: native_open,
+            } = &(instance.outcome)
+            else {
+                panic!("the original outcome must remain undecided");
+            };
+            crate::state_graph::assert_end_fields(native_end, &end, &mut graph_output_owner);
+            assert_eq!(native_open, &(BTreeSet::from([OpenCause::NotExpanded])));
+        };
     }
 }
 
@@ -1766,26 +2784,39 @@ fn a_stopped_exploration_leaves_sampled_witnesses_unchecked() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn a_state_limit_below_the_initial_states_decides_nothing() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0), (1, 1), (2, 2)]);
     let end = stopped_at(ModelCheckLimit::MaxStates, 1);
-    let result = run(world.request(
-        AB,
-        vec![world.item("ReachesTwo")],
-        max_states(ModelCheckLimits::default(), 1),
-    ));
-    assert_eq!(result.graph.end, end);
+    let mut result = run(
+        world.request(
+            AB,
+            vec![world.item("ReachesTwo")],
+            max_states(ModelCheckLimits::default(), 1),
+        ),
+        &mut graph_output_owner,
+    );
+    crate::state_graph::assert_end_fields(&(result.graph.end), &(end), &mut graph_output_owner);
     assert_eq!(result.graph.stats.generated_model_initial_states, 1);
     assert!(result.graph.nodes.is_empty());
     for instance in &result.items[0] {
         assert!(instance.sampled.is_empty());
         assert_eq!(instance.walks_stopped, 0);
-        assert_eq!(
-            instance.outcome,
-            StateGraphOutcome::NoDecision {
-                end: end.clone(),
-                open: BTreeSet::new()
-            }
-        );
+        {
+            let StateGraphOutcome::NoDecision {
+                end: native_end,
+                open: native_open,
+            } = &(instance.outcome)
+            else {
+                panic!("the original outcome must remain undecided");
+            };
+            crate::state_graph::assert_end_fields(native_end, &end, &mut graph_output_owner);
+            assert_eq!(native_open, &(BTreeSet::new()));
+        };
     }
 }
 
@@ -1793,6 +2824,12 @@ fn a_state_limit_below_the_initial_states_decides_nothing() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn state_graph_symmetry_closure_respects_max_states_before_sampling() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let keys = &["a", "b", "c"];
     let world = crate::graph_world::symmetric_config_world_over(
         "",
@@ -1816,8 +2853,12 @@ fn state_graph_symmetry_closure_respects_max_states_before_sampling() {
             },
             classes: vec![vec!["b".to_owned(), "c".to_owned()]],
         });
-    let result = run(request);
-    assert_eq!(result.graph.end, stopped_at(ModelCheckLimit::MaxStates, 1));
+    let mut result = run(request, &mut graph_output_owner);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(stopped_at(ModelCheckLimit::MaxStates, 1)),
+        &mut graph_output_owner,
+    );
     assert_eq!(result.graph.stats.generated_model_initial_states, 1);
     let Some(ModelCheckOutcome::Stopped { stats, .. }) = &result.deadlock else {
         panic!("a stopped deadlock item: {:?}", result.deadlock);
@@ -1834,6 +2875,12 @@ fn state_graph_symmetry_closure_respects_max_states_before_sampling() {
 #[trace("TC-521", "FR-126-AC-26", "FR-151-AC-4")]
 #[test]
 fn state_graph_symmetry_closure_keeps_concrete_initial_roots() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let keys = &["a", "b", "c"];
     let world = crate::graph_world::symmetric_config_world_over(
         "",
@@ -1854,7 +2901,7 @@ fn state_graph_symmetry_closure_keeps_concrete_initial_roots() {
             classes: vec![vec!["b".to_owned(), "c".to_owned()]],
         });
 
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     assert_eq!(
         result.graph.initial().len(),
         2,
@@ -1874,6 +2921,12 @@ fn state_graph_symmetry_closure_keeps_concrete_initial_roots() {
 #[trace("TC-521", "FR-126-AC-26")]
 #[test]
 fn sampled_state_graph_generates_each_initial_state_once() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let starts = [(0, 0), (1, 1), (1, 2), (2, 2)];
     let world = config_world(REACHES_TWO, &starts);
     let limits = ModelCheckLimits {
@@ -1882,7 +2935,7 @@ fn sampled_state_graph_generates_each_initial_state_once() {
     };
     let mut request = world.request(AB, vec![world.item("ReachesTwo")], limits);
     request.max_depth = Some(0);
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     assert_eq!(
         result.graph.stats.generated_model_initial_states,
         starts.len() as u64
@@ -1908,16 +2961,28 @@ fn sampled_state_graph_generates_each_initial_state_once() {
 /// draws with no other item pending, which ends at its target.
 #[test]
 fn each_sampled_witness_records_that_its_walk_reached_the_target() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
-    let shared = run(world.request(
-        AB,
-        vec![world.item("ReachesTwo"), world.item("ReachesThree")],
-        short_walks(),
-    ));
+    let shared = run(
+        world.request(
+            AB,
+            vec![world.item("ReachesTwo"), world.item("ReachesThree")],
+            short_walks(),
+        ),
+        &mut graph_output_owner,
+    );
     for instance in &shared.items[1] {
         assert_eq!(instance.walks_stopped, 58, "the premise");
     }
-    let alone = run(world.request(AB, vec![world.item("ReachesTwo")], short_walks()));
+    let alone = run(
+        world.request(AB, vec![world.item("ReachesTwo")], short_walks()),
+        &mut graph_output_owner,
+    );
     for (instance, single) in shared.items[0].iter().zip(&alone.items[0]) {
         let [Some(witness)] = instance.sampled.as_slice() else {
             panic!("a sampled witness: {:?}", instance.sampled);
@@ -1941,6 +3006,12 @@ fn each_sampled_witness_records_that_its_walk_reached_the_target() {
 #[trace("TC-618")]
 #[test]
 fn the_walk_budget_bounds_and_counts_each_walk() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
     let defaults = ModelCheckLimits::default();
     assert_eq!(defaults.max_walk_steps, DEFAULT_MAX_WALK_STEPS);
@@ -1949,7 +3020,10 @@ fn the_walk_budget_bounds_and_counts_each_walk() {
         ModelCheckLimit::MaxWalkSteps.setting(),
         "model_check.max_walk_steps"
     );
-    let result = run(world.request(AB, vec![world.item("ReachesThree")], short_walks()));
+    let mut result = run(
+        world.request(AB, vec![world.item("ReachesThree")], short_walks()),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
         assert_eq!(instance.walks_stopped, 58);
     }
@@ -1958,7 +3032,10 @@ fn the_walk_budget_bounds_and_counts_each_walk() {
         max_walk_steps: 1,
         ..defaults
     };
-    let result = run(world.request(AB, vec![world.item("ReachesTwo")], short));
+    let mut result = run(
+        world.request(AB, vec![world.item("ReachesTwo")], short),
+        &mut graph_output_owner,
+    );
     for instance in &result.items[0] {
         assert_eq!(instance.sampled, vec![None]);
         assert_eq!(instance.walks_stopped, 64);
@@ -1967,14 +3044,14 @@ fn the_walk_budget_bounds_and_counts_each_walk() {
         }
     }
 
-    let horizon = |depth| {
+    let mut horizon = |depth| {
         let mut request = world.request(
             AB,
             vec![world.item("ReachesThree"), world.item("ReachesTwo")],
             defaults,
         );
         request.max_depth = Some(depth);
-        run(request)
+        run(request, &mut graph_output_owner)
     };
     let result = horizon(1);
     for instance in &result.items[0] {
@@ -1997,6 +3074,12 @@ fn the_walk_budget_bounds_and_counts_each_walk() {
 #[trace("TC-593", "FR-168-AC-15")]
 #[test]
 fn an_impossible_target_is_trapped_under_each_reduction() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::symmetric_config_world_over(
         "",
         "possible Impossible using v over (c: Config::ConfigVersion) { c.versionNumber = 0 and c.versionNumber = 1 }\n",
@@ -2018,8 +3101,12 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
-    let result = run(symmetry);
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    let mut result = run(symmetry, &mut graph_output_owner);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Trapped { stem } = &instance.outcome else {
         panic!(
@@ -2046,12 +3133,13 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             &["a", "b", "c"],
             Default::default(),
+            &mut graph_output_owner,
         )
         .expect("the trap replays over the concrete closure");
-    assert_eq!(
-        replay.settlement,
+    assert!(matches!(
+        &(replay.settlement),
         fsl_replay::GraphReplaySettlement::Reproduced
-    );
+    ));
 
     let job = job_world_with_claims(
         false,
@@ -2060,8 +3148,12 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
     );
     let mut por = job.request(&["j"], vec![job.item("Impossible")], no_samples());
     por.reductions.partial_order = true;
-    let result = run(por);
-    assert_eq!(result.graph.end, RunEnd::Completed);
+    let mut result = run(por, &mut graph_output_owner);
+    crate::state_graph::assert_end_fields(
+        &(result.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
     let instance = &result.items[0][0];
     let StateGraphOutcome::Trapped { stem } = &instance.outcome else {
         panic!(
@@ -2088,12 +3180,13 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
             },
             &["j"],
             Default::default(),
+            &mut graph_output_owner,
         )
         .expect("the POR trap replays over the concrete closure");
-    assert_eq!(
-        replay.settlement,
+    assert!(matches!(
+        &(replay.settlement),
         fsl_replay::GraphReplaySettlement::Reproduced
-    );
+    ));
 }
 
 // ---------------------------------------------------------------- FR-168
@@ -2105,12 +3198,21 @@ fn an_impossible_target_is_trapped_under_each_reduction() {
 #[trace("TC-593", "FR-168-AC-1")]
 #[test]
 fn explored_witnesses_and_an_initial_trap() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
-    let result = run(world.request(
-        AB,
-        vec![world.item("ReachesTwo"), world.item("ReachesThree")],
-        no_samples(),
-    ));
+    let mut result = run(
+        world.request(
+            AB,
+            vec![world.item("ReachesTwo"), world.item("ReachesThree")],
+            no_samples(),
+        ),
+        &mut graph_output_owner,
+    );
     for (instance, key) in result.items[0].iter().zip(["a", "b"]) {
         let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
             panic!("witnessed: {:?}", instance.outcome);
@@ -2137,14 +3239,15 @@ fn explored_witnesses_and_an_initial_trap() {
         vec![(0, 0), (1, 0), (2, 0)]
     );
     for instance in &result.items[1] {
-        assert_eq!(
-            instance.outcome,
-            StateGraphOutcome::Trapped {
+        crate::state_graph::assert_outcome_fields(
+            &(instance.outcome),
+            &(StateGraphOutcome::Trapped {
                 stem: ModelPath {
                     initial: 0,
-                    steps: Vec::new()
-                }
-            }
+                    steps: Vec::new(),
+                },
+            }),
+            &mut graph_output_owner,
         );
     }
 }
@@ -2155,12 +3258,27 @@ fn explored_witnesses_and_an_initial_trap() {
 #[trace("TC-593", "FR-168-AC-2", "FR-168-AC-6")]
 #[test]
 fn always_possible_traps_and_holds() {
-    let decide = |restart: bool, body: &str, name: &str| {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
+    let mut decide = |restart: bool, body: &str, name: &str| {
         let world = game_world(false, restart, body);
-        let once = || run(world.request(&["g"], vec![world.item(name)], no_samples()));
-        let (first, second) = (once(), once());
-        assert_eq!(first.items, second.items);
-        (world, first.items[0][0].outcome.clone())
+        let mut once = || {
+            run(
+                world.request(&["g"], vec![world.item(name)], no_samples()),
+                &mut graph_output_owner,
+            )
+        };
+        let (mut first, second) = (once(), once());
+        crate::state_graph::assert_item_fields(
+            &(first.items),
+            &(second.items),
+            &mut graph_output_owner,
+        );
+        (world, first.items[0].remove(0).outcome)
     };
     let (world, outcome) = decide(false, CAN_STILL_WIN, "CanStillWin");
     let StateGraphOutcome::Trapped { stem } = &outcome else {
@@ -2188,20 +3306,33 @@ fn always_possible_traps_and_holds() {
 #[trace("TC-3244", "FR-126-AC-32", "FR-126-AC-33")]
 #[test]
 fn fingerprint_state_graph_replays_found_trap_with_exact_path() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = game_world(false, false, CAN_STILL_WIN);
-    let exact = run(world.request(&["g"], vec![world.item("CanStillWin")], no_samples()));
+    let exact = run(
+        world.request(&["g"], vec![world.item("CanStillWin")], no_samples()),
+        &mut graph_output_owner,
+    );
     let mut request = world.request(&["g"], vec![world.item("CanStillWin")], no_samples());
     request.fingerprint = Some(FingerprintOptions {
         bits: FingerprintBits::Bits64,
         seed: FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid seed"),
     });
-    let fingerprint = run(request);
+    let fingerprint = run(request, &mut graph_output_owner);
 
     assert!(matches!(
         exact.items[0][0].outcome,
         StateGraphOutcome::Trapped { .. }
     ));
-    assert_eq!(fingerprint.items[0][0].outcome, exact.items[0][0].outcome);
+    crate::state_graph::assert_outcome_fields(
+        &(fingerprint.items[0][0].outcome),
+        &(exact.items[0][0].outcome),
+        &mut graph_output_owner,
+    );
     let StateGraphOutcome::Trapped { stem } = &fingerprint.items[0][0].outcome else {
         panic!("fingerprint mode reconstructs the trap path");
     };
@@ -2223,10 +3354,19 @@ fn fingerprint_state_graph_replays_found_trap_with_exact_path() {
 #[trace("TC-593", "FR-168-AC-3")]
 #[test]
 fn unique_path_counts_paths() {
-    let decide = |sequenced, reset| {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
+    let mut decide = |sequenced, reset| {
         let world = job_world(sequenced, reset);
-        let result = run(world.request(&["j"], vec![world.item("InOneWay")], no_samples()));
-        result.items[0][0].outcome.clone()
+        let mut result = run(
+            world.request(&["j"], vec![world.item("InOneWay")], no_samples()),
+            &mut graph_output_owner,
+        );
+        result.items[0].remove(0).outcome
     };
     let StateGraphOutcome::PathPair {
         stem,
@@ -2264,7 +3404,16 @@ fn unique_path_counts_paths() {
 /// path, after checking the premise that canonical order out of `pos = 0`
 /// is `order`.
 fn second_path_choice(world: &World, to: i64, order: [&str; 2]) -> (Vec<String>, Vec<String>) {
-    let result = run(world.request(&["f"], vec![world.item("Once")], no_samples()));
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
+    let mut result = run(
+        world.request(&["f"], vec![world.item("Once")], no_samples()),
+        &mut graph_output_owner,
+    );
     let root = node_of(
         &result,
         state_key_where(world, &["f"], |state| world.value(state, "f", "pos") == 0),
@@ -2332,21 +3481,27 @@ fn an_equal_length_earlier_deviation_ranked_below_wins() {
 /// both decide nothing.
 #[test]
 fn a_unique_path_under_a_horizon_is_never_trapped_by_open_nodes() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     for sequenced in [true, false] {
         let world = job_world(sequenced, false);
         let mut request = world.request(&["j"], vec![world.item("InOneWay")], no_samples());
         request.max_depth = Some(1);
-        let result = run(request);
+        let mut result = run(request, &mut graph_output_owner);
         let root = result.graph.initial()[0];
         assert!(!result.graph.open.contains_key(&root), "the premise");
         assert!(!result.graph.open.is_empty());
-        assert_eq!(
-            result.items[0][0].outcome,
-            StateGraphOutcome::NoDecision {
+        crate::state_graph::assert_outcome_fields(
+            &(result.items[0][0].outcome),
+            &(StateGraphOutcome::NoDecision {
                 end: RunEnd::Completed,
-                open: BTreeSet::from([OpenCause::MaxDepth])
-            },
-            "sequenced: {sequenced}"
+                open: BTreeSet::from([OpenCause::MaxDepth]),
+            }),
+            &mut graph_output_owner,
         );
     }
 }
@@ -2358,6 +3513,12 @@ fn a_unique_path_under_a_horizon_is_never_trapped_by_open_nodes() {
 #[trace("TC-593", "FR-168-AC-4")]
 #[test]
 fn a_trap_counts_past_a_horizon_and_an_unreached_target_does_not() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let body = format!(
         "{CAN_STILL_WIN}possible Fifty using v over (x: G::Game) {{ x.phase = 3 and x.n = 50 }}\n"
     );
@@ -2368,7 +3529,7 @@ fn a_trap_counts_past_a_horizon_and_an_unreached_target_does_not() {
         no_samples(),
     );
     request.max_depth = Some(3);
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     let won_one = state_key_where(&world, &["g"], |state| {
         world.value(state, "g", "phase") == 3 && world.value(state, "g", "n") == 1
     });
@@ -2378,12 +3539,13 @@ fn a_trap_counts_past_a_horizon_and_an_unreached_target_does_not() {
         panic!("trapped: {:?}", result.items[0][0].outcome);
     };
     assert_eq!(names(&stem.steps), ["play", "lose"]);
-    assert_eq!(
-        result.items[1][0].outcome,
-        StateGraphOutcome::NoDecision {
+    crate::state_graph::assert_outcome_fields(
+        &(result.items[1][0].outcome),
+        &(StateGraphOutcome::NoDecision {
             end: RunEnd::Completed,
-            open: BTreeSet::from([OpenCause::MaxDepth])
-        }
+            open: BTreeSet::from([OpenCause::MaxDepth]),
+        }),
+        &mut graph_output_owner,
     );
 }
 
@@ -2393,8 +3555,17 @@ fn a_trap_counts_past_a_horizon_and_an_unreached_target_does_not() {
 #[trace("TC-612", "FR-168-AC-5")]
 #[test]
 fn an_undefined_target_refutes_in_place_of_a_witness() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_kernel_world(DIVIDES, &[(0, 0)]);
-    let result = run(world.request(AB, vec![world.item("Divides")], no_samples()));
+    let mut result = run(
+        world.request(AB, vec![world.item("Divides")], no_samples()),
+        &mut graph_output_owner,
+    );
     let StateGraphOutcome::Undefined { stem, undefined } = &result.items[0][0].outcome else {
         panic!("undefined: {:?}", result.items[0][0].outcome);
     };
@@ -2435,6 +3606,7 @@ fn settle_undefined(
     keys: &[&str],
     claim: &str,
     over: &ModelInstance,
+    graph_output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> SettledStateGraphRun {
     let claim = world.claim(claim);
     let mut request = world.request(
@@ -2443,21 +3615,27 @@ fn settle_undefined(
         no_samples(),
     );
     request.deadlock_freedom = true;
-    check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-        let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-            panic!("an undefined evaluation: {:?}", instance.outcome);
-        };
-        world.replay_evidence(
-            claim,
-            GraphEvidence::Undefined {
-                stem: stem.clone(),
-                undefined: undefined.clone(),
-                over: vec![over.clone()],
-            },
-            keys,
-            ReplayLimits::default(),
-        )
-    })
+    check_and_settle_state_graph(
+        request,
+        graph_output_owner,
+        &Cancel::new(),
+        |instance, replay_owner| {
+            let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
+                panic!("an undefined evaluation: {:?}", instance.outcome);
+            };
+            world.replay_evidence(
+                claim,
+                GraphEvidence::Undefined {
+                    stem: stem.clone(),
+                    undefined: undefined.clone(),
+                    over: vec![over.clone()],
+                },
+                keys,
+                ReplayLimits::default(),
+                replay_owner,
+            )
+        },
+    )
     .expect("the subject is checked")
 }
 
@@ -2477,10 +3655,15 @@ fn an_undefined_operation_guard_is_reported_at_its_contract_site() {
          {{ c.versionNumber = 2 }}\n"
     );
     let world = config_replayable_kernel_world(guard, &claims, &["a"], &[vec![0]]);
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
     let over = bound_to(&world, &["a"], "a");
     let mut evidence = Vec::new();
     for claim in ["ReachesTwo", "CanReachTwo", "ReachesThree"] {
-        let settled = settle_undefined(&world, &["a"], claim, &over);
+        let settled = settle_undefined(&world, &["a"], claim, &over, &mut graph_output_owner);
         let result = &settled.run;
         let StateGraphOutcome::Undefined { stem, undefined } = &result.items[0][0].outcome else {
             panic!("{claim}: {:?}", result.items[0][0].outcome);
@@ -2518,7 +3701,10 @@ fn an_undefined_operation_guard_is_reported_at_its_contract_site() {
             Some(&OpenCause::UndecidedSuccessor)
         );
         let record = &settled.records[0][0];
-        assert_eq!(record.value, TerminalValue::Refuted, "{claim}");
+        assert!(matches!(
+            (record.value).native_value(),
+            TerminalValue::Refuted
+        ));
         assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
         assert_eq!(record.undefined.as_ref(), Some(undefined));
         evidence.push((stem.clone(), undefined.clone()));
@@ -2532,10 +3718,19 @@ fn an_undefined_operation_guard_is_reported_at_its_contract_site() {
 #[trace("TC-612", "FR-168-AC-12")]
 #[test]
 fn an_undefined_terminal_predicate_is_reported_without_a_claim_predicate() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let body = "terminal Done using v on C when { remainder(3 - self.value) = 0 };\n\
         possible AtThree using v over (c: C::Counter) { c.value = 3 }\n";
     let world = counter_kernel_world("", body);
-    let result = run(world.request(&["c"], vec![world.item("AtThree")], no_samples()));
+    let mut result = run(
+        world.request(&["c"], vec![world.item("AtThree")], no_samples()),
+        &mut graph_output_owner,
+    );
     let StateGraphOutcome::Undefined { stem, undefined } = &result.items[0][0].outcome else {
         panic!(
             "undefined terminal predicate: {:?}",
@@ -2563,12 +3758,18 @@ fn an_undefined_terminal_predicate_is_reported_without_a_claim_predicate() {
 #[trace("TC-612", "FR-168-AC-13")]
 #[test]
 fn an_undefined_selected_state_constraint_is_not_a_boundary() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let extra = "constraint Half using v on Config::ConfigVersion at current { \
         quotient(2 - self.versionNumber) >= 1 }\n";
     let world = config_kernel_world_over(extra, REACHES_TWO, &["a"], &[vec![0]]);
     let mut request = world.request(&["a"], vec![world.item("ReachesTwo")], no_samples());
     request.reductions.constraint = Some("Half".to_owned());
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     let StateGraphOutcome::Undefined { stem, undefined } = &result.items[0][0].outcome else {
         panic!(
             "undefined state constraint: {:?}",
@@ -2611,6 +3812,12 @@ const COUNTER_CLAIMS: &str = "possible AtThree using v over (c: C::Counter) { c.
 #[trace("TC-612", "FR-168-AC-16", "FSpec-FR-391-AC-13")]
 #[test]
 fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     const UNDEFINED: &str = "terminal Stop using v on N when { remainder(3 - self.value) = 0 };\n";
     const FALSE: &str = "terminal Stop using v on N when { false };\n";
     const TRUE: &str = "terminal Stop using v on N when { true };\n";
@@ -2635,7 +3842,7 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
                 no_samples(),
             );
             request.deadlock_freedom = true;
-            let result = run(request);
+            let mut result = run(request, &mut graph_output_owner);
             let open = BTreeSet::from([OpenCause::UndecidedSuccessor]);
             match &result.items[0][0].outcome {
                 StateGraphOutcome::WitnessedUnchecked {
@@ -2646,17 +3853,17 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
                     assert_eq!((claim, causes), ("AtThree", &open), "{sibling}");
                     witness = Some(paths[0].path.clone());
                 }
-                outcome => assert_eq!(
-                    (claim, outcome),
-                    (
-                        "CanReachThree",
+                outcome => {
+                    assert_eq!(claim, "CanReachThree", "{sibling}");
+                    assert_outcome_fields(
+                        outcome,
                         &StateGraphOutcome::NoDecision {
                             end: RunEnd::Completed,
-                            open
-                        }
-                    ),
-                    "{sibling}"
-                ),
+                            open,
+                        },
+                        &mut graph_output_owner,
+                    );
+                }
             }
             let at = node_of(&result, three(&world));
             assert_eq!(
@@ -2673,12 +3880,15 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
     // With no refused declaration the undefined one refutes, and replays.
     let decided = world_of(format!("{DONE_FALSE}{UNDEFINED}"));
     let over = bound_to(&decided, &["c"], "c");
-    let settled = settle_undefined(&decided, &["c"], "AtThree", &over);
+    let settled = settle_undefined(&decided, &["c"], "AtThree", &over, &mut graph_output_owner);
     let StateGraphOutcome::Undefined { undefined, .. } = &settled.run.items[0][0].outcome else {
         panic!("undefined: {:?}", settled.run.items[0][0].outcome);
     };
     assert_eq!(undefined.state_key, three(&decided));
-    assert_eq!(settled.records[0][0].value, TerminalValue::Refuted);
+    assert!(matches!(
+        (settled.records[0][0].value).native_value(),
+        TerminalValue::Refuted
+    ));
 
     // Beside the refused one, the same evidence does not reproduce.
     let world = world_of(format!("{REFUSED_WHEN}{UNDEFINED}"));
@@ -2714,6 +3924,7 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
             },
             &["c"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
         .expect("the evidence is replayed");
     assert!(
@@ -2731,11 +3942,14 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
         format!("terminal Done using v on C when {{ remainder(3 - self.value) = 0 }};\n{TRUE}"),
     ] {
         let world = world_of(terminals);
-        let result = run(world.request(
-            &["c"],
-            vec![world.item("AtThree"), world.item("CanReachThree")],
-            no_samples(),
-        ));
+        let mut result = run(
+            world.request(
+                &["c"],
+                vec![world.item("AtThree"), world.item("CanReachThree")],
+                no_samples(),
+            ),
+            &mut graph_output_owner,
+        );
         assert!(result.graph.open.is_empty());
         assert!(matches!(
             result.items[0][0].outcome,
@@ -2781,6 +3995,12 @@ fn terminal_alias_world(terminals: &str, possible_item: &str, extra_functions: &
 #[trace("FSpec-FR-391-AC-13")]
 #[test]
 fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let body = "terminal Done using v on C when { remainder(3 - self.value) = 0 };\n\
          terminal Stop using v on N when { narrow(self.value) = 0 };\n\
          possible AlwaysTrue using v over (c: C::Counter) { true }\n";
@@ -2788,33 +4008,40 @@ fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
     let claim = world.claim("AlwaysTrue");
     let over = bound_to(&world, &["c"], "c");
     let request = world.request(&["c"], vec![world.item("AlwaysTrue")], no_samples());
-    let settled = check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-        let StateGraphOutcome::WitnessedUnchecked { paths, .. } = &instance.outcome else {
-            panic!(
-                "an unknown terminal leaves the witness unchecked: {:?}",
-                instance.outcome
-            );
-        };
-        let witness = paths.first().expect("one initial-state witness");
-        Ok(world.replay_witness(
-            claim,
-            Some(over.clone()),
-            witness.path.clone(),
-            witness.source.clone(),
-            &["c"],
-        ))
-    })
+    let settled = check_and_settle_state_graph(
+        request,
+        &mut graph_output_owner,
+        &Cancel::new(),
+        |instance, replay_owner| {
+            let StateGraphOutcome::WitnessedUnchecked { paths, .. } = &instance.outcome else {
+                panic!(
+                    "an unknown terminal leaves the witness unchecked: {:?}",
+                    instance.outcome
+                );
+            };
+            let witness = paths.first().expect("one initial-state witness");
+            Ok(world.replay_witness(
+                claim,
+                Some(over.clone()),
+                witness.path.clone(),
+                witness.source.clone(),
+                &["c"],
+                replay_owner,
+            ))
+        },
+    )
     .expect("the state-graph run and witness replay complete");
 
     assert!(matches!(
         settled.run.items[0][0].outcome,
         StateGraphOutcome::WitnessedUnchecked { .. }
     ));
-    assert_eq!(
-        settled.records[0][0].value,
-        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked {
-            sources: vec![WitnessSource::Explored]
-        })
+    crate::state_graph::assert_terminal_fields(
+        &(settled.records[0][0].value),
+        &(TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked {
+            sources: vec![WitnessSource::Explored],
+        })),
+        &mut graph_output_owner,
     );
     assert_eq!(settled.records[0][0].basis, SettlementBasis::Unsettled);
     let unknown = state_key_where(&world, &["c"], |state| {
@@ -2831,6 +4058,12 @@ fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
 #[trace("FSpec-FR-391-AC-16")]
 #[test]
 fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = terminal_alias_world(
         "terminal Done using v on M when { q(1 - self.l) = 0 };\n\
          terminal Stop using v on N when { narrow(self.l) = 0 };",
@@ -2838,21 +4071,26 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
         "function narrow using v(x: Integer): Int[0, 0] pure { x }\n",
     );
     let request = world.request(&["v"], vec![world.item("Never")], no_samples());
-    let settled = check_and_settle_state_graph(request, &Cancel::new(), |_| {
-        panic!("a no-witness item has no evidence to replay")
-    })
+    let settled = check_and_settle_state_graph(
+        request,
+        &mut graph_output_owner,
+        &Cancel::new(),
+        |_, _replay_owner| panic!("a no-witness item has no evidence to replay"),
+    )
     .expect("the completed state-graph run settles");
 
-    assert_eq!(
-        settled.run.items[0][0].outcome,
-        StateGraphOutcome::NoDecision {
+    crate::state_graph::assert_outcome_fields(
+        &(settled.run.items[0][0].outcome),
+        &(StateGraphOutcome::NoDecision {
             end: RunEnd::Completed,
             open: BTreeSet::from([OpenCause::UndecidedSuccessor]),
-        }
+        }),
+        &mut graph_output_owner,
     );
-    assert_eq!(
-        settled.records[0][0].value,
-        TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::UndecidedSuccessor)
+    crate::state_graph::assert_terminal_fields(
+        &(settled.records[0][0].value),
+        &(TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::UndecidedSuccessor)),
+        &mut graph_output_owner,
     );
 
     let terminal_path = ModelPath {
@@ -2876,6 +4114,12 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
 #[trace("FSpec-FR-391-AC-15", "FSpec-FR-366-AC-12")]
 #[test]
 fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     for terminals in [
         "terminal Done using v on M when { q(1 - self.l) = 0 };\n\
          terminal Stop using v on N when { true };",
@@ -2890,22 +4134,28 @@ fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
         let claim = world.claim("AlwaysTrue");
         let over = bound_to(&world, &["v"], "v");
         let request = world.request(&["v"], vec![world.item("AlwaysTrue")], no_samples());
-        let settled = check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-            let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
-                panic!(
-                    "intended terminal keeps the witness decisive: {:?}",
-                    instance.outcome
-                );
-            };
-            let witness = paths.first().expect("one initial-state witness");
-            Ok(world.replay_witness(
-                claim,
-                Some(over.clone()),
-                witness.path.clone(),
-                witness.source.clone(),
-                &["v"],
-            ))
-        })
+        let settled = check_and_settle_state_graph(
+            request,
+            &mut graph_output_owner,
+            &Cancel::new(),
+            |instance, replay_owner| {
+                let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+                    panic!(
+                        "intended terminal keeps the witness decisive: {:?}",
+                        instance.outcome
+                    );
+                };
+                let witness = paths.first().expect("one initial-state witness");
+                Ok(world.replay_witness(
+                    claim,
+                    Some(over.clone()),
+                    witness.path.clone(),
+                    witness.source.clone(),
+                    &["v"],
+                    replay_owner,
+                ))
+            },
+        )
         .expect("the state-graph run and witness replay complete");
 
         assert!(settled.run.graph.open.is_empty());
@@ -2914,7 +4164,7 @@ fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
             StateGraphOutcome::Witnessed { .. }
         ));
         assert!(matches!(
-            settled.records[0][0].value,
+            settled.records[0][0].value.native_value(),
             TerminalValue::Proved { .. }
         ));
         assert_eq!(
@@ -2929,6 +4179,12 @@ fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
 #[trace("FSpec-FR-391-AC-17")]
 #[test]
 fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = terminal_alias_world(
         "terminal Done using v on M when { q(1 - self.l) = 0 };\n\
          terminal Stop using v on N when { q(1 - self.l) = 0 };",
@@ -2936,7 +4192,7 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
         "",
     );
     let over = bound_to(&world, &["v"], "v");
-    let settled = settle_undefined(&world, &["v"], "Never", &over);
+    let settled = settle_undefined(&world, &["v"], "Never", &over, &mut graph_output_owner);
     let StateGraphOutcome::Undefined { stem, undefined } = &settled.run.items[0][0].outcome else {
         panic!(
             "both terminal predicates are undefined: {:?}",
@@ -2944,8 +4200,15 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
         );
     };
 
-    assert_eq!(settled.run.graph.end, RunEnd::Completed);
-    assert_eq!(settled.records[0][0].value, TerminalValue::Refuted);
+    crate::state_graph::assert_end_fields(
+        &(settled.run.graph.end),
+        &(RunEnd::Completed),
+        &mut graph_output_owner,
+    );
+    assert!(matches!(
+        (settled.records[0][0].value).native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(
         settled.records[0][0].basis,
         SettlementBasis::DecisiveCounterexample
@@ -2993,14 +4256,23 @@ const LOW: &str = "invariant Bounded using v on Config::ConfigVersion at current
 #[trace("TC-594", "FR-169-AC-19")]
 #[test]
 fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     for (start, stored) in [(0, 2), (1, 1)] {
         let world = config_world_over(LOW, REACHES_TWO, &["a"], &[vec![start]]);
         let mut request = world.request(&["a"], vec![world.item("ReachesTwo")], no_samples());
         request.reductions.constraint = Some("Low".to_owned());
         request.deadlock_freedom = true;
-        let settled = check_and_settle_state_graph(request, &Cancel::new(), |instance| {
-            panic!("no evidence to replay: {:?}", instance.outcome)
-        })
+        let settled = check_and_settle_state_graph(
+            request,
+            &mut graph_output_owner,
+            &Cancel::new(),
+            |instance, _replay_owner| panic!("no evidence to replay: {:?}", instance.outcome),
+        )
         .expect("the subject is checked");
         let result = &settled.run;
         assert_eq!(result.graph.nodes.len(), stored);
@@ -3015,12 +4287,13 @@ fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
             result.graph.open,
             BTreeMap::from([(boundary, OpenCause::ConstraintBoundary)])
         );
-        assert_eq!(
-            result.items[0][0].outcome,
-            StateGraphOutcome::NoDecision {
+        crate::state_graph::assert_outcome_fields(
+            &(result.items[0][0].outcome),
+            &(StateGraphOutcome::NoDecision {
                 end: RunEnd::Completed,
-                open: BTreeSet::from([OpenCause::ConstraintBoundary])
-            }
+                open: BTreeSet::from([OpenCause::ConstraintBoundary]),
+            }),
+            &mut graph_output_owner,
         );
         assert!(matches!(
             result.deadlock,
@@ -3029,11 +4302,12 @@ fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
                 ..
             })
         ));
-        assert_eq!(
-            settled.records[0][0].value,
-            fsl_replay::TerminalValue::Inconclusive(
-                fsl_replay::InconclusiveCause::ConstraintReached { boundary_states: 1 }
-            )
+        crate::state_graph::assert_terminal_fields(
+            &(settled.records[0][0].value),
+            &(fsl_replay::TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::ConstraintReached { boundary_states: 1 },
+            )),
+            &mut graph_output_owner,
         );
     }
 }
@@ -3043,11 +4317,17 @@ fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
 #[trace("TC-592", "FR-167-AC-7")]
 #[test]
 fn a_state_graph_request_naming_no_constraint_is_refused() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world_over(LOW, REACHES_TWO, &["a"], &[vec![0]]);
     for name in ["Absent", "Bounded", "Advance"] {
         let mut request = world.request(&["a"], vec![world.item("ReachesTwo")], no_samples());
         request.reductions.constraint = Some(name.to_owned());
-        let refused = check_state_graph(request, &Cancel::new());
+        let refused = check_state_graph(request, &mut graph_output_owner, &Cancel::new());
         assert!(
             matches!(
                 &refused,
@@ -3063,9 +4343,18 @@ fn a_state_graph_request_naming_no_constraint_is_refused() {
 #[trace("TC-593", "FR-168-AC-6")]
 #[test]
 fn phase_zero_changes_the_source_never_the_outcome_kind() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     for (limits, sampled) in [(ModelCheckLimits::default(), true), (no_samples(), false)] {
-        let result = run(world.request(AB, vec![world.item("ReachesTwo")], limits));
+        let mut result = run(
+            world.request(AB, vec![world.item("ReachesTwo")], limits),
+            &mut graph_output_owner,
+        );
         for instance in &result.items[0] {
             let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
                 panic!("witnessed: {:?}", instance.outcome);
@@ -3085,10 +4374,16 @@ fn phase_zero_changes_the_source_never_the_outcome_kind() {
 #[trace("TC-619", "FR-168-AC-9")]
 #[test]
 fn an_explored_witness_descends_toward_the_target_not_an_open_node() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = fork_world("possible Four using v over (x: F::Fork) { x.pos = 4 }\n");
     let mut request = world.request(&["f"], vec![world.item("Four")], no_samples());
     request.max_depth = Some(2);
-    let result = run(request);
+    let mut result = run(request, &mut graph_output_owner);
     let at = |pos| {
         node_of(
             &result,
@@ -3113,15 +4408,15 @@ fn an_explored_witness_descends_toward_the_target_not_an_open_node() {
     };
     assert_eq!(targets(at(1)), vec![at(3)]);
     assert_eq!(targets(at(2)), vec![at(4)]);
-    assert_eq!(
+    assert!(matches!(
         result.graph.reading(at(4), 0, 0, PredicateRole::Target),
-        Some(&PredicateReading::True)
-    );
+        Some(PredicateReading::True)
+    ));
     let StateGraphOutcome::WitnessedUnchecked { paths, end, open } = &result.items[0][0].outcome
     else {
         panic!("unchecked: {:?}", result.items[0][0].outcome);
     };
-    assert_eq!(*end, RunEnd::Completed);
+    crate::state_graph::assert_end_fields(&(*end), &(RunEnd::Completed), &mut graph_output_owner);
     assert_eq!(*open, BTreeSet::from([OpenCause::MaxDepth]));
     assert_eq!(names(&paths[0].path.steps), ["toB", "fromB"]);
     let last = positions(&world, &["f"], &paths[0].path)
@@ -3148,6 +4443,12 @@ fn bound(result: &StateGraphRun, index: usize) -> Vec<Option<ObjectReference>> {
 #[trace("TC-520", "FR-125-AC-7")]
 #[test]
 fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let claims = format!("{REACHES_TWO}{REACHES_THREE}possible Anything using v {{ true }}\n");
     let at = |value| [("versionNumber", value)];
     let (zero_a, zero_b) = (at(0), at(0));
@@ -3156,11 +4457,11 @@ fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
         &format!("{}{claims}", crate::graph_world::CONFIG_CONTRACT),
         &[&[("a", &zero_a), ("b", &zero_b)], &[("a", &zero_a)]],
     );
-    let over = |keys: &[&str], snapshot: usize, names: &[&str]| {
+    let mut over = |keys: &[&str], snapshot: usize, names: &[&str]| {
         let items = names.iter().map(|name| world.item(name)).collect();
         let mut request = world.request(keys, items, no_samples());
         request.subject.simulation.initial = vec![world.initial[snapshot].clone()];
-        run(request)
+        run(request, &mut graph_output_owner)
     };
     let result = over(AB, 0, &["ReachesTwo", "ReachesThree", "Anything"]);
     let both = vec![Some(world.reference("a")), Some(world.reference("b"))];
@@ -3175,15 +4476,18 @@ fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
     // An empty universe over an empty snapshot.
 
     let none = config_world_over("", &claims, &[], &[vec![]]);
-    let result = run(none.request(
-        &[],
-        vec![none.item("ReachesTwo"), none.item("Anything")],
-        no_samples(),
-    ));
+    let mut result = run(
+        none.request(
+            &[],
+            vec![none.item("ReachesTwo"), none.item("Anything")],
+            no_samples(),
+        ),
+        &mut graph_output_owner,
+    );
     assert!(
         matches!(
             result.items[0].as_slice(),
-            [outcome] if outcome.outcome == StateGraphOutcome::NoInstance
+            [outcome] if matches!(&outcome.outcome, StateGraphOutcome::NoInstance)
         ),
         "no-instance marker: {:?}",
         result.items[0]
@@ -3196,11 +4500,16 @@ fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
 #[trace("FSpec-FR-393")]
 #[test]
 fn graph_evidence_states_match_the_provider_schema() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
     let guard = "pre Guard using v on Config::ConfigVersion::attemptUpdate { \
         quotient(2 - self.versionNumber) >= 1 }\n";
     let world = config_replayable_kernel_world(guard, REACHES_TWO, &["a"], &[vec![0]]);
     let over = bound_to(&world, &["a"], "a");
-    let settled = settle_undefined(&world, &["a"], "ReachesTwo", &over);
+    let settled = settle_undefined(&world, &["a"], "ReachesTwo", &over, &mut graph_output_owner);
     let StateGraphOutcome::Undefined { stem, undefined } = &settled.run.items[0][0].outcome else {
         panic!("an undefined evaluation");
     };
@@ -3254,6 +4563,12 @@ fn graph_evidence_states_match_the_provider_schema() {
 #[trace("FR-170-AC-4")]
 #[test]
 fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
     let claim = world.claim("ReachesThree");
     let occurrence = claim
@@ -3273,7 +4588,7 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
             key: "a".to_owned(),
         }],
     };
-    let replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
+    let mut replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         let document = crate::fixture_ids::evidence_document(
             &world.package,
             world
@@ -3289,14 +4604,15 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
             document,
             &["a", "b", "c"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
     };
-    assert_eq!(
-        replay_at(occurrence)
+    assert!(matches!(
+        &(replay_at(occurrence)
             .expect("the claim's own occurrence replays")
-            .settlement,
+            .settlement),
         GraphReplaySettlement::Reproduced
-    );
+    ));
     let moved = filament_semantic_value::provenance::OccurrenceKey::new(
         occurrence.node().clone(),
         filament_exact::Origin::new(
@@ -3321,6 +4637,12 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
 #[trace("FR-170-AC-4")]
 #[test]
 fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
     let world = crate::graph_world::temporal_config_world();
     let own = world.package.graph().hyper_clauses()[0]
         .assembled_occurrence()
@@ -3335,7 +4657,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
         closure: fsl_replay::TrapClosure::StateGraph,
         over: Vec::new(),
     };
-    let replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
+    let mut replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         let document = crate::fixture_ids::evidence_document(
             &world.package,
             world.subject(&["a"], crate::counter::UNLIMITED).simulation,
@@ -3349,6 +4671,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
             document,
             &["a"],
             ReplayLimits::default(),
+            &mut graph_output_owner,
         )
     };
     let claim_identity = |result: &Result<_, fsl_replay::ReplayRefusal>| {

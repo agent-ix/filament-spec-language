@@ -450,7 +450,7 @@ impl PartialEq for ProtocolTrace {
 impl Eq for ProtocolTrace {}
 
 /// Why a step check is undetermined (ADR-020 RE-4).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum Undetermined {
     /// A mapping row or step-row argument was refused or incomplete.
     Mapping(Box<MappingUndetermined>),
@@ -609,7 +609,7 @@ pub struct ProtocolAssumptionWitness {
 /// What `check_step` returns: the verdict and the number of abstract
 /// transition identities it judged or expanded, which FR-142 adds to the
 /// run's `max_transitions`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct StepResult {
     /// The verdict.
     pub verdict: StepVerdict,
@@ -618,7 +618,7 @@ pub struct StepResult {
 }
 
 /// What deciding one concrete initial state or step gave (FR-141).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum StepVerdict {
     /// Original physical native construction failure, with its requested
     /// bytes and no configured limit or refinement verdict.

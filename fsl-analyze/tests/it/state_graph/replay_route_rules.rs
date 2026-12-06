@@ -338,7 +338,10 @@ fn a_digital_replay_of_a_strict_subject_is_refused() {
             let Ok(ReplayResult::ModelGraph(replayed)) = result else {
                 panic!("the closed subject replays on either integer grid: {result:?}");
             };
-            assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
+            assert!(matches!(
+                replayed.settlement,
+                GraphReplaySettlement::Reproduced
+            ));
         }
     }
     for guard in ["self.x > 1 ms", "self.x < 1 ms"] {
@@ -387,11 +390,13 @@ fn a_digital_trap_is_reproduced_only_for_a_target_the_checkers_graph_cannot_reac
             Ok(other) => panic!("a model-graph result, got {other:?}"),
             Err(_) => None,
         };
-    assert_eq!(settlement("Back"), Some(GraphReplaySettlement::Reproduced));
+    assert!(matches!(
+        settlement("Back"),
+        Some(GraphReplaySettlement::Reproduced)
+    ));
     let forged = settlement("Reached");
-    assert_ne!(
-        forged,
-        Some(GraphReplaySettlement::Reproduced),
+    assert!(
+        !matches!(&forged, Some(GraphReplaySettlement::Reproduced)),
         "{forged:?}"
     );
 }
@@ -502,7 +507,10 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
     else {
         panic!("the proved subject replays");
     };
-    assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
+    assert!(matches!(
+        replayed.settlement,
+        GraphReplaySettlement::Reproduced
+    ));
     assert_eq!(
         mismatch(replay(&reversed, ObligationKind::StateGraphAuthored)),
         "obligation_identity"

@@ -9,6 +9,7 @@
 //! and `replay` the replay.
 
 use filament_exact::Cancel;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::{
     CertificateRejection, CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ModelTraceReplayResult, ModelTraceSettlement, NonZeno, ProofBasis, ReachedLimit,
@@ -19,6 +20,7 @@ use fsl_replay::{
 use fsl_replay::{Certification, Execution};
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
+use ix_trace_rs::implements;
 
 use super::refine::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
@@ -44,7 +46,7 @@ pub enum ZoneItem<'o, S> {
 }
 
 /// One EN-6 item's terminal record (FR-235 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub struct ZoneCheckRecord {
     /// The terminal value.
@@ -109,6 +111,8 @@ impl ZoneCheckRecord {
             IncompleteCause::TimedOut
             | IncompleteCause::Cancelled { .. }
             | IncompleteCause::FamilySemanticIncomplete(_)
+            | IncompleteCause::RetainedFamilySemanticIncomplete(_)
+            | IncompleteCause::SharedFamilySemanticIncomplete(_)
             | IncompleteCause::ResourceExhausted
             | IncompleteCause::UnresolvedDynamics
             | IncompleteCause::CertificateUnchecked
@@ -165,13 +169,18 @@ impl ZoneCheckRecord {
 ///   and a reduction EN-6 does not apply is `UnsupportedReduction`;
 /// - FR-160: a symmetry-reduced `Holds` is `Proved{Reduced, Uncertified}`,
 ///   and `SymmetryBroken` is `Inconclusive`.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn settle_zone_check<S>(
     item: ZoneItem<'_, S>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let outcome = match item {
         ZoneItem::Unsupported(disposed) => {
@@ -187,7 +196,7 @@ pub fn settle_zone_check<S>(
     };
     Ok(match outcome {
         ZoneCheckOutcome::Holds { certificate, .. } => {
-            certified(check(certificate), certificate.non_zeno)?
+            certified(check(certificate), certificate.non_zeno, output_owner)?
         }
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
         // checker reads. FR-235's map has no reduced row (spec gap
@@ -235,7 +244,7 @@ pub fn settle_zone_check<S>(
             counterexample,
             non_zeno,
             ..
-        } => match replay(counterexample) {
+        } => match replay(counterexample, output_owner) {
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Reproduced { .. },
                 ..
@@ -278,6 +287,12 @@ pub fn settle_zone_check<S>(
             }) => ZoneCheckRecord::incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(
                 cause,
             ))),
+            Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
+                ..
+            }) => {
+                ZoneCheckRecord::incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
+            }
             // A fault stays a tool failure (ADR-013 C-09).
             Err(refusal) => return replay_refusal(refusal),
         },
@@ -342,9 +357,11 @@ pub(crate) fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteC
 
 /// FR-235's rows for a `Holds` by what FR-245's checker returned for its
 /// certificate: `Proved{ZoneCertified, Certified}` only when it accepts.
+#[implements("FSpec-FR-331-AC-87")]
 fn certified<O>(
     checked: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>>,
     non_zeno: Option<NonZeno>,
+    output_owner: &mut OutputAdmission,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let mut record = match checked {
         Ok(ZoneCertificateVerdict::Accepted) => ZoneCheckRecord::row(
@@ -358,35 +375,50 @@ fn certified<O>(
             Truth::Satisfied,
         ),
         Ok(ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })) => {
+            let at = match fsl_replay::SharedCertificateLocus::try_new(at, output_owner) {
+                Ok(at) => at,
+                Err((at, failure)) => {
+                    return Err(ZoneCheckRefusal::CertificateRetention {
+                        rejection: CertificateRejection { rule, at },
+                        failure,
+                    });
+                }
+            };
             ZoneCheckRecord::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
         }
         Ok(ZoneCertificateVerdict::Stopped(cause)) => ZoneCheckRecord::incomplete(cause),
-        Err(ZoneCertificateRefusal::NativeConstruction(stop)) => {
-            return Err(ZoneCheckRefusal::NativeConstruction(stop));
+        Err(refusal) => {
+            let code = refusal.code();
+            match refusal {
+                ZoneCertificateRefusal::SourceKey(original) => {
+                    return Err(ZoneCheckRefusal::SourceKey { original, code })
+                }
+                ZoneCertificateRefusal::NativeConstruction(stop) => {
+                    return Err(ZoneCheckRefusal::NativeConstruction(stop));
+                }
+                ZoneCertificateRefusal::ObligationMismatch { .. }
+                | ZoneCertificateRefusal::IdentityMismatch { .. }
+                | ZoneCertificateRefusal::RefinementMismatch { .. } => {
+                    ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayRefused(
+                        fsl_foundation::diagnostic::Code::StaleDependency,
+                    ))
+                }
+                // FR-125 Instancing: the item has no instance set to check over.
+                ZoneCertificateRefusal::Vacuous(vacuity) => {
+                    ZoneCheckRecord::inconclusive(undecided_cause(&vacuity.into()))
+                }
+                // A checker that cannot read the certificate's item is a tool
+                // failure (ADR-013 C-09), never a verdict.
+                ZoneCertificateRefusal::Package(_)
+                | ZoneCertificateRefusal::Admission(_)
+                | ZoneCertificateRefusal::TimedSubject(_)
+                | ZoneCertificateRefusal::TaskProductPlan(_)
+                | ZoneCertificateRefusal::UnsupportedItem
+                | ZoneCertificateRefusal::Unbounded
+                | ZoneCertificateRefusal::Undecided
+                | ZoneCertificateRefusal::Fault(_) => ZoneCheckRecord::failed(),
+            }
         }
-        Err(
-            ZoneCertificateRefusal::ObligationMismatch { .. }
-            | ZoneCertificateRefusal::IdentityMismatch { .. }
-            | ZoneCertificateRefusal::RefinementMismatch { .. },
-        ) => ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayRefused(
-            fsl_foundation::diagnostic::Code::StaleDependency,
-        )),
-        // FR-125 Instancing: the item has no instance set to check over.
-        Err(ZoneCertificateRefusal::Vacuous(vacuity)) => {
-            ZoneCheckRecord::inconclusive(undecided_cause(&vacuity.into()))
-        }
-        // A checker that cannot read the certificate's item is a tool
-        // failure (ADR-013 C-09), never a verdict.
-        Err(
-            ZoneCertificateRefusal::Package(_)
-            | ZoneCertificateRefusal::Admission(_)
-            | ZoneCertificateRefusal::TimedSubject(_)
-            | ZoneCertificateRefusal::TaskProductPlan(_)
-            | ZoneCertificateRefusal::UnsupportedItem
-            | ZoneCertificateRefusal::Unbounded
-            | ZoneCertificateRefusal::Undecided
-            | ZoneCertificateRefusal::Fault(_),
-        ) => ZoneCheckRecord::failed(),
     };
     record.non_zeno = non_zeno;
     Ok(record)
@@ -416,23 +448,28 @@ fn certified<O>(
 /// (ADR-020 CT-4); a `Violated` one is `refuted` only through `replay` of its
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn settle_timed_refinement<S>(
     outcome: &TimedRefinementOutcome<S>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
-            let safety = certified(check(certificate), None)?;
-            if !matches!(safety.value, TerminalValue::Proved { .. }) {
+            let safety = certified(check(certificate), None, output_owner)?;
+            if !matches!(safety.value.native_value(), TerminalValue::Proved { .. }) {
                 return Ok(safety);
             }
             liveness
         }
-        (safety, _) => return timed_safety(safety, cancel, check, replay),
+        (safety, _) => return timed_safety(safety, output_owner, cancel, check, replay),
     };
     Ok(match liveness {
         // No core checker covers the liveness half (ADR-020 CT-4).
@@ -447,7 +484,7 @@ pub fn settle_timed_refinement<S>(
             Truth::Satisfied,
         ),
         TimedLivenessHalf::Checked(TimedLivenessOutcome::Violated { counterexample, .. }) => {
-            violated(counterexample, replay)?
+            violated(counterexample, replay, output_owner)?
         }
         TimedLivenessHalf::Checked(TimedLivenessOutcome::Undecided { cause, .. }) => {
             undecided(cause)
@@ -468,18 +505,22 @@ pub fn settle_timed_refinement<S>(
 /// The safety half's record, by FR-144's rows over EN-6's causes.
 fn timed_safety<S>(
     outcome: &TimedSafetyOutcome<S>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     Ok(match outcome {
         TimedSafetyOutcome::Holds { certificate, .. } => {
-            return certified(check(certificate), None)
+            return certified(check(certificate), None, output_owner)
         }
         TimedSafetyOutcome::Violated { counterexample, .. } => {
-            return violated(counterexample, replay)
+            return violated(counterexample, replay, output_owner)
         }
         TimedSafetyOutcome::Undecided { cause, .. } => undecided(cause),
         TimedSafetyOutcome::Stopped { cause, .. } => timed_stopped(*cause, cancel),
@@ -491,9 +532,13 @@ fn timed_safety<S>(
 /// `replay` (FR-145 over FR-241's delays) reproduces it.
 fn violated(
     counterexample: &TemporalCounterexample,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<RefinementTraceSettlement, ReplayRefusal>,
+    output_owner: &mut OutputAdmission,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
-    Ok(match replay(counterexample) {
+    Ok(match replay(counterexample, output_owner) {
         Ok(RefinementTraceSettlement::Reproduced { .. }) => ZoneCheckRecord {
             counterexample: Some(counterexample.clone()),
             ..ZoneCheckRecord::row(
@@ -520,6 +565,9 @@ fn violated(
 }
 
 fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+    if crate::analyze::is_replay_materialization_failure(&refusal) {
+        return Err(ZoneCheckRefusal::ReplayMaterialization(refusal));
+    }
     if let Some(requested) = refusal.native_allocation_requested() {
         return Err(ZoneCheckRefusal::NativeConstruction(
             fsl_eval::simulation::ExpansionStop::allocation(requested),
@@ -552,5 +600,207 @@ fn timed_stopped(cause: TimedRefinementStop, cancel: &Cancel) -> ZoneCheckRecord
                 required: None,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay::{CertificateLocus, CertificateRule};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-128-AC-20")]
+    fn replay_copy_denial_keeps_its_native_owner_failure_through_zone_settlement() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
+            .expect_err("the actual request owner denies the first document visit");
+        let refusal = replay_refusal(original)
+            .expect_err("replay materialization cannot become an inconclusive verdict");
+        let ZoneCheckRefusal::ReplayMaterialization(original) = refusal else {
+            panic!("the original replay failure must reach the request boundary");
+        };
+        let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(original);
+        assert!(matches!(
+            &error,
+            crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
+                OutputAdmissionFailure::Work {
+                    limit: 0,
+                    consumed: 0,
+                    requested: 1
+                }
+            ))
+        ));
+        let crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
+            original_failure,
+        )) = &error
+        else {
+            panic!("the original typed owner refusal must remain available before projection");
+        };
+        let original_pointer = std::ptr::from_ref(original_failure);
+        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
+        let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
+            .expect("the actual denial document serializes through its canonical writer");
+        assert_eq!(document["last_stage"], "S6c");
+        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(
+            document["diagnostics"][0]["cause"],
+            "insufficient-next-charge"
+        );
+        assert_eq!(document["diagnostics"][0]["details"]["limit_kind"], "work");
+        assert_eq!(document["diagnostics"][0]["details"]["limit"], 0);
+        assert_eq!(document["diagnostics"][0]["details"]["consumed"], 0);
+        assert_eq!(
+            document["diagnostics"][0]["details"]
+                .as_object()
+                .expect("the owner diagnostic has its declared detail object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["consumed", "limit", "limit_kind"],
+        );
+        let crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
+            after_projection,
+        )) = &error
+        else {
+            panic!("projection must retain the original typed owner refusal");
+        };
+        assert!(std::ptr::eq(
+            original_pointer,
+            std::ptr::from_ref(after_projection)
+        ));
+        assert!(matches!(
+            after_projection,
+            OutputAdmissionFailure::Work {
+                limit: 0,
+                consumed: 0,
+                requested: 1,
+            }
+        ));
+        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
+    }
+
+    #[test]
+    #[trace("FR-286-AC-43")]
+    fn source_key_refusals_keep_native_categories_and_original_payloads() {
+        use filament_semantic_value::semantic_node::IdentityRefusal;
+        use fsl_eval::simulation::model::ModelKeyError;
+        use fsl_foundation::diagnostic::Code;
+
+        let cases = [
+            (ModelKeyError::Denied, Code::ResourceExhausted),
+            (ModelKeyError::SizeOverflow, Code::ResourceExhausted),
+            (
+                ModelKeyError::Unsupported("retained-type"),
+                Code::UnknownRequiredFeature,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::NonCanonical),
+                Code::InvalidRuntimeInput,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::InputBytes {
+                    bound: 17,
+                    required: 29,
+                }),
+                Code::StageLimitExceeded,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { requested: 43 }),
+                Code::ResourceExhausted,
+            ),
+        ];
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        for (original, expected_code) in cases {
+            let original_kind = std::mem::discriminant(&original);
+            let refusal = certified::<()>(
+                Err(ZoneCertificateRefusal::SourceKey(original)),
+                None,
+                &mut owner,
+            )
+            .expect_err("source-key refusal retains its original native data");
+            let ZoneCheckRefusal::SourceKey { original, code } = refusal else {
+                panic!("source-key refusal must keep its typed source: {refusal:?}");
+            };
+            assert_eq!(code, expected_code);
+            assert_eq!(std::mem::discriminant(&original), original_kind);
+            match &original {
+                ModelKeyError::Denied | ModelKeyError::SizeOverflow => {}
+                ModelKeyError::Unsupported(name) => assert_eq!(*name, "retained-type"),
+                ModelKeyError::TransitionIdentity(IdentityRefusal::NonCanonical) => {}
+                ModelKeyError::TransitionIdentity(IdentityRefusal::InputBytes {
+                    bound,
+                    required,
+                }) => {
+                    assert_eq!((*bound, *required), (17, 29));
+                }
+                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { requested }) => {
+                    assert_eq!(*requested, 43)
+                }
+                _ => panic!("fixture must preserve the exact original variant"),
+            }
+            let allocation = matches!(
+                &original,
+                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { .. })
+            );
+            assert_eq!(owner.work_units(), 0);
+            assert_eq!(owner.output_bytes(), 0);
+            let document = serde_json::to_value(
+                crate::analyze::AnalyzeRefusal::ZoneSourceKey { original, code }
+                    .document_for(fsl_replay::Operation::Analyze),
+            )
+            .expect("the original source-key refusal serializes through its canonical writer");
+            assert_eq!(document["diagnostics"][0]["code"], expected_code.as_str());
+            if allocation {
+                assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
+                assert_eq!(
+                    document["diagnostics"][0]["details"],
+                    serde_json::json!({"requested": "43"})
+                );
+            }
+        }
+        assert_eq!(owner.work_units(), 0);
+        assert_eq!(owner.output_bytes(), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn certificate_locus_retention_denial_returns_the_original_rejection() {
+        let key = fsl_eval::simulation::StateKey::from_canonical_bytes(b"{\"state\":7}".to_vec());
+        let original_bytes = key.as_bytes().as_ptr();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 16,
+            output_bytes: 0,
+        });
+        let refusal = certified::<()>(
+            Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
+                rule: CertificateRule::ShapeMismatch,
+                at: CertificateLocus::ModelKey(key),
+            })),
+            None,
+            &mut owner,
+        )
+        .expect_err("the actual output owner denies retaining this locus");
+        let ZoneCheckRefusal::CertificateRetention { rejection, failure } = refusal else {
+            panic!("the original rejection accompanies its admission denial: {refusal:?}");
+        };
+        assert_eq!(rejection.rule, CertificateRule::ShapeMismatch);
+        let CertificateLocus::ModelKey(key) = rejection.at else {
+            panic!("the original typed model-key locus is preserved");
+        };
+        assert!(std::ptr::eq(key.as_bytes().as_ptr(), original_bytes));
+        assert_eq!(key.as_bytes(), b"{\"state\":7}");
+        assert!(matches!(failure,
+            OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested }
+                if requested > 0));
+        assert_eq!(owner.output_bytes(), 0);
+        assert_eq!(owner.work_units(), 0);
     }
 }

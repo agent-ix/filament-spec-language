@@ -26,8 +26,8 @@ use serde_json::{json, Value};
 use crate::unique_json::Deep;
 
 /// FSpec FR-336's common top-level replay request members, in the order a
-/// missing member is reported. `invocation` is conditional on a function
-/// target and is checked after the target is decoded.
+/// missing member is reported. `invocation` and `observation` are conditional
+/// on a function target and are checked after the target is decoded.
 pub const MEMBERS: [&str; 14] = [
     "profile_selections",
     "package",
@@ -122,7 +122,9 @@ fn closed_members<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Result<()
     }
     if let Some(unknown) = names
         .clone()
-        .find(|name| !MEMBERS.contains(name) && *name != "invocation")
+        .find(|name| {
+            !MEMBERS.contains(name) && !matches!(*name, "invocation" | "observation")
+        })
     {
         return Err(RequestDefect::new(
             format!("/{unknown}"),
@@ -239,6 +241,35 @@ fn invocation_ref(
         identity: read("identity")?,
         revision_namespace: read("revision_namespace")?,
         revision: read("revision")?,
+    })
+}
+
+#[implements("FR-071-AC-33")]
+fn observation_identity(
+    value: &Value,
+    pointer: &str,
+) -> Result<fsl_foundation::witness::ObservationIdentity, RequestDefect> {
+    let fields = object(value, pointer)?;
+    const LABELS: [&str; 2] = ["authority", "identity"];
+    if fields.len() != LABELS.len() || fields.keys().any(|key| !LABELS.contains(&key.as_str())) {
+        return Err(RequestDefect::new(
+            pointer,
+            "expected exactly the authority and identity labels",
+        ));
+    }
+    let read = |label: &str| -> Result<String, RequestDefect> {
+        let value = text(&value[label], &format!("{pointer}/{label}"))?;
+        if value.is_empty() {
+            return Err(RequestDefect::new(
+                format!("{pointer}/{label}"),
+                "expected a non-empty label",
+            ));
+        }
+        Ok(value.to_owned())
+    };
+    Ok(fsl_foundation::witness::ObservationIdentity {
+        authority: read("authority")?,
+        identity: read("identity")?,
     })
 }
 
@@ -362,6 +393,7 @@ fn decode<E: From<RequestDefect>>(
             })
         })?,
     };
+    let function_target = target_wire.members.function.is_some();
     // The public request reader, rather than this adapter, decides missing or
     // conflicting target members and whether an occurrence is applicable.
     let source_value = &value["source"];
@@ -385,6 +417,16 @@ fn decode<E: From<RequestDefect>>(
         .get("invocation")
         .map(|value| invocation_ref(value, "/invocation"))
         .transpose()?;
+    let observation = value
+        .get("observation")
+        .map(|value| observation_identity(value, "/observation"))
+        .transpose()?;
+    if function_target && observation.is_none() {
+        return Err(RequestDefect::new("/observation", "missing member").into());
+    }
+    if !function_target && observation.is_some() {
+        return Err(RequestDefect::new("/observation", "unknown member").into());
+    }
     let replay_source = match source_kind {
         "witness" => ReplaySource::Witness(
             fsl_replay::Witness::parse(text(&source_value["transcript"], "/source/transcript")?)
@@ -541,6 +583,7 @@ fn decode<E: From<RequestDefect>>(
         replay_target: std::mem::take(&mut target_wire),
         source: replay_source,
         invocation,
+        observation,
         source_invocation,
         obligation_identity: fsl_package::ObligationIdentity::new(
             node(

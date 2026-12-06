@@ -10,6 +10,60 @@ use crate::analyze_cli_support::{
     Workspace, HANDOFF,
 };
 
+fn assert_traces_equal_with_owner(
+    actual: &[fsl_eval::simulation::Trace<
+        filament_semantic_value::model_transition::ModelTransition,
+        fsl_eval::simulation::model::ModelFinding,
+    >],
+    expected: &[fsl_eval::simulation::Trace<
+        filament_semantic_value::model_transition::ModelTransition,
+        fsl_eval::simulation::model::ModelFinding,
+    >],
+    owner: &fsl_eval::simulation::model::ModelSystem<'_>,
+) {
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert_eq!(actual.initial, expected.initial);
+        assert_eq!(actual.steps, expected.steps);
+        assert_eq!(actual.provenance, expected.provenance);
+        assert_eq!(actual.findings.len(), expected.findings.len());
+        for (actual, expected) in actual.findings.iter().zip(&expected.findings) {
+            assert_eq!(actual.state, expected.state);
+            assert_eq!(actual.depth, expected.depth);
+            assert!(owner
+                .findings_equal(&actual.findings, &expected.findings)
+                .expect("the request-owned output allowance admits full finding comparison"));
+        }
+    }
+}
+
+fn assert_enumerations_equal_with_owner(
+    actual: &fsl_eval::simulation::Enumeration<
+        filament_semantic_value::model_transition::ModelTransition,
+        fsl_eval::simulation::model::ModelFinding,
+    >,
+    expected: &fsl_eval::simulation::Enumeration<
+        filament_semantic_value::model_transition::ModelTransition,
+        fsl_eval::simulation::model::ModelFinding,
+    >,
+    owner: &fsl_eval::simulation::model::ModelSystem<'_>,
+) {
+    assert_eq!(actual.end, expected.end);
+    assert_eq!(actual.frontier, expected.frontier);
+    assert_eq!(actual.coverage, expected.coverage);
+    assert_eq!(actual.states.len(), expected.states.len());
+    for (actual, expected) in actual.states.iter().zip(&expected.states) {
+        assert_eq!(actual.key, expected.key);
+        assert_eq!(actual.oversized, expected.oversized);
+        assert_eq!(actual.parent, expected.parent);
+        assert_eq!(actual.depth, expected.depth);
+        assert_eq!(actual.has_child, expected.has_child);
+        assert!(owner
+            .findings_equal(&actual.findings, &expected.findings)
+            .expect("the request-owned output allowance admits full finding comparison"));
+    }
+}
+
 #[trace("TC-1594", "FR-634-AC-1", "FR-850-AC-2", "FR-940-AC-6", "FR-940-AC-61")]
 #[trace("FSpec-FR-181-AC-21")]
 #[test]
@@ -220,7 +274,7 @@ fn assert_exploration_charge_parity(
                 || false,
             )
             .expect("package sampling");
-            assert_eq!(actual.traces, expected.traces);
+            assert_traces_equal_with_owner(&actual.traces, &expected.traces, &source);
             assert_eq!(actual.coverage, expected.coverage);
             assert_eq!(actual.stopped, expected.stopped);
         } else {
@@ -242,7 +296,7 @@ fn assert_exploration_charge_parity(
                 || false,
             )
             .expect("package enumeration");
-            assert_eq!(actual, expected);
+            assert_enumerations_equal_with_owner(&actual, &expected, &source);
         }
         assert!(!source_meter.charge_log_truncated());
         assert!(!package_meter.charge_log_truncated());

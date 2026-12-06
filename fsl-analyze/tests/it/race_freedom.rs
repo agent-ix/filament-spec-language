@@ -255,6 +255,15 @@ fn violated(
     *counterexample
 }
 
+fn violated_ref(
+    outcome: &ModelCheckOutcome<ProtocolTransition>,
+) -> &TemporalCounterexample<ProtocolTransition> {
+    let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    counterexample
+}
+
 /// The position the trace reaches by the step at `node`.
 fn position_of(counterexample: &TemporalCounterexample<ProtocolTransition>, node: &str) -> u64 {
     let at = counterexample
@@ -271,6 +280,10 @@ fn position_of(counterexample: &TemporalCounterexample<ProtocolTransition>, node
 #[trace("TC-669", "FR-224-AC-1")]
 #[test]
 fn a_release_acquire_flag_proves_race_freedom_under_ra() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = unit(&message_passing("", "release", "acquire"), &MP);
     assert_eq!(race_freedom_item_count(&case, &ra()), 1);
     let outcome = case.check(&ra(), ModelCheckItem::RaceFreedom, None);
@@ -278,7 +291,7 @@ fn a_release_acquire_flag_proves_race_freedom_under_ra() {
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let record = case.settle_race(&ra(), &outcome);
+    let record = case.settle_race(&ra(), outcome, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
 }
 
@@ -291,10 +304,17 @@ fn a_release_acquire_flag_proves_race_freedom_under_ra() {
 #[trace("TC-672", "FR-227-AC-3")]
 #[test]
 fn a_relaxed_flag_refutes_race_freedom_under_ra_and_the_race_replays() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = unit(&message_passing("", "relaxed", "relaxed"), &MP);
     assert_eq!(race_freedom_item_count(&case, &ra()), 1);
     let outcome = case.check(&ra(), ModelCheckItem::RaceFreedom, None);
-    let counterexample = violated(outcome.clone());
+    let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+        panic!("the original outcome must retain its counterexample: {outcome:?}");
+    };
+    let counterexample = counterexample.as_ref();
     assert_eq!(
         counterexample.kind,
         CounterexampleKind::Race(Race {
@@ -311,10 +331,13 @@ fn a_relaxed_flag_refutes_race_freedom_under_ra_and_the_race_replays() {
         Some(true),
         "the prefix ends at the step that completes the race"
     );
-    let record = case.settle_race(&ra(), &outcome);
+    let record = case.settle_race(&ra(), outcome, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    let counterexample = record
+        .counterexample
+        .expect("the original race witness is retained");
     let replayed = case
-        .replay_race(&ra(), counterexample)
+        .replay_race(&ra(), (*counterexample).clone())
         .expect("the race replays");
     assert!(
         matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
@@ -1021,10 +1044,17 @@ fn a_second_receiver_of_an_older_equal_entry_races_with_the_store_under_tso() {
 #[trace("TC-669", "FR-224-AC-2")]
 #[test]
 fn a_relaxed_flag_refutes_race_freedom_under_tso_and_the_race_replays() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = unit(&message_passing("", "relaxed", "relaxed"), &MP);
     assert_eq!(race_freedom_item_count(&case, &tso()), 1);
     let outcome = case.check(&tso(), ModelCheckItem::RaceFreedom, None);
-    let counterexample = violated(outcome.clone());
+    let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+        panic!("the original outcome must retain its counterexample: {outcome:?}");
+    };
+    let counterexample = counterexample.as_ref();
     assert_eq!(
         counterexample.kind,
         CounterexampleKind::Race(Race {
@@ -1033,10 +1063,13 @@ fn a_relaxed_flag_refutes_race_freedom_under_tso_and_the_race_replays() {
             later: position_of(&counterexample, "Lx"),
         })
     );
-    let record = case.settle_race(&tso(), &outcome);
+    let record = case.settle_race(&tso(), outcome, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    let counterexample = record
+        .counterexample
+        .expect("the original race witness is retained");
     let replayed = case
-        .replay_race(&tso(), counterexample)
+        .replay_race(&tso(), (*counterexample).clone())
         .expect("the race replays");
     assert!(
         matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
@@ -1170,6 +1203,10 @@ fn carried(key: &Json, found: &mut Vec<(String, Json)>) {
 #[trace("TC-669", "FR-224-AC-6")]
 #[test]
 fn the_tso_race_summary_holds_the_typed_values_of_the_message_passing_shape() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let path = [
         Hop::Fork,
         Hop::Node("Sx"),
@@ -1214,7 +1251,7 @@ fn the_tso_race_summary_holds_the_typed_values_of_the_message_passing_shape() {
     let outcome = case.check(&tso(), ModelCheckItem::RaceFreedom, None);
     assert!(holds(&outcome), "{outcome:?}");
     assert_eq!(
-        case.settle_race(&tso(), &outcome).label,
+        case.settle_race(&tso(), outcome, &mut output_owner).label,
         ResultLabel::Proved
     );
 
@@ -1222,7 +1259,7 @@ fn the_tso_race_summary_holds_the_typed_values_of_the_message_passing_shape() {
     let outcome = sent.check(&tso(), ModelCheckItem::RaceFreedom, None);
     assert!(holds(&outcome), "{outcome:?}");
     assert_eq!(
-        sent.settle_race(&tso(), &outcome).label,
+        sent.settle_race(&tso(), outcome, &mut output_owner).label,
         ResultLabel::Proved
     );
     let keys = tso_keys_after(
@@ -1243,7 +1280,9 @@ fn the_tso_race_summary_holds_the_typed_values_of_the_message_passing_shape() {
     let relaxed = unit(&message_passing("", "relaxed", "relaxed"), &MP);
     let outcome = relaxed.check(&tso(), ModelCheckItem::RaceFreedom, None);
     assert_eq!(
-        relaxed.settle_race(&tso(), &outcome).label,
+        relaxed
+            .settle_race(&tso(), outcome, &mut output_owner)
+            .label,
         ResultLabel::Refuted
     );
 }
@@ -1267,6 +1306,10 @@ fn delayed_rmw_case(ordering: &str) -> Case {
 #[trace("TC-669", "FR-224-AC-7")]
 #[test]
 fn a_later_enabled_rmw_creates_the_race_freedom_item_under_ra_and_tso() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     for selection in [&ra()[..], &tso()[..]] {
         let acquire = delayed_rmw_case("acquire");
         let reachable = if selection[0].model == MemoryModelName::Ra {
@@ -1294,7 +1337,10 @@ fn a_later_enabled_rmw_creates_the_race_freedom_item_under_ra_and_tso() {
             1
         );
         let outcome = relaxed.check(selection, ModelCheckItem::RaceFreedom, None);
-        let counterexample = violated(outcome.clone());
+        let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
+            panic!("the original outcome must retain its counterexample: {outcome:?}");
+        };
+        let counterexample = counterexample.as_ref();
         let CounterexampleKind::Race(race) = &counterexample.kind else {
             panic!("the delayed RMW counterexample is a race: {counterexample:?}");
         };
@@ -1318,7 +1364,9 @@ fn a_later_enabled_rmw_creates_the_race_freedom_item_under_ra_and_tso() {
             "{selection:?}"
         );
         assert_eq!(
-            relaxed.settle_race(selection, &outcome).label,
+            relaxed
+                .settle_race(selection, outcome, &mut output_owner)
+                .label,
             ResultLabel::Refuted,
             "{selection:?}"
         );
@@ -1889,7 +1937,7 @@ fn protocol_run<'c>(
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(move |payload| {
+        replay: Box::new(move |payload, _owner| {
             if race {
                 case.replay_race(selection, payload.clone())
             } else {
@@ -1957,15 +2005,22 @@ fn written_item(
 fn analyzed(
     items: Vec<fsl_analyze::analyze::AnalyzeItem<'_>>,
     diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
-) -> Vec<AnalyzeRecord> {
-    analyze_items_with_diagnostics(
+) -> (Vec<AnalyzeRecord>, fsl_foundation::budget::OutputAdmission) {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let records = analyze_items_with_diagnostics(
         &Engines::fsl().expect("the layer-A manifests register"),
         items,
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
         diagnostics,
+        &mut output_admission,
     )
-    .expect("the native request states its applicable diagnostic policy")
+    .expect("the native request states its applicable diagnostic policy");
+    (records, output_admission)
 }
 
 /// FR-281-AC-2 over a protocol subject's derived items (FSpec FR-429,
@@ -1980,9 +2035,19 @@ fn analyzed(
 #[test]
 fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
     let selection = ra();
+    #[derive(Debug, Eq, PartialEq)]
+    enum TerminalKind {
+        Proved,
+        Refuted,
+    }
+    let terminal_kind = |value: &TerminalValue| match value.native_value() {
+        TerminalValue::Proved { .. } => TerminalKind::Proved,
+        TerminalValue::Refuted => TerminalKind::Refuted,
+        other => panic!("unexpected derived item terminal: {other:?}"),
+    };
     #[allow(clippy::type_complexity)]
     let run = |case: &Case| -> (
-        Vec<(usize, String, TerminalValue, Option<CounterexampleKind>)>,
+        Vec<(usize, String, TerminalKind, Option<CounterexampleKind>)>,
         Vec<fsl_analyze::analyze::ItemCounterexample>,
     ) {
         let written = derived_request(case, &DerivedLimits::default());
@@ -2010,7 +2075,7 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
             .expect("the derived run")
         })
         .collect();
-        let records = analyzed(
+        let (records, _output_admission) = analyzed(
             items,
             Some(crate::analyze_cli_support::zero_diagnostic_grant()),
         );
@@ -2021,7 +2086,7 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
                 (
                     record.request_index.get(),
                     backend,
-                    value,
+                    terminal_kind(value),
                     record
                         .protocol_counterexample()
                         .map(|counterexample| counterexample.kind.clone()),
@@ -2042,23 +2107,17 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
     };
     assert_eq!(deadlock_backend, en1::BACKEND_ID);
     assert_eq!(race_backend, en1::BACKEND_ID);
-    assert!(
-        matches!(deadlock, TerminalValue::Proved { .. }),
-        "{deadlock:?}"
-    );
-    assert!(matches!(race, TerminalValue::Proved { .. }), "{race:?}");
+    assert_eq!(deadlock, &TerminalKind::Proved);
+    assert_eq!(race, &TerminalKind::Proved);
 
     let racing = profiled_stores("x");
     let (racy, wires) = run(&racing);
-    let [(1, _, deadlock, None), (2, race_backend, TerminalValue::Refuted, Some(kind))] = &racy[..]
+    let [(1, _, deadlock, None), (2, race_backend, TerminalKind::Refuted, Some(kind))] = &racy[..]
     else {
         panic!("{racy:?}");
     };
     assert_eq!(race_backend, en1::BACKEND_ID);
-    assert!(
-        matches!(deadlock, TerminalValue::Proved { .. }),
-        "{deadlock:?}"
-    );
+    assert_eq!(deadlock, &TerminalKind::Proved);
     let CounterexampleKind::Race(race) = kind else {
         panic!("{kind:?}");
     };
@@ -2106,16 +2165,17 @@ fn a_refuted_protocol_item_without_a_subject_settles_failed() {
         ),
     )
     .expect("the derived run");
-    let mut records = analyzed(
+    let (mut records, mut output_admission) = analyzed(
         vec![item],
         Some(crate::analyze_cli_support::zero_diagnostic_grant()),
     );
     assert!(records[0].protocol_counterexample().is_some());
     records[0].protocol_subject = None;
-    let (terminals, found) = fsl_analyze::analyze::split_records(records, case.checked());
+    let (mut terminals, found) = fsl_analyze::analyze::split_records(records, case.checked());
     assert!(found.is_empty());
-    assert_eq!(terminals[0].value(), &TerminalValue::Failed);
-    fsl_analyze::analyze::analyze_document(&terminals, &found).expect("the document survives");
+    assert!(matches!(terminals[0].value(), TerminalValue::Failed));
+    fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut output_admission)
+        .expect("the document survives");
 }
 
 /// FR-411-AC-6 for a protocol subject: the public `protocol_item` refuses a
@@ -2163,18 +2223,19 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
             vec![derived_protocol_item(&derived, &obligation, item).expect("the race-freedom run")],
             Some(crate::analyze_cli_support::zero_diagnostic_grant()),
         )
+        .0
         .remove(0)
     };
 
     let one_state = DerivedLimits::from_settings([("max_states", 1)]).expect("a member");
-    assert_eq!(
+    assert!(matches!(
         settled(&settle(&one_state)).1,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
 
     let bound = |record: &AnalyzeRecord| {
         record
@@ -2340,6 +2401,7 @@ fn a_protocol_derived_items_max_store_buffer_reaches_the_run_and_the_check() {
                 .expect("the deadlock-freedom run")],
             None,
         )
+        .0
         .remove(0)
     };
     let stated = |record: &AnalyzeRecord| {

@@ -493,14 +493,16 @@ fn the_canonical_exploration_pins_stopped_counts() {
             (states, work)
         );
         assert!(result.plan.is_none());
-        assert_eq!(
-            result.cause,
+        assert!(matches!(
+            &result.cause,
             Some(PlanStopCause::LimitReached {
-                limit: limit.member(),
-                value,
-                setting: limit.setting().to_owned(),
-            })
-        );
+                limit: actual_limit,
+                value: actual_value,
+                setting: actual_setting,
+            }) if *actual_limit == limit.member()
+                && *actual_value == value
+                && actual_setting == &limit.setting()
+        ));
     }
 }
 
@@ -574,13 +576,13 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
     .unwrap();
     assert_eq!(result.status, PlanStatus::Incomplete);
     assert!(result.plan.is_none());
-    assert_eq!(
+    assert!(matches!(
         result.cause,
         Some(PlanStopCause::CertificateRejected {
             rule: CertificateRule::Closure,
             entry: 0,
         })
-    );
+    ));
 }
 
 /// FSpec FR-650-AC-6 and FR-755-AC-4: a substituted plan whose fifth
@@ -600,13 +602,13 @@ fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
         Some(&fault),
     )
     .expect_err("replay fails");
-    assert_eq!(
+    assert!(matches!(
         error,
         PlanSearchError::ReplayFailed {
             step: 4,
-            operation: "double".to_owned(),
-        }
-    );
+            operation,
+        } if operation == "double"
+    ));
 }
 
 /// FSpec FR-800-AC-3 and FR-802-AC-6: a goal true at the initial state is
@@ -783,10 +785,10 @@ fn a_stopped_search_still_reports_its_best_plan() {
     .unwrap();
     assert_eq!(result.status, PlanStatus::Incomplete);
     assert_eq!(operations(&rules, &result), ["inc"]);
-    assert_eq!(
+    assert!(matches!(
         result.cause,
         Some(PlanStopCause::Cancelled(CancelCause::Requested))
-    );
+    ));
 }
 
 /// FSpec FR-802: when every goal plan has an undefined objective, the space
@@ -2872,7 +2874,10 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
                     .map(|_| ()),
                 _ => unreachable!(),
             };
-            assert_eq!(outcome, Err(RuleStop::Cancelled(cause)), "{operation}");
+            assert!(matches!(
+                outcome,
+                Err(RuleStop::Cancelled(actual)) if actual == cause
+            ), "{operation}");
         }
     }
     let accounting_limits = ScalarLimits {
@@ -2888,13 +2893,13 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         accounting_limits,
     )
     .unwrap();
-    assert_eq!(
+    assert!(matches!(
         rules.add_objective_values(&integer(2), &integer(7)),
         Err(RuleStop::Accounting {
             counter: "work_units",
             value: 0
         })
-    );
+    ));
     let world = lambda_objective_world_for_goal(
         "minimize Reach.steps.sum(s => convert<Cost>(0.10)) + 0.05",
         "type Cost = Decimal[0,10000;2,2;exact];",
@@ -2935,7 +2940,10 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
             "the real potential addition must be reached before cancellation"
         );
         assert_eq!(result.status, PlanStatus::Incomplete);
-        assert_eq!(result.cause, Some(PlanStopCause::Cancelled(cause)));
+        assert!(matches!(
+            result.cause,
+            Some(PlanStopCause::Cancelled(actual)) if actual == cause
+        ));
         assert!(!result.certified);
         assert!(result.certificate.is_none());
         assert_eq!(
@@ -3667,14 +3675,14 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
         let cancel = Cancel::new();
         system.cancel_plan_with(&cancel);
         cancel.cancel(cause);
-        assert_eq!(
+        assert!(matches!(
             rules.policy_advance(0, &bytes, &initial),
-            Err(RuleStop::Cancelled(cause))
-        );
-        assert_eq!(
+            Err(RuleStop::Cancelled(actual)) if actual == cause
+        ));
+        assert!(matches!(
             rules.policy_accepts(0, &bytes, &initial),
-            Err(RuleStop::Cancelled(cause))
-        );
+            Err(RuleStop::Cancelled(actual)) if actual == cause
+        ));
     }
 }
 
@@ -4223,22 +4231,22 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 system.cancel_plan_with(&cancel);
                 cancel.cancel(cause);
             }
-            assert_eq!(
+            assert!(matches!(
                 rules.policy_advance(0, &before, &state),
-                Err(RuleStop::Cancelled(cause))
-            );
-            assert_eq!(
+                Err(RuleStop::Cancelled(actual)) if actual == cause
+            ));
+            assert!(matches!(
                 rules.policy_accepts(0, &before, &state),
-                Err(RuleStop::Cancelled(cause))
-            );
+                Err(RuleStop::Cancelled(actual)) if actual == cause
+            ));
             assert_eq!(preparation_totals(&system), after);
             rules.begin_replay();
             if diagnostic {
                 assert_eq!(preparation_totals(&system), after);
-                assert_eq!(
+                assert!(matches!(
                     rules.policy_advance(0, &before, &state),
-                    Err(RuleStop::Cancelled(cause))
-                );
+                    Err(RuleStop::Cancelled(actual)) if actual == cause
+                ));
             } else {
                 assert_eq!(preparation_totals(&system), (0, 0));
                 assert!(matches!(
@@ -4264,32 +4272,28 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
         UNLIMITED,
     )
     .unwrap();
-    let stop = Err(RuleStop::Accounting {
-        counter: "work_units",
-        value: 1,
-    });
-    assert_eq!(
+    assert!(matches!(
         rules.policy_start(
             0,
             &system
                 .try_initial()
                 .expect("the fixture native initial domain constructs")[0],
         ),
-        stop
-    );
+        Err(RuleStop::Accounting { counter: "work_units", value: 1 })
+    ));
     let paid = preparation_totals(&system);
     assert_eq!(paid.0, 1);
     rules.begin_replay();
     assert_eq!(preparation_totals(&system), paid);
-    assert_eq!(
+    assert!(matches!(
         rules.policy_start(
             0,
             &system
                 .try_initial()
                 .expect("the fixture native initial domain constructs")[0],
         ),
-        stop
-    );
+        Err(RuleStop::Accounting { counter: "work_units", value: 1 })
+    ));
     assert_eq!(preparation_totals(&system), paid);
 }
 
@@ -4387,12 +4391,11 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
         } else {
             assert_eq!(result.status, PlanStatus::Inconclusive);
             assert_eq!(result.explored, Default::default());
-            assert_eq!(
+            assert!(matches!(
                 result.cause,
-                Some(PlanStopCause::Inconclusive(Box::new(
-                    fsl_replay::InconclusiveCause::NoInstance
-                )))
-            );
+                Some(PlanStopCause::Inconclusive(cause))
+                    if matches!(*cause, fsl_replay::InconclusiveCause::NoInstance)
+            ));
             assert!(result.plan.is_none());
             assert!(result.certificate.is_none());
             assert!(!result.certified);
@@ -4502,7 +4505,7 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
                     undefined.push((
                         clause.to_owned(),
                         matches!(
-                            outcome,
+                            &**outcome,
                             ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_)
                         ),
                     ));

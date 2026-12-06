@@ -190,8 +190,8 @@ fn assert_truth(body: &str, samples: &[Option<AggregateSample>], expected: Truth
                 &asked(env, samples),
                 &mut unlimited(),
             )
-            .map(|issued| issued.result().clone())
             .expect("the exact aggregate comparison evaluates");
+        let result = result.result();
         assert_eq!(result.truth, Some(expected), "{body}");
     });
 }
@@ -213,8 +213,8 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                     &request,
                     &mut meter,
                 )
-                .map(|issued| issued.result().clone())
                 .expect("the aggregate evidence evaluates");
+            let result = result.result();
             let charges = meter.admitted_charges().to_vec();
             for package in [&routes.from_read, &routes.from_package] {
                 let mut route_meter = unlimited();
@@ -225,11 +225,12 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                         &request,
                         &mut route_meter,
                     )
-                    .map(|issued| issued.result().clone())
                     .expect("the package read route evaluates");
+                let route_result = route_result.result();
                 assert_eq!(route_result.truth, result.truth);
                 assert_eq!(route_result.non_value, result.non_value);
-                assert_eq!(route_result.incomplete, result.incomplete);
+                assert!(result.incomplete.is_none());
+                assert!(route_result.incomplete.is_none());
                 assert_eq!(route_result.usage, result.usage);
                 assert_eq!(route_meter.admitted_charges(), charges);
             }
@@ -255,8 +256,8 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                     &asked(env, &missing),
                     &mut unlimited(),
                 )
-                .map(|issued| issued.result().clone())
                 .expect("an omitted sample is missing evidence");
+            let missing = missing.result();
             assert_eq!(missing.truth, None);
             assert_eq!(
                 missing.non_value.as_ref().map(|value| value.kind),
@@ -275,8 +276,8 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                     &asked(env, &undefined),
                     &mut unlimited(),
                 )
-                .map(|issued| issued.result().clone())
                 .expect("an undefined sample is reported as a non-value");
+            let undefined = undefined.result();
             assert_eq!(undefined.truth, None);
             assert_eq!(
                 undefined.non_value.as_ref().map(|value| value.kind),
@@ -293,15 +294,12 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                 .insert(0, AggregateSample::Holds(true));
             wrong_kind.limits.valuations = 0;
             let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-            let refused = routes
-                .from_read
-                .evaluate_temporal_evidence(
-                    &crate::temporal_activation::producer(),
-                    clause,
-                    &wrong_kind,
-                    &mut meter,
-                )
-                .map(|issued| issued.result().clone());
+            let refused = routes.from_read.evaluate_temporal_evidence(
+                &crate::temporal_activation::producer(),
+                clause,
+                &wrong_kind,
+                &mut meter,
+            );
             assert!(matches!(
                 refused,
                 Err(filament_eval::CallFailure::Admission(_))
@@ -317,10 +315,10 @@ fn checked_package_aggregate_uses_samples_and_charges_window_reads() {
                     &asked(env, &samples),
                     &mut unlimited(),
                 )
-                .map(|issued| issued.result().clone())
                 .expect("the window ceiling is an incomplete result");
+            let stopped = stopped.result();
             assert_eq!(stopped.truth, None);
-            let Some(EvidenceIncomplete::WindowLimit(limit)) = stopped.incomplete else {
+            let Some(EvidenceIncomplete::WindowLimit(limit)) = stopped.incomplete.as_ref() else {
                 panic!("the aggregate ceiling has a typed limit result");
             };
             assert_eq!(
@@ -349,8 +347,8 @@ fn false_aggregate_result_matches_all_package_routes() {
                     &request,
                     &mut meter,
                 )
-                .map(|issued| issued.result().clone())
                 .expect("the false aggregate evaluates");
+            let result = result.result();
             let charges = meter.admitted_charges().to_vec();
             assert_eq!(result.truth, Some(Truth::False));
             assert_eq!(result.settlement, Some(Settlement::DecisiveCounterexample));
@@ -363,13 +361,14 @@ fn false_aggregate_result_matches_all_package_routes() {
                         &request,
                         &mut route_meter,
                     )
-                    .map(|issued| issued.result().clone())
                     .expect("the package read route evaluates the false result");
+                let route_result = route_result.result();
                 assert_eq!(route_result.truth, result.truth);
                 assert_eq!(route_result.settlement, result.settlement);
                 assert_eq!(route_result.usage, result.usage);
                 assert_eq!(route_result.non_value, result.non_value);
-                assert_eq!(route_result.incomplete, result.incomplete);
+                assert!(result.incomplete.is_none());
+                assert!(route_result.incomplete.is_none());
                 assert_eq!(route_meter.admitted_charges(), charges);
             }
         },
@@ -396,8 +395,8 @@ fn denied_aggregate_window_visit_keeps_counters_at_the_successful_prefix() {
                     &asked(env, &values(&[3, 4, 5, 6, 7])),
                     &mut meter,
                 )
-                .map(|issued| issued.result().clone())
                 .expect("a denied window visit is an incomplete result");
+            let result = result.result();
 
             assert_eq!(result.truth, None);
             assert!(matches!(
@@ -424,10 +423,10 @@ fn insufficient_aggregate_data_is_a_missing_non_value() {
                     &asked(env, &values(&[3, 4, 5, 6])),
                     &mut unlimited(),
                 )
-                .map(|issued| issued.result().clone())
                 .expect("insufficient aggregate data is a non-value");
+            let result = result.result();
             assert_eq!(result.truth, None);
-            let non_value = result.non_value.expect("missing aggregate value");
+            let non_value = result.non_value.as_ref().expect("missing aggregate value");
             assert_eq!(non_value.kind, NonValueKind::Missing);
             assert_eq!(non_value.code, "insufficient-data");
             assert_eq!(non_value.dimension.as_deref(), Some("valuation:0@0"));

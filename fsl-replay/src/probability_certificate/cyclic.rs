@@ -723,15 +723,14 @@ mod tests {
                     }
                 });
                 slot.set(cancel.clone()).unwrap();
-                assert_eq!(
-                    analyze(
+                assert!(
+                    matches!(analyze(
                         &mut graph(),
                         limits(),
                         &cancel,
                         &mut filament_exact::Meter::new(limits().accounting)
                             .with_cancel(cancel.clone())
-                    ),
-                    Err(ProbabilityDocumentError::Cancelled(cause)),
+                    ), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
                     "support pass poll {at}/{total}"
                 );
                 assert_eq!(seen.load(Ordering::Relaxed), at);

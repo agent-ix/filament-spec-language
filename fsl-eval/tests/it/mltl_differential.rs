@@ -26,6 +26,17 @@ fn atom(values: &[i64], j: i64, k: i64) -> bool {
 
 type Reference = fn(&[i64], i64) -> bool;
 
+/// This oracle produces only Holds or a violation at its first false position.
+fn same_reference_decision(actual: &TemporalOutcome, expected: &TemporalOutcome) -> bool {
+    match (actual, expected) {
+        (TemporalOutcome::Holds, TemporalOutcome::Holds) => true,
+        (TemporalOutcome::Violated { at: actual }, TemporalOutcome::Violated { at: expected }) => {
+            actual == expected
+        }
+        _ => false,
+    }
+}
+
 /// Each case: a formula over `p = holds(c.level = 0)` and
 /// `q = holds(c.level = 1)`, and its reference truth at position `i`.
 const CASES: &[(&str, Reference)] = &[
@@ -104,7 +115,10 @@ fn fsl_eval_agrees_with_the_reference_on_the_bounded_past_and_future_fragment() 
                 },
                 counters(&values),
             );
-            assert_eq!(settled, expected, "{body} over {values:?}");
+            assert!(
+                same_reference_decision(&settled, &expected),
+                "{body} over {values:?}: {settled:?} != {expected:?}"
+            );
         }
     }
 }
@@ -144,7 +158,10 @@ fn fsl_eval_agrees_with_the_reference_on_the_whole_corpus() {
                 },
                 counters(&values),
             );
-            assert_eq!(settled, expected, "{body} over {values:?}");
+            assert!(
+                same_reference_decision(&settled, &expected),
+                "{body} over {values:?}: {settled:?} != {expected:?}"
+            );
         }
     }
 }
@@ -214,9 +231,9 @@ fn fsl_eval_agrees_with_the_reference_on_every_lasso() {
                 },
                 counters(&values),
             );
-            assert_eq!(
-                settled, expected,
-                "{body} over prefix {prefix} of {values:?}"
+            assert!(
+                same_reference_decision(&settled, &expected),
+                "{body} over prefix {prefix} of {values:?}: {settled:?} != {expected:?}"
             );
         }
     }

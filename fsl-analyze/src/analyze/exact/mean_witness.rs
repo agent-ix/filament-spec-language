@@ -47,7 +47,7 @@ pub(super) fn refute(
         if request.cancel.poll() {
             if let Some(cause) = request.cancel.tripped() {
                 return Some(settled(
-                    &ExactProbBuildIssue::Cancelled(cause),
+                    ExactProbBuildIssue::Cancelled(cause),
                     request.subject,
                 ));
             }
@@ -171,7 +171,7 @@ pub(super) fn refute(
         Ok(entries) => entries,
         Err(crate::exact_probabilistic::WitnessError::Limit { limit, value }) => {
             return Some(settled(
-                &ExactProbBuildIssue::Limit { limit, value },
+                ExactProbBuildIssue::Limit { limit, value },
                 request.subject,
             ))
         }

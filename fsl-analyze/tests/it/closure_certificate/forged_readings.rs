@@ -73,9 +73,7 @@ fn f1_lying_letters_certificate_is_rejected() {
 
     let lying = world.invariant("always holds(c.value <= 2)", |_| Some(true));
     let forged = certificate(&lying.run(&world));
-    assert_eq!(
-        check(&lying.request(&world, UNLIMITED), &forged),
-        rejected(
+    super::assert_temporal_check(&check(&lying.request(&world, UNLIMITED), &forged), &rejected(
             CertificateRule::BadState,
             ProductStateRef {
                 model_state: world.state_key(&[3]),
@@ -84,8 +82,7 @@ fn f1_lying_letters_certificate_is_rejected() {
                     .key(SafetyState::Rejected)
                     .expect("encodes"),
             }
-        )
-    );
+        ));
 }
 
 /// F-4 (QSL-3501 O-2/O-9): `AtMostTwo` is false at `value = 3` and the weaker
@@ -126,10 +123,10 @@ fn f4_invariant_named_by_a_weaker_invariant_is_rejected() {
     let mut states = forged.states.clone();
     states.sort();
     assert_eq!(states, expected, "keyed by AtMostTwo's root");
-    assert_eq!(check(&world.request(forged_item, UNLIMITED), &forged), bad);
+    super::assert_temporal_check(&check(&world.request(forged_item, UNLIMITED), &forged), &bad);
 
-    assert_eq!(
-        check(
+    super::assert_temporal_check(
+        &check(
             &world.request(
                 ModelCheckItem::Invariant {
                     clause: InvariantClause::of(two),
@@ -138,7 +135,7 @@ fn f4_invariant_named_by_a_weaker_invariant_is_rejected() {
             ),
             &forged
         ),
-        bad
+        &bad
     );
 }
 
@@ -206,14 +203,11 @@ fn v2_a_forged_evaluator_writes_no_accepted_certificate() {
     );
     let root = invariant_translation(at_most);
     let hand = closure(&reachable, &root);
-    assert_eq!(
-        check(&world.request(item, UNLIMITED), &hand),
-        rejected(
+    super::assert_temporal_check(&check(&world.request(item, UNLIMITED), &hand), &rejected(
             CertificateRule::BadState,
             ProductStateRef {
                 model_state: world.state_key(&[3]),
                 automaton_state: root.key(SafetyState::Rejected).expect("encodes"),
             }
-        )
-    );
+        ));
 }

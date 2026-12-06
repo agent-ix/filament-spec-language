@@ -308,7 +308,6 @@ impl<'a, 'p> Context<'a, 'p> {
             evaluation,
             |_| region.clone(),
             self.sources,
-            meter,
         ) {
             Ok(outcome) => Ok(ClauseDisposition::Evaluate(outcome)),
             Err(mut refusal) => {
@@ -475,7 +474,6 @@ impl<'a, 'p> Context<'a, 'p> {
                                     evaluation,
                                     |_| None,
                                     &[],
-                                    meter,
                                 )
                                 .ok();
                         }
@@ -488,7 +486,6 @@ impl<'a, 'p> Context<'a, 'p> {
             evaluation,
             |_| selected.clone(),
             self.sources,
-            meter,
         ) {
             Ok(outcome) => Ok(ClauseDisposition::Evaluate(outcome)),
             Err(mut refusal) => {
@@ -657,6 +654,47 @@ impl<'a, 'p> Context<'a, 'p> {
                 .location(term.projection().root())
                 .cloned()
         });
+        let evaluation = match evaluation {
+            fsl_eval::temporal::WindowEvaluationView::Owned(evaluation) => evaluation,
+            fsl_eval::temporal::WindowEvaluationView::Shared(evaluation) => {
+                let Some(verdict) = super::shared_window_verdict(&evaluation, &names, guard)?
+                else {
+                    return Ok(WindowRun::stopped(ClauseDisposition::EvaluateFault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "temporal",
+                            "named-window-evaluation-retains-its-attribution",
+                        ),
+                    )));
+                };
+                let key = fsl_foundation::node_wire::node_key_to_text(self.key)
+                    .map_err(|_| self.attribution(0, OccurrenceSourceRefusal::UnknownNode))?;
+                let named_atom_region = named_atom.and_then(|atom| regions.get(&atom).cloned());
+                return Ok(WindowRun {
+                    disposition: ClauseDisposition::Temporal(verdict),
+                    visits: evaluation.visits,
+                    report: Some(super::FiniteWindowReportView::Shared(
+                        super::SharedFiniteWindowReport {
+                            evaluation,
+                            atom_names: labels,
+                            atom_regions: regions,
+                            named_atom_region,
+                            late: None,
+                            admitted_late: Vec::new(),
+                            unmatched_admissions: Vec::new(),
+                            correction: None,
+                            key: super::super::correction::EvidenceKey::new(
+                                self.package.package().name().to_owned(),
+                                key,
+                                self.claim.origin().role().as_str().to_owned(),
+                                self.claim.origin().ordinal(),
+                            ),
+                        },
+                    )),
+                    undefined,
+                    refused_at: None,
+                });
+            }
+        };
         let Some(verdict) = super::window_verdict(
             evaluation.verdict,
             &names,
@@ -693,7 +731,7 @@ impl<'a, 'p> Context<'a, 'p> {
         Ok(WindowRun {
             disposition: ClauseDisposition::Temporal(verdict),
             visits: evaluation.visits,
-            report: Some(report),
+            report: Some(super::FiniteWindowReportView::Owned(report)),
             undefined,
             refused_at: None,
         })

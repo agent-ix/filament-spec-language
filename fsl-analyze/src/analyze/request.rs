@@ -877,16 +877,23 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
     let execute = Box::new(|| {
-        let settled = super::analyze_items_with_diagnostics(
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
+        let mut settled = super::analyze_items_with_diagnostics(
             engines,
             items,
             cancel,
             certification,
             limits.diagnostics,
+            &mut output_admission,
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
-        let details = settled.iter().map(super::ItemDetail::of).collect();
+        let details = settled.iter_mut().map(super::ItemDetail::of).collect();
         let protocol_conformance = settled
             .iter()
             .filter_map(|record| {
@@ -897,12 +904,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let closed_form = settled
-            .iter()
+            .iter_mut()
             .filter_map(|record| {
                 record
                     .closed_form
-                    .as_deref()
-                    .map(|outcome| (record.request_index, outcome.clone()))
+                    .take()
+                    .map(|outcome| (record.request_index, *outcome))
             })
             .collect();
         let item_diagnostics = settled
@@ -943,14 +950,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 dependencies: dependency_graphs,
                 unavailable_nodes,
             },
-            output_admission: std::cell::RefCell::new(
-                fsl_foundation::budget::OutputAdmission::new(
-                    fsl_foundation::budget::OutputAdmissionLimits {
-                        work_units: limits.accounting.work_units,
-                        output_bytes: limits.emit.output_bytes,
-                    },
-                ),
-            ),
+            output_admission: std::cell::RefCell::new(output_admission),
         }))
     });
     Ok(visit(
@@ -2024,10 +2024,10 @@ fn work<'a>(
     {
         if candidate.id().as_str() != expected {
             built.diagnostic_grant_required = false;
-            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _| {
-                super::EngineReport::Refused(super::Refusal::Unsupported(
+            built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
+                Ok(super::EngineReport::Refused(super::Refusal::Unsupported(
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                ))
+                )))
             })));
         }
     }
@@ -2091,8 +2091,8 @@ pub(super) fn contract_checker_bound<'a>(
         return built;
     }
     if matches!(item.extent, ExtentClassification::Unbounded { .. }) {
-        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _| {
-            super::EngineReport::Refused(super::Refusal::RequiresBound)
+        built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
+            Ok(super::EngineReport::Refused(super::Refusal::RequiresBound))
         })));
     }
     built.mode = fsl_route::Mode::Bounded;
@@ -2331,6 +2331,14 @@ mod tests {
             .clone();
         let engines = super::super::Engines::fsl().expect("the linked engines register");
         let sources = SourceProvision::default();
+        let limits =
+            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
         for backend in [
             crate::contract_check::manifest::BACKEND_ID,
             crate::model_check::manifest::BACKEND_ID,
@@ -2359,9 +2367,7 @@ mod tests {
                     &sources,
                     &negotiated,
                     &engines,
-                    &super::super::AnalyzeLimits::published(
-                        super::super::DeadlineSupply::Unbounded,
-                    ),
+                    &limits,
                     None,
                 );
                 if backend == crate::contract_check::manifest::BACKEND_ID {
@@ -2377,8 +2383,16 @@ mod tests {
                         .get(candidate.id())
                         .expect("the contract checker is registered");
                     assert!(matches!(
-                        refuse(&filament_exact::Cancel::new(), engine, Some(&claim), None),
-                        super::super::EngineReport::Refused(super::super::Refusal::RequiresBound)
+                        refuse(
+                            &filament_exact::Cancel::new(),
+                            engine,
+                            Some(&claim),
+                            None,
+                            &mut output_owner
+                        ),
+                        Ok(super::super::EngineReport::Refused(
+                            super::super::Refusal::RequiresBound
+                        ))
                     ));
                 } else {
                     // Another target's refusal keeps its own disposition.

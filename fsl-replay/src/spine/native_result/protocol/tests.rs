@@ -242,11 +242,24 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
                 assert_eq!(witness["trace_position"], "2");
             }
             let back = read(&bytes).unwrap();
-            assert_eq!(back, written, "{kind} {label}");
+            assert_eq!(back.key(), written.key(), "{kind} {label}");
+            assert_eq!(back.label(), written.label(), "{kind} {label}");
+            assert_eq!(back.execution(), written.execution(), "{kind} {label}");
+            assert_eq!(back.truth(), written.truth(), "{kind} {label}");
+            assert_eq!(back.settlement(), written.settlement(), "{kind} {label}");
+            assert_eq!(back.basis(), written.basis(), "{kind} {label}");
+            assert_eq!(back.has_witness(), written.has_witness(), "{kind} {label}");
             assert_eq!(back.to_bytes().unwrap(), bytes);
             assert_eq!(back.has_witness(), decisive);
             if decisive {
-                assert!(back.witness_is(&witness()));
+                let mut owner = fsl_foundation::budget::OutputAdmission::new(
+                    fsl_foundation::budget::OutputAdmissionLimits {
+                        work_units: 100_000,
+                        output_bytes: 100_000,
+                    },
+                );
+                assert!(back.witness_is(&witness(), &mut owner).unwrap());
+                assert!(written.witness_is(&witness(), &mut owner).unwrap());
                 assert_eq!(back.deciding_node(), Some(id("PickedUp")));
                 assert_eq!(back.trace_position(), Some(2));
             }
@@ -378,4 +391,125 @@ fn the_strict_reader_refuses_each_defect_naming_the_member() {
         }
         other => panic!("a missing key member: {:?}", other.err()),
     }
+}
+
+/// Storage-only sharing must preserve every protocol settlement row and its wire fields.
+#[test]
+#[trace("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
+fn shared_protocol_settlement_rows_preserve_the_native_wire() {
+    use std::sync::Arc;
+    for (key, realizable) in [(projection(), false), (realizability(), true)] {
+        for sharing in 0..4 {
+            for (outcome, _, _, _) in rows(realizable) {
+                let witness = matches!(&outcome, AnalysisOutcome::Refuted(())).then(witness);
+                let native = ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
+                    key: key.clone(),
+                    outcome,
+                });
+                let expected = ProtocolAnalysisRecord::new(key.clone(), &native, witness.as_ref())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap();
+                let value = match (sharing, native.value) {
+                    (0, value) => TerminalValue::Shared(Arc::new(value)),
+                    (1, value) => {
+                        TerminalValue::Shared(Arc::new(TerminalValue::Shared(Arc::new(value))))
+                    }
+                    (2, TerminalValue::Incomplete(cause)) => {
+                        TerminalValue::IncompleteShared(Arc::new(cause))
+                    }
+                    (2, value) => TerminalValue::Shared(Arc::new(value)),
+                    (3, TerminalValue::Incomplete(cause)) => TerminalValue::Shared(Arc::new(
+                        TerminalValue::IncompleteShared(Arc::new(cause)),
+                    )),
+                    (3, value) => TerminalValue::Shared(Arc::new(value)),
+                    _ => unreachable!("the fixture has four storage forms"),
+                };
+                let shared = ProtocolAnalysisSettlement { value, ..native };
+                let actual = ProtocolAnalysisRecord::new(key.clone(), &shared, witness.as_ref())
+                    .expect("sharing retains the same protocol settlement")
+                    .to_bytes()
+                    .unwrap();
+                assert_eq!(actual, expected, "sharing form {sharing}");
+                assert_eq!(read(&actual).unwrap().to_bytes().unwrap(), expected);
+            }
+        }
+    }
+}
+
+/// A byte-read proof cap keeps its original source while the protocol row
+/// spells the effective uncertified certification through its existing codec.
+#[test]
+#[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-352-AC-14")]
+fn capped_protocol_settlement_preserves_effective_certification_and_source() {
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use std::sync::Arc;
+
+    for key in [projection(), realizability()] {
+        let expected = ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
+            key: key.clone(),
+            outcome: AnalysisOutcome::<(), ()>::Proved(()),
+        });
+        let expected_bytes = ProtocolAnalysisRecord::new(key.clone(), &expected, None)
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let source = Arc::new(TerminalValue::Proved {
+            basis: ProofBasis::Exhaustive,
+            certification: Certification::Certified,
+        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        for sharing in 0..3 {
+            let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
+            let capped = match sharing {
+                0 => capped,
+                1 => TerminalValue::Shared(Arc::new(capped)),
+                2 => TerminalValue::Shared(Arc::new(TerminalValue::Shared(Arc::new(capped)))),
+                _ => unreachable!(),
+            };
+            assert!(matches!(capped.native_value(), TerminalValue::ProofView(_)));
+            let (basis, certification) = capped.proof_view().unwrap();
+            assert!(std::ptr::eq(basis, source.proof_view().unwrap().0));
+            assert_eq!(certification, Certification::Uncertified);
+            let held_sources = Arc::strong_count(&source);
+            let settlement = ProtocolAnalysisSettlement {
+                value: capped,
+                ..ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
+                    key: key.clone(),
+                    outcome: AnalysisOutcome::<(), ()>::Proved(()),
+                })
+            };
+            let actual = ProtocolAnalysisRecord::new(key.clone(), &settlement, None)
+                .expect("the existing protocol codec accepts an effective proof view")
+                .to_bytes()
+                .unwrap();
+            assert_eq!(actual, expected_bytes, "sharing form {sharing}");
+            assert_eq!(read(&actual).unwrap().to_bytes().unwrap(), expected_bytes);
+            assert_eq!(source.proof_view().unwrap().1, Certification::Certified);
+            assert_eq!(Arc::strong_count(&source), held_sources);
+            assert!(std::ptr::eq(
+                settlement.value.proof_view().unwrap().0,
+                source.proof_view().unwrap().0
+            ));
+        }
+        assert_eq!(owner.work_units(), 0);
+        assert_eq!(owner.output_bytes(), 0);
+    }
+
+    let unsupported_basis = Arc::new(TerminalValue::Proved {
+        basis: ProofBasis::Checks { success_checks: 1 },
+        certification: Certification::Certified,
+    });
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
+    let capped = TerminalValue::Shared(unsupported_basis).cap_certification_from_bytes();
+    assert!(matches!(
+        ProtocolSettlementEntry::of(&capped, 8),
+        Err(ProtocolRecordError::NotProtocolSettlement)
+    ));
 }

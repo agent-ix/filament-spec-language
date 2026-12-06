@@ -328,19 +328,19 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
     };
     let mut states = defaults;
     states.limits.max_states = 2;
-    assert_eq!(
+    crate::liveness_support::assert_stop(
         stopped(with(None, states, &live)),
-        reached(ModelCheckLimit::MaxStates, 2)
+        reached(ModelCheckLimit::MaxStates, 2),
     );
     let mut transitions = defaults;
     transitions.limits.max_transitions = 3;
-    assert_eq!(
+    crate::liveness_support::assert_stop(
         stopped(with(None, transitions, &live)),
-        reached(ModelCheckLimit::MaxTransitions, 3)
+        reached(ModelCheckLimit::MaxTransitions, 3),
     );
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
-    assert_eq!(
+    assert!(matches!(
         stopped(with(None, defaults, &cancelled)),
         (
             IncompleteCause::Cancelled {
@@ -348,7 +348,7 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
             },
             None
         )
-    );
+    ));
 
     // FR-127-AC-4: the translation's GraphExpand charge meets the zero work
     // limit before any value is counted, so WorkUnits names the stop.
@@ -356,14 +356,14 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
     let metered = counter(document(false), "", "always eventually holds(c.value = 0)")
         .run(is_zero, None, defaults, meter, &Cancel::new())
         .expect("checked");
-    assert_eq!(
+    crate::liveness_support::assert_stop(
         stopped(metered),
         reached(
             ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits
+                counter: filament_exact::LimitKind::WorkUnits,
             },
-            0
-        )
+            0,
+        ),
     );
 }
 

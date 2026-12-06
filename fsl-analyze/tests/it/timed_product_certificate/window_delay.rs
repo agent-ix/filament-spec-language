@@ -232,12 +232,23 @@ fn delay_window_on_each_preserves_original_work_storage_and_cancel() {
     let world = later_source();
     let engines = Engines::fsl().expect("engines");
     let run = |request, cancel: &Cancel| {
+        let analysis_request = request;
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
-            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                analysis_request,
+            )],
             cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     };
     for bound in [0_u64, 1_u64] {
@@ -269,12 +280,12 @@ fn delay_window_on_each_preserves_original_work_storage_and_cancel() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let record = run(request(&world, "Claim"), &cancel);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("cancelled").value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Deadline
         })
-    );
+    ));
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
 
@@ -285,12 +296,23 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
     let engines = Engines::fsl().expect("engines");
     let mut limited = request(&world, "Claim");
     limited.limits.document.storage_bytes = 1;
+    let analysis_request = limited;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
-        vec![exact_probabilistic_item(RequestIndex::new(0), limited)],
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+        )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(
         matches!(record.terminal().map(|terminal| terminal.value()),
@@ -302,22 +324,30 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
+    let analysis_request = request(&world, "Claim");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            request(&world, "Claim"),
+            analysis_request,
         )],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("a cancellation record").value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Deadline
         })
-    );
+    ));
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
 

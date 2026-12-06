@@ -76,12 +76,15 @@ fn refuted(world: &World, name: &str) -> ProbabilisticCounterexample {
         searches, 0,
         "{name}: no path-set search on a cyclic subject"
     );
-    assert_eq!(
-        record
-            .terminal()
-            .unwrap_or_else(|| panic!("{name}: {:?}", record.settlement))
-            .value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record
+                .terminal()
+                .unwrap_or_else(|| panic!("{name}: {:?}", record.settlement))
+                .value()
+                .native_value(),
+            TerminalValue::Refuted
+        ),
         "{name}"
     );
     let found = record
@@ -272,18 +275,37 @@ fn settle_tampered(
     name: &str,
     tamper: impl Fn(&mut ProbabilisticCounterexample) + 'static,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
+    settle_tampered_with_owner(world, name, tamper).0
+}
+
+fn settle_tampered_with_owner(
+    world: &World,
+    name: &str,
+    tamper: impl Fn(&mut ProbabilisticCounterexample) + 'static,
+) -> (
+    fsl_analyze::analyze::AnalyzeRecord,
+    fsl_foundation::budget::OutputAdmission,
+) {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
         world.request(name, ModelCheckLimits::default()),
         tamper,
     );
-    analyze_items(
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
-    .remove(0)
+    .expect("the declared analysis output allowance admits this request")
+    .remove(0);
+    (record, output_admission)
 }
 
 /// `ok` (phase 0) keeps P and moves to `ok` or `down` (phase 1) with 1/2
@@ -350,7 +372,10 @@ fn a_cyclic_workload_always_is_refuted_by_its_rejecting_union_without_a_path_sea
         ),
     ));
     let (control, searches) = settle_counted(&acyclic, "Always");
-    assert_eq!(control.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        control.terminal().unwrap().value().native_value(),
+        TerminalValue::Refuted
+    ));
     assert!(searches > 0, "the acyclic subject is refuted by a path set");
     let ok = found.initial_key.clone();
     let down = other(&found);
@@ -377,16 +402,24 @@ fn a_cyclic_workload_always_is_refuted_by_its_rejecting_union_without_a_path_sea
         &ok,
     );
     let bytes = tenth.subsystem.clone();
-    let settled = settle_tampered(&world, "Always", move |witness| {
-        witness.subsystem = bytes.clone();
-    });
-    assert_eq!(
-        settled.terminal().unwrap().value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::ThresholdMissed,
-            at: CertificateLocus::ProbabilityProductState(ok.clone()),
-        })
-    );
+    let (settled, mut output_owner) =
+        settle_tampered_with_owner(&world, "Always", move |witness| {
+            witness.subsystem = bytes.clone();
+        });
+    let terminal = settled.terminal().unwrap();
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+        terminal.value().native_value()
+    else {
+        panic!("expected threshold rejection, got {:?}", terminal.value());
+    };
+    assert_eq!(*rule, CertificateRule::ThresholdMissed);
+    let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
+        panic!("the rejection must identify a probability product state");
+    };
+    output_owner
+        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
+        .expect("the request output allowance funds the key comparison");
+    assert_eq!(actual.as_bytes(), ok.as_bytes());
 
     let kept = health("x.phase >= 0", "");
     holds_unrefuted(&kept, "Always");
@@ -693,16 +726,24 @@ fn a_cyclic_eventually_at_most_is_refuted_through_its_accepting_union() {
         &s,
     );
     let bytes = half.subsystem.clone();
-    let settled = settle_tampered(&world, "Eventually", move |witness| {
-        witness.subsystem = bytes.clone();
-    });
-    assert_eq!(
-        settled.terminal().unwrap().value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::ThresholdMissed,
-            at: CertificateLocus::ProbabilityProductState(s),
-        })
-    );
+    let (settled, mut output_owner) =
+        settle_tampered_with_owner(&world, "Eventually", move |witness| {
+            witness.subsystem = bytes.clone();
+        });
+    let terminal = settled.terminal().unwrap();
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+        terminal.value().native_value()
+    else {
+        panic!("expected threshold rejection, got {:?}", terminal.value());
+    };
+    assert_eq!(*rule, CertificateRule::ThresholdMissed);
+    let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
+        panic!("the rejection must identify a probability product state");
+    };
+    output_owner
+        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
+        .expect("the request output allowance funds the key comparison");
+    assert_eq!(actual.as_bytes(), s.as_bytes());
     assert!(settled.probabilistic_counterexample.is_none());
 }
 

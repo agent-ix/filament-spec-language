@@ -63,10 +63,12 @@ impl ProviderResults {
     /// # Errors
     ///
     /// As [`crate::analyze::analyze_document`].
-    pub fn document(&self) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
+    pub fn document(
+        &mut self,
+    ) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         crate::analyze::analyze_document(
-            &self.records,
+            &mut self.records,
             &self.counterexamples,
             &mut output_admission,
         )
@@ -815,7 +817,7 @@ pub enum ProviderVerdict {
 
 /// The typed owner input a provider supplies when its terminal is a refusal.
 /// FSL selects the terminal and associates it with the routed native item.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ProviderPluginInput {
     /// An owner-validated terminal value and its owner diagnostic, when one is present.
     Terminal {
@@ -2059,60 +2061,24 @@ fn settle_plugin_terminal(
     index: RequestIndex,
     backend: BackendId,
 ) -> Result<ProviderReport, Refusal> {
-    let admitted = admitted_owner_result;
-    let (record, diagnostic) = match value {
-        fsl_replay::TerminalValue::Declined { cause, code } => {
-            let diagnostic = diagnostic.ok_or_else(|| {
-                Refusal::Failed(
-                    InternalFault::new("external-provider", "decline-diagnostic-missing")
-                        .catalog_code(),
-                )
-            })?;
-            let record = match code {
-                fsl_replay::DeclineCode::Fsl(code) => {
-                    let catalog = CatalogCode::new(code.as_str(), cause.as_str());
-                    TerminalRecord::declined_with(
-                        index,
-                        backend,
-                        cause,
-                        fsl_replay::DeclineCode::Fsl(code),
-                        catalog,
-                    )
-                }
-                code @ fsl_replay::DeclineCode::Std001(_) => {
-                    TerminalRecord::declined(index, backend, cause, code)
-                }
-            };
-            (record, Some(diagnostic))
-        }
-        fsl_replay::TerminalValue::Failed => {
-            let record = TerminalRecord::failed(index, backend);
-            (record, diagnostic)
-        }
-        fsl_replay::TerminalValue::Unsupported(cause) => (
-            TerminalRecord::unsupported(index, backend, cause),
-            diagnostic,
-        ),
-        fsl_replay::TerminalValue::ToolFailed(cause) => (
-            TerminalRecord::tool_failed(index, backend, cause),
-            diagnostic,
-        ),
-        fsl_replay::TerminalValue::Incomplete(cause) => (
-            TerminalRecord::incomplete(index, backend, cause),
-            diagnostic,
-        ),
-        fsl_replay::TerminalValue::IncompleteShared(cause) => (
-            TerminalRecord::incomplete_shared(index, backend, cause),
-            diagnostic,
-        ),
-        _ => {
-            return Err(Refusal::Failed(
+    if matches!(
+        value.native_value(),
+        fsl_replay::TerminalValue::Declined { .. }
+    ) && diagnostic.is_none()
+    {
+        return Err(Refusal::Failed(
+            InternalFault::new("external-provider", "decline-diagnostic-missing").catalog_code(),
+        ));
+    }
+    let record = TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(
+        |(_original, _refusal)| {
+            Refusal::Failed(
                 InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
                     .catalog_code(),
-            ));
-        }
-    };
-    Ok(admitted(record, diagnostic))
+            )
+        },
+    )?;
+    Ok(admitted_owner_result(record, diagnostic))
 }
 
 fn settle_plugin_input(

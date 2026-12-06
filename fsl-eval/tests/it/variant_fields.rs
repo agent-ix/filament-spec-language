@@ -392,10 +392,10 @@ fn a_cross_type_equality_refuses_at_check_and_never_evaluates() {
         )
         .map(|_| ())
         .expect_err("two different variant types do not compare");
-    assert_eq!(
-        refusal.cause,
-        Box::new(CheckCause::IllTyped(IllTypedCause::TypeMismatch))
-    );
+    assert!(matches!(
+        &*refusal.cause,
+        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    ));
 }
 
 /// TC-940 step 4: changing one selected model variant's case changes only

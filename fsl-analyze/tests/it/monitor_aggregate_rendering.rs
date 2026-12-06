@@ -588,10 +588,10 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         .finite_window
         .as_ref()
         .expect("the actual finite-window report");
-    assert_eq!(window.basis.as_str(), "unavailable");
+    assert_eq!(window.basis().as_str(), "unavailable");
     assert_eq!(
         window
-            .atom_regions
+            .atom_regions()
             .get(&FormulaNodeId::from_arena_index(*atom)),
         Some(&expected.region),
         "the result retains the exact selected aggregate use's expression locus",

@@ -1425,11 +1425,22 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
         replay_hyper_trace_tuple(&replay, counterexample),
         Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. })
     ));
-    let record = settle_hyper_check(&outcome, &limits, &[], None, &cancel, |counterexample| {
-        replay_hyper_trace_tuple(&replay, counterexample)
-    })
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = settle_hyper_check(
+        outcome,
+        &limits,
+        &[],
+        None,
+        &mut output_admission,
+        &cancel,
+        |counterexample, _output_admission| replay_hyper_trace_tuple(&replay, counterexample),
+    )
     .expect("the replayed counterexample settles");
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(record.value, TerminalValue::Refuted));
 }
 
 /// [`refinement_request`] with every item's `abstract_subject` removed, so

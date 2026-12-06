@@ -31,6 +31,27 @@ use crate::ring_world::{
     UNLIMITED as RING_UNLIMITED,
 };
 
+fn output_admission() -> fsl_foundation::budget::OutputAdmission {
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    crate::analyze_cli_support::output_admission_for_limits(&limits)
+}
+
+fn copied_assumption_safety(outcome: &SafetyOutcome) -> SafetyOutcome {
+    let SafetyOutcome::Undecided {
+        cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(witness),
+        stats,
+    } = outcome
+    else {
+        panic!("expected a protocol-assumption undecided outcome: {outcome:?}");
+    };
+    SafetyOutcome::Undecided {
+        cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(
+            (**witness).clone(),
+        )),
+        stats: stats.clone(),
+    }
+}
+
 fn cas_once() -> String {
     cas_twice(false, false)
         .replace("protocol Twice", "protocol Once")
@@ -148,7 +169,7 @@ fn a_twice_protocol_refinement_holds_uncertified() {
         outcome.safety
     );
     let settled = settle_refinement_safety(
-        &outcome.safety,
+        outcome.safety,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
             concrete: fsl_analyze::analyze::checked_subject(
@@ -159,17 +180,18 @@ fn a_twice_protocol_refinement_holds_uncertified() {
             refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: vec![world.abstract_initial()].into(),
         },
+        &mut output_admission(),
         &Cancel::new(),
         |_| unreachable!("a holding result does not need replay"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
+    assert!(matches!(
         settled.value,
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified,
         }
-    );
+    ));
     assert_eq!(settled.basis, SettlementBasis::ClosedScope);
 }
 
@@ -222,7 +244,10 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
     let SafetyOutcome::Stopped { cause, limit, .. } = &stopped else {
         panic!("expected a stop, got {stopped:?}");
     };
-    assert_eq!(*cause, fsl_replay::IncompleteCause::ResourceExhausted);
+    assert!(matches!(
+        cause,
+        fsl_replay::IncompleteCause::ResourceExhausted
+    ));
     assert_eq!(
         *limit,
         Some(fsl_replay::ReachedLimit {
@@ -449,14 +474,14 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
     );
     assert!(witness.path.loop_entry.is_some());
     assert_eq!(witness.identities.len(), 1);
-    assert_eq!(
+    assert!(matches!(
         replay_protocol_assumption_witness(
             &replay_request(&world, &filament_exact::Cancel::new()),
             witness
         )
         .expect("typed lasso replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
-    );
+    ));
     let mut stale = witness.as_ref().clone();
     stale.path.loop_entry = Some(usize::MAX);
     assert!(matches!(
@@ -570,10 +595,10 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     let bounded_replay_cancel = Cancel::new();
     let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
-    assert_eq!(
+    assert!(matches!(
         replay_protocol_assumption_witness(&bounded_replay, witness).expect("the replay settles"),
-        ProtocolAssumptionReplaySettlement::Stopped(reached)
-    );
+        ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == reached
+    ));
     protocol.bound_replay_retained(4_294_967_296);
     let retained = protocol.replay_retained();
     let bounded_replay_cancel = Cancel::new();
@@ -669,11 +694,9 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
             + key.len() as u64
             + std::mem::size_of::<fsl_eval::simulation::protocol::ProtocolTransition>() as u64
     };
-    let reached = |bound| {
-        ProtocolAssumptionReplaySettlement::Stopped(fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-            value: bound,
-        })
+    let reached = |bound| fsl_replay::ReachedLimit {
+        limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
+        value: bound,
     };
     // The root alone is more than one byte.
     protocol.bound_replay_retained(1);
@@ -681,10 +704,11 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     let bounded_replay_cancel = Cancel::new();
     let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
-    assert_eq!(
+    let expected = reached(1);
+    assert!(matches!(
         replay_protocol_assumption_witness(&bounded_replay, &witness).expect("the replay settles"),
-        reached(1)
-    );
+        ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == expected
+    ));
     // The root fits exactly; the closure's successor does not.
     let allowance = node_bytes(&root_key);
     protocol.bound_replay_retained(allowance);
@@ -692,10 +716,11 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     let bounded_replay_cancel = Cancel::new();
     let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
-    assert_eq!(
+    let expected = reached(allowance);
+    assert!(matches!(
         replay_protocol_assumption_witness(&bounded_replay, &witness).expect("the replay settles"),
-        reached(allowance)
-    );
+        ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == expected
+    ));
     assert_eq!(
         protocol
             .replay_retained()
@@ -948,11 +973,11 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
         protocol_binding(),
         &native_replay_cancel,
     );
-    assert_eq!(
+    assert!(matches!(
         replay_protocol_assumption_witness(&native_replay, witness)
             .expect("typed lasso replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
-    );
+    ));
 }
 
 /// FR-148-AC-8 (TC-553): an exploration budget that cuts off the protocol
@@ -1184,14 +1209,14 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             .as_ref()
             .is_some_and(|transition| transition.operation().contains("inc"))
     }));
-    assert_eq!(
+    assert!(matches!(
         replay_protocol_assumption_witness(
             &replay_request(&world, &filament_exact::Cancel::new()),
             witness
         )
         .expect("the paired witness replays"),
         ProtocolAssumptionReplaySettlement::Reproduced
-    );
+    ));
 
     let certificate_request = SimulationCertificateRequest {
         concrete: fsl_analyze::analyze::checked_subject(
@@ -1207,10 +1232,12 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     let replay_assumption = move |candidate: &fsl_replay::ProtocolAssumptionWitness| {
         replay_protocol_assumption_witness(&replay, candidate)
     };
+    let mut stale_safety = copied_assumption_safety(&outcome.safety);
     let settled = settle_refinement_safety_with_assumption_replay(
-        &outcome.safety,
+        outcome.safety,
         &ModelCheckLimits::default(),
         &certificate_request,
+        &mut output_admission(),
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
         &replay_assumption,
@@ -1225,7 +1252,6 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         ) if settled_witness.reason == fsl_replay::ProtocolAssumptionReason::Strengthened
     ));
 
-    let mut stale_safety = outcome.safety.clone();
     let SafetyOutcome::Undecided {
         cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(stale_witness),
         ..
@@ -1235,9 +1261,10 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     };
     stale_witness.path.loop_entry = Some(usize::MAX);
     let parity = settle_refinement_safety_with_assumption_replay(
-        &stale_safety,
+        stale_safety,
         &ModelCheckLimits::default(),
         &certificate_request,
+        &mut output_admission(),
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
         &replay_assumption,
@@ -1278,9 +1305,10 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             && reached.value == 1
     ));
     let incomplete = settle_refinement_safety_with_assumption_replay(
-        &limited_outcome.safety,
+        limited_outcome.safety,
         &limited,
         &certificate_request,
+        &mut output_admission(),
         &Cancel::new(),
         |_| unreachable!("a product limit has no counterexample"),
         &replay_assumption,
@@ -1377,7 +1405,9 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
     };
     let without = run(&base);
     let with = run(&with_ensure);
-    assert_eq!(without.0, with.0);
+    assert!(matches!((&without.0, &with.0),
+        (SafetyOutcome::HoldsUncertified { stats: left }, SafetyOutcome::HoldsUncertified { stats: right })
+            if left == right));
     assert_eq!(without.1, with.1);
     assert_eq!(without.3, with.3);
     assert_eq!(without.2.len(), 0);
@@ -1600,7 +1630,10 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
     }));
     let replay = replay_protocol_assumption_witness(&native_replay, witness)
         .expect("the TSO fairness witness replays");
-    assert_eq!(replay, ProtocolAssumptionReplaySettlement::Reproduced);
+    assert!(matches!(
+        replay,
+        ProtocolAssumptionReplaySettlement::Reproduced
+    ));
 
     // FR-145-AC-7: a changed identity settles inconclusive. Dropping the
     // selected member of the writer flush, which has members on the loop,
@@ -1716,14 +1749,14 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     );
     assert!(witness.path.loop_entry.is_none());
     assert!(witness.undecided_locus.is_some());
-    assert_eq!(
+    assert!(matches!(
         replay_protocol_assumption_witness(
             &replay_request(&world, &filament_exact::Cancel::new()),
             witness
         )
         .expect("typed assumption witness replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
-    );
+    ));
     let mut stale = witness.as_ref().clone();
     stale.path.protocol_initial = vec![0];
     assert!(matches!(
@@ -1758,10 +1791,12 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     let replay_assumption = move |witness: &fsl_replay::ProtocolAssumptionWitness| {
         replay_protocol_assumption_witness(&replay, witness)
     };
+    let mut stale_safety = copied_assumption_safety(&safety);
     let settled = settle_refinement_safety_with_assumption_replay(
-        &safety,
+        safety,
         &ModelCheckLimits::default(),
         &certificate_request,
+        &mut output_admission(),
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
         &replay_assumption,
@@ -1776,7 +1811,6 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         ) if settled_witness.reason == fsl_replay::ProtocolAssumptionReason::RelationUndetermined
     ));
 
-    let mut stale_safety = safety.clone();
     let SafetyOutcome::Undecided {
         cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(stale_witness),
         ..
@@ -1786,9 +1820,10 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     };
     stale_witness.path.protocol_initial = vec![0];
     let parity = settle_refinement_safety_with_assumption_replay(
-        &stale_safety,
+        stale_safety,
         &ModelCheckLimits::default(),
         &certificate_request,
+        &mut output_admission(),
         &Cancel::new(),
         |_| unreachable!("an assumption witness is not a counterexample"),
         &replay_assumption,
@@ -1821,9 +1856,10 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     )
     .expect("the limited subject is admitted");
     let incomplete = settle_refinement_safety_with_assumption_replay(
-        &limited_outcome.safety,
+        limited_outcome.safety,
         &limited,
         &certificate_request,
+        &mut output_admission(),
         &Cancel::new(),
         |_| unreachable!("a product limit has no counterexample"),
         &replay_assumption,
@@ -1945,11 +1981,11 @@ fn an_undetermined_protocol_assumption_has_a_typed_finite_witness() {
     let native_replay_cancel = Cancel::new();
     let mut native_replay = replay_request(&world, &native_replay_cancel);
     native_replay.subject.abstract_initial = vec![initial].into();
-    assert_eq!(
+    assert!(matches!(
         replay_protocol_assumption_witness(&native_replay, witness)
             .expect("typed protocol-side assumption witness replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
-    );
+    ));
 }
 
 fn assert_refuted_and_replayed(

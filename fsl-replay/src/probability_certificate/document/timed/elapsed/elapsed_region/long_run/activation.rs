@@ -97,7 +97,7 @@ pub(super) fn observation(
         }
         Some((_, PredicateReading::Refused(cause))) => {
             return Err(Error::Build(Box::new(
-                crate::ExactProbBuildIssue::Predicate(cause),
+                crate::ExactProbBuildIssue::PredicateShared(cause),
             )))
         }
     };

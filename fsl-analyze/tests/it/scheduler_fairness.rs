@@ -275,6 +275,11 @@ impl Chatter {
         &self,
         outcome: &ModelCheckOutcome<ProtocolTransition>,
     ) -> ModelCheckRecord<ProtocolTransition> {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_owner =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
@@ -288,8 +293,11 @@ impl Chatter {
                 None,
             )
             .expect("the protocol item names its package"),
+            &mut output_owner,
             &Cancel::new(),
-            |payload| self.replay(payload.clone()),
+            |payload, _replay_owner: &mut fsl_foundation::budget::OutputAdmission| {
+                self.replay(payload.clone())
+            },
         )
         .expect("the fixture native construction succeeds")
     }
@@ -1564,10 +1572,12 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
         Some(&claim),
     )
     .expect("the package route resolves the checked claim");
-    assert_eq!(
-        check_protocol_components(&request, &certificate, &limits, &Cancel::new())
-            .expect("the package-route checker admits"),
-        TemporalCertificateCheck::Accepted,
+    assert!(
+        matches!(
+            check_protocol_components(&request, &certificate, &limits, &Cancel::new())
+                .expect("the package-route checker admits"),
+            TemporalCertificateCheck::Accepted
+        ),
         "the checker reconstructs the authored branch fairness target from the package"
     );
     let mut forged = certificate;

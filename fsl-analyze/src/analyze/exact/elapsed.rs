@@ -323,7 +323,7 @@ pub(super) fn run(
         crate::exact_probabilistic::admit_in_scope(simulation.clone(), work.clone(), cancel);
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
@@ -350,9 +350,9 @@ pub(super) fn run(
         Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Limit {
             limit,
             value,
-        })) => return settled(&ExactProbBuildIssue::Limit { limit, value }, subject),
+        })) => return settled(ExactProbBuildIssue::Limit { limit, value }, subject),
         Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Cancelled(cause))) => {
-            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
         _ => {}
     }
@@ -373,7 +373,7 @@ pub(super) fn run(
         // unreachable activation for a source kernel outside this quotient.
         return match route {
             Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) => {
-                settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject)
+                settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject)
             }
             _ => not_yet(),
         };
@@ -518,7 +518,7 @@ pub(super) fn run(
         );
     }
     if let Some(crate::exact_probabilistic::TimedRoute::RegionNotBuilt(cause)) = route {
-        return settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject);
+        return settled(ExactProbBuildIssue::RegionNotBuilt(cause), subject);
     }
     let zero = Rational::from_integer(0_i64.into());
     let mut solved = match crate::exact_probabilistic::elapsed_region::solve(

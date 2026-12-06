@@ -468,6 +468,10 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         assert_eq!(actual_partial, partial);
         assert_eq!(actual_provenance, provenance);
     }
+    let StatisticalStop::Expansion(expansion) = &stop else {
+        panic!("expected an expansion stop, got {stop:?}");
+    };
+    let expansion = *expansion;
     let statistical = settle_statistical(
         StatisticalOutcome::Stopped {
             stop,
@@ -477,24 +481,36 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         limits,
     )
     .expect("the fixture native construction succeeds");
-    let StatisticalStop::Expansion(expansion) = stop else {
-        panic!("expected an expansion stop, got {stop:?}");
-    };
     let exact = settle_exact_prob_build_issue(ExactProbBuildIssue::Expansion(expansion), limits)
         .expect("the fixture native construction succeeds");
-    assert_eq!(statistical.value, exact.value().clone());
+    let (
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: statistical_limit,
+            value: statistical_value,
+            required: statistical_required,
+        }),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: exact_limit,
+            value: exact_value,
+            required: exact_required,
+        }),
+    ) = (&statistical.value, exact.value())
+    else {
+        panic!("the same expansion stop settles native limits on both routes");
+    };
+    assert_eq!(statistical_limit, exact_limit);
+    assert_eq!(statistical_value, exact_value);
+    assert_eq!(statistical_required, exact_required);
     assert_eq!(statistical.measured(), None);
     assert!(statistical.diagnostic.is_none());
     assert_eq!(
-        statistical.value,
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: low,
-            required: None,
-        })
+        *statistical_limit,
+        ModelCheckLimit::EvaluationMeter {
+            counter: filament_exact::LimitKind::WorkUnits,
+        }
     );
+    assert_eq!(*statistical_value, low);
+    assert!(statistical_required.is_none());
     let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) = &statistical.value
     else {
         panic!(
@@ -3850,16 +3866,23 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
         },
     );
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = fsl_analyze::analyze::analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::RequireCertified,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     let outcome = serde_json::to_value(
         record
-            .outcome_item(&world.package)
+            .outcome_item(&world.package, &mut output_admission)
             .expect("a terminal record")
             .expect("the outcome item is written"),
     )
@@ -5648,19 +5671,31 @@ mod time_window_exact {
         }
     }
 
-    fn analyze(item: fsl_analyze::analyze::AnalyzeItem<'_>) -> AnalyzeRecord {
+    fn analyze(
+        item: fsl_analyze::analyze::AnalyzeItem<'_>,
+    ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
         let engines =
             fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
-        fsl_analyze::analyze::analyze_items(
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let record = fsl_analyze::analyze::analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
-        .remove(0)
+        .expect("the explicit analysis request admits its output")
+        .remove(0);
+        (record, output_admission)
     }
 
-    fn settle(world: &crate::timed_world::World) -> AnalyzeRecord {
+    fn settle(
+        world: &crate::timed_world::World,
+    ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
         analyze(fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request(world),
@@ -5692,8 +5727,8 @@ mod time_window_exact {
     /// for a refuted `>= θ` event `1 - m`, `m` the mass of the replayed
     /// violating paths (each row's paths carry the whole violating mass).
     fn exact_settled(world: &crate::timed_world::World) -> (String, Option<Rational>) {
-        let record = settle(world);
-        let Some(terminal) = record.terminal() else {
+        let (record, mut _record_output_owner) = settle(world);
+        let Some(_terminal) = record.terminal() else {
             // A typed stop settles no terminal record (FR-203-AC-22).
             let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
                 panic!("a terminal record or a disposition: {record:#?}");
@@ -5705,12 +5740,6 @@ mod time_window_exact {
                 .unwrap_or_default();
             return (format!("{:?}/{cause}", disposed.kind).to_lowercase(), None);
         };
-        let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
-            .expect("the outcome serializes");
-        let word = outcome["result"]
-            .as_str()
-            .expect("a result word")
-            .to_owned();
         let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
             Some(evidence.value.clone())
         } else if let Some(value) = subsystem_value(&record) {
@@ -5721,6 +5750,17 @@ mod time_window_exact {
                 .as_ref()
                 .map(|witness| ratio(1, 1).sub(witness.mass().expect("replayed path-set mass")))
         };
+        let outcome = serde_json::to_value(
+            record
+                .outcome_item(&world.package, &mut _record_output_owner)
+                .expect("the original native terminal writes an outcome")
+                .expect("the outcome is spelled"),
+        )
+        .expect("the outcome serializes");
+        let word = outcome["result"]
+            .as_str()
+            .expect("a result word")
+            .to_owned();
         (word, value)
     }
 
@@ -5907,7 +5947,7 @@ mod time_window_exact {
             "reward cost on M::Call::reply = 3;\n",
             "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
         );
-        let record = settle(&world);
+        let (record, mut _record_output_owner) = settle(&world);
         let terminal = record.terminal().expect("a refutation, not a typed stop");
         assert_eq!(terminal.value(), &TerminalValue::Refuted);
         let undefined = record
@@ -5947,7 +5987,7 @@ mod time_window_exact {
             "reward cost on M::Call::reply = 3;\n",
             "mean of (fraction holds(c.phase = 1) over [0, 1 ms] weighted by cost) <= 0.25",
         );
-        let record = settle(&world);
+        let (record, mut _record_output_owner) = settle(&world);
         let undefined = record
             .probabilistic_counterexample
             .as_ref()
@@ -6046,7 +6086,7 @@ mod time_window_exact {
         // the certified value forged.
         let claim = format!("{}<= 0.8", &W1[..W1.len() - "<= 0.25".len()]);
         let world = send_under(None, "", "Even", &claim);
-        let record = settle(&world);
+        let (record, mut _record_output_owner) = settle(&world);
         let terminal = record.terminal().expect("a proof");
         let bytes = terminal
             .exact_certificate_document()
@@ -6170,7 +6210,7 @@ mod time_window_exact {
                 ),
             ),
         ] {
-            let record = settle(&world);
+            let (record, mut _record_output_owner) = settle(&world);
             assert_eq!(
                 record.terminal().map(|terminal| terminal.value()),
                 Some(&TerminalValue::Incomplete(
@@ -6190,10 +6230,11 @@ mod time_window_exact {
         let world = retried("0 ms: 1, 1 ms: 1", 1, W1);
         let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
         limits.model.limits.max_states = 64;
-        let record = analyze(fsl_analyze::analyze::exact_probabilistic_item(
-            fsl_foundation::RequestIndex::new(0),
-            request_with(&world, limits),
-        ));
+        let (record, mut _record_output_owner) =
+            analyze(fsl_analyze::analyze::exact_probabilistic_item(
+                fsl_foundation::RequestIndex::new(0),
+                request_with(&world, limits),
+            ));
         assert_eq!(
             record.terminal().map(|terminal| terminal.value()),
             Some(&TerminalValue::Incomplete(
@@ -6240,7 +6281,7 @@ mod time_window_exact {
             ),
         );
 
-        let record = settle(&world);
+        let (record, mut _record_output_owner) = settle(&world);
         assert!(
             matches!(
                 record.terminal().map(|terminal| terminal.value()),
@@ -6253,7 +6294,7 @@ mod time_window_exact {
             "the product stops with the default byte ceiling instead of OOM/no record: {record:#?}"
         );
         let item = record
-            .outcome_item(&world.package)
+            .outcome_item(&world.package, &mut _record_output_owner)
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
@@ -6302,10 +6343,11 @@ mod time_window_exact {
 
         let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
         limits.model.limits.max_states = 64;
-        let record = analyze(fsl_analyze::analyze::exact_probabilistic_item(
-            fsl_foundation::RequestIndex::new(0),
-            request_with(&world, limits),
-        ));
+        let (record, mut _record_output_owner) =
+            analyze(fsl_analyze::analyze::exact_probabilistic_item(
+                fsl_foundation::RequestIndex::new(0),
+                request_with(&world, limits),
+            ));
         assert!(
             matches!(
                 record.terminal().map(|terminal| terminal.value()),
@@ -6318,7 +6360,7 @@ mod time_window_exact {
             "the product stops at the configured state count: {record:#?}"
         );
         let item = record
-            .outcome_item(&world.package)
+            .outcome_item(&world.package, &mut _record_output_owner)
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
@@ -6451,15 +6493,16 @@ mod time_window_exact {
     #[test]
     fn tampered_window_documents_are_rejected() {
         let world = send(10, COSTS, W1);
-        let tampered = analyze(fsl_analyze::analyze::exact_probabilistic_item_tampered(
-            fsl_foundation::RequestIndex::new(0),
-            request(&world),
-            |certificate: &mut ExactProbabilityCertificate| {
-                for entry in &mut certificate.values {
-                    entry.value = ratio(1, 2);
-                }
-            },
-        ));
+        let (tampered, mut _tampered_output_owner) =
+            analyze(fsl_analyze::analyze::exact_probabilistic_item_tampered(
+                fsl_foundation::RequestIndex::new(0),
+                request(&world),
+                |certificate: &mut ExactProbabilityCertificate| {
+                    for entry in &mut certificate.values {
+                        entry.value = ratio(1, 2);
+                    }
+                },
+            ));
         assert!(
             matches!(
                 tampered.terminal().map(|terminal| terminal.value()),
@@ -6472,7 +6515,7 @@ mod time_window_exact {
             ),
             "{tampered:#?}"
         );
-        let mean = document_of(&settle(&world));
+        let mean = document_of(&settle(&world).0);
         let raised = with_key(&mean, |key| {
             let slot = &mut key[4][1][5];
             let Some(w) = slot[2].as_str().and_then(|w| w.parse::<u64>().ok()) else {
@@ -6493,7 +6536,7 @@ mod time_window_exact {
             COSTS,
             "probability >= 0.5 [steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2]",
         );
-        let steps = document_of(&settle(&steps_world));
+        let steps = document_of(&settle(&steps_world).0);
         let censored = with_key(&steps, |key| {
             if key[5][2] != json!("complete") {
                 return false;
@@ -6648,13 +6691,13 @@ mod time_window_exact {
     /// has neither; [`path_mass`] reads its mass.
     fn every(world: &crate::timed_world::World) -> (String, Option<Rational>) {
         let (word, value) = exact_settled(world);
-        let by_paths = word == "refuted" && subsystem_value(&settle(world)).is_none();
+        let by_paths = word == "refuted" && subsystem_value(&settle(world).0).is_none();
         (word, if by_paths { None } else { value })
     }
 
     /// The mass of the violating paths of a path-set refutation.
     fn path_mass(world: &crate::timed_world::World) -> Rational {
-        let record = settle(world);
+        let (record, mut _record_output_owner) = settle(world);
         assert!(subsystem_value(&record).is_none(), "{record:#?}");
         record
             .probabilistic_counterexample
@@ -6684,7 +6727,7 @@ mod time_window_exact {
         ] {
             let world = send(claim);
             assert_eq!(every(&world), proved(ratio(1, 1)), "{claim}");
-            let document = document_of(&settle(&world));
+            let document = document_of(&settle(&world).0);
             assert_eq!(document["objective"]["optimization"], "minimum", "{claim}");
             assert!(
                 matches!(
@@ -6786,7 +6829,7 @@ mod time_window_exact {
             .into_iter()
             .map(|state| key_bytes(&product, state))
             .collect();
-        let record = settle(&high);
+        let (record, mut _record_output_owner) = settle(&high);
         let reached: Vec<_> = record
             .probabilistic_counterexample
             .as_ref()
@@ -6908,7 +6951,7 @@ mod time_window_exact {
         );
         let fraction = tie(1, &format!("{FRACTION_5} >= 0.7"));
         for (world, stated) in [(&steps, "workload"), (&fraction, "maximum")] {
-            let mut document = document_of(&settle(world));
+            let mut document = document_of(&settle(world).0);
             assert_eq!(document["objective"]["optimization"], "minimum");
             document["objective"]["optimization"] = json!(stated);
             assert!(
@@ -6925,7 +6968,7 @@ mod time_window_exact {
     #[test]
     fn a_loop_member_valued_below_its_best_exit_is_rejected_there() {
         let world = free("", true, STEPS_AT_LEAST_2);
-        let document = document_of(&settle(&world));
+        let document = document_of(&settle(&world).0);
         let product = product_of(&world);
         let members = retry_loops(&product);
         // A member another member leads to is checked after that member,
@@ -6956,7 +6999,7 @@ mod time_window_exact {
     #[test]
     fn a_forged_capped_state_is_rejected() {
         let world = free(SEND_BY, false, &format!("{FRACTION_1} <= 0.8"));
-        let document = document_of(&settle(&world));
+        let document = document_of(&settle(&world).0);
         let product = product_of(&world);
         let capped: Vec<usize> = (0..product.states.len())
             .filter(|state| {
@@ -6994,6 +7037,7 @@ mod time_window_exact {
                 tamper,
             ),
         )
+        .0
     }
 
     fn replay_parity(record: &AnalyzeRecord) -> bool {

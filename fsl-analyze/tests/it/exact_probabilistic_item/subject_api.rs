@@ -25,10 +25,14 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
     let twin = World::new(&model);
     let foreign = twin.package.graph().probabilistic_model().claims();
     let refuted = settle(&world, "False", ModelCheckLimits::default());
-    assert_eq!(
-        refuted.terminal().expect("the false claim settles").value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        refuted
+            .terminal()
+            .expect("the false claim settles")
+            .value()
+            .native_value(),
+        TerminalValue::Refuted
+    ));
     let witness = refuted
         .probabilistic_counterexample
         .as_ref()
@@ -41,33 +45,37 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
         foreign_witness.item = foreign_item.clone();
         let on_each_limits =
             fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, prob_world::UNLIMITED);
-        assert_eq!(
-            subject
-                .replay_on_each_witness(
-                    foreign,
-                    &foreign_item,
-                    &foreign_witness,
-                    on_each_limits,
-                    8,
-                    &Cancel::new(),
-                )
-                .map(|_| ()),
-            Err(ProbabilityDocumentError::IdentityMismatch),
+        assert!(
+            matches!(
+                subject
+                    .replay_on_each_witness(
+                        foreign,
+                        &foreign_item,
+                        &foreign_witness,
+                        on_each_limits,
+                        8,
+                        &Cancel::new(),
+                    )
+                    .map(|_| ()),
+                Err(ProbabilityDocumentError::IdentityMismatch)
+            ),
             "{route}: the on-each replay refuses another list"
         );
-        assert_eq!(
-            subject
-                .replay_on_each_witness_with_work_scope(
-                    foreign,
-                    &foreign_item,
-                    &foreign_witness,
-                    on_each_limits,
-                    8,
-                    &Cancel::new(),
-                    None,
-                )
-                .map(|_| ()),
-            Err(ProbabilityDocumentError::IdentityMismatch),
+        assert!(
+            matches!(
+                subject
+                    .replay_on_each_witness_with_work_scope(
+                        foreign,
+                        &foreign_item,
+                        &foreign_witness,
+                        on_each_limits,
+                        8,
+                        &Cancel::new(),
+                        None,
+                    )
+                    .map(|_| ()),
+                Err(ProbabilityDocumentError::IdentityMismatch)
+            ),
             "{route}: the work-scoped on-each replay refuses another list"
         );
         assert!(
@@ -114,39 +122,43 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
             "{route}: replay_witness_observing"
         );
         // A refutation of an `on origin` claim is not an `on each` witness.
-        assert_eq!(
-            subject
-                .replay_on_each_witness(
-                    claims,
-                    item,
-                    witness,
-                    fsl_replay::ProbabilityDocumentLimits::for_exact(
-                        &limits,
-                        prob_world::UNLIMITED
-                    ),
-                    8,
-                    &Cancel::new(),
-                )
-                .map(|_| ()),
-            Err(ProbabilityDocumentError::Unsupported),
+        assert!(
+            matches!(
+                subject
+                    .replay_on_each_witness(
+                        claims,
+                        item,
+                        witness,
+                        fsl_replay::ProbabilityDocumentLimits::for_exact(
+                            &limits,
+                            prob_world::UNLIMITED
+                        ),
+                        8,
+                        &Cancel::new(),
+                    )
+                    .map(|_| ()),
+                Err(ProbabilityDocumentError::Unsupported)
+            ),
             "{route}: replay_on_each_witness on an `on origin` claim"
         );
-        assert_eq!(
-            subject
-                .replay_on_each_witness_with_work_scope(
-                    claims,
-                    item,
-                    witness,
-                    fsl_replay::ProbabilityDocumentLimits::for_exact(
-                        &limits,
-                        prob_world::UNLIMITED
-                    ),
-                    8,
-                    &Cancel::new(),
-                    None,
-                )
-                .map(|_| ()),
-            Err(ProbabilityDocumentError::Unsupported),
+        assert!(
+            matches!(
+                subject
+                    .replay_on_each_witness_with_work_scope(
+                        claims,
+                        item,
+                        witness,
+                        fsl_replay::ProbabilityDocumentLimits::for_exact(
+                            &limits,
+                            prob_world::UNLIMITED
+                        ),
+                        8,
+                        &Cancel::new(),
+                        None,
+                    )
+                    .map(|_| ()),
+                Err(ProbabilityDocumentError::Unsupported)
+            ),
             "{route}: the work-scoped on-each replay"
         );
     });
@@ -212,10 +224,14 @@ fn an_exact_eventuality_refutation_replays_through_the_subject_on_both_routes() 
          { probability >= rational(99, 100) [ eventually holds(m.delivered) ] }";
     let world = World::new(&prob_world::link(claim));
     let refuted = settle(&world, "TooLikely", ModelCheckLimits::default());
-    assert_eq!(
-        refuted.terminal().expect("the claim settles").value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        refuted
+            .terminal()
+            .expect("the claim settles")
+            .value()
+            .native_value(),
+        TerminalValue::Refuted
+    ));
     let found = refuted
         .probabilistic_counterexample
         .as_ref()

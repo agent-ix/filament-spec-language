@@ -8,8 +8,8 @@
 use filament_eval::CallFailure;
 use fsl_eval::temporal::evidence::{
     bound_atom_indices, evaluate_temporal_evidence, ActivationState, ClauseFormula, ClauseWork,
-    CompletenessRecord, EvidenceCounter, EvidenceIncomplete, EvidenceRef, EvidenceRequest,
-    EvidenceResult, ReachFault, SubjectOccurrence,
+    CompletenessRecord, EvaluatedEvidence, EvidenceCounter, EvidenceIncomplete, EvidenceRef,
+    EvidenceRequest, ReachFault, SubjectOccurrence,
 };
 use fsl_eval::temporal::{ProgressCompleteness, ProgressLedger, Valuation};
 use fsl_package::checked_views::FormulaNodeUse;
@@ -77,7 +77,7 @@ fn origin_request(env: &Env, p: u64) -> EvidenceRequest {
 }
 
 /// Whether the refusal's diagnostic names the member `name`.
-fn names_member(result: &Result<EvidenceResult, CallFailure>, name: &str) -> bool {
+fn names_member(result: &Result<EvaluatedEvidence, CallFailure>, name: &str) -> bool {
     matches!(result, Err(failure) if format!("{failure:?}").contains(&format!("name: \"{name}\"")))
 }
 
@@ -101,6 +101,7 @@ fn an_activation_list_of_the_other_kind_is_refused() {
     assert_eq!(
         call(&each, &each.subject(&[]), &asked)
             .expect("the matching list")
+            .result()
             .activation,
         ActivationState::Active
     );
@@ -111,8 +112,7 @@ fn an_activation_list_of_the_other_kind_is_refused() {
         &each.subject(&[]),
         &asked,
         &mut meter,
-    )
-    .map(|issued| issued.result().clone());
+    );
     assert!(names_member(&refused, "origins"), "{refused:?}");
     expect_refusal(refused, "activation-list-mismatch");
     assert!(meter.admitted_charges().is_empty());
@@ -128,8 +128,7 @@ fn an_activation_list_of_the_other_kind_is_refused() {
         &origin_env.subject(&[]),
         &asked,
         &mut meter,
-    )
-    .map(|issued| issued.result().clone());
+    );
     assert!(names_member(&refused, "deliveries"), "{refused:?}");
     expect_refusal(refused, "activation-list-mismatch");
     assert!(meter.admitted_charges().is_empty());
@@ -171,8 +170,7 @@ fn a_progress_assertion_below_the_last_position_is_inconsistent() {
                 &subject,
                 &asked,
                 &mut meter,
-            )
-            .map(|issued| issued.result().clone()),
+            ),
             "progress-inconsistent",
         );
         assert!(meter.admitted_charges().is_empty(), "fixed: {fixed}");
@@ -185,8 +183,7 @@ fn a_progress_assertion_below_the_last_position_is_inconsistent() {
             &subject,
             &asked,
             &mut meter,
-        )
-        .map(|issued| issued.result().clone());
+        );
         if fixed {
             expect_refusal(result, "progress-inconsistent");
             assert!(meter.admitted_charges().is_empty());
@@ -279,7 +276,6 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
         &unvalued,
         &mut unlimited()
     )
-    .map(|issued| issued.result().clone())
     .is_ok());
     for (what, graph, fault) in unreadable {
         let formula = ClauseFormula::of_graph(&numbered(graph));
@@ -293,8 +289,7 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
                 &subject,
                 &asked,
                 &mut meter,
-            )
-            .map(|issued| issued.result().clone()),
+            ),
             "clause-unreadable",
         );
         assert!(meter.admitted_charges().is_empty(), "{what}");
@@ -318,11 +313,10 @@ fn an_unreadable_formula_graph_is_refused_before_anything_is_charged() {
         &unvalued,
         &mut unlimited(),
     )
-    .map(|issued| issued.result().clone())
     .expect("an overflowing sum is a result");
-    assert_eq!(result.activation, ActivationState::Unavailable);
-    assert_eq!(result.truth, None);
-    match result.incomplete {
+    assert_eq!(result.result().activation, ActivationState::Unavailable);
+    assert_eq!(result.result().truth, None);
+    match result.result().incomplete.as_ref() {
         Some(EvidenceIncomplete::Limit(reached)) => {
             assert_eq!(reached.counter, EvidenceCounter::HistorySpan);
         }
@@ -422,8 +416,7 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
             refused_subject,
             &refused,
             &mut meter,
-        )
-        .map(|issued| issued.result().clone());
+        );
         expect_refusal(result, cause);
         assert!(meter.admitted_charges().is_empty(), "{cause}");
         assert!(
@@ -545,10 +538,13 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
     // A progress assertion that contradicts the retained ledger.
     let mut first = delivered("t1");
     first.progress_ledger = Some(ProgressLedger::new());
-    let kept = call(&each, &subject, &first)
-        .expect("a result")
+    let first_result = call(&each, &subject, &first).expect("a result");
+    let kept = first_result
+        .result()
         .progress_ledger
-        .expect("a ledger");
+        .as_ref()
+        .expect("a ledger")
+        .clone();
     let mut regress = delivered("t1");
     regress.progress_ledger = Some(kept.clone());
     regress.decision_progress = Some(50);
@@ -586,8 +582,7 @@ fn each_cause_refuses_with_nothing_charged_and_its_unmet_twin_is_evaluated() {
             &unreadable,
             &asked,
             &mut meter,
-        )
-        .map(|issued| issued.result().clone()),
+        ),
         "clause-unreadable",
     );
     assert!(meter.admitted_charges().is_empty());

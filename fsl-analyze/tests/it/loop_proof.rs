@@ -330,7 +330,7 @@ fn analyze_case_items(
             )
             .expect("the protocol item names its package"),
             engines: Default::default(),
-            replay: Box::new(move |payload| {
+            replay: Box::new(move |payload, _| {
                 let CounterexampleKind::LoopProof(proof) = &payload.kind else {
                     panic!(
                         "a loop-proof counterexample, not a guard failure: {:?}",
@@ -352,12 +352,21 @@ fn analyze_case_items(
             derived_protocol_item(derived, obligation, item).expect("the derived loop proof"),
         );
     }
-    let records = analyze_items(
-        &Engines::fsl().expect("EN-1 registers"),
-        items,
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("EN-1 registers"),
+            items,
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let (terminals, counterexamples) = split_records(records, &case.checked);
     assert_eq!(
         terminals.len(),
@@ -365,7 +374,7 @@ fn analyze_case_items(
         "each requested loop item settles"
     );
     terminals
-        .iter()
+        .into_iter()
         .map(|terminal| {
             let item_kind = indexes
                 .iter()
@@ -373,13 +382,10 @@ fn analyze_case_items(
                 .unwrap_or_else(|| {
                     panic!("unexpected item index {}", terminal.request_index().get())
                 });
-            (
-                item_kind,
-                terminal.value().clone(),
-                counterexamples
-                    .iter()
-                    .any(|found| found.request_index == terminal.request_index()),
-            )
+            let has_counterexample = counterexamples
+                .iter()
+                .any(|found| found.request_index == terminal.request_index());
+            (item_kind, terminal.into_value(), has_counterexample)
         })
         .collect()
 }

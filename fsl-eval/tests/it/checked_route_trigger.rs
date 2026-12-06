@@ -51,7 +51,11 @@ fn arrival(
     delivered
 }
 
-fn assess(env: &Env, request: &EvidenceRequest, bound: &[u64]) -> EvidenceResult {
+fn assess(
+    env: &Env,
+    request: &EvidenceRequest,
+    bound: &[u64],
+) -> fsl_eval::temporal::evidence::EvaluatedEvidence {
     let subject = env.subject(bound);
     call(env, &subject, request).expect("a result")
 }
@@ -84,12 +88,11 @@ pub(crate) fn refused_on(
         subject,
         asked,
         &mut meter,
-    )
-    .map(|issued| issued.result().clone());
+    );
     let Err(CallFailure::Admission(failure)) = result else {
         panic!(
             "an admission refusal `{cause}`, not {:?}",
-            result.map(|r| r.activation)
+            result.map(|r| r.result().activation)
         );
     };
     let CallAdmissionFailure::Refused(record) = *failure else {
@@ -157,10 +160,12 @@ fn distinct_identities_stay_two_instances_and_a_capture_is_not_shared() {
             .insert(ident(IDB), only_b.clone());
     }
     let a = assess(&env, &asked, &[settled]);
+    let a = a.result();
     assert_eq!(identities(&a), [IDA.to_vec(), IDB.to_vec()]);
     assert_eq!(a.truth, None, "A reads only its own entry");
     asked.trigger = Some(ident(IDB));
     let b = assess(&env, &asked, &[settled]);
+    let b = b.result();
     assert_eq!(b.truth, Some(Truth::True));
     assert_eq!(b.activation, ActivationState::Active);
     for instance in &b.instances {
@@ -180,6 +185,7 @@ fn a_repeated_delivery_keeps_one_instance_with_both_receipts() {
     twice.deliveries = vec![arrival(IDA, "r1", "p", "5"), arrival(IDA, "r2", "p", "5")];
     twice.trigger = Some(ident(IDA));
     let result = assess(&env, &twice, &[]);
+    let result = result.result();
     assert_eq!(identities(&result), [IDA.to_vec()]);
     let receipts: Vec<&[u8]> = result.instances[0]
         .receipts
@@ -194,11 +200,13 @@ fn a_repeated_delivery_keeps_one_instance_with_both_receipts() {
     first.deliveries = vec![arrival(IDA, "r1", "p", "5")];
     first.trigger = Some(ident(IDA));
     let first = assess(&env, &first, &[]);
+    let first = first.result();
     let mut later = request(&env, at_t0(&[]));
     later.deliveries = vec![arrival(IDA, "r2", "p", "5")];
     later.trigger = Some(ident(IDA));
     later.ledger = Some(first.ledger.clone());
     let later = assess(&env, &later, &[]);
+    let later = later.result();
     assert_eq!(identities(&later), [IDA.to_vec()]);
     assert_eq!(later.ledger.instance_count(), 1);
     assert_eq!(later.instances[0].receipts.len(), 2);
@@ -219,12 +227,14 @@ fn one_changed_identity_byte_is_a_new_instance_and_leaves_the_old_one() {
     seeded.deliveries = vec![arrival(IDA, "r1", "p", "5"), arrival(IDB, "r1", "p", "7")];
     seeded.trigger = Some(ident(IDB));
     let seeded = assess(&env, &seeded, &[]);
+    let seeded = seeded.result();
     let kept = seeded.instances[1].clone();
     let mut changed = request(&env, at_t0(&[]));
     changed.deliveries = vec![arrival(IDC, "r1", "p", "7")];
     changed.trigger = Some(ident(IDC));
     changed.ledger = Some(seeded.ledger.clone());
     let changed = assess(&env, &changed, &[]);
+    let changed = changed.result();
     assert_eq!(identities(&changed), [IDC.to_vec()]);
     assert_ne!(changed.instances[0].identity, kept.identity);
     assert_eq!(changed.ledger.instance_count(), 3);
@@ -260,9 +270,11 @@ fn no_other_field_substitutes_for_the_identity() {
     };
     // Receipt varied.
     let receipt = assess(&env, &one(arrival(IDA, "r9", "p", "5")), &[]);
+    let receipt = receipt.result();
     assert_eq!(identities(&receipt), [IDA.to_vec()]);
     // Capture varied (payload equal): the first capture is kept.
     let capture = assess(&env, &one(arrival(IDA, "r1", "p", "9")), &[]);
+    let capture = capture.result();
     assert_eq!(identities(&capture), [IDA.to_vec()]);
     assert_eq!(
         capture.instances[0]
@@ -297,6 +309,7 @@ fn no_other_field_substitutes_for_the_identity() {
     guard_false.guard = Some(false);
     for (name, second) in [("anchor", other_anchor), ("guard", guard_false)] {
         let result = assess(&env, &one(second), &[]);
+        let result = result.result();
         assert_eq!(identities(&result), [IDA.to_vec()], "{name}");
         let instance = &result.instances[0];
         assert_eq!(instance.state, InstanceState::Active, "{name}");
@@ -314,6 +327,7 @@ fn no_other_field_substitutes_for_the_identity() {
     first.trigger = Some(ident(IDA));
     first.control = Some(node("c1"));
     let first = assess(&mapped, &first, &[]);
+    let first = first.result();
     assert_eq!(identities(&first), [IDA.to_vec()]);
     let mut second = request(&mapped, at_t0(&[]));
     second.deliveries = vec![arrival(IDA, "r2", "p", "5")];
@@ -321,6 +335,7 @@ fn no_other_field_substitutes_for_the_identity() {
     second.control = Some(node("c2"));
     second.ledger = Some(first.ledger.clone());
     let second = assess(&mapped, &second, &[]);
+    let second = second.result();
     assert_eq!(identities(&second), [IDA.to_vec()]);
     assert_eq!(second.ledger.instance_count(), 1);
     assert_eq!(second.instances[0].receipts.len(), 2);
@@ -329,7 +344,7 @@ fn no_other_field_substitutes_for_the_identity() {
     distinct.deliveries = vec![arrival(IDA, "r1", "p", "5"), arrival(IDB, "r1", "p", "5")];
     distinct.trigger = Some(ident(IDA));
     assert_eq!(
-        identities(&assess(&env, &distinct, &[])),
+        identities(&assess(&env, &distinct, &[]).result()),
         [IDA.to_vec(), IDB.to_vec()]
     );
     // A version-like prefix is part of the opaque bytes, never translated.
@@ -340,7 +355,7 @@ fn no_other_field_substitutes_for_the_identity() {
     ];
     prefixed.trigger = Some(ident(IDA));
     assert_eq!(
-        identities(&assess(&env, &prefixed, &[])),
+        identities(&assess(&env, &prefixed, &[]).result()),
         [IDA.to_vec(), b"v2:trg-A".to_vec()]
     );
 }
@@ -365,20 +380,29 @@ fn a_delivery_has_no_member_that_could_stand_for_identity_and_order_is_not_ident
         let mut asked = request(&env, at_t0(&[]));
         asked.deliveries = deliveries;
         asked.trigger = Some(ident(IDA));
-        let mut seen: Vec<_> = assess(&env, &asked, &[])
+        assess(&env, &asked, &[])
+    };
+    fn seen(
+        result: &EvidenceResult,
+    ) -> Vec<(
+        Vec<u8>,
+        usize,
+        &fsl_eval::temporal::evidence::CaptureEnvironment,
+    )> {
+        let mut seen: Vec<_> = result
             .instances
-            .into_iter()
+            .iter()
             .map(|instance| {
                 (
                     instance.identity.as_bytes().to_vec(),
                     instance.receipts.len(),
-                    instance.environment,
+                    &instance.environment,
                 )
             })
             .collect();
         seen.sort_by(|left, right| left.0.cmp(&right.0));
         seen
-    };
+    }
     let forward = in_order(vec![
         arrival(IDA, "r1", "p", "5"),
         arrival(IDB, "r1", "p", "5"),
@@ -389,8 +413,10 @@ fn a_delivery_has_no_member_that_could_stand_for_identity_and_order_is_not_ident
         arrival(IDB, "r1", "p", "5"),
         arrival(IDA, "r1", "p", "5"),
     ]);
-    assert_eq!(forward.len(), 3);
-    assert_eq!(forward, backward);
+    let forward_seen = seen(forward.result());
+    let backward_seen = seen(backward.result());
+    assert_eq!(forward_seen.len(), 3);
+    assert_eq!(forward_seen, backward_seen);
 }
 
 fn env_with_two_controls() -> Env {
@@ -418,6 +444,7 @@ fn an_empty_or_absent_identity_is_refused_and_creates_no_instance() {
     let (env, _) = refund();
     // No delivery at all: Inactive, no instance, no truth, never an aliased one.
     let none = assess(&env, &request(&env, at_t0(&[])), &[]);
+    let none = none.result();
     assert_eq!(none.activation, ActivationState::Inactive);
     assert!(none.instances.is_empty());
     assert_eq!(none.truth, None);
@@ -455,6 +482,7 @@ fn refusals_leave_no_state_and_the_identity_then_activates() {
         seed.trigger = Some(ident(IDB));
         assess(&env, &seed, &[])
     };
+    let seed = seed.result();
     let before = seed.ledger.clone();
     let mut absent = request(&env, at_t0(&[]));
     absent.deliveries = vec![arrival(IDA, "r1", "p", "5")];
@@ -476,6 +504,7 @@ fn refusals_leave_no_state_and_the_identity_then_activates() {
     ok.trigger = Some(ident(IDA));
     ok.ledger = Some(before);
     let result = assess(&env, &ok, &[]);
+    let result = result.result();
     assert_eq!(result.activation, ActivationState::Active);
     assert_eq!(result.truth, Some(Truth::True));
     assert_eq!(result.trigger, Some(ident(IDA)));

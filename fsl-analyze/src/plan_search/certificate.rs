@@ -317,6 +317,7 @@ impl CheckMeter<'_> {
 /// cancellation stops the check before a verdict.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 #[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
 pub(crate) fn check<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
@@ -533,7 +534,7 @@ pub(crate) fn check<R: PlanRules>(
                     },
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match outcome {
+                    } => match &*outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                             // No disabled invocation (ADR-018 UE-6).
                             denied = Some(PlanStopCause::ContractUndefined {
@@ -551,12 +552,14 @@ pub(crate) fn check<R: PlanRules>(
                             Control::Stop
                         }
                         ClauseOutcome::FamilyIncomplete(_) => {
-                            denied = super::family_incomplete_stop(&outcome);
+                            denied = Some(super::retained_family_incomplete_stop(outcome).expect(
+                                "the original event was classified as semantic incomplete",
+                            ));
                             Control::Stop
                         }
-                        original @ ClauseOutcome::Allocation { .. } => {
+                        ClauseOutcome::Allocation { .. } => {
                             denied = Some(PlanStopCause::NativeFailure(
-                                super::PlanSearchError::NativeEvaluation(original),
+                                super::PlanSearchError::RetainedNativeEvaluation(outcome),
                             ));
                             Control::Stop
                         }
@@ -816,6 +819,7 @@ struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
 /// successor scenarios independently of search (FSpec FR-809).
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 #[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
 fn check_probabilistic_successors<R: PlanRules>(
     context: ProbabilisticSuccessorContext<'_, '_, '_, R>,
 ) -> Result<bool, PlanStopCause> {
@@ -847,6 +851,14 @@ fn check_probabilistic_successors<R: PlanRules>(
             return Err(PlanStopCause::NativeFailure(
                 super::PlanSearchError::NativeEvaluation(original),
             ));
+        }
+        Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
+            return Err(PlanStopCause::NativeFailure(
+                super::PlanSearchError::RetainedNativeEvaluation(original),
+            ));
+        }
+        Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
+            return Err(PlanStopCause::RetainedFamilySemanticIncomplete(source));
         }
         Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
             return Err(PlanStopCause::from_family_incomplete(cause));
@@ -898,6 +910,14 @@ fn check_probabilistic_successors<R: PlanRules>(
                 return Err(PlanStopCause::NativeFailure(
                     super::PlanSearchError::NativeEvaluation(original),
                 ));
+            }
+            Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
+                return Err(PlanStopCause::NativeFailure(
+                    super::PlanSearchError::RetainedNativeEvaluation(original),
+                ));
+            }
+            Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
+                return Err(PlanStopCause::RetainedFamilySemanticIncomplete(source));
             }
             Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
                 return Err(PlanStopCause::from_family_incomplete(cause));

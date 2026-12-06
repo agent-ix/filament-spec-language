@@ -2194,10 +2194,10 @@ fn l08_references_to_unrelated_object_types_refuse_equality_at_check_time() {
         Expression::name("q".to_owned()),
     );
     let refusal = check_refusal(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-    );
+    ));
 }
 
 /// TC-198 L03: `lookup<M::A>(p, r)` with `r: Reference<M::B>`
@@ -2271,7 +2271,10 @@ fn assert_state_model_ill_typed(
         owner.family(),
         fsl_semantics::family::FamilyKind::StateModel
     );
-    assert_eq!(owner.cause, CheckCause::IllTyped(expected));
+    let CheckCause::IllTyped(actual) = &owner.cause else {
+        panic!("the state-model cause retains its ill-typed variant");
+    };
+    assert_eq!(*actual, expected);
     let code = owner.catalog_code().unwrap();
     assert_eq!((code.code(), code.cause()), ("ill_typed", raw));
     assert_eq!(code.prefix(), Some("state-model"));
@@ -2294,10 +2297,10 @@ fn population_refused_as_equality_operand() {
     let expression =
         Expression::binary(BinaryOperator::Equal, population_name(), population_name());
     let refusal = check_refusal(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
-    );
+    ));
 }
 
 #[test]
@@ -2310,10 +2313,10 @@ fn population_refused_as_option_payload() {
         Expression::boolean(true),
     );
     let refusal = check_refusal(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
-    );
+    ));
 }
 
 #[test]
@@ -2330,10 +2333,10 @@ fn population_refused_as_collection_element() {
         Expression::boolean(true),
     );
     let refusal = check_refusal(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
-    );
+    ));
 }
 
 /// Unlike the cases above, a record field or object-type attribute names its
@@ -2916,10 +2919,10 @@ fn pre_refuses_a_let_bound_query_result_capture_drift() {
         pre(Expression::name("v".to_owned())),
     );
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// PR #168 review round 2, finding 4: `let q = p in pre(size(allInstances(q)))`
@@ -2963,10 +2966,10 @@ fn pre_refuses_a_let_bound_population_alias_capture_drift() {
         )),
     );
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// PR #168 review round 3, finding 1 (alias-of-alias): `let q = p in
@@ -3011,10 +3014,10 @@ fn pre_refuses_a_let_bound_alias_of_a_let_bound_population_alias() {
         )),
     );
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// PR #168 review round 4, finding 1, shape 1: the alias can hide behind a
@@ -3062,10 +3065,10 @@ fn pre_refuses_a_let_expression_used_directly_as_the_all_instances_operand() {
         )),
     );
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// PR #168 review round 4, finding 1, shape 2: the alias can hide behind an
@@ -3107,10 +3110,10 @@ fn pre_refuses_an_if_expression_used_directly_as_the_all_instances_operand() {
         )),
     );
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// PR #168 review round 4, finding 1, shape 3: the alias can hide behind an
@@ -3160,10 +3163,10 @@ fn pre_refuses_a_let_bound_if_expression_alias_of_a_population_alias() {
         )),
     );
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// PR #168 review round 4, finding 1, shape 4: the alias can hide behind a
@@ -3214,10 +3217,10 @@ fn pre_refuses_a_let_bound_nested_let_alias_of_a_population_alias() {
         )),
     );
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// PR #168 review round 3, finding 2: FSpec FR-012-AC-4's positive
@@ -3297,10 +3300,10 @@ fn pre_refuses_a_bare_population_parameter() {
 
     let expression = pre(Expression::name("p".to_owned()));
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// Item 1's third shape: `pre(1)`, a bare integer literal, refuses the same
@@ -3320,10 +3323,10 @@ fn pre_of_an_integer_literal_is_refused() {
 
     let expression = pre(Expression::integer(Integer::from(1_u64)));
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// Item 2: `pre(...)` is refused anywhere outside a postcondition context --
@@ -3349,10 +3352,10 @@ fn pre_refuses_outside_a_postcondition_context() {
     let parameters = [("p", ValueType::Population(Some(3)))];
 
     let refusal = check_refusal(&package, &parameters, &pre(all_instances(target)));
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// Item 1/2: nested `pre` is idempotent (FR-042-AC-2) -- `pre(pre(e))`
@@ -3422,10 +3425,10 @@ fn pre_of_a_function_call_over_a_bare_parameter_argument_refuses_forbidden_pre_r
 
     let expression = pre(Expression::call("F".to_owned(), vec![population_name()]));
     let refusal = check_refusal_as_postcondition(&package, &parameters, &expression);
-    assert_eq!(
-        *refusal.cause,
+    assert!(matches!(
+        refusal.cause.as_ref(),
         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
-    );
+    ));
 }
 
 /// PR #168 review round 2, finding 1's positive counterpart: `pre(F2(elements))`

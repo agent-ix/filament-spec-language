@@ -239,6 +239,12 @@ fn the_state_limit_refuses_the_view() {
 #[trace("TC-1423", "FR-578-AC-5")]
 #[test]
 fn the_refinement_witness_is_the_protocol_family_record() {
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let fixture = worked("exactly-once-premise", PICK, "");
     let RealizabilityCounterexample::IndistinguishableHistories {
         history_a,
@@ -253,17 +259,23 @@ fn the_refinement_witness_is_the_protocol_family_record() {
     let position = history_a.steps.len().max(history_b.steps.len()) - 1;
     let root = AssessedRoot::new(Some(assessed_root())).expect("the root is complete");
     let witness = RefinementWitness::new(&root, &obligation, position).expect("the record builds");
-    assert!(witness.is(&separating_witness));
+    assert!(witness
+        .is(&separating_witness, &mut owner)
+        .expect("the original owner funds native witness comparison"));
     assert_eq!(witness.deciding_node(), Some(obligation.clone()));
     assert_eq!(witness.trace_position(), u64::try_from(position).ok());
 
     let bytes = witness.to_bytes().expect("the record encodes");
-    assert_eq!(
-        RefinementWitness::from_bytes(&bytes).expect("the record reads"),
-        witness
-    );
+    let read_witness = RefinementWitness::from_bytes(&bytes).expect("the record reads");
+    assert!(read_witness
+        .is(&separating_witness, &mut owner)
+        .expect("the native round-trip comparison is funded"));
+    assert_eq!(read_witness.deciding_node(), witness.deciding_node());
+    assert_eq!(read_witness.trace_position(), witness.trace_position());
     let elsewhere = RefinementWitness::new(&root, &obligation, position + 1).expect("builds");
-    assert!(!elsewhere.is(&separating_witness));
+    assert!(!elsewhere
+        .is(&separating_witness, &mut owner)
+        .expect("the original owner funds native witness comparison"));
     let read: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
     assert_eq!(
         read["deciding_element"],

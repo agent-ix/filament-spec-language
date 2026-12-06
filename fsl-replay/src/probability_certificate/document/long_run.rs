@@ -1154,7 +1154,7 @@ fn subject(
                     }
                     fsl_eval::simulation::model::PredicateReading::Refused(outcome) => {
                         return Err(ProbabilityDocumentError::Build(Box::new(
-                            crate::ExactProbBuildIssue::Predicate(outcome),
+                            crate::ExactProbBuildIssue::PredicateShared(outcome),
                         )));
                     }
                 }

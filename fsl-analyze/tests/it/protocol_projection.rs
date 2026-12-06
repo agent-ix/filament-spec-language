@@ -25,6 +25,90 @@ use ix_trace_rs::trace;
 use crate::fill::{document, package, PACKAGE};
 use crate::fixture_ids::{effective_id, universe_id};
 
+fn assert_projection_counterexample_fields(
+    actual: &ProjectionCounterexample,
+    expected: &ProjectionCounterexample,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_eq!(actual.key, expected.key);
+    assert_eq!(actual.role, expected.role);
+    assert_eq!(actual.decision, expected.decision);
+    let control = projection_record_control(expected);
+    assert_projection_record_fields(&actual.separating_witness, &control, owner);
+    assert_projection_record_fields(&expected.separating_witness, &control, owner);
+}
+
+fn projection_record_control(expected: &ProjectionCounterexample) -> fsl_replay::RefinementWitness {
+    let (deciding, position) = match &expected.decision {
+        ProjectionDecision::Choice {
+            choice,
+            paths,
+            actions,
+            ..
+        } => (
+            actions[0].as_ref().map_or(choice, |action| &action.at.node),
+            paths[0].len().saturating_sub(1),
+        ),
+        ProjectionDecision::ActingInstance { event, .. } => (
+            &event.node,
+            expected
+                .separating_witness
+                .trace_position
+                .as_ref()
+                .expect("a protocol position")
+                .as_str()
+                .parse()
+                .expect("a validated protocol position"),
+        ),
+    };
+    let root = fsl_replay::protocol_analysis::AssessedRoot::new(Some(root()))
+        .expect("the fixture root is complete");
+    let control = fsl_replay::RefinementWitness::new(&root, deciding, position)
+        .expect("the native decision names its witness");
+    control
+}
+
+fn assert_projection_record_fields(
+    record: &fsl_replay::SeparatingWitnessRecord,
+    control: &fsl_replay::RefinementWitness,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert!(record.quantifier.is_none());
+    assert!(record.deciding_comparison.is_none());
+    assert!(record.operands.is_none());
+    assert!(record.decision_path.is_none());
+    assert!(record.index.is_none());
+    assert!(control
+        .is(record, owner)
+        .expect("the supplied owner funds native witness comparison"));
+}
+
+fn assert_projection_result_fields(
+    actual: &ProjectionOutcome,
+    expected: &ProjectionOutcome,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_eq!(actual.key, expected.key);
+    match (&actual.outcome, &expected.outcome) {
+        (AnalysisOutcome::Proved(actual), AnalysisOutcome::Proved(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        (AnalysisOutcome::Refuted(actual), AnalysisOutcome::Refuted(expected)) => {
+            assert_projection_counterexample_fields(actual, expected, owner)
+        }
+        (AnalysisOutcome::Inconclusive(actual), AnalysisOutcome::Inconclusive(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        (AnalysisOutcome::Unsupported(actual), AnalysisOutcome::Unsupported(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        (AnalysisOutcome::Failed(actual), AnalysisOutcome::Failed(expected)) => {
+            assert_eq!(actual, expected)
+        }
+        (actual, expected) => panic!("projection result variants differ: {actual:?}, {expected:?}"),
+    }
+}
+
 const MEMBERS: &str = "role Buyer on M::Cell;\nrole Seller on M::Cell;\nrole Warehouse on M::Cell;\n\
     channel Order from Buyer to Seller carries Ack ordering unordered delivery exactly-once-premise capacity 4 overflow reject;\n\
     channel Report from Warehouse to Seller carries Ack ordering unordered delivery exactly-once-premise capacity 4 overflow reject;\n\
@@ -856,8 +940,8 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
         replay_projection_counterexample(&structure, &found, 64),
         Ok(())
     );
-    let source = ReplaySource::ProtocolAnalysis(Box::new(ProtocolAnalysisEvidence {
-        counterexample: found.clone(),
+    let source = ReplaySource::ProtocolAnalysis(std::sync::Arc::new(ProtocolAnalysisEvidence {
+        counterexample: found,
     }));
     let replayed =
         replay_protocol_analysis(&package, &clause(&package), &source, RunBudget::default())
@@ -867,7 +951,7 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
         filament_semantic_value::catalog::Category::Success
     );
     // A step that is not an admitted successor.
-    let mut skipped = found.clone();
+    let mut skipped = counterexample(run(&package, "Warehouse"));
     if let ProjectionDecision::Choice { paths, .. } = &mut skipped.decision {
         paths[0].remove(0);
     }
@@ -877,7 +961,7 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
     ));
     // A walk that does not end in the stated divergence: the end is swapped
     // for a path that stops early.
-    let mut early = found.clone();
+    let mut early = counterexample(run(&package, "Warehouse"));
     if let ProjectionDecision::Choice { paths, .. } = &mut early.decision {
         paths[0].pop();
     }
@@ -885,7 +969,7 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
         replay_projection_counterexample(&structure, &early, 64),
         Err(WalkDisagreement::ActionMismatch)
     );
-    let source = ReplaySource::ProtocolAnalysis(Box::new(ProtocolAnalysisEvidence {
+    let source = ReplaySource::ProtocolAnalysis(std::sync::Arc::new(ProtocolAnalysisEvidence {
         counterexample: early,
     }));
     let replayed =
@@ -896,7 +980,7 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
         filament_semantic_value::catalog::Category::Inconclusive
     );
     // A role that is told the outcome has nothing to merge.
-    let mut informed = found;
+    let mut informed = counterexample(run(&package, "Warehouse"));
     informed.role = named(&package, "Seller");
     assert_eq!(
         replay_projection_counterexample(&structure, &informed, 64),
@@ -909,7 +993,17 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
 #[test]
 fn two_runs_on_one_key_give_one_result() {
     let package = worked(PICK, CANCELLED, "");
-    assert_eq!(run(&package, "Warehouse"), run(&package, "Warehouse"));
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    assert_projection_result_fields(
+        &run(&package, "Warehouse"),
+        &run(&package, "Warehouse"),
+        &mut owner,
+    );
 }
 
 /// FR-570 (nested choice): a choice nested in a branch contributes its
@@ -1693,12 +1787,19 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         let admitted = admitted_source(&text);
         let mut request = request(&admitted, role);
         request.profile = Some(profile.to_owned());
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &Engines::fsl().unwrap(),
             vec![projection_item(RequestIndex::new(0), &admitted, request)],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the explicit analysis request admits its output");
         let artifact = records[0].protocol_analysis.as_ref().unwrap();
         let ProtocolAnalysisArtifact::Projection(result) = artifact.as_ref() else {
             panic!("a projection result");
@@ -1706,17 +1807,33 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         let AnalysisOutcome::Refuted(native) = &result.outcome else {
             panic!("a real projection refutation: {:?}", result.outcome);
         };
-        let native = native.clone();
+        let native_key = native.key.clone();
+        let native_role = native.role.clone();
+        let native_decision = native.decision.clone();
+        let witness_control = projection_record_control(native);
+        assert_projection_record_fields(
+            &native.separating_witness,
+            &witness_control,
+            &mut output_admission,
+        );
         let record: serde_json::Value =
             serde_json::from_slice(&artifact.record().unwrap().to_bytes().unwrap()).unwrap();
         assert!(record.get("counterexample").is_none());
-        let (terminals, found) = split_records(records, &checked);
+        let (mut terminals, found) = split_records(records, &checked);
         assert_eq!(found.len(), 1);
         let Counterexample::ProtocolAnalysis(typed) = &found[0].counterexample else {
             panic!("typed protocol counterexample");
         };
-        assert!(
-            matches!(typed.as_ref(), ProtocolAnalysisCounterexample::Projection(found) if found.as_ref() == &native)
+        let ProtocolAnalysisCounterexample::Projection(typed_found) = typed.as_ref() else {
+            panic!("the native projection variant is retained");
+        };
+        assert_eq!(typed_found.key, native_key);
+        assert_eq!(typed_found.role, native_role);
+        assert_eq!(typed_found.decision, native_decision);
+        assert_projection_record_fields(
+            &typed_found.separating_witness,
+            &witness_control,
+            &mut output_admission,
         );
         assert_eq!(found[0].request_index, RequestIndex::new(0));
         assert_eq!(
@@ -1731,11 +1848,11 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
             body["key"],
             crate::protocol_realizability::counterexample_key(&record["analysis"]["key"])
         );
-        assert_eq!(body["role"], json!(native.role));
+        assert_eq!(body["role"], json!(native_role));
         assert_eq!(body["separating_witness"], record["witness"]);
         let decision = &body["decision"];
         assert_eq!(decision["kind"], kind);
-        match &native.decision {
+        match &native_decision {
             ProjectionDecision::Choice {
                 point: _,
                 choice,
@@ -1801,7 +1918,7 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
                 assert_eq!(decision["maximum"], "18446744073709551615");
             }
         }
-        let document = analyze_document(&terminals, &found).unwrap();
+        let document = analyze_document(&mut terminals, &found, &mut output_admission).unwrap();
         let wire: serde_json::Value =
             serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
         assert_eq!(wire["items"][0]["result"], "refuted");
@@ -1832,23 +1949,31 @@ fn pre_cancelled_projection_returns_cancelled_before_analysis() {
     let (cancel, polls) = cancel_after_polls(usize::MAX);
     cancel.cancel(CancelCause::Requested);
 
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![projection_item(RequestIndex::new(0), &package, request)],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
 
     assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 0);
     assert!(records[0].protocol_analysis.is_none());
-    assert_eq!(
+    crate::state_graph::assert_terminal_fields(
         records[0]
             .terminal()
             .expect("a terminal cancellation")
             .value(),
         &TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
-        })
+        }),
+        &mut output_admission,
     );
 }
 
@@ -1865,24 +1990,32 @@ fn projection_stops_at_the_cancelled_work_poll() {
     let request = request(&package, "Seller");
     let (cancel, polls) = cancel_after_polls(3);
 
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
         vec![projection_item(RequestIndex::new(0), &package, request)],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
 
     assert_eq!(polls.load(std::sync::atomic::Ordering::Relaxed), 3);
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));
     assert!(records[0].protocol_analysis.is_none());
-    assert_eq!(
+    crate::state_graph::assert_terminal_fields(
         records[0]
             .terminal()
             .expect("a terminal cancellation")
             .value(),
         &TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
-        })
+        }),
+        &mut output_admission,
     );
 }
 

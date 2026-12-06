@@ -1389,17 +1389,78 @@ mod tests {
         reject(rule, at)
     }
 
+    fn comparison_owner() -> fsl_foundation::budget::OutputAdmission {
+        fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            },
+        )
+    }
+
+    fn assert_check_eq(
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+        actual: TemporalCertificateCheck,
+        expected: TemporalCertificateCheck,
+    ) {
+        match (actual, expected) {
+            (TemporalCertificateCheck::Accepted, TemporalCertificateCheck::Accepted) => {}
+            (
+                TemporalCertificateCheck::Rejected(actual),
+                TemporalCertificateCheck::Rejected(expected),
+            ) => {
+                assert_eq!(actual.rule, expected.rule);
+                let (
+                    CertificateLocus::ProductState(actual),
+                    CertificateLocus::ProductState(expected),
+                ) = (actual.at, expected.at)
+                else {
+                    panic!("the SCC checks retain their complete product-state locus")
+                };
+                for (actual, expected) in [
+                    (
+                        actual.model_state.as_bytes(),
+                        expected.model_state.as_bytes(),
+                    ),
+                    (
+                        actual.automaton_state.as_bytes(),
+                        expected.automaton_state.as_bytes(),
+                    ),
+                ] {
+                    assert_eq!(
+                        filament_exact::compare_bytes_with_funding(
+                            actual,
+                            expected,
+                            &mut |event| owner.admit_value_funding(event)
+                        )
+                        .unwrap(),
+                        std::cmp::Ordering::Equal
+                    );
+                }
+            }
+            (
+                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: actual }),
+                TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: expected }),
+            ) => assert_eq!(actual, expected),
+            (actual, expected) => {
+                panic!("different certificate checks: {actual:?}, expected {expected:?}")
+            }
+        }
+    }
+
     /// The weak `each` proof's partition: its accepting components carry
     /// `UnfairWeak` naming `upd(b)`, enabled throughout and taken inside
     /// neither, and the check accepts it.
     #[trace("TC-526")]
     #[test]
     fn the_weak_each_partition_is_accepted() {
+        let mut comparison = comparison_owner();
         let example = example();
         assert_eq!(example.product.states.len(), 15);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &certificate(), &example.constraints),
-            TemporalCertificateCheck::Accepted
+            TemporalCertificateCheck::Accepted,
         );
     }
 
@@ -1416,6 +1477,7 @@ mod tests {
     #[trace("FR-339-AC-2")]
     #[test]
     fn repeated_edges_and_refused_members_keep_the_self_edge_witness_failure() {
+        let mut comparison = comparison_owner();
         let p = product_state([0, 0], "q0");
         let q = product_state([1, 0], "q0");
         let mut product = ProductGraph::new();
@@ -1455,7 +1517,8 @@ mod tests {
             }))
         );
         assert_eq!(product.acceptance, vec![BTreeSet::from([vp])]);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(
                 &product,
                 &[
@@ -1470,7 +1533,7 @@ mod tests {
                 ],
                 &[],
             ),
-            rejected(CertificateRule::WitnessFails, p)
+            rejected(CertificateRule::WitnessFails, p),
         );
     }
 
@@ -1482,28 +1545,32 @@ mod tests {
     #[trace("TC-526", "FR-339-AC-2", "FR-282-AC-6")]
     #[test]
     fn a_tampered_partition_is_rejected_at_its_locus() {
+        let mut comparison = comparison_owner();
         let example = example();
 
         let mut taken = certificate();
         taken[1].witness = ComponentWitness::UnfairWeak { constraint: 0 };
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &taken, &example.constraints),
-            rejected(CertificateRule::WitnessFails, taken[1].states[0].clone())
+            rejected(CertificateRule::WitnessFails, taken[1].states[0].clone()),
         );
 
         let mut backward = certificate();
         backward.rotate_left(1);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &backward, &example.constraints),
-            rejected(CertificateRule::BackwardEdge, product_state([0, 0], "q0"))
+            rejected(CertificateRule::BackwardEdge, product_state([0, 0], "q0")),
         );
 
         let mut twice = certificate();
         let shared = twice[1].states[0].clone();
         twice[2].states.push(shared.clone());
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &twice, &example.constraints),
-            rejected(CertificateRule::NotPartition, shared)
+            rejected(CertificateRule::NotPartition, shared),
         );
 
         let mut stutter = ProductGraph::new();
@@ -1518,9 +1585,10 @@ mod tests {
             states: vec![terminal.clone()],
             witness: ComponentWitness::Trivial,
         }];
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&stutter, &trivial, &[]),
-            rejected(CertificateRule::WitnessFails, terminal)
+            rejected(CertificateRule::WitnessFails, terminal),
         );
     }
 
@@ -1529,20 +1597,23 @@ mod tests {
     /// and the foreign state are the loci.
     #[test]
     fn an_uncovered_or_foreign_state_is_not_a_partition() {
+        let mut comparison = comparison_owner();
         let example = example();
         let mut uncovered = certificate();
         let dropped = uncovered[2].states.remove(0);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &uncovered, &example.constraints),
-            rejected(CertificateRule::NotPartition, dropped)
+            rejected(CertificateRule::NotPartition, dropped),
         );
 
         let mut foreign = certificate();
         let unreached = product_state([0, 2], "q1");
         foreign[2].states.push(unreached.clone());
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &foreign, &example.constraints),
-            rejected(CertificateRule::NotPartition, unreached)
+            rejected(CertificateRule::NotPartition, unreached),
         );
     }
 
@@ -1553,6 +1624,7 @@ mod tests {
     /// takes, fails.
     #[test]
     fn a_strong_refinement_is_checked_within_its_component() {
+        let mut comparison = comparison_owner();
         let (x, y, z) = (Identity::new(0), Identity::new(1), Identity::new(2));
         let (s, t) = (product_state([0, 0], "q1"), product_state([1, 0], "q1"));
         let mut product = ProductGraph::new();
@@ -1580,28 +1652,32 @@ mod tests {
             }]
         };
         let constraints = [Constraint::strong([z]), Constraint::strong([x])];
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &strong(0, only_t()), &constraints),
-            TemporalCertificateCheck::Accepted
+            TemporalCertificateCheck::Accepted,
         );
 
         let keeps_s = vec![Component {
             states: vec![s.clone(), t.clone()],
             witness: ComponentWitness::Trivial,
         }];
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &strong(0, keeps_s), &constraints),
-            rejected(CertificateRule::NotPartition, s.clone())
+            rejected(CertificateRule::NotPartition, s.clone()),
         );
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &strong(1, only_t()), &constraints),
-            rejected(CertificateRule::WitnessFails, s.clone())
+            rejected(CertificateRule::WitnessFails, s.clone()),
         );
 
         let weak = [Constraint::weak([z])];
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &strong(0, only_t()), &weak),
-            rejected(CertificateRule::WitnessFails, s)
+            rejected(CertificateRule::WitnessFails, s),
         );
     }
 
@@ -1609,21 +1685,22 @@ mod tests {
     /// acceptance.
     #[test]
     fn a_cancelled_check_stops_with_its_source() {
+        let mut comparison = comparison_owner();
         let example = example();
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check_partition(
                 &example.product,
                 &certificate(),
                 &example.constraints,
-                &cancel
-            ),
-            Ok(TemporalCertificateCheck::Stopped(
-                IncompleteCause::Cancelled {
-                    source: CancelCause::Requested,
-                }
-            ))
+                &cancel,
+            )
+            .expect("the product holds states"),
+            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            }),
         );
     }
 
@@ -1653,46 +1730,51 @@ mod tests {
     /// no constraint.
     #[test]
     fn a_witness_that_proves_nothing_is_refused() {
+        let mut comparison = comparison_owner();
         let example = example();
         let mut holds_accepting = certificate();
         holds_accepting[1].witness = ComponentWitness::MissingAcceptance { set: 0 };
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &holds_accepting, &example.constraints),
             rejected(
                 CertificateRule::WitnessFails,
-                holds_accepting[1].states[0].clone()
-            )
+                holds_accepting[1].states[0].clone(),
+            ),
         );
 
         let mut no_set = certificate();
         no_set[0].witness = ComponentWitness::MissingAcceptance { set: 1 };
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &no_set, &example.constraints),
-            rejected(CertificateRule::WitnessFails, no_set[0].states[0].clone())
+            rejected(CertificateRule::WitnessFails, no_set[0].states[0].clone()),
         );
 
         let mut no_constraint = certificate();
         no_constraint[1].witness = ComponentWitness::UnfairWeak { constraint: 2 };
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&example.product, &no_constraint, &example.constraints),
             rejected(
                 CertificateRule::WitnessFails,
-                no_constraint[1].states[0].clone()
-            )
+                no_constraint[1].states[0].clone(),
+            ),
         );
 
         let (product, s, t) = two_cycle("q1");
         let disabled_at_t = [Constraint::weak([Identity::new(2)])];
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(
                 &product,
                 &single(
                     vec![s.clone(), t],
-                    ComponentWitness::UnfairWeak { constraint: 0 }
+                    ComponentWitness::UnfairWeak { constraint: 0 },
                 ),
-                &disabled_at_t
+                &disabled_at_t,
             ),
-            rejected(CertificateRule::WitnessFails, s)
+            rejected(CertificateRule::WitnessFails, s),
         );
     }
 
@@ -1701,11 +1783,13 @@ mod tests {
     /// refined component's first state.
     #[test]
     fn an_empty_component_is_not_a_partition() {
+        let mut comparison = comparison_owner();
         let (product, s, t) = two_cycle("q1");
         let empty = single(Vec::new(), ComponentWitness::Trivial);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &empty, &[]),
-            rejected(CertificateRule::NotPartition, s.clone())
+            rejected(CertificateRule::NotPartition, s.clone()),
         );
 
         let constraints = [Constraint::strong([Identity::new(2)])];
@@ -1716,9 +1800,10 @@ mod tests {
                 sub: empty,
             },
         );
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &refined, &constraints),
-            rejected(CertificateRule::NotPartition, refined[0].states[0].clone())
+            rejected(CertificateRule::NotPartition, refined[0].states[0].clone()),
         );
     }
 
@@ -1771,25 +1856,28 @@ mod tests {
     /// component is rejected at the first state of the component it refines.
     #[test]
     fn a_refinement_of_a_refinement_is_checked() {
+        let mut comparison = comparison_owner();
         let (product, [s, a, b], constraints) = nested();
         let only_b = single(vec![b.clone()], ComponentWitness::Trivial);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(
                 &product,
                 &nested_certificate([s.clone(), a.clone(), b.clone()], only_b),
-                &constraints
+                &constraints,
             ),
-            TemporalCertificateCheck::Accepted
+            TemporalCertificateCheck::Accepted,
         );
 
         let empty = single(Vec::new(), ComponentWitness::Trivial);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(
                 &product,
                 &nested_certificate([s, a.clone(), b], empty),
-                &constraints
+                &constraints,
             ),
-            rejected(CertificateRule::NotPartition, a)
+            rejected(CertificateRule::NotPartition, a),
         );
     }
 
@@ -1798,6 +1886,7 @@ mod tests {
     /// to the earlier one, at the source of the first such edge.
     #[test]
     fn a_backward_edge_inside_a_refinement_is_rejected() {
+        let mut comparison = comparison_owner();
         let (product, [s, a, b], constraints) = nested();
         let split = vec![
             Component {
@@ -1816,9 +1905,10 @@ mod tests {
                 sub: split,
             },
         );
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &certificate, &constraints),
-            rejected(CertificateRule::BackwardEdge, a)
+            rejected(CertificateRule::BackwardEdge, a),
         );
     }
 
@@ -1826,6 +1916,7 @@ mod tests {
     /// depth first in listed order: the first failing one is the rejection.
     #[test]
     fn refinements_are_checked_in_listed_order() {
+        let mut comparison = comparison_owner();
         let (mut product, s1, t1) = two_cycle("q1");
         let z = Identity::new(2);
         let (s2, t2) = (product_state([0, 1], "q1"), product_state([1, 1], "q1"));
@@ -1847,14 +1938,16 @@ mod tests {
             },
         };
         let first_then_second = vec![component(&s1, &t1), component(&s2, &t2)];
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &first_then_second, &constraints),
-            rejected(CertificateRule::NotPartition, s1)
+            rejected(CertificateRule::NotPartition, s1),
         );
         let second_then_first = vec![first_then_second[1].clone(), first_then_second[0].clone()];
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &second_then_first, &constraints),
-            rejected(CertificateRule::NotPartition, s2)
+            rejected(CertificateRule::NotPartition, s2),
         );
     }
 
@@ -1869,6 +1962,7 @@ mod tests {
     #[trace("TC-673", "FR-228-AC-3")]
     #[test]
     fn a_visibility_refinement_removes_load_edges_and_keeps_load_free_cycles() {
+        let mut comparison = comparison_owner();
         const STALE: Identity = Identity::new(10);
         const FRESH: Identity = Identity::new(11);
         const OTHER: Identity = Identity::new(20);
@@ -1911,27 +2005,31 @@ mod tests {
         let constraints = [Constraint::visibility([STALE, FRESH], [FRESH])];
 
         let stale = graph(&[(0, 1, STALE), (1, 0, OTHER)]);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&stale, &refined(visibility()), &constraints),
-            TemporalCertificateCheck::Accepted
+            TemporalCertificateCheck::Accepted,
         );
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(
                 &stale,
                 &refined(ComponentWitness::UnfairWeak { constraint: 0 }),
-                &constraints
+                &constraints,
             ),
-            rejected(CertificateRule::WitnessFails, a())
+            rejected(CertificateRule::WitnessFails, a()),
         );
         let fresh = graph(&[(0, 1, STALE), (1, 0, OTHER), (1, 0, FRESH)]);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&fresh, &refined(visibility()), &constraints),
-            rejected(CertificateRule::WitnessFails, a())
+            rejected(CertificateRule::WitnessFails, a()),
         );
         let self_loop = graph(&[(0, 1, STALE), (1, 0, OTHER), (0, 0, OTHER)]);
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&self_loop, &refined(visibility()), &constraints),
-            rejected(CertificateRule::WitnessFails, a())
+            rejected(CertificateRule::WitnessFails, a()),
         );
     }
 
@@ -1946,6 +2044,7 @@ mod tests {
     #[trace("TC-526", "FR-339-AC-3")]
     #[test]
     fn a_removed_edge_is_exempt_from_backward_edge_below_its_witness() {
+        let mut comparison = comparison_owner();
         const STALE: Identity = Identity::new(10);
         const FRESH: Identity = Identity::new(11);
         let state = |index: u8| product_state([index, 0], "q1");
@@ -1987,28 +2086,31 @@ mod tests {
                 witness,
             }]
         };
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(
                 &product,
                 &whole(ComponentWitness::UnfairVisibility {
                     constraints: vec![0],
                     sub: split(),
                 }),
-                &constraints
+                &constraints,
             ),
-            TemporalCertificateCheck::Accepted
+            TemporalCertificateCheck::Accepted,
         );
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(
                 &product,
                 &whole(ComponentWitness::UnfairWeak { constraint: 0 }),
-                &constraints
+                &constraints,
             ),
-            rejected(CertificateRule::WitnessFails, p.clone())
+            rejected(CertificateRule::WitnessFails, p.clone()),
         );
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &split(), &constraints),
-            rejected(CertificateRule::BackwardEdge, q.clone())
+            rejected(CertificateRule::BackwardEdge, q.clone()),
         );
     }
 
@@ -2097,6 +2199,7 @@ mod tests {
     #[trace("TC-673", "FR-228-AC-8")]
     #[test]
     fn a_pair_failing_only_after_a_strong_removal_certifies_once() {
+        let mut comparison = comparison_owner();
         use fsl_eval::fairness::Graph;
 
         const STRONG: Identity = Identity::new(9);
@@ -2146,9 +2249,10 @@ mod tests {
             .expect("the filter runs");
         assert!(fsl_eval::fairness::Analysis::first_fair_in(&analyses).is_none());
         let certificate = certificate_of(&product, &analyses).expect("no fair component");
-        assert_eq!(
+        assert_check_eq(
+            &mut comparison,
             check(&product, &certificate, &constraints),
-            TemporalCertificateCheck::Accepted
+            TemporalCertificateCheck::Accepted,
         );
     }
 

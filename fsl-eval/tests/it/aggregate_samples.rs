@@ -314,7 +314,7 @@ fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
         &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
     )
     .expect("the trace is readable");
-    assert_eq!(outcome, TemporalOutcome::Holds);
+    assert!(matches!(outcome, TemporalOutcome::Holds));
     let aggregate = *fx
         .source_clause
         .aggregates()
@@ -396,11 +396,14 @@ fn a_duration_window_reads_the_checked_terms_bounds_in_order() {
 #[trace("TC-629")]
 #[test]
 fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
-    let fault = |code: &'static str| {
-        LetterStop::Fault(filament_semantic_value::catalog::InternalFault::new(
-            "eval.temporal",
-            code,
-        ))
+    let assert_fault = |result: Result<AtomReading, LetterStop>| {
+        let Err(LetterStop::Fault(fault)) = result else {
+            panic!("expected aggregate-sample-kind fault, got {result:?}");
+        };
+        assert_eq!(fault.stage(), "eval.temporal");
+        assert_eq!(fault.invariant(), "aggregate-sample-kind");
+        assert_eq!(fault.kernel_cause(), None);
+        assert!(fault.named().is_empty());
     };
     let attempt = |term: &str, samples: &[AggregateSample], len: u64, position: u64| {
         let fx = fixture(
@@ -431,24 +434,18 @@ fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
         attempt("count over past[0,1] >= 0", &counted, 4, 3),
         Err(LetterStop::Fault(_))
     ));
-    assert_eq!(
-        attempt(
-            "count over past[0,0] >= 0",
-            &[AggregateSample::Value(ratio(1, 1))],
-            1,
-            0
-        ),
-        Err(fault("aggregate-sample-kind"))
-    );
-    assert_eq!(
-        attempt(
-            "sum of c.level over past[0,0] >= 0",
-            &[AggregateSample::Counted],
-            1,
-            0
-        ),
-        Err(fault("aggregate-sample-kind"))
-    );
+    assert_fault(attempt(
+        "count over past[0,0] >= 0",
+        &[AggregateSample::Value(ratio(1, 1))],
+        1,
+        0,
+    ));
+    assert_fault(attempt(
+        "sum of c.level over past[0,0] >= 0",
+        &[AggregateSample::Counted],
+        1,
+        0,
+    ));
 }
 
 /// FR-516 "Window aggregate atoms": a finite-window or package run reads an

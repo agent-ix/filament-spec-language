@@ -1143,7 +1143,9 @@ mod tests {
     fn checked_type_scope_query_preserves_original_policy_without_declared_key_copies() {
         use crate::check::footprint::FootprintBudget;
         use crate::model::clock_reference::{
-            is_declared_owner_scope, is_declared_owner_scope_with_budget, DeclaredClockPlaces,
+            is_declared_owner_scope,
+            membership::{error, Check},
+            DeclaredClockPlaces,
         };
         use filament_exact::{
             EffectiveId, Integer, IntegerDecimalBudget, NodeKeyConstructionError, ObjectReference,
@@ -1294,14 +1296,10 @@ mod tests {
                 first: None,
             };
             assert_eq!(
-                is_declared_owner_scope_with_budget(
-                    scope,
-                    &reference,
-                    table,
-                    graph.scope().types(),
-                    &mut caller
-                )
-                .unwrap(),
+                Check::new(Some(&mut caller))
+                    .owner_scope(scope, &reference, table, graph.scope().types())
+                    .map_err(error)
+                    .unwrap(),
                 expected
             );
             assert_eq!(owner.usage().retained_bytes, 0);
@@ -1333,13 +1331,14 @@ mod tests {
             first: None,
         };
         assert!(matches!(
-            is_declared_owner_scope_with_budget(
-                &place.template.scope,
-                &reference,
-                table,
-                graph.scope().types(),
-                &mut caller
-            ),
+            Check::new(Some(&mut caller))
+                .owner_scope(
+                    &place.template.scope,
+                    &reference,
+                    table,
+                    graph.scope().types(),
+                )
+                .map_err(error),
             Err(crate::model::observation::ObservationPreparationError::Denied)
         ));
         assert!(

@@ -450,7 +450,6 @@ fn run_package_resolving(
                 }
             },
             sources,
-            &mut meter,
         ),
     };
     *usage.borrow_mut() = Some(EvaluationUsage {

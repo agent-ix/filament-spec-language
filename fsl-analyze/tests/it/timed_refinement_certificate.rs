@@ -66,6 +66,60 @@ fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdi
     ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })
 }
 
+fn assert_zone_verdict_values(
+    actual: ZoneCertificateVerdict,
+    expected: ZoneCertificateVerdict,
+    context: std::fmt::Arguments<'_>,
+) {
+    match (actual, expected) {
+        (ZoneCertificateVerdict::Accepted, ZoneCertificateVerdict::Accepted) => {}
+        (ZoneCertificateVerdict::Rejected(actual), ZoneCertificateVerdict::Rejected(expected)) => {
+            assert_eq!(actual.rule, expected.rule, "{context}");
+            match (actual.at, expected.at) {
+                (
+                    CertificateLocus::ZoneNode { node },
+                    CertificateLocus::ZoneNode {
+                        node: expected_node,
+                    },
+                ) => assert_eq!(node, expected_node, "{context}"),
+                (
+                    CertificateLocus::ZoneEdge {
+                        edge,
+                        verdict: None,
+                    },
+                    CertificateLocus::ZoneEdge {
+                        edge: expected_edge,
+                        verdict: None,
+                    },
+                ) => assert_eq!(edge, expected_edge, "{context}"),
+                (
+                    CertificateLocus::CertificateMember(member),
+                    CertificateLocus::CertificateMember(expected_member),
+                ) => assert_eq!(member, expected_member, "{context}"),
+                (
+                    CertificateLocus::ModelState(state),
+                    CertificateLocus::ModelState(expected_state),
+                ) => assert_eq!(state, expected_state, "{context}"),
+                _ => panic!(
+                    "the refinement rejection must retain the exact expected locus variant and verdict absence: {context}"
+                ),
+            }
+        }
+        _ => panic!(
+            "the refinement checker must return the exact expected verdict variant: {context}"
+        ),
+    }
+}
+
+macro_rules! assert_zone_verdict {
+    ($actual:expr, $expected:expr $(,)?) => {
+        assert_zone_verdict_values($actual, $expected, format_args!(""))
+    };
+    ($actual:expr, $expected:expr, $context:literal $(,)?) => {
+        assert_zone_verdict_values($actual, $expected, format_args!($context))
+    };
+}
+
 /// FR-900-AC-1: two timed model sides with one mapped `send` operation.
 fn timed_abstract_world() -> Refining {
     let abstract_model =
@@ -94,7 +148,7 @@ fn a_timed_abstract_refinement_returns_a_replayable_certificate() {
     let world = timed_abstract_world();
     let certificate = certified(&world);
     assert_eq!(certificate.nodes[0].zone.dim(), 3);
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
@@ -133,7 +187,7 @@ fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
         &Cancel::new(),
     )
     .expect("FR-245 checks the free-delay certificate");
-    assert_eq!(checked, ZoneCertificateVerdict::Accepted);
+    assert_zone_verdict!(checked, ZoneCertificateVerdict::Accepted);
 
     let mut altered = certificate.clone();
     altered.nodes[certificate.initials[0]]
@@ -233,7 +287,7 @@ fn the_treq_certificate_is_a_refinement_form_the_checker_accepts() {
         certificate.admitted.as_ref().unwrap().start,
         certificate.initials[0]
     );
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
@@ -256,6 +310,11 @@ fn the_treq_certificate_is_a_refinement_form_the_checker_accepts() {
 #[trace("TC-1170", "FR-430-AC-8")]
 #[test]
 fn the_locked_undo_post_state_is_a_locked_entry_node() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = dead_undo(true);
     let certificate = certified(&world);
     let reserved = reserved(&certificate);
@@ -281,9 +340,9 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
     assert_eq!(part.taken[*undo], Some(Taken::Failing));
     let source = certificate.edges[*undo].from;
     assert!(certificate.nodes[source].automaton_state < reserved);
-    assert_eq!(
-        verdict(&world, &certificate),
-        ZoneCertificateVerdict::Accepted
+    crate::zone_certificate::assert_verdict(
+        &verdict(&world, &certificate),
+        &ZoneCertificateVerdict::Accepted,
     );
     assert_eq!(certified(&world), certificate, "two runs agree");
 
@@ -297,17 +356,20 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
     assert!(
         matches!(
             &rejection.at,
-            CertificateLocus::ZoneEdge { edge, verdict: Some(_) } if *edge == at
+            CertificateLocus::ZoneEdge { edge, verdict } if *edge == at
+                && matches!(verdict.as_deref(), Some(fsl_replay::FailedStep::Fails(RefinementFailure::StutterChanged { position })) if *position == at)
         ),
         "{:?}",
         rejection.at
     );
-    let cause = written_cause(TerminalValue::Inconclusive(
-        InconclusiveCause::CertificateRejected {
+    let cause = written_cause(
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: rejection.rule,
-            at: rejection.at,
-        },
-    ));
+            at: fsl_replay::SharedCertificateLocus::try_new(rejection.at, &mut output_admission)
+                .expect("the actual fixture request admits the original step locus"),
+        }),
+        &mut output_admission,
+    );
     assert_valid(
         &provider_definition("CertificateRejected"),
         &cause,
@@ -331,7 +393,7 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
         verdict(&world, &forged)
     };
     for taken in [None, Some(Taken::Stutter)] {
-        assert_eq!(
+        assert_zone_verdict!(
             tamper(*undo, taken.clone()),
             rejected(CertificateRule::PostDiffers, edge(*undo)),
             "{taken:?} on the failing edge"
@@ -344,7 +406,7 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
         .collect();
     assert!(!passing.is_empty(), "a passing edge exists");
     for at in passing {
-        assert_eq!(
+        assert_zone_verdict!(
             tamper(at, Some(Taken::Failing)),
             rejected(CertificateRule::PostDiffers, edge(at)),
             "Taken::Failing on passing edge {at}"
@@ -374,14 +436,14 @@ fn a_step_inside_the_locked_region_lists_no_taken() {
     for &at in &inside {
         assert_eq!(part.taken[at], None, "inside edge {at}");
     }
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
     for at in inside {
         let mut forged = certificate.clone();
         forged.refinement.as_mut().expect("the part").taken[at] = Some(Taken::Failing);
-        assert_eq!(
+        assert_zone_verdict!(
             verdict(&world, &forged),
             rejected(CertificateRule::PostDiffers, edge(at)),
             "Taken::Failing at edge {at}"
@@ -409,7 +471,7 @@ fn a_tampered_treq_certificate_is_rejected() {
         .expect("the part")
         .positions
         .clear();
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &no_positions),
         rejected(
             CertificateRule::Malformed,
@@ -418,7 +480,7 @@ fn a_tampered_treq_certificate_is_rejected() {
     );
     let mut no_part = certificate.clone();
     no_part.refinement = None;
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &no_part),
         rejected(
             CertificateRule::Malformed,
@@ -437,13 +499,13 @@ fn a_tampered_treq_certificate_is_rejected() {
     );
     let mut moved = certificate.clone();
     moved.nodes[target].automaton_state = certificate.nodes[initial].automaton_state;
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &moved),
         rejected(CertificateRule::PostDiffers, edge(first))
     );
     let mut stutter = certificate.clone();
     stutter.refinement.as_mut().expect("the part").taken[first] = Some(Taken::Stutter);
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &stutter),
         rejected(CertificateRule::PostDiffers, edge(first))
     );
@@ -452,7 +514,7 @@ fn a_tampered_treq_certificate_is_rejected() {
     let mut locked = certificate.clone();
     locked.nodes[target].automaton_state = reserved(&certificate);
     locked.nodes[target].locked = true;
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &locked),
         rejected(CertificateRule::PostDiffers, edge(first))
     );
@@ -481,7 +543,7 @@ fn a_forged_initial_position_is_an_initial_mismatch() {
     ));
     forged.obligation = obligation(&violated);
     let initial = forged.initials[0];
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&violated, &forged),
         rejected(CertificateRule::InitialMismatch, node(initial))
     );
@@ -588,7 +650,7 @@ fn three_initial_states_one_time_locked_are_certified() {
         assert!(!certificate.nodes[positioned].locked);
         assert!(certificate.nodes[positioned].automaton_state < reserved);
     }
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
@@ -596,28 +658,28 @@ fn three_initial_states_one_time_locked_are_certified() {
 
     let mut unmarked = certificate.clone();
     unmarked.nodes[locked].locked = false;
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &unmarked),
         rejected(CertificateRule::InitialMismatch, node(locked))
     );
     let mut marked = certificate.clone();
     marked.nodes[first].locked = true;
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &marked),
         rejected(CertificateRule::InitialMismatch, node(first))
     );
-    let missing = CertificateLocus::ModelState(certificate.nodes[last].state_key.clone());
+    let missing = || CertificateLocus::ModelState(certificate.nodes[last].state_key.clone());
     let mut replaced = certificate.clone();
     replaced.initials[2] = first;
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &replaced),
-        rejected(CertificateRule::InitialMissing, missing.clone())
+        rejected(CertificateRule::InitialMissing, missing())
     );
     let mut dropped = certificate.clone();
     dropped.initials.truncate(2);
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &dropped),
-        rejected(CertificateRule::InitialMissing, missing)
+        rejected(CertificateRule::InitialMissing, missing())
     );
 }
 
@@ -635,13 +697,13 @@ fn a_locked_first_initial_state_does_not_decide_admitted() {
     };
     assert!(certificate.nodes[locked].locked);
     assert_eq!(certificate.admitted.as_ref().unwrap().start, second);
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
     let mut moved = certificate.clone();
     moved.admitted.as_mut().unwrap().start = locked;
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &moved),
         rejected(CertificateRule::WitnessFails, node(locked))
     );
@@ -671,7 +733,7 @@ fn a_forged_locked_initial_state_that_diverges_is_a_bad_state() {
     };
     forged.obligation = obligation(&free);
     forged.nodes[locked].zone = forged.nodes[first].zone.clone();
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&free, &forged),
         rejected(CertificateRule::BadState, node(locked))
     );
@@ -718,7 +780,7 @@ fn a_forged_step_level_locked_entry_that_diverges_is_a_bad_state() {
     forged.obligation = obligation(&live);
     let dim = forged.nodes[entry].zone.dim();
     forged.nodes[entry].zone = Zone::universe(dim);
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&live, &forged),
         rejected(CertificateRule::BadState, node(entry))
     );
@@ -749,7 +811,7 @@ fn a_hidden_field_timed_abstract_refinement_returns_a_replayable_certificate() {
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let certificate = certified(&world);
     assert_eq!(certificate.nodes[0].zone.dim(), 3);
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
@@ -829,7 +891,7 @@ fn the_checker_reads_each_refinement_node_at_its_own_position() {
             >= 3,
         "the product has a position per concrete state"
     );
-    assert_eq!(
+    assert_zone_verdict!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );

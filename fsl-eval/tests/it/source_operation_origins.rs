@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{Identifier, LimitKind, Meter, Outcome, ScalarLimits, Value};
 use filament_semantic_value::location::OperationClauseKind;
+use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
@@ -27,6 +28,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     value_occurrences: 100_000,
     work_units: 100_000,
     result_units: 100_000,
+    projection_bytes: 100_000,
 };
 
 fn identity(name: &str) -> DocumentRef {
@@ -66,8 +68,8 @@ fn checked() -> ring_queue::Checked {
     // This fixture consumes imported operation contracts, unlike the
     // refinement helper: keep the real intake parser edge that checks them.
     let bytes = serde_json::to_vec(&document).expect("native model bytes");
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()])
-        .expect("native Clock operation package intake");
+    let packages =
+        package_input([bytes.as_slice()]).expect("native Clock operation package intake");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

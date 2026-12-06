@@ -450,6 +450,7 @@ impl Exploration<'_, '_, '_> {
     pub(super) fn run(
         &self,
         initial: Initial,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         mut accounting: Option<
             &mut Result<
                 fsl_replay::outcome::accounting::ItemAccounting,
@@ -547,7 +548,7 @@ impl Exploration<'_, '_, '_> {
             let halt = stopped(ModelCheckLimit::SpillMemoryBytes, ceiling);
             super::capture_stop(accounting.as_deref_mut(), &halt);
             walk.halt(0);
-            walk.graph.end = halt.end();
+            walk.graph.end = halt.into_end(output_owner)?;
             known.close().map_err(ModelCheckRefusal::SpillStorage)?;
             walk.queue
                 .close()
@@ -564,7 +565,7 @@ impl Exploration<'_, '_, '_> {
                 Err(halt) => {
                     super::capture_stop(accounting.as_deref_mut(), &halt);
                     walk.halt(at);
-                    walk.graph.end = halt.end();
+                    walk.graph.end = halt.into_end(output_owner)?;
                     break;
                 }
             }
@@ -1046,11 +1047,16 @@ impl Exploration<'_, '_, '_> {
                 stats,
             },
             None => match &graph.end {
-                RunEnd::Stopped { cause, limit } => ModelCheckOutcome::Stopped {
-                    cause: cause.clone(),
+                RunEnd::StoppedShared { cause, limit } => ModelCheckOutcome::StoppedShared {
+                    cause: std::sync::Arc::clone(cause),
                     limit: *limit,
                     stats,
                 },
+                RunEnd::Stopped { .. } => {
+                    return Err(fault(
+                        "state-graph-stop-is-retained-before-deadlock-settlement",
+                    ))
+                }
                 // FR-158: a boundary state settles before any bound.
                 RunEnd::Completed if graph.boundary_states() > 0 => ModelCheckOutcome::Reduction {
                     cause: ReductionCause::ConstraintReached {

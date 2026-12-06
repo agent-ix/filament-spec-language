@@ -2,9 +2,7 @@
 //! Capture EN-5 configuration at the stage that consumes it.
 
 use fsl_replay::outcome::accounting::{AccountingError, AccountingRecord};
-use fsl_replay::{
-    IncompleteCause, ModelCheckLimit, ProbabilityDocumentLimits, RecordedWarning, TerminalValue,
-};
+use fsl_replay::{IncompleteCause, ModelCheckLimit, ProbabilityDocumentLimits, RecordedWarning};
 use ix_trace_rs::implements;
 
 use super::{EngineReport, ExactReport, ProductRequest, Refusal};
@@ -141,10 +139,7 @@ pub(super) fn interval_solver<'a>(
 pub(super) fn stopped(capture: &mut Capture, report: &EngineReport) {
     let cause = match report {
         EngineReport::Exact(report) => match report.as_ref() {
-            ExactReport::Settled(record) => match record.value() {
-                TerminalValue::Incomplete(cause) => Some(cause),
-                _ => None,
-            },
+            ExactReport::Settled(record) => record.value().incomplete_cause(),
             _ => None,
         },
         EngineReport::Refused(Refusal::Incomplete(cause)) => Some(cause),

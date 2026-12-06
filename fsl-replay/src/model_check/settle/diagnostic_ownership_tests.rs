@@ -4,7 +4,8 @@
 use super::*;
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use fsl_foundation::budget::{
-    BudgetStop, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream,
+    BudgetStop, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream, OutputAdmission,
+    OutputAdmissionLimits,
 };
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
@@ -16,15 +17,78 @@ type OriginalStream =
     DiagnosticWarningStream<ModelTransition, DiagnosticEvaluation<ReferenceOrigins>>;
 
 fn settled() -> ModelCheckRecord {
+    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: u64::MAX,
+        output_bytes: u64::MAX,
+    });
     settle(
-        &ModelCheckOutcome::<ModelTransition>::BoundReached {
+        ModelCheckOutcome::<ModelTransition>::BoundReached {
             depth: 0,
             stats: RunStats::default(),
         },
         &ModelCheckLimits::default(),
-        |_| panic!("a bound-reached record checks no certificate"),
-        |_| panic!("a bound-reached record replays no counterexample"),
+        &mut owner,
+        |_, _| panic!("a bound-reached record checks no certificate"),
+        |_, _| panic!("a bound-reached record replays no counterexample"),
     )
+    .expect("a bound-reached record settles")
+}
+
+fn bound_depth(value: &crate::TerminalValue) -> Option<u64> {
+    match value {
+        crate::TerminalValue::Inconclusive(crate::InconclusiveCause::BoundReached { depth }) => {
+            Some(*depth)
+        }
+        _ => None,
+    }
+}
+
+fn assert_same_bound_model(actual: &ModelCheckRecord, expected: &ModelCheckRecord) {
+    assert!(actual.canonical_refusal.is_none());
+    assert!(expected.canonical_refusal.is_none());
+    assert_eq!(bound_depth(&actual.value), Some(0));
+    assert_eq!(bound_depth(&actual.value), bound_depth(&expected.value));
+    assert_eq!(actual.label, expected.label);
+    assert_eq!(actual.basis, expected.basis);
+    assert_eq!(actual.execution, expected.execution);
+    assert_eq!(actual.truth, expected.truth);
+    assert_eq!(actual.method, expected.method);
+    assert_eq!(actual.depth, expected.depth);
+    assert_eq!(actual.limits, expected.limits);
+    assert_eq!(actual.limit_reached, expected.limit_reached);
+    assert!(actual.counterexample.is_none());
+    assert!(expected.counterexample.is_none());
+    assert!(actual.hints.is_empty());
+    assert!(expected.hints.is_empty());
+    assert!(actual.warnings.is_empty());
+    assert!(expected.warnings.is_empty());
+    assert!(actual.load_buffering_diagnostics.is_none());
+    assert!(expected.load_buffering_diagnostics.is_none());
+    assert!(actual.verdict_cancellation.is_none());
+    assert!(expected.verdict_cancellation.is_none());
+    assert!(actual.memory_bound.is_none());
+    assert!(expected.memory_bound.is_none());
+    assert!(actual.instance_bound.is_none());
+    assert!(expected.instance_bound.is_none());
+    assert_eq!(actual.exploration, expected.exploration);
+    assert!(actual.checker.is_none());
+    assert!(expected.checker.is_none());
+}
+
+fn assert_same_bound_terminal(actual: &crate::TerminalRecord, expected: &crate::TerminalRecord) {
+    assert_eq!(actual.request_index(), expected.request_index());
+    assert_eq!(actual.backend(), expected.backend());
+    assert_eq!(bound_depth(actual.value()), Some(0));
+    assert_eq!(bound_depth(actual.value()), bound_depth(expected.value()));
+    assert_eq!(actual.warnings().count(), expected.warnings().count());
+    assert_eq!(
+        actual.load_buffering_diagnostics().is_some(),
+        expected.load_buffering_diagnostics().is_some()
+    );
+    assert_eq!(
+        actual.verdict_cancellation(),
+        expected.verdict_cancellation()
+    );
 }
 
 fn zero_grant() -> DiagnosticGrant {
@@ -37,6 +101,7 @@ fn zero_grant() -> DiagnosticGrant {
             text_input_bytes: 0,
             text_scalars: 0,
             normalized_scalars: 0,
+            projection_bytes: 0,
             unit_edges: 0,
             value_occurrences: 0,
             work_units: 0,
@@ -74,10 +139,10 @@ fn assert_original_denial(stream: &OriginalStream) {
 #[test]
 fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_denial() {
     let expected_model = settled();
-    let expected_terminal = expected_model
+    let mut expected_terminal = settled()
         .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
         .expect("ordinary bound settlement");
-    let expected_item = crate::OutcomeItem::from_terminal(&expected_terminal);
+    let expected_item = crate::OutcomeItem::from_terminal(&mut expected_terminal);
 
     // These are supplied transport inputs, prepared before the denial. This
     // control does not claim that H validated this pair or that its production
@@ -138,11 +203,12 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
             )
         })
         .expect("move the field out; keep all original model verdict and evidence fields");
-    assert_eq!(model, expected_model);
+    assert_same_bound_model(&model, &expected_model);
 
     let terminal = model
         .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
-        .expect("same main verdict conversion")
+        .expect("same main verdict conversion");
+    let terminal = terminal
         .try_map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());
             Ok::<
@@ -155,7 +221,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
         })
         .expect("move the same native input into the original terminal holder");
     assert_original_denial(terminal.load_buffering_diagnostics().unwrap());
-    let terminal = terminal
+    let mut terminal = terminal
         .try_map_load_buffering_diagnostics(|original| {
             native = original;
             Ok::<_, (Option<OriginalStream>, core::convert::Infallible)>(
@@ -163,9 +229,9 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
             )
         })
         .expect("move the native field back out without copying it");
-    assert_eq!(terminal, expected_terminal);
+    assert_same_bound_terminal(&terminal, &expected_terminal);
 
-    let item = crate::OutcomeItem::from_terminal(&terminal)
+    let item = crate::OutcomeItem::from_terminal(&mut terminal)
         .try_map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());
             Ok::<
@@ -195,7 +261,10 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
             )
         })
         .expect("preserve all original outcome fields");
-    assert_eq!(item, expected_item);
+    assert_eq!(
+        serde_json::to_value(&item).expect("serialize the original outcome projection"),
+        serde_json::to_value(&expected_item).expect("serialize the prepared outcome projection")
+    );
     assert_original_denial(native.as_ref().unwrap());
     assert_eq!(
         owner.usage().retained_bytes,
@@ -207,22 +276,15 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
 #[trace("FR-226-AC-6", "FSpec-FR-331-AC-79")]
 #[test]
 fn projected_record_capabilities_and_absence_are_preserved() {
-    fn equality_and_clone<T: Clone + Eq>() {}
     fn serializable<T: serde::Serialize>() {}
-    equality_and_clone::<crate::RecordedDiagnosticStream>();
-    equality_and_clone::<crate::TerminalRecord>();
-    equality_and_clone::<crate::OutcomeItem>();
     serializable::<crate::OutcomeItem>();
     fn projected_encoding<T: crate::outcome::ProjectedDiagnosticEncoding>() {}
     projected_encoding::<crate::RecordedDiagnosticStream>();
     let _default_getter: fn(&crate::TerminalRecord) -> Option<&crate::RecordedDiagnosticStream> =
         crate::TerminalRecord::load_buffering_diagnostics;
-    // Required4630's original record equality compares verdict/evidence, not
-    // native cause contents. This is that unchanged policy, not native Eq.
-    fn original_terminal_equality<T: Eq>() {}
-    original_terminal_equality::<crate::TerminalRecord<OriginalStream>>();
 
     let expected = settled();
+    assert!(expected.load_buffering_diagnostics.is_none());
     let recovered = settled()
         .try_map_load_buffering_diagnostics(|original| {
             assert!(original.is_none());
@@ -235,22 +297,42 @@ fn projected_record_capabilities_and_absence_are_preserved() {
             >(original)
         })
         .expect("absence remains absence with the same projected type");
-    assert_eq!(recovered, expected);
+    assert!(recovered.load_buffering_diagnostics.is_none());
+    assert_eq!(recovered.label, expected.label);
+    assert_eq!(recovered.basis, expected.basis);
+    assert_eq!(recovered.execution, expected.execution);
+    assert_eq!(recovered.truth, expected.truth);
+    assert_eq!(recovered.method, expected.method);
+    assert_eq!(recovered.depth, expected.depth);
+    assert_eq!(recovered.limits, expected.limits);
+    assert_eq!(recovered.limit_reached, expected.limit_reached);
+    let bound_depth = |value: &crate::TerminalValue| match value {
+        crate::TerminalValue::Inconclusive(crate::InconclusiveCause::BoundReached { depth }) => {
+            Some(*depth)
+        }
+        _ => None,
+    };
+    assert_eq!(bound_depth(&recovered.value), Some(0));
+    assert_eq!(bound_depth(&recovered.value), bound_depth(&expected.value));
 }
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn prepared_original_targets_receive_the_native_stop_without_late_construction() {
-    // All ordinary target construction and expected-value clones precede the
-    // native denial. The transfer below only moves existing fields.
+    // All ordinary targets are independently prepared before the native
+    // denial. The transfer below only moves existing fields.
     let model = settled();
-    let terminal = model
+    let expected_model = settled();
+    let mut terminal = settled()
         .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
         .expect("original terminal prepared before diagnostics");
-    let item = crate::OutcomeItem::from_terminal(&terminal);
-    let expected_model = model.clone();
-    let expected_terminal = terminal.clone();
-    let expected_item = item.clone();
+    let mut expected_terminal = settled()
+        .into_terminal(RequestIndex::new(0), BackendId::new("en-1"))
+        .expect("prepare the expected terminal independently");
+    let mut item = crate::OutcomeItem::from_terminal(&mut terminal);
+    let expected_item = crate::OutcomeItem::from_terminal(&mut expected_terminal);
+    let expected_item_wire =
+        serde_json::to_value(&expected_item).expect("serialize the prepared outcome projection");
     let previous_stream = || {
         crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Complete {
             warnings: Vec::new(),
@@ -323,14 +405,14 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         previous.expect("return the terminal's previous stream").native(),
         DiagnosticWarningStream::Complete { warnings, .. } if warnings.is_empty()
     ));
-    assert_eq!(model, expected_model);
+    assert_same_bound_model(&model, &expected_model);
     assert_original_denial(terminal.load_buffering_diagnostics().unwrap());
     let (terminal, item, previous) = terminal.move_load_buffering_diagnostics_to_outcome(item);
     assert!(matches!(
         previous.expect("return the outcome's previous stream").native(),
         DiagnosticWarningStream::Complete { warnings, .. } if warnings.is_empty()
     ));
-    assert_eq!(terminal, expected_terminal);
+    assert_same_bound_terminal(&terminal, &expected_terminal);
     let stream = item.load_buffering_diagnostics().unwrap();
     assert_original_denial(stream);
     let DiagnosticWarningStream::Incomplete { warnings, .. } = stream else {
@@ -346,7 +428,10 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         Ok(item) => item,
         Err((_, never)) => match never {},
     };
-    assert_eq!(item, expected_item);
+    assert_eq!(
+        serde_json::to_value(&item).expect("serialize the moved outcome projection"),
+        expected_item_wire
+    );
     assert_eq!(owner.usage().retained_bytes, 0);
     assert_eq!(owner.usage().work_units, 0);
     assert!(matches!(

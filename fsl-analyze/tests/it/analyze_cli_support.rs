@@ -18,6 +18,16 @@ use serde_json::{json, Value};
 
 use crate::counter::{clause_text, document, unit_text, CONTRACT};
 
+/// The output owner of the explicitly supplied analysis request limits.
+pub(crate) fn output_admission_for_limits(
+    limits: &fsl_analyze::analyze::AnalyzeLimits,
+) -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: limits.accounting.work_units,
+        output_bytes: limits.emit.output_bytes,
+    })
+}
+
 /// One command-adapter outcome: its exit code and its document bytes.
 pub(crate) struct Run {
     pub(crate) exit: i32,
@@ -451,6 +461,7 @@ pub(crate) fn zero_diagnostic_grant() -> fsl_foundation::budget::DiagnosticGrant
             value_occurrences: 0,
             work_units: 0,
             result_units: 0,
+            projection_bytes: 0,
         },
         max_candidates: 0,
     }

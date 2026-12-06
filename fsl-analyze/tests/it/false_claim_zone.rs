@@ -64,9 +64,9 @@ fn r22_a_clause_certificate_forged_for_a_nondeterministic_flip_is_rejected_succe
         )),
         &false_model,
     );
-    assert_eq!(
-        verdict(&false_model, &certificate),
-        rejected(CertificateRule::SuccessorMissing, node(0))
+    crate::zone_certificate::assert_verdict(
+        &verdict(&false_model, &certificate),
+        &rejected(CertificateRule::SuccessorMissing, node(0)),
     );
 }
 
@@ -166,9 +166,9 @@ fn r24_a_divergence_part_forged_for_a_time_locked_state_is_rejected_witness_fail
         }
     };
     forged.divergence = Some((0..forged.nodes.len()).map(witness).collect());
-    assert_eq!(
-        verdict(&world, &forged),
-        rejected(CertificateRule::WitnessFails, node(b))
+    crate::zone_certificate::assert_verdict(
+        &verdict(&world, &forged),
+        &rejected(CertificateRule::WitnessFails, node(b)),
     );
 }
 

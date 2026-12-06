@@ -11,9 +11,16 @@
 //! earlier result of the instance is told apart from one naming no result
 //! held at all.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use std::borrow::Cow;
+use std::cmp::Ordering;
 
-use super::{ClauseRunReport, FiniteWindowReport};
+use fsl_foundation::budget::OutputAdmission;
+use ix_trace_rs::implements;
+use serde::ser::SerializeSeq;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use super::{ClauseRunReport, FiniteWindowReportView};
+use crate::spine::NativeRunResultError;
 
 /// The format tag of the evidence ledger file a run writes (FR-975).
 pub const EVIDENCE_LEDGER_FORMAT: &str =
@@ -229,113 +236,126 @@ impl CorrectionRefusal {
 ///
 /// # Errors
 ///
-/// [`CorrectionRefusal`]: `admission-without-repair` for `admit_late` on an
+/// [`NativeRunResultError::Correction`]: `admission-without-repair` for `admit_late` on an
 /// `Original` or `Invalidating` relation, `admitted-not-late` for a name no
 /// late observation carries, `no-ledger`, `predecessor-unknown`,
 /// `predecessor-not-latest` and `unchanged-input` for the relation, and
 /// `lineage` for a lineage past `u64`.
+/// Output work or materialization denial retains its typed admission failure.
+#[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
 pub fn settle_correction(
     report: &mut ClauseRunReport,
     relation: RunRelation,
     ledger: Option<EvidenceLedgerFile>,
     admit_late: bool,
-) -> Result<(), CorrectionRefusal> {
+    owner: &mut OutputAdmission,
+) -> Result<(), NativeRunResultError> {
     let Some(window) = report.finite_window.as_mut() else {
         return Ok(());
     };
-    let record = correction(window, relation, ledger, admit_late)?;
-    window.correction = Some(record);
+    let record = correction(window, &relation, ledger.as_ref(), admit_late, owner)?;
+    *window.correction_mut() = Some(record);
     Ok(())
 }
 
+#[implements("FR-526-AC-1", "FR-526-AC-2", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
 fn correction(
-    window: &FiniteWindowReport,
-    relation: RunRelation,
-    ledger: Option<EvidenceLedgerFile>,
+    window: &FiniteWindowReportView,
+    relation: &RunRelation,
+    ledger: Option<&EvidenceLedgerFile>,
     admit_late: bool,
-) -> Result<CorrectionRecord, CorrectionRefusal> {
+    owner: &mut OutputAdmission,
+) -> Result<CorrectionRecord, NativeRunResultError> {
     if admit_late && !matches!(relation, RunRelation::Superseding(_)) {
-        return Err(CorrectionRefusal::of(
-            "admission-without-repair",
-            "admit_late",
-        ));
+        return Err(CorrectionRefusal::of("admission-without-repair", "admit_late").into());
     }
-    if let Some(name) = window.unmatched_admissions.first() {
+    if let Some(name) = window.unmatched_admissions().first() {
+        admit_text(name, owner)?;
         return Err(CorrectionRefusal {
             observation: Some(name.clone()),
             ..CorrectionRefusal::of("admitted-not-late", "admit_late")
-        });
+        }
+        .into());
     }
-    let input = window.identity.clone();
-    let key = &window.key;
+    let input = window.identity();
+    let key = window.key();
     let supplied = ledger.is_some();
-    let mut ledger = ledger.unwrap_or_else(|| EvidenceLedgerFile {
-        format: EVIDENCE_LEDGER_FORMAT.to_owned(),
-        results: Vec::new(),
-    });
-    let held = ledger.results.binary_search_by(|entry| entry.key.cmp(key));
-    let (lineage, superseded) = match relation.predecessor() {
-        None => (0, Vec::new()),
+    let rows = ledger.map_or(&[][..], |ledger| ledger.results.as_slice());
+    let held = find_entry(rows, key, owner)?;
+    let (lineage, previous) = match relation.predecessor() {
+        None => (0, None),
         Some(previous) => {
             if !supplied {
-                return Err(CorrectionRefusal::of("no-ledger", "relation"));
+                return Err(CorrectionRefusal::of("no-ledger", "relation").into());
             }
             let entry = held
                 .ok()
-                .and_then(|index| ledger.results.get(index))
+                .and_then(|index| rows.get(index))
                 .ok_or_else(|| CorrectionRefusal::of("predecessor-unknown", "relation"))?;
+            admit_comparison(&entry.result_identity, previous, owner)?;
             if entry.result_identity != previous {
-                let cause = if entry.superseded.iter().any(|earlier| earlier == previous) {
+                let mut was_superseded = false;
+                for earlier in &entry.superseded {
+                    admit_comparison(earlier, previous, owner)?;
+                    if earlier == previous {
+                        was_superseded = true;
+                        break;
+                    }
+                }
+                let cause = if was_superseded {
                     "predecessor-not-latest"
                 } else {
                     "predecessor-unknown"
                 };
-                return Err(CorrectionRefusal::of(cause, "relation"));
+                return Err(CorrectionRefusal::of(cause, "relation").into());
             }
+            admit_comparison(&entry.input_identity, input, owner)?;
             if entry.input_identity == input {
-                return Err(CorrectionRefusal::of("unchanged-input", "relation"));
+                return Err(CorrectionRefusal::of("unchanged-input", "relation").into());
             }
             // A run result echoes no correspondence (FR-516), so a
             // predecessor written under one is another correspondence.
             if entry.correspondence.is_some() {
-                return Err(CorrectionRefusal::of("correspondence-changed", "relation"));
+                return Err(CorrectionRefusal::of("correspondence-changed", "relation").into());
             }
             let lineage = entry
                 .lineage
                 .checked_add(1)
                 .filter(|lineage| *lineage <= LINEAGE_CEILING)
                 .ok_or_else(|| CorrectionRefusal::of("lineage", "relation"))?;
-            let mut superseded = entry.superseded.clone();
-            superseded.push(entry.result_identity.clone());
-            (lineage, superseded)
+            (lineage, Some(entry))
         }
     };
+    admit_identity_work(input, relation, owner)?;
+    // SHA-256's textual spelling is seven prefix bytes and two bytes per digest byte.
+    owner
+        .admit_output_materialization(7 + 2 * 32)
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
     let result_identity =
-        fsl_eval::temporal::correction_identity(&input, relation.kind(), relation.predecessor())
+        fsl_eval::temporal::correction_identity(input, relation.kind(), relation.predecessor())
             .map_err(|_| CorrectionRefusal::of("result-identity", "relation"))?
             .0;
-    let entry = LedgerResult {
-        key: key.clone(),
-        result_identity: result_identity.clone(),
-        input_identity: input.clone(),
+    let entry = LedgerResultProjection {
+        key,
+        result_identity: &result_identity,
+        input_identity: input,
         correspondence: None,
         lineage,
-        superseded,
+        superseded: SupersededProjection { previous },
     };
-    match held {
-        Ok(index) => {
-            if let Some(held) = ledger.results.get_mut(index) {
-                *held = entry;
-            }
-        }
-        Err(index) => ledger.results.insert(index, entry),
+    let projected = LedgerProjection {
+        format: ledger.map_or(EVIDENCE_LEDGER_FORMAT, |ledger| ledger.format.as_str()),
+        results: LedgerRowsProjection { rows, held, entry },
+    };
+    let ledger = materialize_ledger(&projected, owner)?;
+    admit_text(input, owner)?;
+    if let Some(previous) = relation.predecessor() {
+        admit_text(previous, owner)?;
     }
-    let ledger = serde_json::to_value(&ledger)
-        .map_err(|_| CorrectionRefusal::of("ledger-encodes", "relation"))?;
     Ok(CorrectionRecord {
         result_identity,
-        input_identity: input,
-        relation,
+        input_identity: input.to_owned(),
+        relation: relation.clone(),
         lineage,
         ledger,
     })
@@ -349,13 +369,18 @@ fn correction(
 /// # Errors
 ///
 /// As [`settle_correction`].
+#[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
 pub fn settle_run_correction(
     report: &mut ClauseRunReport,
     selection: &super::ClauseRunSelection,
-) -> Result<(), CorrectionRefusal> {
-    let record = run_correction(report, selection)?;
-    if let (Some(window), Some(record)) = (report.finite_window.as_mut(), record) {
-        window.correction = Some(record);
+    owner: &mut OutputAdmission,
+) -> Result<(), NativeRunResultError> {
+    let record = match run_correction(report, selection, Some(owner))? {
+        Some(Cow::Owned(record)) => record,
+        Some(Cow::Borrowed(_)) | None => return Ok(()),
+    };
+    if let Some(window) = report.finite_window.as_mut() {
+        *window.correction_mut() = Some(record);
     }
     Ok(())
 }
@@ -364,19 +389,23 @@ pub fn settle_run_correction(
 /// `selection`: the one the report already carries, or the one its
 /// selection's relation and ledger give; `None` for a run with no
 /// finite-window result or over another trace.
+/// An existing record remains borrowed; constructing a new record requires
+/// the originating request's output owner.
 ///
 /// # Errors
 ///
 /// As [`settle_correction`].
-pub(crate) fn run_correction(
-    report: &ClauseRunReport,
+#[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
+pub(crate) fn run_correction<'a>(
+    report: &'a ClauseRunReport,
     selection: &super::ClauseRunSelection,
-) -> Result<Option<CorrectionRecord>, CorrectionRefusal> {
+    owner: Option<&mut OutputAdmission>,
+) -> Result<Option<Cow<'a, CorrectionRecord>>, NativeRunResultError> {
     let Some(window) = report.finite_window.as_ref() else {
         return Ok(None);
     };
-    if let Some(record) = &window.correction {
-        return Ok(Some(record.clone()));
+    if let Some(record) = window.correction() {
+        return Ok(Some(Cow::Borrowed(record)));
     }
     let (super::ClauseRunSelection::Temporal { trace, .. }
     | super::ClauseRunSelection::SampledTemporal { trace, .. }) = selection
@@ -387,13 +416,266 @@ pub(crate) fn run_correction(
         return Ok(None);
     };
     let late = &input.late;
+    let owner = owner.ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
     correction(
         window,
-        late.relation.clone(),
-        late.evidence_ledger.clone(),
+        &late.relation,
+        late.evidence_ledger.as_ref(),
         !late.admit_late.is_empty(),
+        owner,
     )
-    .map(Some)
+    .map(|record| Some(Cow::Owned(record)))
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn admit_text(text: &str, owner: &mut OutputAdmission) -> Result<(), NativeRunResultError> {
+    admit_comparison(text, "", owner)?;
+    owner
+        .admit_output_materialization(text.len())
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    Ok(())
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn admit_comparison(
+    left: &str,
+    right: &str,
+    owner: &mut OutputAdmission,
+) -> Result<(), NativeRunResultError> {
+    let bytes = left
+        .len()
+        .checked_add(right.len())
+        .and_then(|bytes| bytes.checked_add(1))
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+    owner
+        .admit_work(bytes)
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    Ok(())
+}
+
+#[implements("FR-526-AC-9", "FR-526-AC-10", "FSpec-FR-331-AC-87")]
+fn compare_key(
+    left: &EvidenceKey,
+    right: &EvidenceKey,
+    owner: &mut OutputAdmission,
+) -> Result<Ordering, NativeRunResultError> {
+    for (left, right) in [
+        (left.package.as_str(), right.package.as_str()),
+        (left.clause.as_str(), right.clause.as_str()),
+        (
+            left.occurrence.role.as_str(),
+            right.occurrence.role.as_str(),
+        ),
+    ] {
+        admit_comparison(left, right, owner)?;
+        let order = left.cmp(right);
+        if order != Ordering::Equal {
+            return Ok(order);
+        }
+    }
+    owner
+        .admit_work(1)
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    let order = left.occurrence.ordinal.cmp(&right.occurrence.ordinal);
+    if order != Ordering::Equal {
+        return Ok(order);
+    }
+    owner
+        .admit_work(1)
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    Ok(match (&left.trigger, &right.trigger) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(left), Some(right)) => {
+            admit_comparison(left, right, owner)?;
+            left.cmp(right)
+        }
+    })
+}
+
+#[implements("FR-526-AC-9", "FR-526-AC-10", "FSpec-FR-331-AC-87")]
+fn find_entry(
+    rows: &[LedgerResult],
+    key: &EvidenceKey,
+    owner: &mut OutputAdmission,
+) -> Result<Result<usize, usize>, NativeRunResultError> {
+    let mut start = 0;
+    let mut end = rows.len();
+    while start < end {
+        let middle = start + (end - start) / 2;
+        match compare_key(&rows[middle].key, key, owner)? {
+            Ordering::Less => start = middle + 1,
+            Ordering::Equal => return Ok(Ok(middle)),
+            Ordering::Greater => end = middle,
+        }
+    }
+    Ok(Err(start))
+}
+
+#[derive(Serialize)]
+struct LedgerProjection<'a> {
+    format: &'a str,
+    results: LedgerRowsProjection<'a>,
+}
+
+struct LedgerRowsProjection<'a> {
+    rows: &'a [LedgerResult],
+    held: Result<usize, usize>,
+    entry: LedgerResultProjection<'a>,
+}
+
+#[derive(Serialize)]
+struct LedgerResultProjection<'a> {
+    key: &'a EvidenceKey,
+    result_identity: &'a str,
+    input_identity: &'a str,
+    correspondence: Option<&'a serde_json::Value>,
+    lineage: u64,
+    superseded: SupersededProjection<'a>,
+}
+
+struct SupersededProjection<'a> {
+    previous: Option<&'a LedgerResult>,
+}
+
+impl Serialize for SupersededProjection<'_> {
+    #[implements("FR-526-AC-3", "FR-975-AC-1")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let length = self
+            .previous
+            .map_or(Some(0), |previous| previous.superseded.len().checked_add(1))
+            .ok_or_else(|| serde::ser::Error::custom("correction lineage size overflow"))?;
+        let mut sequence = serializer.serialize_seq(Some(length))?;
+        if let Some(previous) = self.previous {
+            for earlier in &previous.superseded {
+                sequence.serialize_element(earlier)?;
+            }
+            sequence.serialize_element(&previous.result_identity)?;
+        }
+        sequence.end()
+    }
+}
+
+impl Serialize for LedgerRowsProjection<'_> {
+    #[implements("FR-526-AC-3", "FR-975-AC-1")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let length = if self.held.is_ok() {
+            Some(self.rows.len())
+        } else {
+            self.rows.len().checked_add(1)
+        }
+        .ok_or_else(|| serde::ser::Error::custom("correction ledger size overflow"))?;
+        let insertion = match self.held {
+            Ok(index) | Err(index) => index,
+        };
+        let mut sequence = serializer.serialize_seq(Some(length))?;
+        for (index, row) in self.rows.iter().enumerate() {
+            if index == insertion {
+                sequence.serialize_element(&self.entry)?;
+                if self.held.is_ok() {
+                    continue;
+                }
+            }
+            sequence.serialize_element(row)?;
+        }
+        if insertion == self.rows.len() {
+            sequence.serialize_element(&self.entry)?;
+        }
+        sequence.end()
+    }
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+/// Count the borrowed wire representation while retaining its exact owner denial.
+fn serialized_work(
+    value: &impl Serialize,
+    owner: &mut OutputAdmission,
+) -> Result<usize, NativeRunResultError> {
+    struct Counter<'a> {
+        owner: &'a mut OutputAdmission,
+        bytes: usize,
+        denial: Option<fsl_foundation::budget::OutputAdmissionFailure>,
+        overflow: bool,
+    }
+    impl std::io::Write for Counter<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let Some(work) = u64::try_from(bytes.len()).ok() else {
+                self.overflow = true;
+                return Err(std::io::Error::other("correction work size overflow"));
+            };
+            if let Err(denial) = self.owner.admit_work(work) {
+                self.denial = Some(denial);
+                return Err(std::io::Error::other("correction work admission stopped"));
+            }
+            let Some(next) = self.bytes.checked_add(bytes.len()) else {
+                self.overflow = true;
+                return Err(std::io::Error::other("correction output size overflow"));
+            };
+            self.bytes = next;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter {
+        owner,
+        bytes: 0,
+        denial: None,
+        overflow: false,
+    };
+    let result = serde_json::to_writer(&mut counter, value);
+    if let Some(denial) = counter.denial {
+        return Err(crate::CauseCodecError::OutputAdmission(denial).into());
+    }
+    if counter.overflow {
+        return Err(crate::CauseCodecError::PathAdmissionSizeOverflow.into());
+    }
+    result?;
+    Ok(counter.bytes)
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn admit_identity_work(
+    input: &str,
+    relation: &RunRelation,
+    owner: &mut OutputAdmission,
+) -> Result<(), NativeRunResultError> {
+    let preimage = (
+        "filament.fsl.finite-window-correction/v1",
+        input,
+        relation.kind(),
+        relation.predecessor(),
+    );
+    let bytes = serialized_work(&preimage, owner)?;
+    let work = u64::try_from(bytes)
+        .ok()
+        .and_then(|bytes| bytes.checked_add(7 + 2 * 32))
+        .ok_or(crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+    owner
+        .admit_work(work)
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    Ok(())
+}
+
+#[implements("FR-526-AC-3", "FSpec-FR-331-AC-87")]
+fn materialize_ledger(
+    projected: &LedgerProjection<'_>,
+    owner: &mut OutputAdmission,
+) -> Result<serde_json::Value, NativeRunResultError> {
+    let bytes = serialized_work(projected, owner)?;
+    let work =
+        u64::try_from(bytes).map_err(|_| crate::CauseCodecError::PathAdmissionSizeOverflow)?;
+    owner
+        .admit_work(work)
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    owner
+        .admit_output_materialization(bytes)
+        .map_err(crate::CauseCodecError::OutputAdmission)?;
+    Ok(serde_json::to_value(projected)?)
 }
 
 #[cfg(test)]
@@ -408,6 +690,75 @@ mod tests {
                 "occurrence": {"role": "declaration", "ordinal": 0}, "trigger": null},
             "result_identity": "latest", "input_identity": "input",
             "correspondence": null, "lineage": lineage, "superseded": superseded})
+    }
+
+    #[test]
+    #[trace("FR-526-AC-3", "FSpec-FR-331-AC-87")]
+    fn correction_ledger_materialization_preserves_source_and_cumulative_admission() {
+        let source = serde_json::json!({
+            "format": EVIDENCE_LEDGER_FORMAT,
+            "results": [entry("first", 1), entry("third", 0)]
+        });
+        let source_bytes = serde_json::to_vec(&source).unwrap();
+        let ledger = read_evidence_ledger(&source_bytes).unwrap();
+        let previous = &ledger.results[0];
+        let projection = LedgerProjection {
+            format: &ledger.format,
+            results: LedgerRowsProjection {
+                rows: &ledger.results,
+                held: Ok(0),
+                entry: LedgerResultProjection {
+                    key: &previous.key,
+                    result_identity: "r2",
+                    input_identity: "changed-input",
+                    correspondence: None,
+                    lineage: 2,
+                    superseded: SupersededProjection {
+                        previous: Some(previous),
+                    },
+                },
+            },
+        };
+        let bytes = serde_json::to_vec(&projection).unwrap().len();
+        let work = u64::try_from(bytes).unwrap() * 4;
+        let mut denied = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::try_from(bytes).unwrap(),
+        });
+        assert!(matches!(
+            materialize_ledger(&projection, &mut denied),
+            Err(NativeRunResultError::Witness(
+                crate::CauseCodecError::OutputAdmission(
+                    fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 0, .. }
+                )
+            ))
+        ));
+        assert_eq!(denied.output_bytes(), 0);
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: work,
+            output_bytes: u64::try_from(bytes).unwrap(),
+        });
+        let written = materialize_ledger(&projection, &mut owner).unwrap();
+        assert_eq!(written["results"][0]["result_identity"], "r2");
+        assert_eq!(written["results"][0]["input_identity"], "changed-input");
+        assert_eq!(
+            written["results"][0]["superseded"],
+            serde_json::json!(["r0", "latest"])
+        );
+        assert_eq!(written["results"][1], source["results"][1]);
+        read_evidence_ledger(&serde_json::to_vec(&written).unwrap())
+            .expect("the funded replacement remains the closed ledger form");
+        assert_eq!(owner.output_bytes(), u64::try_from(bytes).unwrap());
+        assert!(matches!(
+            materialize_ledger(&projection, &mut owner),
+            Err(NativeRunResultError::Witness(crate::CauseCodecError::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed, .. }
+            ))) if consumed == u64::try_from(bytes).unwrap()
+        ));
+        assert_eq!(
+            serde_json::to_vec(&serde_json::to_value(&ledger).unwrap()).unwrap(),
+            source_bytes
+        );
     }
 
     /// FR-975-AC-1: writing a read ledger the way a run writes its

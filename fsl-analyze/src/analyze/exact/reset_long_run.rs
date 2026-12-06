@@ -126,7 +126,7 @@ pub(super) fn run(
     }
     let Some((states_per_binding, edges_per_binding)) = kernel::expanded_shape(&source) else {
         return settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxStates,
                 value: u64::try_from(limits.model.limits.max_states).unwrap_or(u64::MAX),
             },
@@ -147,7 +147,7 @@ pub(super) fn run(
     ] {
         if count.is_none_or(|count| count > bound) {
             return settled(
-                &ExactProbBuildIssue::Limit {
+                ExactProbBuildIssue::Limit {
                     limit: name,
                     value: u64::try_from(bound).unwrap_or(u64::MAX),
                 },
@@ -178,7 +178,7 @@ pub(super) fn run(
                     Some(PredicateReading::False) => held.push(false),
                     Some(PredicateReading::Refused(outcome)) => {
                         return build_refusal(
-                            ProductRefusal::PredicateRefused(outcome.clone()),
+                            ProductRefusal::PredicateShared(outcome.clone()),
                             subject,
                         )
                     }
@@ -489,7 +489,7 @@ pub(super) fn outside_stage(
 #[implements("FR-204-AC-45", "FR-204-AC-46")]
 pub(super) fn unavailable(subject: SubjectLimits<'_>) -> EngineReport {
     settled(
-        &ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
+        ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
         subject,
     )
 }

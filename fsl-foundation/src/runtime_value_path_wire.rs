@@ -58,6 +58,22 @@ pub struct RuntimeValuePathWire {
     steps: Vec<StepWire>,
 }
 
+/// Borrowed object-root fields for consumers that compare a closed path
+/// against an admitted native reference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RuntimeValuePathObjectRoot<'a> {
+    /// The snapshot authority.
+    pub authority: &'a str,
+    /// The snapshot identity.
+    pub identity: &'a str,
+    /// The object's universe identity text.
+    pub universe: &'a str,
+    /// The object's effective type identity text.
+    pub object_type: &'a str,
+    /// The object identity.
+    pub object_identity: &'a str,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum PathKind {
@@ -175,6 +191,29 @@ struct ObjectWire {
 }
 
 impl RuntimeValuePathWire {
+    /// Borrow the root fields when this path names an object without steps.
+    #[implements("FSpec-FR-207-AC-13")]
+    pub fn object_root(&self) -> Option<RuntimeValuePathObjectRoot<'_>> {
+        if !self.steps.is_empty() {
+            return None;
+        }
+        let SubjectWire::Object {
+            universe,
+            object_type,
+            object_identity,
+        } = &self.root.subject
+        else {
+            return None;
+        };
+        Some(RuntimeValuePathObjectRoot {
+            authority: &self.root.observation.authority,
+            identity: &self.root.observation.identity,
+            universe,
+            object_type,
+            object_identity,
+        })
+    }
+
     /// Whether this is a root-only object path, as protocol witness records require.
     pub fn is_object_root_without_steps(&self) -> bool {
         matches!(self.root.subject, SubjectWire::Object { .. }) && self.steps.is_empty()

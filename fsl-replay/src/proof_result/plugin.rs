@@ -18,6 +18,7 @@ use crate::result::{InputSettlement, ReplayResult};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_semantics::check::CheckedHybridClaim;
+use ix_trace_rs::implements;
 
 /// A cause settled by FSL's own replay or Kani mapping, never by a provider
 /// (ADR-029 PL-7). The wire spells only the kind; the typed payload exists
@@ -134,6 +135,16 @@ pub enum PluginResultRefusal {
         /// The received string.
         received: String,
     },
+}
+
+/// A rejected typed plugin cause and the exact original native source.
+#[derive(Debug, thiserror::Error)]
+#[error("{refusal}")]
+pub struct PluginInconclusiveRefused {
+    /// The same logical plugin refusal reported by the wire boundary.
+    pub refusal: PluginResultRefusal,
+    /// The original owned or retained cause, moved without projection.
+    pub original: InconclusiveCause,
 }
 
 /// The `invalid_result` cause of a value that is absent or outside its FR-331
@@ -266,25 +277,23 @@ impl TerminalRecord {
     /// a refusal settles through [`TerminalValue::from_replay_refusal`]. A
     /// witness-arm result is not a plugin counterexample's replay and
     /// settles `failed`.
+    #[implements("FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6")]
     pub fn from_plugin_counterexample(
         request_index: RequestIndex,
         plugin: BackendId,
-        replay: &Result<ReplayResult, ReplayRefusal>,
+        replay: Result<ReplayResult, ReplayRefusal>,
     ) -> Self {
         let (value, evidence) = match replay {
             Ok(ReplayResult::Input(arm))
                 if arm.settlement() == InputSettlement::ReproducedWithoutWitness
                     && arm.category() == Category::Violation =>
             {
-                (
-                    TerminalValue::Refuted,
-                    Some(ReplayResult::Input(arm.clone())),
-                )
+                (TerminalValue::Refuted, Some(ReplayResult::Input(arm)))
             }
             Ok(ReplayResult::Input(arm)) => (
-                match arm.disagreement() {
+                match arm.into_disagreement() {
                     Some(cause) => {
-                        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(cause.clone()))
+                        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(cause))
                     }
                     // Reproduced, yet not a violation: nothing was refuted.
                     None => TerminalValue::Failed,
@@ -296,7 +305,7 @@ impl TerminalRecord {
             Ok(ReplayResult::ModelGraph(_)) => (TerminalValue::Failed, None),
             Ok(ReplayResult::ProtocolAnalysis(_)) => (TerminalValue::Failed, None),
             Ok(ReplayResult::Hybrid(_)) => (TerminalValue::Failed, None),
-            Err(refusal) => (TerminalValue::from_replay_refusal(refusal), None),
+            Err(refusal) => (TerminalValue::from_replay_refusal(&refusal), None),
         };
         let mut record = Self::with_backend(request_index, plugin, value);
         record.replay = evidence;
@@ -381,15 +390,16 @@ impl TerminalRecord {
                 exhaustive: exhaustive.clone(),
             };
             if !coverage.covers(&claim) {
-                return Self::from_plugin_inconclusive(
+                // The core derives this cause from coverage; the plugin did not claim it.
+                return Ok(Self::with_backend(
                     request_index,
                     plugin,
-                    InconclusiveCause::InsufficientHorizon {
+                    TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
                         horizon: horizon.clone(),
                         jumps: *jumps,
                         exhaustive: exhaustive.clone(),
-                    },
-                );
+                    }),
+                ));
             }
         }
         Self::trusted_proof(request_index, plugin, basis)
@@ -400,37 +410,129 @@ impl TerminalRecord {
     /// are refused (the cause `kani_vacuous_proof` has no
     /// [`InconclusiveCause`] value; [`read_plugin_cause_kind`] refuses its
     /// spelling).
+    /// A refusal retains the complete original typed cause.
+    #[implements("FR-289-AC-12", "FR-1052-AC-4", "FSpec-FR-331-AC-87")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original native cause without another allocation"
+    )]
     pub fn from_plugin_inconclusive(
         request_index: RequestIndex,
         plugin: BackendId,
         cause: InconclusiveCause,
-    ) -> Result<Self, PluginResultRefusal> {
-        match cause {
-            InconclusiveCause::ReplayParity(_) => Err(PluginResultRefusal::FslOnlyCause(
-                FslOnlyCause::ReplayParity,
-            )),
+    ) -> Result<Self, PluginInconclusiveRefused> {
+        let refused = match &cause {
+            InconclusiveCause::ReplayParity(_)
+            | InconclusiveCause::RetainedRefinementReplayParity(_) => {
+                Some(FslOnlyCause::ReplayParity)
+            }
             InconclusiveCause::ReplayRefused(_)
             | InconclusiveCause::ReplayRefusedAtBound { .. }
-            | InconclusiveCause::ReplayRefusedAtLimit { .. } => Err(
-                PluginResultRefusal::FslOnlyCause(FslOnlyCause::ReplayRefused),
-            ),
-            InconclusiveCause::PremiseUnproved { .. } => Err(PluginResultRefusal::FslOnlyCause(
-                FslOnlyCause::PremiseUnproved,
-            )),
-            InconclusiveCause::TransferNotPreserving { .. } => Err(
-                PluginResultRefusal::FslOnlyCause(FslOnlyCause::TransferNotPreserving),
-            ),
-            InconclusiveCause::ProviderAnswerUnconfirmed { .. } => Err(
-                PluginResultRefusal::FslOnlyCause(FslOnlyCause::ProviderAnswerUnconfirmed),
-            ),
-            InconclusiveCause::ProofNotCertified { .. } => Err(PluginResultRefusal::FslOnlyCause(
-                FslOnlyCause::ProofNotCertified,
-            )),
-            other => Ok(Self::with_backend(
+            | InconclusiveCause::ReplayRefusedAtLimit { .. } => Some(FslOnlyCause::ReplayRefused),
+            InconclusiveCause::PremiseUnproved { .. } => Some(FslOnlyCause::PremiseUnproved),
+            InconclusiveCause::TransferNotPreserving { .. } => {
+                Some(FslOnlyCause::TransferNotPreserving)
+            }
+            InconclusiveCause::ProviderAnswerUnconfirmed { .. } => {
+                Some(FslOnlyCause::ProviderAnswerUnconfirmed)
+            }
+            InconclusiveCause::ProofNotCertified { .. }
+            | InconclusiveCause::RetainedProofNotCertified(_) => {
+                Some(FslOnlyCause::ProofNotCertified)
+            }
+            _ => None,
+        };
+        match refused {
+            Some(kind) => Err(PluginInconclusiveRefused {
+                refusal: PluginResultRefusal::FslOnlyCause(kind),
+                original: cause,
+            }),
+            None => Ok(Self::with_backend(
                 request_index,
                 plugin,
-                TerminalValue::Inconclusive(other),
+                TerminalValue::Inconclusive(cause),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod retained_cause_tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-1052-AC-4", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn plugin_refuses_the_policy_cause_and_returns_its_original_proof() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 64,
+            output_bytes: 65_536,
+        });
+        owner.admit_work(3).unwrap();
+        let proof = TerminalRecord::from_plugin_proof(
+            RequestIndex::new(0),
+            BackendId::new("plugin"),
+            ProofBasis::BoundedComplete { depth: 3 },
+        )
+        .unwrap();
+        let policy = Box::new(proof).require_certified(&mut owner).unwrap();
+        let TerminalValue::Inconclusive(cause) = (*policy).into_value() else {
+            panic!("the core must withhold the uncertified plugin proof");
+        };
+        let InconclusiveCause::RetainedProofNotCertified(original) = &cause else {
+            panic!("the policy must retain the original native proof");
+        };
+        let original_basis = std::ptr::from_ref(original.basis());
+        let prefix = (owner.work_units(), owner.output_bytes());
+        let refused = TerminalRecord::from_plugin_inconclusive(
+            RequestIndex::new(0),
+            BackendId::new("plugin"),
+            cause,
+        )
+        .expect_err("a plugin cannot launder the core's policy refusal");
+        assert_eq!(
+            refused.refusal,
+            PluginResultRefusal::FslOnlyCause(FslOnlyCause::ProofNotCertified)
+        );
+        let InconclusiveCause::RetainedProofNotCertified(actual) = refused.original else {
+            panic!("the exact original retained proof must be returned on refusal");
+        };
+        assert!(std::ptr::eq(actual.basis(), original_basis));
+        assert!(matches!(
+            actual.basis(),
+            ProofBasis::BoundedComplete { depth: 3 }
+        ));
+        assert_eq!(actual.certification(), super::super::Certification::Trusted);
+        assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
+    }
+
+    #[trace("FR-1052-AC-4", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn plugin_refuses_the_owned_policy_cause_without_copying_its_basis() {
+        let basis = Box::new(ProofBasis::BoundedComplete { depth: 4 });
+        let original = std::ptr::from_ref(basis.as_ref());
+        let refused = TerminalRecord::from_plugin_inconclusive(
+            RequestIndex::new(0),
+            BackendId::new("plugin"),
+            InconclusiveCause::ProofNotCertified {
+                basis: Some(basis),
+                certification: super::super::Certification::Trusted,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused.refusal,
+            PluginResultRefusal::FslOnlyCause(FslOnlyCause::ProofNotCertified)
+        );
+        let InconclusiveCause::ProofNotCertified {
+            basis: Some(basis),
+            certification,
+        } = refused.original
+        else {
+            panic!("the owned native cause must be returned on refusal");
+        };
+        assert!(std::ptr::eq(basis.as_ref(), original));
+        assert_eq!(certification, super::super::Certification::Trusted);
     }
 }

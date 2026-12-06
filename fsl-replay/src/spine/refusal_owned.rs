@@ -115,6 +115,10 @@ fn show(f: &mut fmt::Formatter<'_>, root: Shown<'_>) -> fmt::Result {
             CompileRefusal::Check { refusals } => {
                 DebugNode::record("Check", [("refusals", DebugField::Value(refusals))])
             }
+            CompileRefusal::CheckerRefusalCustody { graph } => DebugNode::record(
+                "CheckerRefusalCustody",
+                [("graph", DebugField::Value(graph))],
+            ),
             CompileRefusal::DependencyInput(value) => {
                 DebugNode::tuple("DependencyInput", [DebugField::Value(value)])
             }

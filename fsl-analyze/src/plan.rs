@@ -220,6 +220,10 @@ pub enum PlanResult {
     Simulation(serde_json::Value),
     /// The simulation's original native failure, retaining its point and request.
     NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),
+    /// The simulation's original native failure retained by a shared finding.
+    NativeEvaluationShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
+    /// The original native execution refusal; its canonical diagnostic remains available.
+    AnalyzeRefused(crate::analyze::AnalyzeRefusal),
     /// The original runtime output conversion failed; no partial runs are published.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// The FR-752 entry's FR-190 record, whose `result` and `cause` carry
@@ -257,6 +261,8 @@ pub struct PlanDisposition {
 /// One disposition per node in source order; the coordinator renders nothing.
 #[derive(Debug)]
 pub struct PlanOutcome {
+    /// The originating request owner after all step execution.
+    pub output_admission: fsl_foundation::budget::OutputAdmission,
     /// Authored step names paired with their dispositions.
     pub dispositions: Vec<(String, PlanDisposition)>,
 }
@@ -266,7 +272,7 @@ pub struct PlanOutcome {
 /// # Errors
 /// Returns a whole-plan `PlanRefusal` before any step runs. Internal engine
 /// adapter failures remain stage failures.
-#[implements("FR-753-AC-5")]
+#[implements("FR-753-AC-5", "FSpec-FR-331-AC-87")]
 pub fn execute_plan(
     package: &CheckedPackage,
     plan: &VerificationPlan,
@@ -322,7 +328,10 @@ pub fn execute_plan(
     let dispositions = settle_in_order(plan, &order, |index| {
         execution.run_step(&plan.nodes[index], index, &mut output_owner)
     })?;
-    Ok(Staged::new(PlanOutcome { dispositions }))
+    Ok(Staged::new(PlanOutcome {
+        dispositions,
+        output_admission: output_owner,
+    }))
 }
 
 /// FSpec FR-824 "Outcome document": settle each node in `order` (every
@@ -543,27 +552,42 @@ fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<Occurr
         })
 }
 
+#[implements("FSpec-FR-192-AC-4")]
 fn status(record: &TerminalRecord) -> PlanStatus {
-    match record.value() {
-        TerminalValue::Proved {
-            basis: fsl_replay::ProofBasis::Checks { success_checks: 0 },
-            ..
-        } => PlanStatus::Inconclusive,
-        TerminalValue::Proved { .. } => PlanStatus::Proved,
-        TerminalValue::Refuted => PlanStatus::Refuted,
-        TerminalValue::Tested => PlanStatus::Tested,
-        TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
-            fsl_replay::statistical::Decision::Accepted => PlanDecision::Accepted,
-            fsl_replay::statistical::Decision::Rejected => PlanDecision::Rejected,
-            fsl_replay::statistical::Decision::Undecided(_) => PlanDecision::Undecided,
-        }),
-        TerminalValue::Declined { .. } => PlanStatus::Declined,
-        TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
-        TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => PlanStatus::Incomplete,
-        TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
-        TerminalValue::Failed
-        | TerminalValue::SpillStorageFailed(_)
-        | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
+    let mut value = record.value();
+    loop {
+        return match value {
+            TerminalValue::Shared(original) => {
+                value = original;
+                continue;
+            }
+            TerminalValue::Proved { .. } | TerminalValue::ProofView(_) => {
+                let (basis, _) = value
+                    .proof_view()
+                    .expect("the checked native proof carrier has a proof view");
+                if matches!(basis, fsl_replay::ProofBasis::Checks { success_checks: 0 }) {
+                    PlanStatus::Inconclusive
+                } else {
+                    PlanStatus::Proved
+                }
+            }
+            TerminalValue::Refuted => PlanStatus::Refuted,
+            TerminalValue::Tested => PlanStatus::Tested,
+            TerminalValue::Measured(verdict) => PlanStatus::Measured(match verdict.decision {
+                fsl_replay::statistical::Decision::Accepted => PlanDecision::Accepted,
+                fsl_replay::statistical::Decision::Rejected => PlanDecision::Rejected,
+                fsl_replay::statistical::Decision::Undecided(_) => PlanDecision::Undecided,
+            }),
+            TerminalValue::Declined { .. } => PlanStatus::Declined,
+            TerminalValue::Unsupported(_) => PlanStatus::Unsupported,
+            TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => {
+                PlanStatus::Incomplete
+            }
+            TerminalValue::Inconclusive(_) => PlanStatus::Inconclusive,
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => PlanStatus::Failed,
+        };
     }
 }
 
@@ -905,12 +929,36 @@ impl Execution<'_> {
             // The item's binding or provision did not admit: that step is
             // declined, and its siblings still run.
             Err(StageFailure::Refused(refusal)) => {
-                return Ok(unsettled(
-                    PlanStatus::Declined,
-                    "invalid_runtime_input",
-                    analyze_refusal_cause(&refusal),
-                    "binding",
-                ));
+                if let Some(cause) = analyze_refusal_cause(&refusal) {
+                    return Ok(unsettled(
+                        PlanStatus::Declined,
+                        "invalid_runtime_input",
+                        cause,
+                        "binding",
+                    ));
+                }
+                use filament_semantic_value::catalog::Category;
+                let category = refusal
+                    .document_for(fsl_replay::Operation::Analyze)
+                    .category();
+                return Ok(PlanDisposition {
+                    status: match category {
+                        Category::Refusal => PlanStatus::Declined,
+                        Category::Unsupported => PlanStatus::Unsupported,
+                        Category::Incomplete => PlanStatus::Incomplete,
+                        Category::InternalFailure => PlanStatus::Failed,
+                        Category::Success
+                        | Category::Violation
+                        | Category::Undefined
+                        | Category::Pending
+                        | Category::Indeterminate
+                        | Category::Inconclusive => PlanStatus::Inconclusive,
+                    },
+                    method: node.method.name.clone(),
+                    evidence: None,
+                    blocked_by: None,
+                    result: Some(PlanResult::AnalyzeRefused(refusal)),
+                });
             }
             Err(_) => return Err(crate::fault::plan("analyze-adapter")),
         };
@@ -1092,6 +1140,15 @@ fn simulate(
                 result: Some(PlanResult::NativeEvaluation(original)),
             });
         }
+        Err(SimulationFault::NativeConstructionShared(original)) => {
+            return Ok(PlanDisposition {
+                status: PlanStatus::Incomplete,
+                method: node.method.name.clone(),
+                evidence: None,
+                blocked_by: None,
+                result: Some(PlanResult::NativeEvaluationShared(original)),
+            });
+        }
         Err(SimulationFault::OutputAdmission(failure)) => {
             return Err(StageFailure::Refused(PlanRefusal::OutputAdmission(failure)));
         }
@@ -1242,10 +1299,32 @@ fn types_consume_value_bits(
     Ok(false)
 }
 
-/// The catalog cause of an analyze refusal of a step's item.
+/// The legacy preflight cause; native execution refusals retain their typed source.
 #[implements("FSpec-FR-520-AC-11")]
-fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static str {
-    match refusal {
+fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
+    Some(match refusal {
+        crate::analyze::AnalyzeRefusal::HyperTerminalRetention(_)
+        | crate::analyze::AnalyzeRefusal::ReplayMaterialization(_)
+        | crate::analyze::AnalyzeRefusal::ModelMetadataRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ProtocolMetadataRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ModelTerminalRetention(_)
+        | crate::analyze::AnalyzeRefusal::ProtocolTerminalRetention(_)
+        | crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
+        | crate::analyze::AnalyzeRefusal::FiniteReplaySourcePhase(_)
+        | crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HybridCertificationPhase(_)
+        | crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(_)
+        | crate::analyze::AnalyzeRefusal::ProtocolComparison(_)
+        | crate::analyze::AnalyzeRefusal::TaskProofRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ModelSettlement(_)
+        | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HybridCertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
+        | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ZoneSourceKey { .. }
+        | crate::analyze::AnalyzeRefusal::GraphValueRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ZoneValueRetention { .. }
+        | crate::analyze::AnalyzeRefusal::CertificationRetention { .. } => return None,
         crate::analyze::AnalyzeRefusal::EffectDecision(refusal) => refusal.cause().as_str(),
         crate::analyze::AnalyzeRefusal::Document(failure) => match failure {
             fsl_semantics::model::observation::AdmissionFailure::Refused(record)
@@ -1267,7 +1346,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static s
         | crate::analyze::AnalyzeRefusal::CallerBound { .. }
         | crate::analyze::AnalyzeRefusal::InvocationInvalid
         | crate::analyze::AnalyzeRefusal::InvocationRequired => "invalid-value",
-    }
+    })
 }
 
 #[cfg(test)]
@@ -1275,6 +1354,67 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
     use serde_json::json;
+
+    #[test]
+    #[trace("FSpec-FR-192-AC-4")]
+    fn proof_status_preserves_zero_success_through_shared_certification_views() {
+        use std::sync::Arc;
+
+        use fsl_replay::{Certification, ProofBasis};
+
+        // The shared proofs are authored inputs. The consuming cap preserves
+        // their original basis while exposing the effective certification.
+        for success_checks in [0, 1] {
+            let expected = if success_checks == 0 {
+                PlanStatus::Inconclusive
+            } else {
+                PlanStatus::Proved
+            };
+            let inline = TerminalRecord::proved(
+                RequestIndex::new(0),
+                fsl_foundation::BackendId::new("fixture"),
+                success_checks,
+            );
+            assert_eq!(status(&inline), expected);
+            assert_eq!(
+                inline.value().certification(),
+                Some(Certification::Certified)
+            );
+
+            let (parts, value) = inline.into_parts();
+            let source = Arc::new(value);
+            let shared = parts.with_value(TerminalValue::Shared(Arc::clone(&source)));
+            assert_eq!(status(&shared), expected);
+            assert_eq!(
+                shared.value().certification(),
+                Some(Certification::Certified)
+            );
+
+            let capped = shared.cap_certification_from_bytes();
+            let TerminalValue::ProofView(view) = capped.value() else {
+                panic!("the certification ceiling must retain the original proof view");
+            };
+            assert!(std::ptr::eq(view.original_value(), source.as_ref()));
+            assert!(std::ptr::eq(
+                view.basis(),
+                source.proof_view().expect("the original is a proof").0,
+            ));
+            assert!(matches!(
+                view.original_value(),
+                TerminalValue::Proved {
+                    basis: ProofBasis::Checks { success_checks: actual },
+                    certification: Certification::Certified,
+                } if *actual == success_checks
+            ));
+            assert_eq!(view.certification(), Certification::Uncertified);
+            assert_eq!(
+                capped.value().certification(),
+                Some(Certification::Uncertified)
+            );
+            assert_eq!(source.certification(), Some(Certification::Certified));
+            assert_eq!(status(&capped), expected);
+        }
+    }
 
     /// A plan of `steps` (name, prerequisites) over one placeholder claim;
     /// the gate reads only names and `requires` edges.

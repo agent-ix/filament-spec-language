@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Test-only outer-adapter helpers for replay fixtures.
 
+use std::borrow::Borrow;
 use std::sync::{Arc, Mutex};
 
 type ReplayReferenceBudget = Option<(
@@ -15,14 +16,17 @@ pub(crate) fn packages_for_wire(
         .expect("fixture domain-package documents admit")
 }
 
-pub(crate) fn replay_model_trace(
+pub(crate) fn replay_model_trace<P>(
     wire: fsl_replay::ReplayRequestWire,
     subject: &fsl_replay::ModelTraceSubject,
-    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
+    envelope: &fsl_replay::WitnessEnvelope<P>,
     reference_budget: ReplayReferenceBudget,
     limits: fsl_replay::ReplayLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload + Borrow<fsl_replay::TemporalCounterexample>,
+{
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_model_trace(
         wire,
@@ -35,15 +39,18 @@ pub(crate) fn replay_model_trace(
     )
 }
 
-pub(crate) fn replay_model_trace_with_temporal_selections(
+pub(crate) fn replay_model_trace_with_temporal_selections<P>(
     wire: fsl_replay::ReplayRequestWire,
     subject: &fsl_replay::ModelTraceSubject,
-    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
+    envelope: &fsl_replay::WitnessEnvelope<P>,
     reference_budget: ReplayReferenceBudget,
     selections: &[fsl_package::TemporalClockSelection],
     limits: fsl_replay::ReplayLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload + Borrow<fsl_replay::TemporalCounterexample>,
+{
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_model_trace_with_temporal_selections(
         wire,
@@ -57,15 +64,18 @@ pub(crate) fn replay_model_trace_with_temporal_selections(
     )
 }
 
-pub(crate) fn replay_model_trace_from_package(
+pub(crate) fn replay_model_trace_from_package<P>(
     wire: fsl_replay::ReplayRequestWire,
     supply: fsl_replay::HandoffSupply<'_>,
     subject: &fsl_replay::ModelTraceSubject,
-    envelope: &fsl_replay::WitnessEnvelope<fsl_replay::TemporalCounterexample>,
+    envelope: &fsl_replay::WitnessEnvelope<P>,
     reference_budget: ReplayReferenceBudget,
     limits: fsl_replay::ReplayLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload + Borrow<fsl_replay::TemporalCounterexample>,
+{
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_model_trace_from_package(
         wire,
@@ -110,29 +120,37 @@ pub(crate) fn replay_model_graph_from_package(
     fsl_replay::replay_model_graph_from_package(wire, &packages, supply, subject, limits)
 }
 
-pub(crate) fn replay_protocol_trace(
+pub(crate) fn replay_protocol_trace<P>(
     wire: fsl_replay::ReplayRequestWire,
     subject: &fsl_replay::ProtocolTraceSubject,
-    envelope: &fsl_replay::WitnessEnvelope<
-        fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
-    >,
+    envelope: &fsl_replay::WitnessEnvelope<P>,
     reference_budget: ReplayReferenceBudget,
     limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload
+        + Borrow<
+            fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+        >,
+{
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_protocol_trace(wire, &packages, subject, envelope, reference_budget, limits)
 }
 
-pub(crate) fn replay_protocol_trace_with_temporal_selections(
+pub(crate) fn replay_protocol_trace_with_temporal_selections<P>(
     wire: fsl_replay::ReplayRequestWire,
     subject: &fsl_replay::ProtocolTraceSubject,
-    envelope: &fsl_replay::WitnessEnvelope<
-        fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
-    >,
+    envelope: &fsl_replay::WitnessEnvelope<P>,
     reference_budget: ReplayReferenceBudget,
     selections: &[fsl_package::TemporalClockSelection],
     limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload
+        + Borrow<
+            fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
+        >,
+{
     let packages = packages_for_wire(&wire);
     fsl_replay::replay_protocol_trace_with_temporal_selections(
         wire,

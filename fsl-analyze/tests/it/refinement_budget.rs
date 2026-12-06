@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
@@ -209,7 +210,7 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
     let SafetyOutcome::Stopped { cause, limit, .. } = &outcome else {
         panic!("the run stops: {outcome:?}");
     };
-    assert_eq!(*cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     let reached = ReachedLimit {
         limit: ModelCheckLimit::EvaluationMeter {
             counter: filament_exact::LimitKind::WorkUnits,
@@ -217,24 +218,29 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
         value: b,
     };
     assert_eq!(*limit, Some(reached));
+    let limits = ModelCheckLimits::default();
+    let analyze_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
     let record = settle_refinement_safety(
-        &outcome,
-        &ModelCheckLimits::default(),
+        outcome,
+        &limits,
         &certified(&world, b),
+        &mut output_admission,
         &Cancel::new(),
         |_| panic!("a stopped run has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        &record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits,
             },
-            value: b,
+            value,
             required: None,
-        })
-    );
+        }) if *value == b
+    ));
     assert_eq!(record.execution, Execution::ResourceIncomplete);
     assert_eq!(record.limit_reached, Some(reached));
 }
@@ -259,20 +265,20 @@ fn a_certificate_checked_over_the_budget_stops_not_rejects() {
         )
         .expect("the certificate is checked")
     };
-    assert_eq!(
+    assert!(matches!(
         check(UNLIMITED.work_units),
         TemporalCertificateCheck::Accepted
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         check(b),
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits,
             },
-            value: b,
+            value,
             required: None,
-        })
-    );
+        }) if value == b
+    ));
 }
 
 /// FR-149-AC-5 and ADR-018 PC-2 (TC-556): a true certificate checked under a
@@ -382,27 +388,32 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         value: b,
     };
     assert_eq!(limit, reached);
+    let limits = ModelCheckLimits::default();
+    let analyze_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
     let record = settle_refinement_safety(
-        &SafetyOutcome::Violated {
+        SafetyOutcome::Violated {
             counterexample: Box::new(payload),
             stats: Default::default(),
         },
-        &ModelCheckLimits::default(),
+        &limits,
         &certified(&world, b),
+        &mut output_admission,
         &Cancel::new(),
         |payload| replay_refinement_trace(&replay_request, payload),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        &record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits,
             },
-            value: b,
+            value,
             required: None,
-        })
-    );
+        }) if *value == b
+    ));
     assert_eq!(record.execution, Execution::ResourceIncomplete);
 }
 

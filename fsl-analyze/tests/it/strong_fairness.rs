@@ -228,12 +228,12 @@ fn cancellation_mixed_kinds_and_determinism() {
             limit,
             stats,
         }) => {
-            assert_eq!(
-                cause,
+            assert!(matches!(
+                &cause,
                 IncompleteCause::Cancelled {
                     source: CancelCause::Requested
                 }
-            );
+            ));
             assert_eq!(limit, None);
             stats
         }
@@ -257,7 +257,7 @@ fn cancellation_mixed_kinds_and_determinism() {
         handoff(STRONG_EACH),
     ] {
         let once = decided(&fixture, is_one);
-        assert_eq!(once, decided(&fixture, is_one));
+        assert!(matches!(&once, ModelCheckOutcome::Violated { .. }));
         let ModelCheckOutcome::Violated { counterexample, .. } = &once else {
             panic!("expected a violation");
         };
@@ -368,6 +368,10 @@ pub(crate) fn settle_en1(
     atom: fn(i64) -> Option<bool>,
 ) -> ModelCheckRecord {
     let letters = Letters { atom };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
@@ -390,8 +394,9 @@ pub(crate) fn settle_en1(
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause"),
+        &mut output_owner,
         &Cancel::new(),
-        |payload| replay_with(fixture, payload.clone()),
+        |payload, _replay_owner| replay_with(fixture, payload.clone()),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -432,10 +437,10 @@ fn an_unfair_en1_lasso_settles_replay_parity() {
     open.prefix.pop();
     let record = settle(&open);
     assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        &record.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
-    );
+    ));
 }
 
 /// The weak case of FR-127-AC-3: the lasso EN-1 finds with no constraint

@@ -37,6 +37,9 @@ fn changing_the_one_loss_value_rejects_at_the_first_failed_bellman_state() {
         .min()
         .expect("the one-loss state and its predecessor");
     let engines = Engines::fsl().expect("linked engines");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item_tampered(
         RequestIndex::new(0),
         world.request("Likely", ModelCheckLimits::default()),
@@ -49,20 +52,36 @@ fn changing_the_one_loss_value_rejects_at_the_first_failed_bellman_state() {
             row.value = ratio(9, 10);
         },
     );
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = {
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
-    assert_eq!(
-        record.terminal().expect("terminal").value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::InequalityFails,
-            at: CertificateLocus::ProbabilityProductState(expected),
-        })
-    );
+    let terminal = record.terminal().expect("terminal");
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+        terminal.value().native_value()
+    else {
+        panic!(
+            "expected an inequality rejection, got {:?}",
+            terminal.value()
+        );
+    };
+    assert_eq!(*rule, CertificateRule::InequalityFails);
+    let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
+        panic!("the rejection must identify a probability product state");
+    };
+    output_admission
+        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
+        .expect("the request output allowance funds the key comparison");
+    assert_eq!(actual.as_bytes(), expected.as_bytes());
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
 }
@@ -177,7 +196,7 @@ fn a_real_certificate_obeys_its_exact_byte_ceiling_without_truncation() {
         write_probability_certificate(&document, exact, &Cancel::new()).expect("exact writes"),
         bytes
     );
-    assert_eq!(
+    assert!(matches!(
         read_probability_certificate(
             bytes,
             ProbabilityDocumentLimits {
@@ -188,8 +207,8 @@ fn a_real_certificate_obeys_its_exact_byte_ceiling_without_truncation() {
         ),
         Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::Bytes,
-            bound: required - 1,
-            actual: required
-        })
-    );
+            bound,
+            actual
+        }) if bound == required - 1 && actual == required
+    ));
 }

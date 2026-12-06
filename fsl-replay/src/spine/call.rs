@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 
 use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
 use filament_exact::{
-    Cancel, CancelCause, Incomplete, Integer, Outcome, Refusal, ScalarLimits, Undefined, Value,
-    ValueType,
+    Cancel, CancelCause, Incomplete, Integer, Meter, Outcome, Refusal, ScalarLimits, Undefined,
+    Value, ValueType,
 };
 use filament_semantic_value::catalog::{CatalogCode, Category, InternalFault};
 use filament_semantic_value::declaration::EnvironmentFailure;
@@ -71,6 +71,7 @@ pub fn default_accounting(work_units: u64) -> ScalarLimits {
         value_occurrences: u64::MAX,
         work_units,
         result_units: u64::MAX,
+        projection_bytes: u64::MAX,
     }
 }
 
@@ -866,7 +867,7 @@ pub fn run(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     call: &Call,
@@ -904,7 +905,7 @@ pub fn run_with_integer_division(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     call: &Call,
@@ -938,7 +939,7 @@ pub fn run_with_profile_catalog(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     call: &Call,
@@ -973,7 +974,7 @@ pub fn run_with_profile_catalog_and_integer_division(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     call: &Call,
@@ -1008,7 +1009,7 @@ fn run_with_optional_profile_catalog(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     call: &Call,
@@ -1053,7 +1054,7 @@ pub(crate) fn run_reading<T>(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     call: &Call,
@@ -1109,7 +1110,7 @@ pub(crate) fn run_reading_with_integer_division<T>(
     package_name: String,
     path: &str,
     bytes: &[u8],
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
     call: &Call,
@@ -1244,7 +1245,7 @@ pub(crate) fn run_reading_with_integer_division<T>(
 #[derive(Clone, Copy)]
 pub(crate) struct CallSources<'a> {
     pub(crate) package_name: &'a str,
-    pub(crate) packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
 }
 
@@ -1385,6 +1386,7 @@ fn run_compiled_with_emission(
         objects,
         cancel,
         |forms, arguments, objects, supplied_run| {
+            let mut meter = Meter::new(call.accounting).with_cancel(cancel.clone());
             let evaluation = execute(
                 package,
                 &ExecuteRequest {
@@ -1397,13 +1399,13 @@ fn run_compiled_with_emission(
                 },
                 backends,
                 &ExecuteLimits {
-                    accounting: call.accounting,
                     prepare: *prepare,
                     session: SessionLimits {
                         live_occurrences: call.live_occurrences,
                         held: 0,
                     },
                 },
+                &mut meter,
                 &mut supplied_run
                     .lock()
                     .expect("conversion and execution do not unwind"),
@@ -2072,7 +2074,7 @@ fn bind_snapshot_population_views<'a>(
 /// as FR-109's `Function` selection admits its snapshot.
 fn admit_call_snapshot(
     package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::PackageInput,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     snapshot: &CallSnapshot,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {

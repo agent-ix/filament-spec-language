@@ -1487,16 +1487,13 @@ mod tests {
                     let cancel = Cancel::new();
                     cancel.cancel(cause);
                     let mut meter = filament_exact::Meter::new(limits().accounting);
-                    assert_eq!(
-                        Admission {
+                    assert!(matches!(Admission {
                             limits: limits(),
                             cancel: &cancel,
                             meter: &mut meter,
                             storage: &mut 0
                         }
-                        .declaration(&text),
-                        Err(ProbabilityDocumentError::Cancelled(cause))
-                    );
+                        .declaration(&text), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause));
                 }
             })
             .unwrap()

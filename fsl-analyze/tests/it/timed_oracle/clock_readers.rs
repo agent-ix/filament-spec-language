@@ -573,9 +573,11 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
             provenance: &verdict.provenance,
             cancel: &cancel,
         };
-        assert_eq!(
-            replay_sampled_witness(&replay, witness, &mut reader),
-            Ok(SampledWitnessReplay::Reproduced),
+        assert!(
+            matches!(
+                replay_sampled_witness(&replay, witness, &mut reader),
+                Ok(SampledWitnessReplay::Reproduced)
+            ),
             "{:?}",
             witness.end
         );

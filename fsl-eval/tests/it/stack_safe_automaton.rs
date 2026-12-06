@@ -196,6 +196,6 @@ fn window_claim_reads_deep_formulas_on_a_small_stack() {
                 AtomReading::True
             })
             .expect("the deep window formula reads");
-        assert_eq!(outcome, TemporalOutcome::Holds);
+        assert!(matches!(outcome, TemporalOutcome::Holds));
     });
 }

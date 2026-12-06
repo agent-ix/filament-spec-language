@@ -517,15 +517,21 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
         },
         smt_encoding: Default::default(),
     };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let settled = settle_model_check_over_stutter_closure(
-        &ModelCheckOutcome::Violated {
+        ModelCheckOutcome::Violated {
             counterexample: Box::new(partial_payload),
             stats: RunStats::default(),
         },
         &ModelCheckLimits::default(),
         &request,
+        &mut output_admission,
         &Cancel::new(),
-        |found| replay_entry(&partial, found.clone(), true),
+        |found, _output_admission| replay_entry(&partial, found.clone(), true),
     )
     .expect("the fixture native construction succeeds");
     assert!(

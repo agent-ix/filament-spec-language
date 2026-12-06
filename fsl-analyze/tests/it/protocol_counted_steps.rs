@@ -51,6 +51,64 @@ use crate::fill::{
 use crate::model_settle_support::{envelope_at, request};
 use crate::protocol_compensation::pay;
 
+pub(crate) fn assert_protocol_holds_fields(
+    actual: &ModelCheckOutcome<ProtocolTransition>,
+    expected: &ModelCheckOutcome<ProtocolTransition>,
+) {
+    match (actual, expected) {
+        (
+            ModelCheckOutcome::Holds {
+                certificate: ac,
+                stats: ast,
+            },
+            ModelCheckOutcome::Holds {
+                certificate: ec,
+                stats: est,
+            },
+        ) => {
+            assert_eq!(ac, ec);
+            assert_eq!(ast, est);
+        }
+        (actual, expected) => panic!("both fixture outcomes must hold: {actual:?}, {expected:?}"),
+    }
+}
+
+pub(crate) fn assert_protocol_certificate_fields(
+    actual: TemporalCertificateCheck,
+    expected: TemporalCertificateCheck,
+) {
+    match (actual, expected) {
+        (
+            TemporalCertificateCheck::Rejected(actual),
+            TemporalCertificateCheck::Rejected(expected),
+        ) => {
+            assert_eq!(actual.rule, expected.rule);
+            match (actual.at, expected.at) {
+                (
+                    CertificateLocus::ProductState(actual),
+                    CertificateLocus::ProductState(expected),
+                ) => assert_eq!(actual, expected),
+                (actual, expected) => {
+                    panic!("expected the complete product locus: {actual:?}, {expected:?}")
+                }
+            }
+        }
+        (
+            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+                limit: al,
+                value: av,
+                required: ar,
+            }),
+            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+                limit: el,
+                value: ev,
+                required: er,
+            }),
+        ) => assert_eq!((al, av, ar), (el, ev, er)),
+        (actual, expected) => panic!("checker metadata variants differ: {actual:?}, {expected:?}"),
+    }
+}
+
 /// A claim over `k: M::Cell`, `on origin`, under event-position
 /// false-extension.
 pub(crate) fn claim(formula: &str) -> String {
@@ -142,9 +200,10 @@ impl Case {
         &self,
         protocol: &str,
         letters: &dyn ModelLetters,
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
+        outcome: ModelCheckOutcome<ProtocolTransition>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ResultLabel {
-        self.record(protocol, letters, outcome).label
+        self.record(protocol, letters, outcome, output_owner).label
     }
 
     /// FR-127's record of `outcome`, its counterexample replayed by FR-217.
@@ -152,13 +211,15 @@ impl Case {
         &self,
         protocol: &str,
         letters: &dyn ModelLetters,
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
+        outcome: ModelCheckOutcome<ProtocolTransition>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         let unit = unit_text(&self.body).into_bytes();
         let node = &self.checked.graph().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
-        let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
+        let replay = |payload: &TemporalCounterexample<ProtocolTransition>,
+                      _owner: &mut fsl_foundation::budget::OutputAdmission| {
             let subject = self.subject(protocol);
             crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
                 request(
@@ -209,6 +270,7 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
+            output_owner,
             &Cancel::new(),
             replay,
         )
@@ -221,8 +283,14 @@ impl Case {
 #[trace("FR-126-AC-34", "TC-3245")]
 #[test]
 fn protocol_en1_spill_preserves_temporal_violation_replay() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid fingerprint seed");
-    let run = |fingerprint, spill_memory_ceiling_bytes| {
+    let mut run = |fingerprint, spill_memory_ceiling_bytes| {
         let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
         let letters = CellV(|value| value == 3);
         let outcome = check_protocol(
@@ -247,25 +315,21 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
             &Cancel::new(),
         )
         .expect("protocol check");
-        let label = case.label("Fill", &letters, &outcome);
-        (outcome, label)
+        let stats = outcome.stats();
+        assert!(
+            matches!(outcome, ModelCheckOutcome::Violated { .. }),
+            "the producer returns its temporal violation"
+        );
+        let mut record = case.record("Fill", &letters, outcome, &mut protocol_owner);
+        let counterexample = record
+            .counterexample
+            .take()
+            .expect("settlement retains the original counterexample");
+        (counterexample, stats, record.label)
     };
 
-    let (exact, exact_label) = run(None, None);
-    let (exact_spilled, exact_spilled_label) = run(None, Some(1024));
-    let (
-        ModelCheckOutcome::Violated {
-            counterexample: exact_counterexample,
-            stats: exact_stats,
-        },
-        ModelCheckOutcome::Violated {
-            counterexample: spilled_counterexample,
-            stats: spilled_stats,
-        },
-    ) = (&exact, &exact_spilled)
-    else {
-        panic!("expected exact and spilled temporal violations");
-    };
+    let (exact_counterexample, exact_stats, exact_label) = run(None, None);
+    let (spilled_counterexample, spilled_stats, exact_spilled_label) = run(None, Some(1024));
     assert_eq!(spilled_counterexample, exact_counterexample);
     assert_eq!(spilled_stats.product_states, exact_stats.product_states);
     assert_eq!(spilled_stats.product_edges, exact_stats.product_edges);
@@ -276,21 +340,13 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
         bits: FingerprintBits::Bits64,
         seed,
     });
-    let (fingerprinted, fingerprinted_label) = run(fingerprint, None);
-    let (fingerprinted_spilled, fingerprinted_spilled_label) = run(fingerprint, Some(1024));
+    let (fingerprinted_counterexample, fingerprinted_stats, fingerprinted_label) =
+        run(fingerprint, None);
     let (
-        ModelCheckOutcome::Violated {
-            counterexample: fingerprinted_counterexample,
-            stats: fingerprinted_stats,
-        },
-        ModelCheckOutcome::Violated {
-            counterexample: spilled_fingerprinted_counterexample,
-            stats: spilled_fingerprinted_stats,
-        },
-    ) = (&fingerprinted, &fingerprinted_spilled)
-    else {
-        panic!("expected exact and spilled fingerprinted temporal violations");
-    };
+        spilled_fingerprinted_counterexample,
+        spilled_fingerprinted_stats,
+        fingerprinted_spilled_label,
+    ) = run(fingerprint, Some(1024));
     assert_eq!(
         spilled_fingerprinted_counterexample,
         fingerprinted_counterexample
@@ -457,7 +513,7 @@ impl Case {
             )
             .expect("the protocol item names its package"),
             engines: Default::default(),
-            replay: Box::new(|_| panic!("a claim that holds has no counterexample")),
+            replay: Box::new(|_, _owner| panic!("a claim that holds has no counterexample")),
         }
     }
 }
@@ -475,7 +531,7 @@ impl Case {
         let node = &self.checked.graph().temporal_clauses()[0];
         let clause_node = node.identity().clone();
         let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
-        item.replay = Box::new(move |payload| {
+        item.replay = Box::new(move |payload, _owner| {
             let subject = self.subject(protocol);
             crate::model_intake_support::replay_protocol_trace_with_temporal_selections(
                 request(
@@ -533,14 +589,24 @@ fn a_refuted_protocol_clause_carries_its_spelled_counterexample() {
         case.replaying_protocol_item("Fill", &letters),
     )
     .expect("a clause run");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     let (terminals, found) = split_records(records, &case.checked);
-    assert_eq!(terminals[0].value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        (terminals[0].value()).native_value(),
+        TerminalValue::Refuted
+    ));
     let [found] = found.as_slice() else {
         panic!("one counterexample: {found:?}");
     };
@@ -577,12 +643,19 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
     let letters = CellV(at_least_two);
     let item = protocol_item(RequestIndex::new(0), case.protocol_item("Fill", &letters))
         .expect("a clause run");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(
         matches!(record.settlement, Settlement::Terminal(_)),
@@ -600,6 +673,12 @@ pub(crate) struct CellV(pub(crate) fn(i64) -> bool);
 #[trace("FR-338-AC-1")]
 #[test]
 fn protocol_closure_rejects_the_producers_lying_letters() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let letters = CellV(|_| true);
     for (formula, expected) in [
         ("always[0,2] holds(k.v = 0)", false),
@@ -635,9 +714,10 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
         )
         .expect("the package's own subject admits");
         if expected {
-            assert_eq!(checked, TemporalCertificateCheck::Accepted);
+            assert!(matches!(checked, TemporalCertificateCheck::Accepted));
             assert_eq!(
-                case.record("Fill", &letters, &outcome).label,
+                case.record("Fill", &letters, outcome, &mut protocol_owner)
+                    .label,
                 ResultLabel::Proved
             );
         } else {
@@ -652,7 +732,8 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
                 "{checked:?}"
             );
             assert_ne!(
-                case.record("Fill", &letters, &outcome).label,
+                case.record("Fill", &letters, outcome, &mut protocol_owner)
+                    .label,
                 ResultLabel::Proved
             );
         }
@@ -664,6 +745,12 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
 #[trace("FR-1051-AC-16")]
 #[test]
 fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let letters = CellV(|_| false);
     for (formula, refuted) in [
         ("eventually[0,2] holds(k.v >= 0)", false),
@@ -679,7 +766,8 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
             "the counted prefix executes real steps"
         );
         let item = case.replaying_protocol_item("Fill", &letters);
-        let replayed = (item.replay)(&counterexample).expect("the native protocol witness replays");
+        let replayed = (item.replay)(&counterexample, &mut protocol_owner)
+            .expect("the native protocol witness replays");
         if refuted {
             assert!(
                 matches!(
@@ -890,11 +978,20 @@ fn counted_steps_decide_the_interval_over_the_repaired_fill() {
         );
     }
     assert_eq!(behaviour.counted(), [false, true, true, false, false]);
-    assert_eq!(behaviour.at(two.clause(), 0), TemporalOutcome::Holds);
+    assert!(matches!(
+        behaviour.at(two.clause(), 0),
+        TemporalOutcome::Holds
+    ));
     let one = repaired_fill("eventually[0,1] holds(k.v = 3)");
-    assert_eq!(behaviour.at(one.clause(), 0), violated(0));
+    match behaviour.at(one.clause(), 0) {
+        TemporalOutcome::Violated { at } => assert_eq!(at.index(), 0),
+        actual => panic!("expected violated outcome, got {actual:?}"),
+    };
     behaviour.by_kind = false;
-    assert_eq!(behaviour.at(two.clause(), 0), violated(0));
+    match behaviour.at(two.clause(), 0) {
+        TemporalOutcome::Violated { at } => assert_eq!(at.index(), 0),
+        actual => panic!("expected violated outcome, got {actual:?}"),
+    };
 }
 
 /// FR-213-AC-2 (TC-658): over §7.1's `Pay`, on the failure path
@@ -940,11 +1037,20 @@ fn counted_steps_decide_the_interval_over_the_compensation_paths() {
         [true, true, true, true, false, false],
         "the refund is the fourth counted step"
     );
-    assert_eq!(failure.at(case.clause(), 2), TemporalOutcome::Holds);
-    assert_eq!(failure.at(case.clause(), 1), violated(1));
+    assert!(matches!(
+        failure.at(case.clause(), 2),
+        TemporalOutcome::Holds
+    ));
+    match failure.at(case.clause(), 1) {
+        TemporalOutcome::Violated { at } => assert_eq!(at.index(), 1),
+        actual => panic!("expected violated outcome, got {actual:?}"),
+    };
     let success = Behaviour::follow(&system, is_zero, failing(false));
     for position in 1..u64::try_from(success.states.len()).expect("a small trace") {
-        assert_eq!(success.at(case.clause(), position), violated(position));
+        match success.at(case.clause(), position) {
+            TemporalOutcome::Violated { at } => assert_eq!(at.index(), position),
+            actual => panic!("expected violated outcome, got {actual:?}"),
+        };
     }
 }
 
@@ -957,6 +1063,12 @@ fn counted_steps_decide_the_interval_over_the_compensation_paths() {
 #[trace("TC-658", "FR-213-AC-3")]
 #[test]
 fn the_model_checker_counts_steps_over_the_repaired_fill() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let proved = repaired_fill("eventually[0,2] holds(k.v >= 2)");
     let letters = CellV(at_least_two);
     let outcome = proved.check("Fill", &letters);
@@ -965,7 +1077,7 @@ fn the_model_checker_counts_steps_over_the_repaired_fill() {
         "{outcome:?}"
     );
     assert_eq!(
-        proved.label("Fill", &letters, &outcome),
+        proved.label("Fill", &letters, outcome, &mut protocol_owner),
         ResultLabel::Proved
     );
 
@@ -1003,7 +1115,7 @@ fn the_model_checker_counts_steps_over_the_repaired_fill() {
     );
     assert_eq!(values.last().map(|(distance, _)| *distance), Some(2));
     assert_eq!(
-        refuted.label("Fill", &letters, &outcome),
+        refuted.label("Fill", &letters, outcome, &mut protocol_owner),
         ResultLabel::Refuted
     );
 }
@@ -1085,9 +1197,15 @@ fn an_uncounted_cend_and_finish_end_the_window_after_the_refund() {
             .unwrap_or(0)
     };
     let mut behaviour = Behaviour::follow(&system, is_zero, failed);
-    assert_eq!(behaviour.at(case.clause(), 4), violated(4));
+    match behaviour.at(case.clause(), 4) {
+        TemporalOutcome::Violated { at } => assert_eq!(at.index(), 4),
+        actual => panic!("expected violated outcome, got {actual:?}"),
+    };
     behaviour.by_kind = false;
-    assert_eq!(behaviour.at(case.clause(), 4), TemporalOutcome::Holds);
+    assert!(matches!(
+        behaviour.at(case.clause(), 4),
+        TemporalOutcome::Holds
+    ));
 }
 
 /// FR-338 distance-history forms (FR-213, TC-658): a past operator with an
@@ -1103,12 +1221,21 @@ fn an_uncounted_cend_and_finish_end_the_window_after_the_refund() {
 #[trace("TC-658")]
 #[test]
 fn a_past_window_is_measured_in_counted_steps() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let case = repaired_fill("always[0,5] (holds(k.v = 3) implies not once[1,1] holds(k.v = 3))");
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
     let mut behaviour = Behaviour::follow(&system, is_three, preferring("/B"));
     assert_eq!(behaviour.counted(), [false, true, true, false, false]);
-    assert_eq!(behaviour.at(case.clause(), 0), TemporalOutcome::Holds);
+    assert!(matches!(
+        behaviour.at(case.clause(), 0),
+        TemporalOutcome::Holds
+    ));
     behaviour.by_kind = false;
     assert!(matches!(
         behaviour.at(case.clause(), 0),
@@ -1129,7 +1256,7 @@ fn a_past_window_is_measured_in_counted_steps() {
         "{outcome:?}"
     );
     assert_eq!(
-        missed.label("Fill", &letters, &outcome),
+        missed.label("Fill", &letters, outcome, &mut protocol_owner),
         ResultLabel::Refuted
     );
 }
@@ -1167,6 +1294,12 @@ fn lossy_claim(members: &str, clause: &str) -> Case {
 #[trace("TC-658", "FR-338-AC-6")]
 #[test]
 fn an_uncounted_cycle_that_a_thread_can_leave_is_not_a_fair_behaviour() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let case = lossy_channel("");
     let letters = CellV(|value| value == 1);
     let outcome = case.check("P", &letters);
@@ -1175,7 +1308,10 @@ fn an_uncounted_cycle_that_a_thread_can_leave_is_not_a_fair_behaviour() {
         "{:?}",
         outcome.stats()
     );
-    assert_eq!(case.label("P", &letters, &outcome), ResultLabel::Proved);
+    assert_eq!(
+        case.label("P", &letters, outcome, &mut protocol_owner),
+        ResultLabel::Proved
+    );
 }
 
 /// ADR-027 PB-3 (FR-338): under `scheduling adversarial` the same cycle is a
@@ -1186,6 +1322,12 @@ fn an_uncounted_cycle_that_a_thread_can_leave_is_not_a_fair_behaviour() {
 #[trace("TC-658", "FR-338-AC-6")]
 #[test]
 fn an_uncounted_cycle_that_keeps_an_interval_open_refutes_it_under_adversarial_scheduling() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let case = lossy_channel("scheduling adversarial;");
     let letters = CellV(|value| value == 1);
     let outcome = case.check("P", &letters);
@@ -1210,7 +1352,10 @@ fn an_uncounted_cycle_that_keeps_an_interval_open_refutes_it_under_adversarial_s
         [StepKind::Duplicate, StepKind::Lose]
     );
     assert!(cycle.iter().all(|step| !step.transition.counts()));
-    assert_eq!(case.label("P", &letters, &outcome), ResultLabel::Refuted);
+    assert_eq!(
+        case.label("P", &letters, outcome, &mut protocol_owner),
+        ResultLabel::Refuted
+    );
 }
 
 /// FR-205-AC-16: unread business-effect ordinals remain in concrete keys
@@ -1618,10 +1763,10 @@ fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
     let ModelCheckOutcome::Holds { certificate, .. } = fair.check("P", &letters) else {
         panic!("the default scheduler excludes the cycle");
     };
-    assert_eq!(
+    assert!(matches!(
         closure_check(&fair, &letters, &certificate),
         TemporalCertificateCheck::Accepted
-    );
+    ));
     let adversarial = lossy_channel("scheduling adversarial;");
     let TemporalCertificateCheck::Rejected(CertificateRejection {
         rule: CertificateRule::WitnessFails,
@@ -1684,6 +1829,12 @@ fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
 #[trace("FR-1051-AC-16")]
 #[test]
 fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
     let letters = CellV(|value| value == 1);
     let fair = lossy_claim("", &clause);
@@ -1715,7 +1866,10 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
         )
         .expect("the request is checked")
     };
-    assert_eq!(components(&fair), TemporalCertificateCheck::Accepted);
+    assert!(matches!(
+        components(&fair),
+        TemporalCertificateCheck::Accepted
+    ));
     let adversarial = lossy_claim("scheduling adversarial;", &clause);
     let outcome = adversarial.check("P", &letters);
     assert!(
@@ -1723,10 +1877,7 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
         "{:?}",
         outcome.stats()
     );
-    assert_eq!(
-        adversarial.label("P", &letters, &outcome),
-        ResultLabel::Refuted
-    );
+
     let TemporalCertificateCheck::Rejected(CertificateRejection {
         rule: CertificateRule::WitnessFails,
         at: CertificateLocus::ProductState(at),
@@ -1758,6 +1909,10 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
         .iter()
         .all(|state| cycle.contains(&state.model_state)));
     assert_eq!(&at, &looping[0].states[0]);
+    assert_eq!(
+        adversarial.label("P", &letters, outcome, &mut protocol_owner),
+        ResultLabel::Refuted
+    );
 }
 
 /// FR-126-AC-34/FR-159: protocol TP-4's liveness product keeps its component
@@ -1770,7 +1925,7 @@ fn protocol_tp4_liveness_product_spill_preserves_certificate() {
     let case = lossy_claim("", &clause);
     let exact = case.check("P", &letters);
     let spilled = case.check_with_spill("P", &letters, Some(1024));
-    assert_eq!(spilled, exact);
+    assert_protocol_holds_fields(&spilled, &exact);
     assert!(matches!(
         spilled,
         ModelCheckOutcome::Holds {
@@ -1789,16 +1944,25 @@ fn counted_case(members: &str, run: &str) -> Case {
 
 /// Settle `case`'s claim `proved` and have the core accept its certificate.
 fn assert_proved_and_accepted(case: &Case) {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let letters = CellV(|value| value == 1);
     let outcome = case.check("P", &letters);
     let ModelCheckOutcome::Holds { certificate, .. } = &outcome else {
         panic!("{:?}", outcome.stats());
     };
-    assert_eq!(
+    assert!(matches!(
         closure_check(case, &letters, certificate),
         TemporalCertificateCheck::Accepted
+    ));
+    assert_eq!(
+        case.label("P", &letters, outcome, &mut protocol_owner),
+        ResultLabel::Proved
     );
-    assert_eq!(case.label("P", &letters, &outcome), ResultLabel::Proved);
 }
 
 /// FR-338-AC-6, the paired oracle that "prevents rejecting every pending
@@ -1827,6 +1991,12 @@ fn an_uncounted_cycle_after_the_debt_is_met_is_not_a_refutation() {
 #[trace("TC-658", "FR-338-AC-6")]
 #[test]
 fn a_cycle_that_takes_a_counted_step_is_not_a_zero_progress_refutation() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let looping = format!(
         "repeat Loop by w visible () while {{ true }} {}",
         attempt("T", "touch", "TouchPre", "t", "true")
@@ -1851,7 +2021,10 @@ fn a_cycle_that_takes_a_counted_step_is_not_a_zero_progress_refutation() {
         .prefix
         .iter()
         .all(|step| step.transition.counts()));
-    assert_eq!(case.label("P", &letters, &outcome), ResultLabel::Refuted);
+    assert_eq!(
+        case.label("P", &letters, outcome, &mut protocol_owner),
+        ResultLabel::Refuted
+    );
 }
 
 /// ADR-027 PB-3: an operation, an event (an `activate` included), a `send`
@@ -1922,6 +2095,12 @@ fn a_protocol_subject_certificate_with_the_bounded_each_translation_is_refused()
 #[trace("TC-525", "FR-338-AC-31")]
 #[test]
 fn a_tp3_proof_over_a_protocol_subject_settles_certified() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let case = Case::new(
         &(fill_unit("self.v <= 1", "")
             + &tp3(
@@ -1938,17 +2117,24 @@ fn a_tp3_proof_over_a_protocol_subject_settles_certified() {
         panic!("a safety clause holds with a closure: {certificate:?}");
     };
     assert!(!certificate.states.is_empty(), "{certificate:?}");
-    assert_eq!(
+    assert!(matches!(
         closure_check_over(&case, "Fill", &letters, certificate),
         TemporalCertificateCheck::Accepted
-    );
-    assert_eq!(
-        case.record("Fill", &letters, &outcome).value,
+    ));
+    match (case
+        .record("Fill", &letters, outcome, &mut protocol_owner)
+        .value)
+        .native_value()
+    {
         TerminalValue::Proved {
-            basis: ProofBasis::Exhaustive,
-            certification: Certification::Certified,
+            basis: actual_basis,
+            certification: actual_certification,
+        } => {
+            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
+            assert_eq!(actual_certification, &(Certification::Certified));
         }
-    );
+        actual => panic!("expected proved, got {actual:?}"),
+    };
     let emptied = ClosureCertificate { states: Vec::new() };
     assert!(matches!(
         closure_check_over(&case, "Fill", &letters, &emptied),
@@ -2250,14 +2436,14 @@ fn a_tp3_certificate_is_checked_under_the_request_bounds() {
     let limits = ModelCheckLimits::default();
     let check =
         |bounds| closure_check_bounded(&case, "Fill", &letters, certificate, &limits, bounds);
-    assert_eq!(
+    assert!(matches!(
         check((None, None, None)),
         TemporalCertificateCheck::Accepted
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         check((Some(4), Some(4), Some(3))),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 }
 
 fn repaired_tp3(activation: &str, formula: &str) -> Case {
@@ -2281,6 +2467,12 @@ fn repaired_tp3(activation: &str, formula: &str) -> Case {
 #[trace("TC-525", "FR-127-AC-1")]
 #[test]
 fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let case = repaired_tp3(
         "on origin",
         "always (holds(k.v = 0) implies not once[1,2] holds(k.v >= 1))",
@@ -2294,17 +2486,11 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
     else {
         panic!("{:?}", outcome.stats());
     };
-    assert_eq!(
+    assert!(matches!(
         closure_check_over(&case, "Fill", &letters, certificate),
         TemporalCertificateCheck::Accepted
-    );
-    assert_eq!(
-        case.record("Fill", &letters, &outcome).value,
-        TerminalValue::Proved {
-            basis: ProofBasis::Exhaustive,
-            certification: Certification::Certified,
-        }
-    );
+    ));
+
     assert!(certificate
         .states
         .iter()
@@ -2352,25 +2538,39 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
             state.automaton_state = before_attempt.automaton_state.clone();
         }
     }
-    assert_eq!(
+    assert_protocol_certificate_fields(
         closure_check_over(&case, "Fill", &letters, &replaced),
         TemporalCertificateCheck::Rejected(CertificateRejection {
             rule: CertificateRule::SuccessorMissing,
             at: CertificateLocus::ProductState(after_attempt),
-        })
+        }),
     );
 
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = certificate.states.len() - 1;
     let value = u64::try_from(certificate.states.len() - 1).expect("a small closure");
-    assert_eq!(
+    assert_protocol_certificate_fields(
         closure_check_with(&case, "Fill", &letters, certificate, &limits),
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value,
             required: None,
-        })
+        }),
     );
+    match (case
+        .record("Fill", &letters, outcome, &mut protocol_owner)
+        .value)
+        .native_value()
+    {
+        TerminalValue::Proved {
+            basis: actual_basis,
+            certification: actual_certification,
+        } => {
+            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
+            assert_eq!(actual_certification, &(Certification::Certified));
+        }
+        actual => panic!("expected proved, got {actual:?}"),
+    };
 }
 
 /// FR-338-AC-31 (future): over the repaired `Fill`, `always (holds(k.v = 0)
@@ -2384,6 +2584,12 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
 #[trace("TC-525", "FR-338-AC-31")]
 #[test]
 fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let case = repaired_tp3(
         "on origin",
         "always (holds(k.v = 0) implies eventually[0,2] holds(k.v >= 2))",
@@ -2397,17 +2603,11 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
     else {
         panic!("{:?}", outcome.stats());
     };
-    assert_eq!(
+    assert!(matches!(
         closure_check_over(&case, "Fill", &letters, certificate),
         TemporalCertificateCheck::Accepted
-    );
-    assert_eq!(
-        case.record("Fill", &letters, &outcome).value,
-        TerminalValue::Proved {
-            basis: ProofBasis::Exhaustive,
-            certification: Certification::Certified,
-        }
-    );
+    ));
+
     let subject = case.subject("Fill");
     let system = sc_system(&subject).with_cycle_keys(std::collections::BTreeSet::new());
     let origin = system
@@ -2433,14 +2633,28 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
         );
     }
     let least = each.states.iter().min().cloned().expect("a state");
-    assert_eq!(
+    assert_protocol_certificate_fields(
         closure_check_over(&case, "Fill", &letters, &each),
         TemporalCertificateCheck::Rejected(CertificateRejection {
             rule: CertificateRule::ShapeMismatch,
             at: CertificateLocus::ProductState(least),
-        })
+        }),
     );
 
+    match (case
+        .record("Fill", &letters, outcome, &mut protocol_owner)
+        .value)
+        .native_value()
+    {
+        TerminalValue::Proved {
+            basis: actual_basis,
+            certification: actual_certification,
+        } => {
+            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
+            assert_eq!(actual_certification, &(Certification::Certified));
+        }
+        actual => panic!("expected proved, got {actual:?}"),
+    };
     let short = repaired_tp3(
         "on origin",
         "always (holds(k.v = 0) implies eventually[0,1] holds(k.v = 3))",
@@ -2454,7 +2668,7 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
         outcome.stats()
     );
     assert_eq!(
-        short.label("Fill", &letters, &outcome),
+        short.label("Fill", &letters, outcome, &mut protocol_owner),
         ResultLabel::Refuted
     );
     let (walked, rejecting) = walked_before_violation(&short, "Fill", &reads);
@@ -2508,15 +2722,15 @@ fn a_proof_that_relies_on_the_scheduler_is_not_accepted_for_the_adversarial_clai
     else {
         panic!("the thread can leave the cycle, so the claim holds: {outcome:?}");
     };
-    assert_eq!(
+    assert!(matches!(
         check(&fair, certificate),
         TemporalCertificateCheck::Accepted
-    );
+    ));
     let adversarial = lossy_channel("scheduling adversarial;");
-    assert_ne!(
+    assert!(!matches!(
         check(&adversarial, certificate),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 }
 
 /// FR-205-AC-16: EN-1 explores finitely many product states for an
@@ -2648,6 +2862,12 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
 #[trace("TC-650", "FR-205-AC-16")]
 #[test]
 fn a_counterexample_through_an_unread_effect_replays_with_its_ordinals() {
+    let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let run = "sequence Main { sequence Body { \
         attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
         effect Paid of Main::Body::Pay as (paid: M::Cell) { true }; \
@@ -2669,7 +2889,7 @@ fn a_counterexample_through_an_unread_effect_replays_with_its_ordinals() {
         "the counterexample passes through the Paid effect: {counterexample:?}"
     );
     assert_eq!(
-        case.label("Charge", &letters, &outcome),
+        case.label("Charge", &letters, outcome, &mut protocol_owner),
         ResultLabel::Refuted
     );
 }
@@ -2933,10 +3153,10 @@ fn the_closure_checker_keeps_a_read_effects_ordinals_apart() {
     let ProofCertificate::Closure(certificate) = &certificate else {
         panic!("a safety clause holds with a closure: {certificate:?}");
     };
-    assert_eq!(
+    assert!(matches!(
         closure_check_over(&silent, "Charge", &letters, certificate),
         TemporalCertificateCheck::Accepted
-    );
+    ));
     let checked = closure_check_over(&reading, "Charge", &letters, certificate);
     assert!(
         !matches!(checked, TemporalCertificateCheck::Accepted),
@@ -2995,9 +3215,11 @@ fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
         &ModelCheckLimits::default(),
         &Cancel::new(),
     );
-    assert_eq!(
-        checked.as_ref().ok(),
-        Some(&TemporalCertificateCheck::Accepted),
+    assert!(
+        matches!(
+            checked.as_ref().ok(),
+            Some(TemporalCertificateCheck::Accepted)
+        ),
         "the checker reads the step identity at the edge's own position: {checked:?}"
     );
 }
@@ -3078,9 +3300,11 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
         &ModelCheckLimits::default(),
         &Cancel::new(),
     );
-    assert_eq!(
-        checked.as_ref().ok(),
-        Some(&TemporalCertificateCheck::Accepted),
+    assert!(
+        matches!(
+            checked.as_ref().ok(),
+            Some(TemporalCertificateCheck::Accepted)
+        ),
         "the checker certifies the Charge3 read clause: {checked:?}"
     );
 }
@@ -3392,9 +3616,11 @@ fn the_closure_checker_reads_a_send_and_a_receive_at_their_own_steps() {
          or not present(filament::protocol::message(P::S1)))",
         "exactly-once-premise",
     );
-    assert_eq!(
-        checker_completes(&case, "P"),
-        TemporalCertificateCheck::Accepted,
+    assert!(
+        matches!(
+            checker_completes(&case, "P"),
+            TemporalCertificateCheck::Accepted
+        ),
         "the send's message and the receive's delivery are never read at one step"
     );
 }
@@ -3420,9 +3646,11 @@ fn the_closure_checker_reads_none_at_a_duplicate_step() {
             + &claim("always holds(not present(filament::protocol::message(P::S1)) or k.v = 0)")
                 .replace("using tb over", "using t0 over")),
     );
-    assert_eq!(
-        checker_completes(&case, "P"),
-        TemporalCertificateCheck::Accepted,
+    assert!(
+        matches!(
+            checker_completes(&case, "P"),
+            TemporalCertificateCheck::Accepted
+        ),
         "only the send reads the message, at k.v = 0"
     );
 }

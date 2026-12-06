@@ -83,7 +83,7 @@ pub(super) fn run(
         ModelSystem::new_with_cancel(simulation, cancel).map_err(ProductRefusal::Admission)
     };
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
@@ -781,7 +781,7 @@ pub(in crate::analyze) fn statistical(
         OnEachRead::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
         OnEachRead::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
         OnEachRead::Unimplemented => super::not_yet(),
-        OnEachRead::Cancelled(cause) => settled(&ExactProbBuildIssue::Cancelled(cause), subject),
+        OnEachRead::Cancelled(cause) => settled(ExactProbBuildIssue::Cancelled(cause), subject),
         OnEachRead::Admission(failure) => {
             build_refusal(ProductRefusal::Admission(*failure), subject)
         }
@@ -800,7 +800,7 @@ fn instance_failure(
     use fsl_replay::{ExactProbabilityGraphError as Graph, ProbabilityDocumentError as Document};
     match error {
         Document::Graph(Graph::Cancelled(cause)) => {
-            settled(&ExactProbBuildIssue::Cancelled(cause), subject)
+            settled(ExactProbBuildIssue::Cancelled(cause), subject)
         }
         Document::Graph(Graph::RequiresBound) => EngineReport::Refused(Refusal::RequiresBound),
         Document::Graph(Graph::ExtentLimit) => EngineReport::Refused(Refusal::Incomplete(

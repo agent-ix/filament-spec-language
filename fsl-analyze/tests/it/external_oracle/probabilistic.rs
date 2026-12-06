@@ -130,9 +130,8 @@ fn analysis_settles_each_hand_value_proved_and_just_past_it_refuted() {
         for quantity in &case.quantities {
             let at = quantity.at();
             if quantity.value.is_none() {
-                assert_eq!(
-                    settled(&world, &at),
-                    TerminalValue::Refuted,
+                assert!(
+                    matches!(settled(&world, &at), TerminalValue::Refuted),
                     "{} {at}: an infinite value exceeds every upper bound",
                     case.route
                 );
@@ -151,9 +150,8 @@ fn analysis_settles_each_hand_value_proved_and_just_past_it_refuted() {
                 case.route
             );
             let past = quantity.past();
-            assert_eq!(
-                settled(&world, &past),
-                TerminalValue::Refuted,
+            assert!(
+                matches!(settled(&world, &past), TerminalValue::Refuted),
                 "{} {past}",
                 case.route
             );

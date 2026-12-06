@@ -475,6 +475,9 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             "the timed form builds a product: {built:?}"
         );
         let identity = claim.occurrence().cloned().expect("package identity");
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
         let item = exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(occurrences.len()),
             ProductRequest {
@@ -491,12 +494,18 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
             fsl_route::request::ItemKind::Formula,
             &identity,
         );
-        let record = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        )
+        let record = {
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        }
         .remove(0);
         assert!(
             matches!(
@@ -1531,6 +1540,9 @@ fn free_delay_refusal_names_product_key_and_transition() {
         .probabilistic_model()
         .claim("Under")
         .expect("the exact workload claim checks");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
         ProductRequest {
@@ -1543,12 +1555,18 @@ fn free_delay_refusal_names_product_key_and_transition() {
         },
     );
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = {
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let terminal = record.terminal().expect("unsupported is terminal");
     let TerminalValue::Unsupported(UnavailabilityCause::NotStochastic { state, identity }) =
@@ -1576,7 +1594,7 @@ fn free_delay_refusal_names_product_key_and_transition() {
     assert_eq!(product_key[0], "filament.probability-product-key/v1");
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
-    let outcome = serde_json::to_value(OutcomeItem::from_terminal(terminal))
+    let outcome = OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
         .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert_eq!(outcome["cause"]["kind"], "not-stochastic");
@@ -1601,6 +1619,9 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
         .probabilistic_model()
         .claim("Under")
         .expect("the exact workload claim checks");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
         ProductRequest {
@@ -1613,12 +1634,18 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
         },
     );
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = {
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let terminal = record.terminal().expect("unsupported is terminal");
     assert!(matches!(
@@ -1628,7 +1655,7 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
     ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
-    let outcome = serde_json::to_value(OutcomeItem::from_terminal(terminal))
+    let outcome = OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
         .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert!(outcome.get("measured").is_none(), "{outcome}");
@@ -1744,6 +1771,9 @@ fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
         }
     ));
     let claim = model.claim("DelayLongRun").expect("delay claim checks");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
         ProductRequest {
@@ -1755,12 +1785,18 @@ fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
             limits: ExactProbLimits::default(),
         },
     );
-    let record = analyze_items(
-        &Engines::fsl().expect("the linked EN-5 engine is admitted"),
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the linked EN-5 engine is admitted"),
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let terminal = record
         .terminal()
@@ -1811,6 +1847,9 @@ fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     for &(name, ownership) in rows {
         let claim = model.claim(name).expect("the guarded claim checks");
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
         let item = exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             ProductRequest {
@@ -1822,12 +1861,18 @@ fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
                 limits: ExactProbLimits::default(),
             },
         );
-        let record = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        )
+        let record = {
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        }
         .remove(0);
         let Settlement::Disposed(disposed) = &record.settlement else {
             panic!("{name} ({ownership}): expected an EN-5 disposition, got {record:?}");
@@ -2071,6 +2116,9 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     let identity = selected
         .occurrence()
         .expect("the claim has a package identity");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
         ProductRequest {
@@ -2088,12 +2136,18 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
         identity,
     );
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
-    let refuted = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let refuted = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     assert!(
         matches!(
@@ -2168,10 +2222,10 @@ fn the_every_instant_minimum_of_nine_tenths_is_rejected_at_the_initial_key() {
         panic!("the certificate is rejected: {:?}", terminal.value());
     };
     assert_eq!(*rule, fsl_replay::CertificateRule::InequalityFails);
-    assert_eq!(
-        *at,
-        fsl_replay::CertificateLocus::ProbabilityProductState(initial.clone())
-    );
+    let fsl_replay::CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
+        panic!("the rejection names a probability product state");
+    };
+    assert_eq!(actual, initial);
 }
 
 /// `Trio` of FR-204's worked example over the timed fixture's `Call`: its
@@ -2255,18 +2309,27 @@ fn settle_trio(
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
     let index = fsl_foundation::RequestIndex::new(0);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = match tamper {
         Some(tamper) => {
             fsl_analyze::analyze::exact_probabilistic_item_tampered(index, request, tamper)
         }
         None => fsl_analyze::analyze::exact_probabilistic_item(index, request),
     };
-    fsl_analyze::analyze::analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        fsl_analyze::analyze::analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0)
 }
 

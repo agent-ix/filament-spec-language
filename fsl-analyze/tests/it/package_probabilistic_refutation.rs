@@ -405,7 +405,10 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     )
     .expect("the actual source request settles");
     assert_eq!(settled.exit_code, 10, "{}", settled.document);
-    assert_eq!(settled.records[0].value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        &(settled.records[0].value()),
+        TerminalValue::Refuted
+    ));
     let Counterexample::Probabilistic(reproduced) = &settled.counterexamples[0].counterexample
     else {
         panic!("the actual source request retains a reproduced probabilistic witness");
@@ -749,23 +752,31 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     };
 
     let world = crate::prob_world::World::new(&crate::prob_world::link(claim));
+    let analysis_request = world.request("TooLikely", ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("linked engines"),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            world.request("TooLikely", ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record
+    assert!(matches!(
+        &(record
             .terminal()
             .expect("the negative source settles")
-            .value(),
-        &TerminalValue::Refuted
-    );
+            .value()),
+        TerminalValue::Refuted
+    ));
     let found = record
         .probabilistic_counterexample
         .expect("the negative source carries independently replayed evidence");

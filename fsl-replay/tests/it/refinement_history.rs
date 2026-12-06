@@ -319,7 +319,7 @@ fn an_update_that_leaves_its_type_is_undetermined() {
         }
     );
     assert_eq!(undetermined.object, Some(register(&unit)));
-    assert_eq!(undetermined.cause, EvalFailure::OutOfType);
+    assert!(matches!(undetermined.cause, EvalFailure::OutOfType));
 }
 
 /// FR-138-AC-5 (TC-554 step 1): with the `inv` field added, `write(r, 1)`
@@ -514,7 +514,7 @@ fn an_update_that_leaves_its_type_makes_the_step_undetermined() {
     else {
         panic!("the second update is undetermined");
     };
-    assert_eq!(undetermined.cause, EvalFailure::OutOfType);
+    assert!(matches!(undetermined.cause, EvalFailure::OutOfType));
 }
 
 /// TC-543 step 2: a history row on a type that does not exist refuses
@@ -584,7 +584,7 @@ fn a_row_reading_a_failed_update_is_not_evaluated_at_a_stand_in() {
     let StepVerdict::Undetermined(Undetermined::Mapping(undetermined)) = verdict else {
         panic!("the update is undetermined: {verdict:?}");
     };
-    assert_eq!(undetermined.cause, EvalFailure::OutOfType);
+    assert!(matches!(undetermined.cause, EvalFailure::OutOfType));
     assert_eq!(
         undetermined.row,
         MappingRowRef::History {

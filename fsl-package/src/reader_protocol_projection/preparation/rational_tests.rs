@@ -12,7 +12,7 @@ use fsl_foundation::budget::{
 };
 use ix_trace_rs::trace;
 
-use super::caller::{Caller, ReaderProvision};
+use super::caller::{PreparationCaller, ReaderProvision};
 use super::rational::construct;
 use crate::BareProtocolPreparationError;
 
@@ -63,6 +63,7 @@ fn limits(work: u64) -> ScalarLimits {
         value_occurrences: 1024,
         work_units: work,
         result_units: 1024,
+        projection_bytes: 1024,
     }
 }
 
@@ -201,7 +202,7 @@ fn admitted_rational_parts_keep_native_data_at_the_normalization_work_boundary()
             let owner = DiagnosticBudget::new(1 << 20, limits(bound), &request);
             let mut input = Input::new(&owner);
             owner.with_invocation_meter(|meter| {
-                let caller = Caller::new(&mut input, meter);
+                let caller = PreparationCaller::new(&mut input, meter);
                 let result = construct(
                     &numerator,
                     &denominator,
@@ -258,7 +259,7 @@ fn native_normalization_denial_keeps_the_original_record_and_configured_grant() 
             point: ChargePoint::RationalArithmeticNormalize,
             occurrence: std::num::NonZeroU64::new(1).unwrap(),
         });
-        let caller = Caller::new(&mut input, &mut injected);
+        let caller = PreparationCaller::new(&mut input, &mut injected);
         assert!(construct(
             &numerator,
             &denominator,
@@ -283,7 +284,7 @@ fn a_denied_limb_request_returns_no_rational_and_keeps_the_first_owner_stop() {
     let owner = DiagnosticBudget::new(0, limits(100_000), &Cancel::new());
     let mut input = Input::new(&owner);
     owner.with_invocation_meter(|meter| {
-        let caller = Caller::new(&mut input, meter);
+        let caller = PreparationCaller::new(&mut input, meter);
         assert!(construct(
             &numerator,
             &denominator,
@@ -336,7 +337,7 @@ fn original_diagnostic_cancellation_is_observed_before_and_after_native_construc
                 owner.cancel(cause);
             }
             owner.with_invocation_meter(|meter| {
-                let caller = Caller::new(&mut input, meter);
+                let caller = PreparationCaller::new(&mut input, meter);
                 assert!(construct(
                     &numerator,
                     &denominator,

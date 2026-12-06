@@ -8,6 +8,8 @@
 //! so a carried witness has one shape whichever protocol claim decided it.
 
 use filament_contract_model::CheckedNodeId;
+use fsl_foundation::budget::OutputAdmission;
+use ix_trace_rs::implements;
 
 use crate::protocol_analysis::{AssessedRoot, MissingMember};
 use crate::result::{CauseCodecError, ProtocolWitnessWire, SeparatingWitnessRecord};
@@ -35,7 +37,7 @@ pub enum RefinementWitnessError {
 /// The FR-351 record of a decisive protocol refinement counterexample: the
 /// deciding protocol element's checked node, the assessed root's value path
 /// with no steps, and the trace position. It has no quantifier and no index.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RefinementWitness {
     wire: ProtocolWitnessWire,
 }
@@ -73,10 +75,20 @@ impl RefinementWitness {
     }
 
     /// Whether this is `record` on the wire: the same deciding element,
-    /// value path and trace position.
-    #[must_use]
-    pub fn is(&self, record: &SeparatingWitnessRecord) -> bool {
-        ProtocolWitnessWire::of(record).is_ok_and(|wire| wire == self.wire)
+    /// value path and trace position, compared using the originating request
+    /// owner's path-comparison allowance.
+    ///
+    /// # Errors
+    ///
+    /// [`RefinementWitnessError`] when the record cannot be compared or the
+    /// request owner refuses comparison work.
+    #[implements("FR-578-AC-5")]
+    pub fn is(
+        &self,
+        record: &SeparatingWitnessRecord,
+        owner: &mut OutputAdmission,
+    ) -> Result<bool, RefinementWitnessError> {
+        Ok(self.wire.equal_record_using(record, owner)?)
     }
 
     /// The record as RFC 8785 bytes: the `witness` member PA-24 writes on a

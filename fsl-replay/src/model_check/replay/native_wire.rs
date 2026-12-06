@@ -152,6 +152,7 @@ fn first_difference(supplied: &Json, written: &Json) -> String {
 ///
 /// [`ReplayRefusal`] as [`replay_model_trace`] refuses a model counterexample.
 #[implements("FR-237-AC-15")]
+#[implements("FSpec-FR-331-AC-87")]
 pub fn replay_model_wire(
     source: &CheckedItemSource<'_>,
     subject: &ModelTraceSubject,
@@ -250,6 +251,7 @@ pub fn replay_model_wire(
             let reads = match &formula {
                 Some(formula) => match undefined_letter(&system, &payload, &positions, formula)? {
                     LetterRead::NoValue => return Ok(source.result(no_value())),
+                    LetterRead::Settled(settlement) => return Ok(source.result(settlement)),
                     LetterRead::Read(first) => ItemReads::Authored(first),
                 },
                 None => ItemReads::Deadlock,

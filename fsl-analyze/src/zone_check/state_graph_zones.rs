@@ -948,13 +948,21 @@ mod tests {
         let held: Vec<Dbm> = (0..100_000).map(|index| unit(2 * index + 1)).collect();
         let point = Dbm::zero(2);
         let rest = subtract(&point, &held, &mut |_| Ok::<_, ZoneCheckRefusal>(()));
-        assert_eq!(rest, Ok(vec![point]));
+        assert_eq!(
+            rest.expect("the nonintersecting held zones leave the point"),
+            vec![point]
+        );
         // 12,000 held zones that each split the rest stop at the cap.
         let held: Vec<Dbm> = (0..12_000).map(|index| unit(2 * index + 1)).collect();
         let rest = subtract(&Dbm::universe(2), &held, &mut |split| match split {
             Split::Piece(pieces) if pieces > 100 => Err(stopped()),
             Split::Piece(_) | Split::Read => Ok(()),
         });
-        assert_eq!(rest, Err(stopped()));
+        assert!(matches!(
+            rest,
+            Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(
+                ZoneCheckLimit::MaxSymbolicStates(100)
+            )))
+        ));
     }
 }

@@ -294,6 +294,12 @@ fn run_state_graph_subject(
         witness_samples: 0,
         ..ModelCheckLimits::default()
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
     let run = check_state_graph(
         StateGraphRequest {
             subject,
@@ -309,6 +315,7 @@ fn run_state_graph_subject(
             spill_memory_ceiling_bytes: None,
             retained: None,
         },
+        &mut output_owner,
         &Cancel::new(),
     )
     .map_err(|refusal| fail("check_state_graph", refusal))?;

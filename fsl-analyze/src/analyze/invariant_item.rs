@@ -99,7 +99,9 @@ pub(super) fn invariant_item<'a>(
     let max_candidates = form.max_candidates;
     let occurrence = claim.clone();
     let replay: Box<CounterexampleReplayFn<'a>> = Box::new(
-        move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
+        move |payload: &TemporalCounterexample,
+              cancel: &filament_exact::Cancel,
+              output_owner: &mut fsl_foundation::budget::OutputAdmission| {
             replay_over(
                 &ReplayInputs {
                     cancel,
@@ -122,6 +124,7 @@ pub(super) fn invariant_item<'a>(
                     transcript: CLAUSE_TRANSCRIPT,
                 },
                 payload,
+                output_owner,
             )
         },
     );
@@ -273,8 +276,8 @@ impl<'a> PackageInvariantSubject<'a> {
                 certificate,
                 engines: self.limits.engines,
                 replay: Box::new(
-                    move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
-                        self.replay(payload, cancel)
+                    move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+                        self.replay(payload, cancel, output_owner)
                     },
                 ),
             },
@@ -289,6 +292,7 @@ impl<'a> PackageInvariantSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
         cancel: &filament_exact::Cancel,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
         super::clause_item::poll_replay_cancel(cancel)?;
         let fault = |cause: &'static str| {
@@ -318,6 +322,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 transcript: CLAUSE_TRANSCRIPT,
             },
             payload,
+            output_owner,
         )?;
         fsl_replay::replay_model_trace_from_package(
             wire,

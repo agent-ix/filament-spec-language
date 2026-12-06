@@ -241,10 +241,10 @@
     "storage_limit": 100000000,
     "read_storage_limit": 100000000,
     "consumed": {
-      "work": 323823,
+      "work": 323821,
       "storage": 6079
     },
-    "read_storage_consumed": 84175047,
+    "read_storage_consumed": 84175558,
     "last_success_delta": {
       "work": 7,
       "storage": 1

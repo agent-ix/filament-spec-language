@@ -613,7 +613,10 @@ fn each_record_renders_as_the_item_the_document_holds() {
         .map(|(index, record)| record.item(index).expect("each record is an item"))
         .collect();
     let document = outcome.document().expect("a document");
-    assert_eq!(document.items(), items.as_slice());
+    assert_eq!(
+        serde_json::to_value(document.items()).expect("document items serialize"),
+        serde_json::to_value(&items).expect("expected items serialize"),
+    );
     let clauses: Vec<_> = items.iter().map(OutcomeItem::clause).collect();
     assert_eq!(clauses, [Some("D"), Some("P")]);
     assert_eq!(document.category(), Category::Violation);
@@ -625,7 +628,10 @@ fn each_record_renders_as_the_item_the_document_holds() {
             .map(|record| (record.clause.as_str(), record.report())),
     )
     .expect("the same runs render");
-    assert_eq!(document, expected);
+    assert_eq!(
+        serde_json::to_value(&document).expect("document serializes"),
+        serde_json::to_value(&expected).expect("expected document serializes"),
+    );
 }
 
 /// The layer-6 replay of `name` over `trace`: `run_clause` compiling the

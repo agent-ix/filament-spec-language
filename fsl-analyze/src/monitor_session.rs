@@ -346,15 +346,33 @@ fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
     let basis = report
         .finite_window
         .as_ref()
-        .map_or(report.basis, |window| window.basis);
+        .map_or(report.basis, |window| window.basis());
     let position = match &report.disposition {
         ClauseDisposition::Temporal(
             TemporalVerdict::Violated { at } | TemporalVerdict::Undefined { at, .. },
         ) => Some(*at),
+        ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(window)) => {
+            match &window.verdict {
+                fsl_eval::temporal::WindowVerdict::Undefined(undefined) => {
+                    Some(undefined.at.index())
+                }
+                _ => None,
+            }
+        }
         _ => report
             .finite_window
             .as_ref()
-            .and_then(|window| window.support.iter().map(|support| support.position).min()),
+            .and_then(|window| match window {
+                fsl_replay::spine::FiniteWindowReportView::Owned(window) => {
+                    window.support.iter().map(|support| support.position).min()
+                }
+                fsl_replay::spine::FiniteWindowReportView::Shared(window) => window
+                    .evaluation
+                    .support
+                    .iter()
+                    .map(|support| support.position.index())
+                    .min(),
+            }),
     };
     DecidingReading {
         basis,

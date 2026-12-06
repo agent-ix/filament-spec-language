@@ -14,17 +14,20 @@ fn each_listed_position_counts_at_the_exact_state_budget() {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = maximum;
         let actual = check_with(&world, &certificate, &limits);
-        let expected = if maximum < count {
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxStates,
-                value: u64::try_from(maximum).expect("small fixture count"),
-                required: None,
-            })
+        let matches_expected = if maximum < count {
+            matches!(
+                actual,
+                TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::MaxStates,
+                    value,
+                    required: None,
+                }) if value == u64::try_from(maximum).expect("small fixture count")
+            )
         } else {
-            TemporalCertificateCheck::Accepted
+            matches!(actual, TemporalCertificateCheck::Accepted)
         };
-        assert_eq!(
-            actual, expected,
+        assert!(
+            matches_expected,
             "listed positions={count}, budget={maximum}"
         );
     }
@@ -41,16 +44,19 @@ fn the_last_listed_edge_requires_its_own_transition_unit() {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_transitions = maximum;
         let actual = check_with(&world, &certificate, &limits);
-        let expected = if maximum < edges {
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: u64::try_from(maximum).expect("small fixture count"),
-                required: None,
-            })
+        let matches_expected = if maximum < edges {
+            matches!(
+                actual,
+                TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::MaxTransitions,
+                    value,
+                    required: None,
+                }) if value == u64::try_from(maximum).expect("small fixture count")
+            )
         } else {
-            TemporalCertificateCheck::Accepted
+            matches!(actual, TemporalCertificateCheck::Accepted)
         };
-        assert_eq!(actual, expected, "listed edges={edges}, budget={maximum}");
+        assert!(matches_expected, "listed edges={edges}, budget={maximum}");
     }
 }
 
@@ -67,10 +73,16 @@ fn malformed_successor_shape_is_rejected_before_zero_recompute_budgets() {
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 0;
     limits.limits.max_transitions = 0;
-    assert_eq!(
-        rejected(check_with(&world, &certificate, &limits)),
-        (CertificateRule::Malformed, step(first_missing, None))
-    );
+    let (rule, locus) = rejected(check_with(&world, &certificate, &limits));
+    assert_eq!(rule, CertificateRule::Malformed);
+    assert!(matches!(
+        locus,
+        CertificateLocus::SimulationStep {
+            position,
+            edge: None,
+            verdict: None,
+        } if position == first_missing
+    ));
 }
 
 #[trace("FR-149-AC-6", "FR-149-AC-4")]
@@ -88,17 +100,17 @@ fn a_terminal_stutter_edge_is_not_free_at_the_transition_ceiling() {
     assert_eq!(stutters, 1, "the chain has one terminal state");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = edges - stutters;
-    assert_eq!(
+    assert!(matches!(
         check_with(&world, &certificate, &limits),
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxTransitions,
-            value: u64::try_from(edges - stutters).expect("fixture count"),
+            value,
             required: None,
-        })
-    );
+        }) if value == u64::try_from(edges - stutters).expect("fixture count")
+    ));
     limits.limits.max_transitions = edges;
-    assert_eq!(
+    assert!(matches!(
         check_with(&world, &certificate, &limits),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 }

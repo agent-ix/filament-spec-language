@@ -380,6 +380,11 @@ impl<'a> TransitionIdentity<'a> {
         TransitionIdentity(Cow::Owned(identity))
     }
 
+    /// Borrow the original model transition without copying its payload.
+    pub(crate) fn model(&self) -> &ModelTransition {
+        self.0.as_ref()
+    }
+
     /// The model transition.
     pub fn into_model(self) -> ModelTransition {
         self.0.into_owned()

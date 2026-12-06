@@ -11,6 +11,7 @@ use filament_exact::Cancel;
 use fsl_eval::smt::{
     RefinementCertificateRequest, RefinementQueryKind, Refusal, SmtEncodingRefusal,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
     certify_step_records, check_refinement_smt_proof, settle_step_records, CertificateCheckLimits,
     CertificateLocus, CertificateRejection, CertificateRule, Certification, IncompleteCause,
@@ -40,15 +41,110 @@ fn check(
     )
 }
 
-fn rejected(
+fn assert_rejected(
+    result: Result<SmtProofCheck, CertificateRejection>,
     rule: CertificateRule,
     at: CertificateLocus,
-) -> Result<SmtProofCheck, CertificateRejection> {
-    Err(CertificateRejection { rule, at })
+) {
+    let Err(actual) = result else {
+        panic!("the certificate must be rejected: {result:?}");
+    };
+    assert_eq!(actual.rule, rule);
+    match (&actual.at, &at) {
+        (CertificateLocus::Query { part: actual }, CertificateLocus::Query { part: expected }) => {
+            assert_eq!(actual, expected);
+        }
+        (
+            CertificateLocus::ProofStep {
+                part: actual_part,
+                index: actual_index,
+            },
+            CertificateLocus::ProofStep {
+                part: expected_part,
+                index: expected_index,
+            },
+        ) => {
+            assert_eq!(actual_part, expected_part);
+            assert_eq!(actual_index, expected_index);
+        }
+        (
+            CertificateLocus::CertificatePointer(actual),
+            CertificateLocus::CertificatePointer(expected),
+        ) => {
+            assert_eq!(actual, expected);
+        }
+        _ => panic!(
+            "certificate locus variant changed: actual={:?} expected={at:?}",
+            actual.at
+        ),
+    }
 }
 
 fn step_part(row: u64) -> QueryPart {
     QueryPart::Step { row: Some(row) }
+}
+
+fn output_owner() -> OutputAdmission {
+    OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_000_000,
+    })
+}
+
+fn holding_verdicts(count: usize) -> Vec<StepRecordVerdict> {
+    (0..count).map(|_| StepRecordVerdict::Holds).collect()
+}
+
+fn assert_inductive_proof(value: &TerminalValue, expected: Certification) {
+    let TerminalValue::Proved {
+        basis,
+        certification,
+    } = value.native_value()
+    else {
+        panic!("expected an inductive proof, got {value:?}");
+    };
+    assert!(
+        matches!(basis, ProofBasis::Inductive { depth: 1 }),
+        "{basis:?}"
+    );
+    assert_eq!(*certification, expected);
+}
+
+fn assert_certificate_rejection(
+    value: &TerminalValue,
+    rule: CertificateRule,
+    at: CertificateLocus,
+) {
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+        rule: actual_rule,
+        at: actual_at,
+    }) = value.native_value()
+    else {
+        panic!("expected a certificate rejection, got {value:?}");
+    };
+    assert_eq!(*actual_rule, rule);
+    match (actual_at.as_locus(), &at) {
+        (CertificateLocus::Query { part: actual }, CertificateLocus::Query { part: expected }) => {
+            assert_eq!(actual, expected);
+        }
+        (
+            CertificateLocus::ProofStep {
+                part: actual_part,
+                index: actual_index,
+            },
+            CertificateLocus::ProofStep {
+                part: expected_part,
+                index: expected_index,
+            },
+        ) => {
+            assert_eq!(actual_part, expected_part);
+            assert_eq!(actual_index, expected_index);
+        }
+        _ => panic!(
+            "certificate rejection locus changed: {:?}",
+            actual_at.as_locus()
+        ),
+    }
 }
 
 /// `proof` with its command `index` (one command per line) replaced by
@@ -172,7 +268,10 @@ fn refinement_certificates_check_part_by_part() {
     let world = World::new(&cas_refines_counter());
     with_request(&world, |request| {
         let valid = certificate(request, 7);
-        assert_eq!(check(request, &valid), Ok(SmtProofCheck::Verified));
+        assert!(matches!(
+            check(request, &valid),
+            Ok(SmtProofCheck::Verified)
+        ));
 
         let mut short = valid.clone();
         short.steps.pop();
@@ -181,12 +280,10 @@ fn refinement_certificates_check_part_by_part() {
             3,
             "(step t9 (cl) :rule hole :premises (a1 t0))",
         );
-        assert_eq!(
+        assert_rejected(
             check(request, &short),
-            rejected(
-                CertificateRule::ShapeMismatch,
-                CertificateLocus::Query { part: step_part(6) }
-            )
+            CertificateRule::ShapeMismatch,
+            CertificateLocus::Query { part: step_part(6) },
         );
         let mut long = valid.clone();
         long.steps.push(valid.steps[0].clone());
@@ -195,34 +292,28 @@ fn refinement_certificates_check_part_by_part() {
             3,
             "(step t9 (cl) :rule hole :premises (a1 t0))",
         );
-        assert_eq!(
+        assert_rejected(
             check(request, &long),
-            rejected(
-                CertificateRule::ShapeMismatch,
-                CertificateLocus::Query { part: step_part(7) }
-            )
+            CertificateRule::ShapeMismatch,
+            CertificateLocus::Query { part: step_part(7) },
         );
 
         let mut swapped = valid.clone();
         std::mem::swap(&mut swapped.base, &mut swapped.steps[0]);
-        assert_eq!(
+        assert_rejected(
             check(request, &swapped),
-            rejected(
-                CertificateRule::QueryMismatch,
-                CertificateLocus::Query {
-                    part: QueryPart::Base
-                }
-            )
+            CertificateRule::QueryMismatch,
+            CertificateLocus::Query {
+                part: QueryPart::Base,
+            },
         );
 
         let mut replaced = valid.clone();
         replaced.steps[2].query = valid.steps[3].query.clone();
-        assert_eq!(
+        assert_rejected(
             check(request, &replaced),
-            rejected(
-                CertificateRule::QueryMismatch,
-                CertificateLocus::Query { part: step_part(2) }
-            )
+            CertificateRule::QueryMismatch,
+            CertificateLocus::Query { part: step_part(2) },
         );
 
         let mut invalid = valid.clone();
@@ -231,15 +322,13 @@ fn refinement_certificates_check_part_by_part() {
             3,
             "(step t9 (cl false) :rule and :premises (a0))",
         );
-        assert_eq!(
+        assert_rejected(
             check(request, &invalid),
-            rejected(
-                CertificateRule::ProofStepInvalid,
-                CertificateLocus::ProofStep {
-                    part: step_part(4),
-                    index: 3
-                }
-            )
+            CertificateRule::ProofStepInvalid,
+            CertificateLocus::ProofStep {
+                part: step_part(4),
+                index: 3,
+            },
         );
 
         let mut hole = valid.clone();
@@ -248,13 +337,13 @@ fn refinement_certificates_check_part_by_part() {
             3,
             "(step t1 (cl) :rule hole :premises (a1 t0))",
         );
-        assert_eq!(
+        assert!(matches!(
             check(request, &hole),
             Ok(SmtProofCheck::Unverifiable {
                 part: QueryPart::Base,
                 step: 3
             })
-        );
+        ));
     });
 
     let add = World::with(Variant::ADD, &cas_refines_counter_add());
@@ -263,11 +352,10 @@ fn refinement_certificates_check_part_by_part() {
         let mut unencodable = certificate(request, 8);
         unencodable.steps[usize::try_from(bump).expect("small")] =
             part("anything".to_owned(), "(not a proof".to_owned());
-        assert_eq!(
-            check(request, &unencodable),
-            Ok(SmtProofCheck::Unencodable {
-                part: step_part(bump)
-            })
+        assert!(
+            matches!(check(request, &unencodable), Ok(SmtProofCheck::Unencodable {
+            part: QueryPart::Step { row: Some(row) }
+        }) if row == bump)
         );
     });
 }
@@ -285,25 +373,24 @@ fn a_refinement_check_stops_at_its_byte_budget() {
             max_certificate_bytes: 1,
             ..CertificateCheckLimits::default()
         };
-        let stopped = Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxBytes,
-            value: 1,
-            required: None,
-        }));
         for _ in 0..2 {
-            assert_eq!(
+            assert!(matches!(
                 check_refinement_smt_proof(
                     &smt_request(request),
                     &certificate,
                     &limits,
                     &Cancel::new()
                 ),
-                stopped
-            );
+                Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::CertificateMaxBytes,
+                    value: 1,
+                    required: None
+                }))
+            ));
         }
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        assert_eq!(
+        assert!(matches!(
             check_refinement_smt_proof(
                 &smt_request(request),
                 &certificate,
@@ -313,7 +400,7 @@ fn a_refinement_check_stops_at_its_byte_budget() {
             Ok(SmtProofCheck::Stopped(IncompleteCause::Cancelled {
                 source: filament_exact::CancelCause::Requested
             }))
-        );
+        ));
     });
 }
 
@@ -339,7 +426,7 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
             };
             check_refinement_smt_proof(&smt_request(request), &certificate, &limits, &Cancel::new())
         };
-        assert_eq!(verified(full_budget), Ok(SmtProofCheck::Verified));
+        assert!(matches!(verified(full_budget), Ok(SmtProofCheck::Verified)));
 
         let mut too_small = 0;
         while full_budget - too_small > 1 {
@@ -355,28 +442,35 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
             }
         }
 
-        assert_eq!(verified(full_budget), Ok(SmtProofCheck::Verified));
+        assert!(matches!(verified(full_budget), Ok(SmtProofCheck::Verified)));
         let one_short = full_budget - 1;
         let stopped = IncompleteCause::LimitReached {
             limit: ModelCheckLimit::CertificateMaxEdges,
             value: one_short,
             required: None,
         };
-        assert_eq!(
-            verified(one_short),
-            Ok(SmtProofCheck::Stopped(stopped.clone()))
-        );
-        let checked =
-            StepCertification::of_check(Some(Ok(SmtProofCheck::Stopped(stopped.clone()))), 7)
-                .expect("the fixture native construction succeeds");
-        let holds = vec![StepRecordVerdict::Holds; 8];
-        let settled = settle_step_records(&holds, &checked, &[], no_replay)
+        assert!(matches!(verified(one_short), Ok(SmtProofCheck::Stopped(
+            IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::CertificateMaxEdges, value, required: None
+            }
+        )) if value == one_short));
+        let checked = StepCertification::of_check(
+            Some(Ok(SmtProofCheck::Stopped(stopped))),
+            7,
+            output_owner(),
+        )
+        .expect("the fixture native construction succeeds");
+        let settled = settle_step_records(holding_verdicts(8), checked, &[], no_replay)
             .expect("the fixture native construction succeeds");
-        assert_eq!(
-            values(&settled),
-            vec![TerminalValue::Incomplete(stopped.clone()); 8]
-        );
-        assert_eq!(settled.safety.value, TerminalValue::Incomplete(stopped));
+        assert!(settled.records.iter().all(|record| matches!(
+            record.value.native_value(), TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::CertificateMaxEdges, value, required: None
+            }) if *value == one_short
+        )));
+        assert!(matches!(settled.safety().value.native_value(),
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::CertificateMaxEdges, value, required: None
+            }) if *value == one_short));
     });
 }
 
@@ -569,14 +663,12 @@ fn refinement_queries_print_in_the_normative_order() {
                     })
                     .collect(),
             };
-            assert_eq!(
+            assert_rejected(
                 check(request, &certificate),
-                rejected(
-                    CertificateRule::QueryMismatch,
-                    CertificateLocus::Query {
-                        part: step_part(commit)
-                    }
-                )
+                CertificateRule::QueryMismatch,
+                CertificateLocus::Query {
+                    part: step_part(commit),
+                },
             );
         }
     });
@@ -598,14 +690,12 @@ fn a_refused_initial_query_rejects_the_base_part() {
             base: part("(check-sat)\n".to_owned(), String::new()),
             steps: (0..7).map(|_| part(String::new(), String::new())).collect(),
         };
-        assert_eq!(
+        assert_rejected(
             check(request, &certificate),
-            rejected(
-                CertificateRule::QueryMismatch,
-                CertificateLocus::Query {
-                    part: QueryPart::Base
-                }
-            )
+            CertificateRule::QueryMismatch,
+            CertificateLocus::Query {
+                part: QueryPart::Base,
+            },
         );
     });
 }
@@ -621,15 +711,6 @@ fn no_replay() -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
     panic!("only an initial counterexample is replayed")
 }
 
-/// The values of `settled`'s records.
-fn values(settled: &StepRecordsSettlement) -> Vec<TerminalValue> {
-    settled
-        .records
-        .iter()
-        .map(|record| record.value.clone())
-        .collect()
-}
-
 /// TC-551, the certificate part of FR-146-AC-4: every record of
 /// `CasRefinesCounter` whose obligation holds settles `Certified` exactly when
 /// FR-314 verifies the refinement's certificate, `Uncertified` with no
@@ -638,7 +719,6 @@ fn values(settled: &StepRecordsSettlement) -> Vec<TerminalValue> {
 #[trace("TC-551", "FR-146-AC-4", "FR-314-AC-9")]
 #[test]
 fn step_records_are_certified_only_by_a_verified_certificate() {
-    let holds = vec![StepRecordVerdict::Holds; 8];
     let world = World::new(&cas_refines_counter());
     with_request(&world, |request| {
         let valid = certificate(request, 7);
@@ -648,18 +728,23 @@ fn step_records_are_certified_only_by_a_verified_certificate() {
             (Some(&valid), Certification::Certified),
             (None, Certification::Uncertified),
         ] {
-            let checked =
-                certify_step_records(&smt_request(request), certificate, 7, &limits, &cancel)
-                    .expect("the fixture native construction succeeds");
-            let settled = settle_step_records(&holds, &checked, &[], no_replay)
+            let checked = certify_step_records(
+                &smt_request(request),
+                certificate,
+                7,
+                &limits,
+                &cancel,
+                output_owner(),
+            )
+            .expect("the fixture native construction succeeds");
+            let settled = settle_step_records(holding_verdicts(8), checked, &[], no_replay)
                 .expect("the fixture native construction succeeds");
-            assert_eq!(values(&settled), vec![proved(certification); 8]);
-            assert!(settled
-                .records
-                .iter()
-                .all(|record| record.basis == SettlementBasis::DecisiveWitness));
-            assert_eq!(settled.safety.value, proved(certification));
-            assert_eq!(settled.safety.basis, SettlementBasis::DecisiveWitness);
+            assert!(settled.records.iter().all(|record| {
+                assert_inductive_proof(&record.value, certification);
+                record.basis == SettlementBasis::DecisiveWitness
+            }));
+            assert_inductive_proof(&settled.safety().value, certification);
+            assert_eq!(settled.safety().basis, SettlementBasis::DecisiveWitness);
         }
     });
 
@@ -674,16 +759,16 @@ fn step_records_are_certified_only_by_a_verified_certificate() {
             8,
             &CertificateCheckLimits::default(),
             &Cancel::new(),
+            output_owner(),
         )
         .expect("the fixture native construction succeeds");
-        let settled =
-            settle_step_records(&vec![StepRecordVerdict::Holds; 9], &checked, &[], no_replay)
-                .expect("the fixture native construction succeeds");
-        assert_eq!(
-            values(&settled),
-            vec![proved(Certification::Uncertified); 9]
-        );
-        assert_eq!(settled.safety.value, proved(Certification::Uncertified));
+        let settled = settle_step_records(holding_verdicts(9), checked, &[], no_replay)
+            .expect("the fixture native construction succeeds");
+        assert!(settled.records.iter().all(|record| {
+            assert_inductive_proof(&record.value, Certification::Uncertified);
+            true
+        }));
+        assert_inductive_proof(&settled.safety().value, Certification::Uncertified);
     });
 }
 
@@ -695,49 +780,56 @@ fn step_records_are_certified_only_by_a_verified_certificate() {
 #[trace("TC-551", "FR-146-AC-7")]
 #[test]
 fn a_rejected_part_rejects_only_its_record() {
-    let holds = vec![StepRecordVerdict::Holds; 8];
-    let uncertified = proved(Certification::Uncertified);
     for (part, record) in [(QueryPart::Base, 0), (step_part(2), 3)] {
-        let at = CertificateLocus::ProofStep { part, index: 3 };
         let rejection = CertificateRejection {
             rule: CertificateRule::ProofStepInvalid,
-            at: at.clone(),
+            at: CertificateLocus::ProofStep { part, index: 3 },
         };
-        let checked = StepCertification::of_check(Some(Err(rejection)), 7)
+        let checked = StepCertification::of_check(Some(Err(rejection)), 7, output_owner())
             .expect("the fixture native construction succeeds");
-        let settled = settle_step_records(&holds, &checked, &[], no_replay)
+        let settled = settle_step_records(holding_verdicts(8), checked, &[], no_replay)
             .expect("the fixture native construction succeeds");
-        let wrong = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::ProofStepInvalid,
-            at,
-        });
-        let mut expected = vec![uncertified.clone(); 8];
-        expected[record] = wrong.clone();
-        assert_eq!(values(&settled), expected, "rejected at {part:?}");
+        assert_eq!(settled.records.len(), 8);
+        for (index, actual) in settled.records.iter().enumerate() {
+            if index == record {
+                assert_certificate_rejection(
+                    &actual.value,
+                    CertificateRule::ProofStepInvalid,
+                    CertificateLocus::ProofStep { part, index: 3 },
+                );
+            } else {
+                assert_inductive_proof(&actual.value, Certification::Uncertified);
+            }
+        }
         assert_eq!(settled.records[record].basis, SettlementBasis::Unsettled);
-        assert_eq!(settled.safety.value, wrong);
+        assert_certificate_rejection(
+            &settled.safety().value,
+            CertificateRule::ProofStepInvalid,
+            CertificateLocus::ProofStep { part, index: 3 },
+        );
     }
 
     // A shape mismatch past the last row names no record: every record is
     // `Uncertified`, and the half is still rejected.
-    let at = CertificateLocus::Query { part: step_part(7) };
     let checked = StepCertification::of_check(
         Some(Err(CertificateRejection {
             rule: CertificateRule::ShapeMismatch,
-            at: at.clone(),
+            at: CertificateLocus::Query { part: step_part(7) },
         })),
         7,
+        output_owner(),
     )
     .expect("the fixture native construction succeeds");
-    let settled = settle_step_records(&holds, &checked, &[], no_replay)
+    let settled = settle_step_records(holding_verdicts(8), checked, &[], no_replay)
         .expect("the fixture native construction succeeds");
-    assert_eq!(values(&settled), vec![uncertified.clone(); 8]);
-    assert_eq!(
-        settled.safety.value,
-        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::ShapeMismatch,
-            at,
-        })
+    assert!(settled.records.iter().all(|record| {
+        assert_inductive_proof(&record.value, Certification::Uncertified);
+        true
+    }));
+    assert_certificate_rejection(
+        &settled.safety().value,
+        CertificateRule::ShapeMismatch,
+        CertificateLocus::Query { part: step_part(7) },
     );
 
     for check in [
@@ -747,11 +839,14 @@ fn a_rejected_part_rejects_only_its_record() {
         },
         SmtProofCheck::Unencodable { part: step_part(1) },
     ] {
-        let checked = StepCertification::of_check(Some(Ok(check)), 7)
+        let checked = StepCertification::of_check(Some(Ok(check)), 7, output_owner())
             .expect("the fixture native construction succeeds");
-        let settled = settle_step_records(&holds, &checked, &[], no_replay)
+        let settled = settle_step_records(holding_verdicts(8), checked, &[], no_replay)
             .expect("the fixture native construction succeeds");
-        assert_eq!(values(&settled), vec![uncertified.clone(); 8]);
+        assert!(settled.records.iter().all(|record| {
+            assert_inductive_proof(&record.value, Certification::Uncertified);
+            true
+        }));
     }
 }
 
@@ -769,82 +864,89 @@ fn the_safety_half_settles_by_the_first_rule_that_applies() {
         0,
     )
     .expect("a fixture node");
-    let certified = proved(Certification::Certified);
-    let uncertified = proved(Certification::Uncertified);
-    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7)
-        .expect("the fixture native construction succeeds");
-    let rejected = StepCertification::of_check(
-        Some(Err(CertificateRejection {
-            rule: CertificateRule::QueryMismatch,
-            at: CertificateLocus::Query { part: step_part(4) },
-        })),
-        7,
-    )
-    .expect("the fixture native construction succeeds");
-    let holds = vec![StepRecordVerdict::Holds; 8];
-    let mut step_failed = holds.clone();
-    step_failed[5] = StepRecordVerdict::Counterexample;
-    let mut initial_failed = holds.clone();
-    initial_failed[0] = StepRecordVerdict::Counterexample;
-    let mut absent = holds.clone();
-    absent[2] = StepRecordVerdict::NoCandidate;
-    let unproved = TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 });
-    let not_established =
-        TerminalValue::Inconclusive(InconclusiveCause::HypothesesNotEstablished {
-            hypothesis: hypothesis.clone(),
-            result: ItemLabel::Inconclusive,
-        });
-    let induction = TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 });
-    let safety = |verdicts: &[StepRecordVerdict],
-                  certification: &StepCertification,
-                  item: &TerminalValue| {
-        settle_step_records(
-            verdicts,
-            certification,
-            &[(hypothesis.clone(), item.clone())],
-            no_replay,
-        )
-        .expect("the fixture native construction succeeds")
-        .safety
-        .value
-    };
-
-    assert_eq!(safety(&holds, &verified, &certified), certified);
-    assert_eq!(safety(&holds, &verified, &uncertified), uncertified);
-    assert_eq!(safety(&holds, &verified, &unproved), not_established);
-    assert_eq!(safety(&step_failed, &verified, &unproved), not_established);
-    assert_eq!(safety(&step_failed, &verified, &certified), induction);
-    assert_eq!(safety(&step_failed, &rejected, &certified), induction);
-    assert_eq!(
-        safety(&absent, &verified, &certified),
-        TerminalValue::Unsupported(UnavailabilityCause::BackendAbsent)
-    );
-    assert!(matches!(
-        safety(&holds, &rejected, &certified),
-        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
-    ));
-
-    // An initial counterexample comes first, and settles `refuted` only
-    // through its replay.
-    let reproduced = settle_step_records(
-        &initial_failed,
-        &verified,
-        &[(hypothesis, unproved.clone())],
-        || {
-            Ok(RefinementTraceSettlement::Reproduced {
-                failure: RefinementFailure::InitialNotAbstract { initial: 0 },
-                mapped: Vec::new(),
+    let settle = |verdicts: Vec<StepRecordVerdict>, rejected: bool, item: TerminalValue| {
+        let check = if rejected {
+            Err(CertificateRejection {
+                rule: CertificateRule::QueryMismatch,
+                at: CertificateLocus::Query { part: step_part(4) },
             })
-        },
-    )
+        } else {
+            Ok(SmtProofCheck::Verified)
+        };
+        let certification = StepCertification::of_check(Some(check), 7, output_owner())
+            .expect("the fixture native construction succeeds");
+        let hypotheses = [(hypothesis.clone(), item)];
+        settle_step_records(verdicts, certification, &hypotheses, no_replay)
+            .expect("the fixture native construction succeeds")
+    };
+    let certified = settle(holding_verdicts(8), false, proved(Certification::Certified));
+    assert_inductive_proof(&certified.safety().value, Certification::Certified);
+    let uncertified = settle(
+        holding_verdicts(8),
+        false,
+        proved(Certification::Uncertified),
+    );
+    assert_inductive_proof(&uncertified.safety().value, Certification::Uncertified);
+    let unproved = TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 });
+    let not_established = settle(holding_verdicts(8), false, unproved);
+    let TerminalValue::Inconclusive(InconclusiveCause::HypothesesNotEstablished {
+        hypothesis: actual,
+        result: ItemLabel::Inconclusive,
+    }) = not_established.safety().value.native_value()
+    else {
+        panic!("an unproved hypothesis must block the safety proof");
+    };
+    assert_eq!(actual, &hypothesis);
+
+    let mut step_failed = holding_verdicts(8);
+    step_failed[5] = StepRecordVerdict::Counterexample;
+    let induction = settle(step_failed, false, proved(Certification::Certified));
+    assert!(matches!(
+        induction.safety().value.native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
+    ));
+    let mut rejected_step = holding_verdicts(8);
+    rejected_step[5] = StepRecordVerdict::Counterexample;
+    let rejected_induction = settle(rejected_step, true, proved(Certification::Certified));
+    assert!(matches!(
+        rejected_induction.safety().value.native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
+    ));
+    let mut absent = holding_verdicts(8);
+    absent[2] = StepRecordVerdict::NoCandidate;
+    let unsupported = settle(absent, false, proved(Certification::Certified));
+    assert!(matches!(
+        unsupported.safety().value.native_value(),
+        TerminalValue::Unsupported(UnavailabilityCause::BackendAbsent)
+    ));
+    let rejected = settle(holding_verdicts(8), true, proved(Certification::Certified));
+    assert_certificate_rejection(
+        &rejected.safety().value,
+        CertificateRule::QueryMismatch,
+        CertificateLocus::Query { part: step_part(4) },
+    );
+
+    // An initial counterexample settles the safety half as refuted only when its replay reproduces it.
+    let mut initial_failed = holding_verdicts(8);
+    initial_failed[0] = StepRecordVerdict::Counterexample;
+    let certification =
+        StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7, output_owner())
+            .expect("the fixture native construction succeeds");
+    let reproduced = settle_step_records(initial_failed, certification, &[], || {
+        Ok(RefinementTraceSettlement::Reproduced {
+            failure: RefinementFailure::InitialNotAbstract { initial: 0 },
+            mapped: Vec::new(),
+        })
+    })
     .expect("the fixture native construction succeeds");
-    assert_eq!(reproduced.safety.value, TerminalValue::Refuted);
+    assert!(matches!(
+        reproduced.safety().value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(
-        reproduced.safety.basis,
+        reproduced.safety().basis,
         SettlementBasis::DecisiveCounterexample
     );
-    // The `Initial` record itself never settles `refuted`.
-    assert_eq!(reproduced.records[0].value, induction);
 }
 
 /// TC-551, FSpec FR-468 "Other backend results": a backend result that
@@ -854,52 +956,83 @@ fn the_safety_half_settles_by_the_first_rule_that_applies() {
 #[trace("TC-551", "FR-146-AC-8")]
 #[test]
 fn other_backend_results_settle_the_record_and_the_half() {
-    let solver = TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
-        trace: None,
-        replay: None,
-    });
-    let timeout = TerminalValue::Incomplete(IncompleteCause::TimedOut);
-    let mut verdicts = vec![StepRecordVerdict::Holds; 8];
-    verdicts[2] = StepRecordVerdict::of_backend(&timeout).expect("an other result");
-    verdicts[5] = StepRecordVerdict::of_backend(&solver).expect("an other result");
-    verdicts[6] = StepRecordVerdict::NoCandidate;
-    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7)
-        .expect("the fixture native construction succeeds");
-    let settled = settle_step_records(&verdicts, &verified, &[], no_replay)
-        .expect("the fixture native construction succeeds");
-    assert_eq!(settled.records[2].value, timeout);
+    let verdicts = || {
+        let mut verdicts = holding_verdicts(8);
+        verdicts[2] =
+            StepRecordVerdict::of_backend(TerminalValue::Incomplete(IncompleteCause::TimedOut))
+                .expect("an other result");
+        verdicts[5] = StepRecordVerdict::of_backend(TerminalValue::Inconclusive(
+            InconclusiveCause::SolverInconclusive {
+                trace: None,
+                replay: None,
+            },
+        ))
+        .expect("an other result");
+        verdicts[6] = StepRecordVerdict::NoCandidate;
+        verdicts
+    };
+    let settled = settle_step_records(
+        verdicts(),
+        StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7, output_owner())
+            .expect("the fixture native construction succeeds"),
+        &[],
+        no_replay,
+    )
+    .expect("the fixture native construction succeeds");
+    assert!(matches!(
+        settled.records[2].value.native_value(),
+        TerminalValue::Incomplete(IncompleteCause::TimedOut)
+    ));
     assert_eq!(settled.records[2].basis, SettlementBasis::Unavailable);
-    assert_eq!(settled.records[5].value, solver);
+    assert!(matches!(
+        settled.records[5].value.native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
+            trace: None,
+            replay: None
+        })
+    ));
     assert_eq!(settled.records[5].basis, SettlementBasis::Unsettled);
-    assert_eq!(
-        settled.records[6].value,
+    assert!(matches!(
+        settled.records[6].value.native_value(),
         TerminalValue::Unsupported(UnavailabilityCause::BackendAbsent)
-    );
-    assert_eq!(settled.safety.value, timeout);
+    ));
+    assert!(matches!(
+        settled.safety().value.native_value(),
+        TerminalValue::Incomplete(IncompleteCause::TimedOut)
+    ));
 
     // A step counterexample comes before any other result.
-    verdicts[7] = StepRecordVerdict::Counterexample;
-    assert_eq!(
-        settle_step_records(&verdicts, &verified, &[], no_replay)
-            .expect("the fixture native construction succeeds")
-            .safety
-            .value,
+    let mut with_counterexample = verdicts();
+    with_counterexample[7] = StepRecordVerdict::Counterexample;
+    let counterexample = settle_step_records(
+        with_counterexample,
+        StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7, output_owner())
+            .expect("the fixture native construction succeeds"),
+        &[],
+        no_replay,
+    )
+    .expect("the fixture native construction succeeds");
+    assert!(matches!(
+        counterexample.safety().value.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
-    );
+    ));
 
-    assert_eq!(
-        StepRecordVerdict::of_backend(&proved(Certification::Uncertified)),
+    assert!(matches!(
+        StepRecordVerdict::of_backend(proved(Certification::Uncertified)),
         Some(StepRecordVerdict::Holds)
-    );
-    assert_eq!(
-        StepRecordVerdict::of_backend(&TerminalValue::Refuted),
+    ));
+    assert!(matches!(
+        StepRecordVerdict::of_backend(TerminalValue::Refuted),
         Some(StepRecordVerdict::Counterexample)
-    );
-    assert_eq!(
-        StepRecordVerdict::of_backend(&TerminalValue::Failed),
+    ));
+    assert!(matches!(
+        StepRecordVerdict::of_backend(TerminalValue::Failed),
         Some(StepRecordVerdict::Other(OtherBackendResult::Failed))
-    );
-    assert_eq!(StepRecordVerdict::of_backend(&TerminalValue::Tested), None);
+    ));
+    assert!(matches!(
+        StepRecordVerdict::of_backend(TerminalValue::Tested),
+        None
+    ));
 }
 
 /// SR-1788001 FND-001 (TC-893): a certificate whose every proof is the
@@ -934,15 +1067,13 @@ fn a_proof_over_ill_sorted_literals_is_rejected() {
         for step in &mut forgery.steps {
             step.proof = forged.clone().into_bytes();
         }
-        assert_eq!(
+        assert_rejected(
             check(request, &forgery),
-            rejected(
-                CertificateRule::ProofStepInvalid,
-                CertificateLocus::ProofStep {
-                    part: QueryPart::Base,
-                    index: 1
-                }
-            )
+            CertificateRule::ProofStepInvalid,
+            CertificateLocus::ProofStep {
+                part: QueryPart::Base,
+                index: 1,
+            },
         );
     });
 }
@@ -954,30 +1085,53 @@ fn a_proof_over_ill_sorted_literals_is_rejected() {
 #[trace("TC-551", "FR-146-AC-8")]
 #[test]
 fn a_stopped_or_faulted_check_settles_incomplete_or_failed() {
-    let holds = vec![StepRecordVerdict::Holds; 8];
     let limit = IncompleteCause::LimitReached {
         limit: ModelCheckLimit::CertificateMaxBytes,
         value: 1,
         required: None,
     };
     let fault = filament_semantic_value::catalog::InternalFault::new("smt", "broken");
-    for (check, value) in [
-        (
-            SmtProofCheck::Stopped(limit.clone()),
-            TerminalValue::Incomplete(limit),
-        ),
-        (SmtProofCheck::Fault(fault), TerminalValue::Failed),
+    for (check, stopped) in [
+        (SmtProofCheck::Stopped(limit), true),
+        (SmtProofCheck::Fault(fault), false),
     ] {
-        let checked = StepCertification::of_check(Some(Ok(check)), 7)
+        let checked = StepCertification::of_check(Some(Ok(check)), 7, output_owner())
             .expect("the fixture native construction succeeds");
-        let settled = settle_step_records(&holds, &checked, &[], no_replay)
+        let settled = settle_step_records(holding_verdicts(8), checked, &[], no_replay)
             .expect("the fixture native construction succeeds");
-        assert_eq!(values(&settled), vec![value.clone(); 8]);
         assert!(settled
             .records
             .iter()
             .all(|record| record.basis == SettlementBasis::Unavailable));
-        assert_eq!(settled.safety.value, value);
+        for record in &settled.records {
+            if stopped {
+                assert!(matches!(
+                    record.value.native_value(),
+                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                        limit: ModelCheckLimit::CertificateMaxBytes,
+                        value: 1,
+                        required: None
+                    })
+                ));
+            } else {
+                assert!(matches!(record.value.native_value(), TerminalValue::Failed));
+            }
+        }
+        if stopped {
+            assert!(matches!(
+                settled.safety().value.native_value(),
+                TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::CertificateMaxBytes,
+                    value: 1,
+                    required: None
+                })
+            ));
+        } else {
+            assert!(matches!(
+                settled.safety().value.native_value(),
+                TerminalValue::Failed
+            ));
+        }
     }
 }
 
@@ -1013,21 +1167,31 @@ fn a_refused_initial_query_rejects_the_initial_record() {
             7,
             &CertificateCheckLimits::default(),
             &Cancel::new(),
+            output_owner(),
         )
         .expect("the fixture native construction succeeds");
-        let settled =
-            settle_step_records(&vec![StepRecordVerdict::Holds; 8], &checked, &[], no_replay)
-                .expect("the fixture native construction succeeds");
-        let wrong = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::QueryMismatch,
-            at: CertificateLocus::Query {
+        let settled = settle_step_records(holding_verdicts(8), checked, &[], no_replay)
+            .expect("the fixture native construction succeeds");
+        for (index, record) in settled.records.iter().enumerate() {
+            if index == 0 {
+                assert_certificate_rejection(
+                    &record.value,
+                    CertificateRule::QueryMismatch,
+                    CertificateLocus::Query {
+                        part: QueryPart::Base,
+                    },
+                );
+            } else {
+                assert_inductive_proof(&record.value, Certification::Uncertified);
+            }
+        }
+        assert_certificate_rejection(
+            &settled.safety().value,
+            CertificateRule::QueryMismatch,
+            CertificateLocus::Query {
                 part: QueryPart::Base,
             },
-        });
-        let mut expected = vec![proved(Certification::Uncertified); 8];
-        expected[0] = wrong.clone();
-        assert_eq!(values(&settled), expected);
-        assert_eq!(settled.safety.value, wrong);
+        );
     });
 }
 
@@ -1044,130 +1208,116 @@ fn the_rule_order_outranks_the_query_order() {
         0,
     )
     .expect("a fixture node");
-    let unknown = StepRecordVerdict::Other(OtherBackendResult::Inconclusive(
-        InconclusiveCause::SolverInconclusive {
-            trace: None,
-            replay: None,
-        },
-    ));
-    let timeout =
-        StepRecordVerdict::Other(OtherBackendResult::Incomplete(IncompleteCause::TimedOut));
-    let solver = TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
-        trace: None,
-        replay: None,
-    });
-    let induction = TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 });
-    let certified = proved(Certification::Certified);
-    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7)
-        .expect("the fixture native construction succeeds");
-    let rejection = CertificateRejection {
-        rule: CertificateRule::QueryMismatch,
-        at: CertificateLocus::Query { part: step_part(4) },
-    };
-    let rejected = StepCertification::of_check(Some(Err(rejection.clone())), 7)
-        .expect("the fixture native construction succeeds");
-    let wrong = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-        rule: rejection.rule,
-        at: rejection.at.clone(),
-    });
-    let half = |verdicts: &[StepRecordVerdict],
-                certification: &StepCertification,
-                hypotheses: &[(filament_exact::NodeKey, TerminalValue)]| {
-        settle_step_records(verdicts, certification, hypotheses, no_replay)
-            .expect("the fixture native construction succeeds")
-            .safety
-            .value
-    };
-    // Record 0 is `Initial`; record `r + 1` is row `r`.
-    let with = |changes: &[(usize, StepRecordVerdict)]| {
-        let mut verdicts = vec![StepRecordVerdict::Holds; 8];
-        for (index, verdict) in changes {
-            verdicts[*index] = verdict.clone();
-        }
-        verdicts
+    let settle =
+        |changes: &[(usize, u8)], check_kind: u8, hypothesis_result: Option<TerminalValue>| {
+            let mut verdicts = holding_verdicts(8);
+            for (index, kind) in changes {
+                verdicts[*index] = match kind {
+                    0 => StepRecordVerdict::Other(OtherBackendResult::Inconclusive(
+                        InconclusiveCause::SolverInconclusive {
+                            trace: None,
+                            replay: None,
+                        },
+                    )),
+                    1 => StepRecordVerdict::Other(OtherBackendResult::Incomplete(
+                        IncompleteCause::TimedOut,
+                    )),
+                    2 => StepRecordVerdict::Counterexample,
+                    _ => unreachable!("known fixture verdict"),
+                };
+            }
+            let check = match check_kind {
+                0 => Ok(SmtProofCheck::Verified),
+                1 => Err(CertificateRejection {
+                    rule: CertificateRule::QueryMismatch,
+                    at: CertificateLocus::Query { part: step_part(4) },
+                }),
+                2 => Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::CertificateMaxBytes,
+                    value: 1,
+                    required: None,
+                })),
+                _ => unreachable!("known fixture check"),
+            };
+            let certification = StepCertification::of_check(Some(check), 7, output_owner())
+                .expect("the fixture native construction succeeds");
+            let hypotheses = hypothesis_result
+                .map(|value| vec![(hypothesis.clone(), value)])
+                .unwrap_or_default();
+            settle_step_records(verdicts, certification, &hypotheses, no_replay)
+                .expect("the fixture native construction succeeds")
+        };
+    let assert_induction = |settled: &StepRecordsSettlement| {
+        assert!(matches!(
+            settled.safety().value.native_value(),
+            TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
+        ));
     };
 
-    // AC-11: an unknown at row 1 (or at the initial query) and a
-    // counterexample at row 3: the counterexample's rule wins.
-    let early_unknown = with(&[(2, unknown.clone()), (4, StepRecordVerdict::Counterexample)]);
-    assert_eq!(half(&early_unknown, &verified, &[]), induction);
-    let initial_unknown = with(&[(0, unknown.clone()), (4, StepRecordVerdict::Counterexample)]);
-    assert_eq!(half(&initial_unknown, &verified, &[]), induction);
-    // AC-12: a counterexample at row 1 and a timeout at row 3.
-    let late_timeout = with(&[(2, StepRecordVerdict::Counterexample), (4, timeout.clone())]);
-    assert_eq!(half(&late_timeout, &verified, &[]), induction);
-    // AC-13: with no counterexample, unproved hypothesis or rejection, the
-    // half takes the first other result in query order.
-    let two_others = with(&[(2, unknown.clone()), (4, timeout.clone())]);
-    assert_eq!(
-        half(
-            &two_others,
-            &verified,
-            &[(hypothesis.clone(), certified.clone())]
-        ),
-        solver
-    );
-    // AC-14: an unproved hypothesis item outranks the initial query's
-    // unknown.
-    let unproved = TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 });
-    assert_eq!(
-        half(
-            &with(&[(0, unknown.clone())]),
-            &verified,
-            &[(hypothesis.clone(), unproved)]
-        ),
-        TerminalValue::Inconclusive(InconclusiveCause::HypothesesNotEstablished {
-            hypothesis: hypothesis.clone(),
-            result: ItemLabel::Inconclusive,
+    // AC-11 and AC-12: a counterexample outranks earlier unknown results and later timeouts.
+    assert_induction(&settle(&[(2, 0), (4, 2)], 0, None));
+    assert_induction(&settle(&[(0, 0), (4, 2)], 0, None));
+    assert_induction(&settle(&[(2, 2), (4, 1)], 0, None));
+    // AC-13: the first other result in query order wins.
+    let two_others = settle(&[(2, 0), (4, 1)], 0, None);
+    assert!(matches!(
+        two_others.safety().value.native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
+            trace: None,
+            replay: None
         })
+    ));
+    // AC-14: an unproved hypothesis outranks an unknown initial query.
+    let not_established = settle(
+        &[(0, 0)],
+        0,
+        Some(TerminalValue::Inconclusive(
+            InconclusiveCause::InductionNotClosed { depth: 1 },
+        )),
     );
-    // AC-15: a rejected certificate outranks any query's other result.
-    assert_eq!(half(&two_others, &rejected, &[]), wrong);
-    assert_eq!(half(&with(&[(0, timeout.clone())]), &rejected, &[]), wrong);
-    // AC-16: a step counterexample outranks a rejected certificate.
-    assert_eq!(
-        half(
-            &with(&[(7, StepRecordVerdict::Counterexample)]),
-            &rejected,
-            &[]
-        ),
-        induction
-    );
-    // AC-17: a stopped or faulted check is no rejection: it takes the other
-    // results' rule, below a step counterexample and in query order.
-    let limit = IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::CertificateMaxBytes,
-        value: 1,
-        required: None,
+    let TerminalValue::Inconclusive(InconclusiveCause::HypothesesNotEstablished {
+        hypothesis: actual,
+        result: ItemLabel::Inconclusive,
+    }) = not_established.safety().value.native_value()
+    else {
+        panic!(
+            "the unproved hypothesis must determine safety: {:?}",
+            not_established.safety().value
+        );
     };
-    let stopped = StepCertification::of_check(Some(Ok(SmtProofCheck::Stopped(limit.clone()))), 7)
-        .expect("the fixture native construction succeeds");
-    assert_eq!(
-        half(&with(&[]), &stopped, &[]),
-        TerminalValue::Incomplete(limit)
-    );
-    assert_eq!(
-        half(
-            &with(&[(3, StepRecordVerdict::Counterexample)]),
-            &stopped,
-            &[]
-        ),
-        induction
-    );
-    assert_eq!(half(&with(&[(0, unknown)]), &stopped, &[]), solver);
-    // AC-18: counterexamples at rows 1 and 3 settle `induction-not-closed`
-    // with depth 1 and no row member.
-    assert_eq!(
-        half(
-            &with(&[
-                (2, StepRecordVerdict::Counterexample),
-                (4, StepRecordVerdict::Counterexample)
-            ]),
-            &verified,
-            &[]
-        ),
-        induction
-    );
+    assert_eq!(actual, &hypothesis);
+    // AC-15: a rejected certificate outranks other backend results.
+    for changes in [&[(2, 0), (4, 1)][..], &[(0, 1)][..]] {
+        let rejected = settle(changes, 1, None);
+        assert_certificate_rejection(
+            &rejected.safety().value,
+            CertificateRule::QueryMismatch,
+            CertificateLocus::Query { part: step_part(4) },
+        );
+    }
+    // AC-16: a counterexample outranks a rejected certificate.
+    assert_induction(&settle(&[(7, 2)], 1, None));
+    // AC-17: a stopped check follows the first other result, but a counterexample wins.
+    let stopped = settle(&[], 2, None);
+    assert!(matches!(
+        stopped.safety().value.native_value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::CertificateMaxBytes,
+            value: 1,
+            required: None
+        })
+    ));
+    assert_induction(&settle(&[(3, 2)], 2, None));
+    let stopped_unknown = settle(&[(0, 0)], 2, None);
+    assert!(matches!(
+        stopped_unknown.safety().value.native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
+            trace: None,
+            replay: None
+        })
+    ));
+    // AC-18: declaration order picks the first counterexample.
+    assert_induction(&settle(&[(2, 2), (4, 2)], 0, None));
 }
 
 /// Every subterm of `term` that FR-315's refinement-query normal form

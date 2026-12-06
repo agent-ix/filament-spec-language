@@ -16,17 +16,19 @@
 use filament_exact::Cancel;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_package::TemporalClockSelection;
 use fsl_semantics::check::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
 
+use crate::certificate::closure::TemporalCertificateCheck;
 use crate::certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
 use crate::execute::ReplayRefusal;
 use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
-use crate::model_check::settle::{Execution, ResultLabel, Row, Truth};
+use crate::model_check::settle::{Execution, ModelCheckSettlementError, ResultLabel, Row, Truth};
 use crate::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
     WitnessSource,
@@ -37,7 +39,7 @@ use crate::proof_result::{
 use crate::result::DisagreementCause;
 
 /// How the replay of a state-graph outcome's evidence settled (FR-170).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum GraphReplaySettlement {
     /// `reproduced-with-evaluated-witness`: the evidence re-executed and
     /// every predicate it claims evaluated as claimed.
@@ -50,7 +52,7 @@ pub enum GraphReplaySettlement {
 
 /// The result of replaying a state-graph outcome's evidence: the settlement
 /// it was settled to.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct GraphReplayResult {
     /// The settlement.
     pub settlement: GraphReplaySettlement,
@@ -82,7 +84,7 @@ pub struct StateGraphMethod {
 }
 
 /// One state-graph item instance's terminal record (FR-169 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StateGraphRecord {
     /// The terminal value.
     pub value: TerminalValue,
@@ -130,16 +132,75 @@ pub struct StateGraphRecord {
 ///
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
+/// Certificate retention uses the caller's request output admission.
+/// A retention denial preserves the original rejection and admission failure.
+/// The returned instance keeps the original evidence on both success and
+/// failure; sharing a native stopped end never replaces its original cause.
+/// Replay borrows this same output owner only for the callback invocation.
 #[implements("FR-169-AC-19", "FR-160-AC-2")]
+#[implements("FR-169-AC-4", "FR-169-AC-8")]
+#[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
+#[allow(
+    clippy::result_large_err,
+    reason = "Return the original native evidence instance on every settlement failure"
+)]
 pub fn settle_state_graph(
+    instance: StateGraphInstanceOutcome,
+    method: &StateGraphMethod,
+    subject: &ModelSubject<'_>,
+    claim: &CheckedStateGraphClaim,
+    temporal_clock_selections: &[TemporalClockSelection],
+    output: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+    ) -> Result<GraphReplayResult, ReplayRefusal>,
+) -> Result<
+    (StateGraphRecord, StateGraphInstanceOutcome),
+    (StateGraphInstanceOutcome, ModelCheckSettlementError),
+> {
+    let instance = instance
+        .try_into_shared_end(output)
+        .map_err(|(instance, failure)| {
+            (
+                instance,
+                ModelCheckSettlementError::RunEndAdmission { failure },
+            )
+        })?;
+    let result = settle_shared_state_graph(
+        &instance,
+        method,
+        subject,
+        claim,
+        temporal_clock_selections,
+        output,
+        cancel,
+        replay,
+    );
+    match result {
+        Ok(record) => Ok((record, instance)),
+        Err(error) => Err((instance, error)),
+    }
+}
+
+/// Settle borrowed evidence whose stopped run end has already been admitted.
+#[implements("FR-169-AC-19", "FR-160-AC-2", "FR-169-AC-4", "FR-169-AC-8")]
+#[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
+fn settle_shared_state_graph(
     instance: &StateGraphInstanceOutcome,
     method: &StateGraphMethod,
     subject: &ModelSubject<'_>,
     claim: &CheckedStateGraphClaim,
     temporal_clock_selections: &[TemporalClockSelection],
+    output: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
-) -> Result<StateGraphRecord, fsl_eval::simulation::ExpansionStop> {
+    replay: impl FnOnce(
+        &StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+    ) -> Result<GraphReplayResult, ReplayRefusal>,
+) -> Result<StateGraphRecord, ModelCheckSettlementError> {
+    let walks_stopped = instance.walks_stopped;
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no
     // root is a fault of the request. The item settles `Failed` (or
@@ -153,14 +214,14 @@ pub fn settle_state_graph(
     // recompiled declaration to compare it with.
     match subject.simulation.source_package() {
         None if subject.simulation.input.admitted_package().is_some() => {}
-        None => return Ok(record_of(Row::failed(), instance, method, None, None)),
+        None => return Ok(record_of(Row::failed(), walks_stopped, method, None, None)),
         Some(package) => {
             let held = package
                 .graph()
                 .state_graph_claim(claim.name())
                 .is_some_and(|own| own.occurrence() == claim.occurrence());
             if !held {
-                return Ok(record_of(Row::failed(), instance, method, None, None));
+                return Ok(record_of(Row::failed(), walks_stopped, method, None, None));
             }
             if let Err(refusal) = StateGraphIdentity::resolve_for_run(
                 &subject.simulation,
@@ -191,7 +252,7 @@ pub fn settle_state_graph(
                     | ClauseRootRefusal::Unresolved(_)
                     | ClauseRootRefusal::Package(_) => Row::failed(),
                 };
-                return Ok(record_of(row, instance, method, None, None));
+                return Ok(record_of(row, walks_stopped, method, None, None));
             }
         }
     }
@@ -201,7 +262,7 @@ pub fn settle_state_graph(
     let Some(checked) =
         super::settle::checked_subject(&subject.simulation, subject.proof_bounds.clone())
     else {
-        return Ok(record_of(Row::failed(), instance, method, None, None));
+        return Ok(record_of(Row::failed(), walks_stopped, method, None, None));
     };
     let check = Certified {
         request: StateGraphCertificateRequest {
@@ -227,17 +288,19 @@ pub fn settle_state_graph(
             witnesses: Some(paths),
             ..
         } if !one_per_initial(paths, initial) => Row::failed(),
-        StateGraphOutcome::Witnessed { paths, certificate } => check.row(certificate, || {
-            replayed(replay(instance), || {
-                Row::proved(
-                    ProofBasis::Witness {
-                        sources: sources(paths),
-                    },
-                    SettlementBasis::DecisiveWitness,
-                )
-            })
-        })?,
-        StateGraphOutcome::Holds { certificate } => check.row(certificate, || {
+        StateGraphOutcome::Witnessed { paths, certificate } => {
+            check.row(certificate, output, |output| {
+                replayed(replay(instance, output), || {
+                    Row::proved(
+                        ProofBasis::Witness {
+                            sources: sources(paths),
+                        },
+                        SettlementBasis::DecisiveWitness,
+                    )
+                })
+            })?
+        }
+        StateGraphOutcome::Holds { certificate } => check.row(certificate, output, |_| {
             Ok(if method.state_constraint {
                 Row::proof(
                     ProofBasis::Exhaustive,
@@ -251,7 +314,7 @@ pub fn settle_state_graph(
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: Some(_),
-        } => replayed(replay(instance), || {
+        } => replayed(replay(instance, output), || {
             Row::proof(
                 ProofBasis::Reduced {
                     reductions: reductions.clone(),
@@ -289,36 +352,49 @@ pub fn settle_state_graph(
             paths,
             end: run_end,
             ..
-        } => replayed(replay(instance), || {
-            // Only a `WellDefinednessUnchecked` record states the run's end
-            // and the limit that stopped it.
-            end = Some(run_end.clone());
-            Row {
-                limit_reached: match run_end {
-                    RunEnd::Stopped { limit, .. } => *limit,
+        } => {
+            let replay_result = replay(instance, output);
+            replayed(replay_result, || {
+                let limit_reached = match &run_end {
+                    RunEnd::StoppedShared { limit, .. } => *limit,
                     RunEnd::Completed => None,
-                },
-                ..Row::inconclusive(InconclusiveCause::WellDefinednessUnchecked {
-                    sources: sources(paths),
-                })
-            }
-        })?,
-        StateGraphOutcome::Trapped { .. } => replayed(replay(instance), || {
+                    RunEnd::Stopped { .. } => {
+                        unreachable!("the owned entry normalizes native run ends")
+                    }
+                };
+                // Only a `WellDefinednessUnchecked` record states the run's end
+                // and the limit that stopped it.
+                end = Some(shared_end(run_end));
+                Row {
+                    limit_reached,
+                    ..Row::inconclusive(InconclusiveCause::WellDefinednessUnchecked {
+                        sources: sources(paths),
+                    })
+                }
+            })?
+        }
+        StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output), || {
             Row::refuted(SettlementBasis::ClosedScope)
         })?,
-        StateGraphOutcome::PathPair { .. } => replayed(replay(instance), || {
+        StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output), || {
             Row::refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::Undefined {
             undefined: found, ..
-        } => replayed(replay(instance), || {
+        } => replayed(replay(instance, output), || {
             undefined = Some(found.clone());
             Row::refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::NoDecision {
-            end: RunEnd::Stopped { cause, limit },
+            end: RunEnd::StoppedShared { cause, limit },
             ..
-        } => Row::stopped_run(cause.clone(), *limit),
+        } => Row::stopped_shared_run(cause, *limit),
+        StateGraphOutcome::NoDecision {
+            end: RunEnd::Stopped { .. },
+            ..
+        } => {
+            unreachable!("the owned entry normalizes native run ends")
+        }
         StateGraphOutcome::NoDecision {
             end: RunEnd::Completed,
             open,
@@ -348,14 +424,27 @@ pub fn settle_state_graph(
         StateGraphOutcome::NoInitialState => Row::inconclusive(InconclusiveCause::NoInitialState),
         StateGraphOutcome::NoInstance => Row::inconclusive(InconclusiveCause::NoInstance),
     };
-    Ok(record_of(row, instance, method, end, undefined))
+    Ok(record_of(row, walks_stopped, method, end, undefined))
+}
+
+/// Forward only the handle of a run end normalized by the owned entry.
+#[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+fn shared_end(end: &RunEnd) -> RunEnd {
+    match end {
+        RunEnd::Completed => RunEnd::Completed,
+        RunEnd::StoppedShared { cause, limit } => RunEnd::StoppedShared {
+            cause: std::sync::Arc::clone(cause),
+            limit: *limit,
+        },
+        RunEnd::Stopped { .. } => unreachable!("the owned entry normalizes native run ends"),
+    }
 }
 
 /// `row` as the terminal record of `instance` under `method`.
 #[implements("FR-621-AC-25")]
 fn record_of(
     row: Row,
-    instance: &StateGraphInstanceOutcome,
+    walks_stopped: u64,
     method: &StateGraphMethod,
     end: Option<RunEnd>,
     undefined: Option<GraphUndefined>,
@@ -373,7 +462,7 @@ fn record_of(
         limit_reached: row.limit_reached,
         seed: method.seed,
         witness_samples: method.limits.witness_samples,
-        walks_stopped: instance.walks_stopped,
+        walks_stopped,
         end,
         undefined,
     }
@@ -389,24 +478,32 @@ struct Certified<'r, 'a> {
 impl Certified<'_, '_> {
     /// `accepted`'s row when the core accepts `certificate`; the check's row
     /// otherwise.
+    #[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
     fn row(
         &self,
         certificate: &StateGraphCertificate,
-        accepted: impl FnOnce() -> Result<Row, fsl_eval::simulation::ExpansionStop>,
-    ) -> Result<Row, fsl_eval::simulation::ExpansionStop> {
-        Row::of_check(
-            check_state_graph(&self.request, certificate, self.limits, self.cancel),
-            accepted,
-        )
+        output: &mut OutputAdmission,
+        accepted: impl FnOnce(&mut OutputAdmission) -> Result<Row, ModelCheckSettlementError>,
+    ) -> Result<Row, ModelCheckSettlementError> {
+        let checked = check_state_graph(&self.request, certificate, self.limits, self.cancel);
+        match checked {
+            Ok(TemporalCertificateCheck::Accepted) => accepted(output),
+            checked => Row::of_check(
+                checked,
+                || unreachable!("the accepted check already invoked its callback"),
+                output,
+            ),
+        }
     }
 }
 
 /// The row of a replay `result`: `reproduced`'s when it reproduced the
 /// evidence.
+#[implements("FSpec-FR-331-AC-87")]
 fn replayed(
     result: Result<GraphReplayResult, ReplayRefusal>,
     reproduced: impl FnOnce() -> Row,
-) -> Result<Row, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Row, ModelCheckSettlementError> {
     Ok(match result {
         Ok(GraphReplayResult { settlement, .. }) => match settlement {
             GraphReplaySettlement::Reproduced => reproduced(),
@@ -422,7 +519,7 @@ fn replayed(
                 Some(reached),
             ),
         },
-        Err(refusal) => Row::refused(&refusal)?,
+        Err(refusal) => Row::refused(refusal)?,
     })
 }
 
@@ -438,4 +535,145 @@ fn one_per_initial(paths: &[GraphWitness], initial: usize) -> bool {
         && paths.iter().enumerate().all(|(index, witness)| {
             usize::try_from(witness.path.initial).is_ok_and(|at| at == index)
         })
+}
+
+#[cfg(test)]
+mod stop_custody_tests {
+    use super::*;
+    use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+    fn shared_family_stop_keeps_the_same_source_in_evidence_and_terminal_row() {
+        let native = Box::new(SemanticIncomplete {
+            code: "semantic_incomplete".to_owned(),
+            cause: "missing-value".to_owned(),
+            fields: IncompleteFields::Projected(None),
+            occurrence_index: Some(2),
+            value_path: None,
+            source: None,
+        });
+        let original = std::ptr::from_ref(native.as_ref());
+        let cause = Arc::new(IncompleteCause::FamilySemanticIncomplete(native));
+        let end = RunEnd::StoppedShared {
+            cause: Arc::clone(&cause),
+            limit: None,
+        };
+        let forwarded = shared_end(&end);
+        let RunEnd::StoppedShared {
+            cause: held,
+            limit: None,
+        } = forwarded
+        else {
+            panic!("evidence forwards the existing stop handle")
+        };
+        assert!(Arc::ptr_eq(&cause, &held));
+        let row = Row::stopped_shared_run(&cause, None);
+        assert_eq!(row.label, ResultLabel::Failed);
+        assert_eq!(row.execution, Execution::ResourceIncomplete);
+        assert_eq!(row.truth, Truth::Unavailable);
+        assert_eq!(row.basis, SettlementBasis::Unavailable);
+        assert_eq!(row.limit_reached, None);
+        let TerminalValue::IncompleteShared(terminal) = row.value.native_value() else {
+            panic!("family incompleteness forwards the source instead of reconstructing it")
+        };
+        assert!(Arc::ptr_eq(terminal, &held));
+        let IncompleteCause::FamilySemanticIncomplete(native) = terminal.as_ref() else {
+            panic!("the original native family payload remains intact")
+        };
+        assert!(std::ptr::eq(native.as_ref(), original));
+    }
+
+    #[test]
+    #[trace("FR-169-AC-8")]
+    fn terminal_limit_projection_leaves_the_original_run_cause_unchanged() {
+        let cause = Arc::new(IncompleteCause::ResourceExhausted);
+        let reached = ReachedLimit {
+            limit: crate::ModelCheckLimit::MaxStates,
+            value: 3,
+        };
+        let row = Row::stopped_shared_run(&cause, Some(reached));
+        assert_eq!(row.limit_reached, Some(reached));
+        assert!(matches!(
+            row.value.native_value(),
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: crate::ModelCheckLimit::MaxStates,
+                value: 3,
+                required: None,
+            })
+        ));
+        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        let row = Row::stopped_shared_run(&cause, None);
+        let TerminalValue::IncompleteShared(terminal) = row.value.native_value() else {
+            panic!("an unnamed resource stop preserves its original shared source")
+        };
+        assert!(Arc::ptr_eq(&cause, terminal));
+    }
+}
+
+#[cfg(test)]
+mod replay_refusal_tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn replay_materialization_refusals_keep_the_original_typed_source() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let work = output.admit_work(1).unwrap_err();
+        let bytes = output.admit_output_materialization(1).unwrap_err();
+        for (refusal, admission, requested) in [
+            (ReplayRefusal::OutputAdmission(work), Some(work), None),
+            (ReplayRefusal::OutputAdmission(bytes), Some(bytes), None),
+            (
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 17 },
+                None,
+                Some(17),
+            ),
+            (
+                ReplayRefusal::ReplayMaterializationReservationSizeOverflow,
+                None,
+                None,
+            ),
+        ] {
+            let Err(error) = replayed(Err(refusal), || {
+                panic!("a refused replay cannot reproduce evidence")
+            }) else {
+                panic!("materialization refusal must not become a terminal verdict")
+            };
+            assert_eq!(error.admission_failure().copied(), admission);
+            assert_eq!(error.native_allocation_requested(), requested);
+            match error.replay_refusal() {
+                Some(ReplayRefusal::OutputAdmission(failure)) => {
+                    assert_eq!(Some(*failure), admission);
+                    assert!(matches!(
+                        failure,
+                        OutputAdmissionFailure::Work {
+                            limit: 0,
+                            consumed: 0,
+                            requested: 1
+                        } | OutputAdmissionFailure::OutputBytes {
+                            limit: 0,
+                            consumed: 0,
+                            requested: 1
+                        }
+                    ));
+                }
+                Some(ReplayRefusal::ReplayMaterializationHostAllocationFailed {
+                    requested: original,
+                }) => assert_eq!(Some(*original), requested),
+                Some(ReplayRefusal::ReplayMaterializationReservationSizeOverflow) => {
+                    assert!(admission.is_none());
+                    assert!(requested.is_none());
+                }
+                _ => panic!("the exact original refusal variant must survive graph settlement"),
+            }
+        }
+    }
 }

@@ -509,10 +509,10 @@ fn the_lowering_refuses_successors_past_a_deadline_miss() {
         &action(TaskTransitionAction::DeadlineMiss, "x"),
     );
     assert!(location.control().missed);
-    assert_eq!(
-        automaton.successors(&location).err(),
-        Some(TaskAutomatonRefusal::PostMiss)
-    );
+    assert!(matches!(
+        automaton.successors(&location),
+        Err(TaskAutomatonRefusal::PostMiss)
+    ));
     let info = automaton.location_info(&location).expect("miss info");
     assert!(info.time_stopped, "a miss location stops time");
 }
@@ -539,12 +539,12 @@ fn dual_wcet_mode_switch_is_not_certified() {
         Err(CertificationRefusal::DualWcetModeSwitch)
     );
     let (initial, _) = automaton.initial().expect("initial").remove(0);
-    assert_eq!(
-        automaton.successors(&initial).err(),
-        Some(TaskAutomatonRefusal::Uncertified(
+    assert!(matches!(
+        automaton.successors(&initial),
+        Err(TaskAutomatonRefusal::Uncertified(
             CertificationRefusal::DualWcetModeSwitch
         ))
-    );
+    ));
 }
 
 /// FR-418 ruling U7 (lowering data, not yet a certificate check): the lowering is data in FR-418 clock order, with the
@@ -633,14 +633,12 @@ fn jitter_lowers_to_a_pending_phase_and_a_release_edge() {
         Err(CertificationRefusal::Jitter),
         "v1 certification is jitter-free"
     );
-    assert_eq!(
-        TaskAutomaton::new(&product)
-            .successors(&automaton.initial().expect("initial").remove(0).0)
-            .err(),
-        Some(TaskAutomatonRefusal::Uncertified(
+    assert!(matches!(
+        TaskAutomaton::new(&product).successors(&automaton.initial().expect("initial").remove(0).0),
+        Err(TaskAutomatonRefusal::Uncertified(
             CertificationRefusal::Jitter
         ))
-    );
+    ));
     let (location, v) = automaton.initial().expect("initial").remove(0);
     let successors = automaton.successors(&location).expect("successors");
     let activate = successors

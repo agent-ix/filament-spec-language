@@ -840,6 +840,7 @@ fn whole_or_lower_part(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1043-AC-7")]
 fn enumerate(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -882,7 +883,7 @@ fn enumerate(
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause))
                 }
                 PredicateReading::Refused(outcome) => Err(ProbabilityDocumentError::Build(
-                    Box::new(crate::ExactProbBuildIssue::Predicate(outcome)),
+                    Box::new(crate::ExactProbBuildIssue::PredicateShared(outcome)),
                 )),
             })
             .collect()
@@ -3009,6 +3010,7 @@ impl MeasurePayoffKind {
     /// # Errors
     /// Unsupported shape, undefined/refused predicates, or actual caller stops.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-1043-AC-7")]
     pub fn initial_control(
         self,
         system: &ModelSystem<'_>,
@@ -3047,7 +3049,7 @@ impl MeasurePayoffKind {
                 PredicateReading::True => Ok(true),
                 PredicateReading::False => Ok(false),
                 PredicateReading::Refused(outcome) => Err(ProbabilityDocumentError::Build(
-                    Box::new(crate::ExactProbBuildIssue::Predicate(outcome)),
+                    Box::new(crate::ExactProbBuildIssue::PredicateShared(outcome)),
                 )),
                 PredicateReading::Undefined { cause, .. } => {
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause))
@@ -3484,7 +3486,7 @@ mod deep_conditional_tests {
                 }
                 let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
                 let result = validate_ranges(&document, &Cancel::new(), &mut meter);
-                assert_eq!(result, Ok(()));
+                assert_eq!((result).unwrap(), ());
             })
             .expect("the thread starts")
             .join()

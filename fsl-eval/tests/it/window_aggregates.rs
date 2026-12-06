@@ -9,7 +9,7 @@ use filament_exact::{
     LimitKind, Meter, ObjectId, ObjectReference, Presence, Rational, RationalDomain, ScalarLimits,
     Undefined, Value, ValueType,
 };
-use filament_semantic_value::catalog::{Category, InternalFault};
+use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::{
     FieldDeclaration, ObjectTypeDeclaration, TypeEnvironment,
@@ -152,6 +152,14 @@ fn truth(reading: Result<AtomReading, LetterStop>) -> bool {
     }
 }
 
+fn assert_fault<T: std::fmt::Debug>(result: Result<T, LetterStop>, expected: &'static str) {
+    let LetterStop::Fault(fault) = result.expect_err("the source call refuses") else {
+        panic!("the source call returns its fault variant")
+    };
+    assert_eq!(fault.stage(), "temporal.observed-window");
+    assert_eq!(fault.invariant(), expected);
+}
+
 /// Twenty responses, one second apart, with latencies of 1 ms but for the
 /// last two, 6 and 7 ms. Values are in milliseconds, or in seconds when
 /// `unit` is 1000.
@@ -262,13 +270,13 @@ fn an_event_position_window_with_a_nearest_offset_skips_the_newest_positions() {
 
     let mut rows = Rows::values(&[1; 6]);
     assert_eq!(
-        read(&atom, &trace, &mut rows, UNLIMITED, 1),
-        Ok(AtomReading::Undefined(UndefinedCause::InsufficientData(
+        read(&atom, &trace, &mut rows, UNLIMITED, 1).expect("the empty window is readable"),
+        AtomReading::Undefined(UndefinedCause::InsufficientData(
             InsufficientData {
                 count: 0,
                 min_count: 1
             }
-        )))
+        ))
     );
     assert!(rows.visited.is_empty());
 }
@@ -354,13 +362,14 @@ fn a_sparse_window_is_undefined_with_insufficient_data() {
         vec![false; 6],
     );
     assert_eq!(
-        read(&atom, &WindowTrace::positions(6), &mut rows, UNLIMITED, 5),
-        Ok(AtomReading::Undefined(UndefinedCause::InsufficientData(
+        read(&atom, &WindowTrace::positions(6), &mut rows, UNLIMITED, 5)
+            .expect("the sparse window is readable"),
+        AtomReading::Undefined(UndefinedCause::InsufficientData(
             InsufficientData {
                 count: 3,
                 min_count: 5
             }
-        )))
+        ))
     );
 }
 
@@ -383,15 +392,17 @@ fn a_window_one_value_over_the_limit_stops() {
         10,
         9
     )));
-    assert_eq!(
-        read(&atom, &trace, &mut Rows::values(&[1; 20]), 10, 10),
-        Err(LetterStop::WindowLimit(WindowLimitReached {
+    let stop = read(&atom, &trace, &mut Rows::values(&[1; 20]), 10, 10)
+        .expect_err("the window at position 10 exceeds the limit");
+    assert!(matches!(
+        stop,
+        LetterStop::WindowLimit(record) if record == WindowLimitReached {
             limit: 10,
             value: 11,
             setting: "monitor.max_window_values",
             position: TemporalPosition::new(10),
-        }))
-    );
+        }
+    ));
     assert_eq!(MAX_WINDOW_VALUES_SETTING, "monitor.max_window_values");
     assert_eq!(DEFAULT_MAX_WINDOW_VALUES, 1_048_576);
 }
@@ -465,20 +476,20 @@ fn an_exhausted_budget_stops_the_aggregate_without_a_value() {
 #[test]
 fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
     let positions = || PastWindow::Positions { a: 0, b: 3 };
-    assert_eq!(
+    assert!(matches!(
         AggregateTerm::new(AggregateKind::Quantile(whole(1)), positions(), 1),
         Err(TermRefusal::QuantileOutOfRange)
-    );
+    ));
     for kind in [
         AggregateKind::Min,
         AggregateKind::Max,
         AggregateKind::Fraction,
         AggregateKind::Quantile(ratio(1, 2)),
     ] {
-        assert_eq!(
+        assert!(matches!(
             AggregateTerm::new(kind, positions(), 0),
             Err(TermRefusal::ZeroMinCount)
-        );
+        ));
     }
     for kind in [AggregateKind::Count, AggregateKind::Sum] {
         assert!(AggregateTerm::new(kind, positions(), 0).is_ok());
@@ -491,29 +502,29 @@ fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
 #[test]
 fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
     let positions = || PastWindow::Positions { a: 0, b: 3 };
-    assert_eq!(
+    assert!(matches!(
         AggregateTerm::new(AggregateKind::Quantile(whole(0)), positions(), 1),
         Err(TermRefusal::QuantileOutOfRange)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         AggregateTerm::new(
             AggregateKind::Count,
             PastWindow::Positions { a: 4, b: 3 },
             1
         ),
         Err(TermRefusal::EmptyWindow)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         AggregateTerm::new(AggregateKind::Count, seconds(-1, 3), 1),
         Err(TermRefusal::NegativeDuration)
-    );
+    ));
 
     let atom = AggregateAtom::new(
         term(AggregateKind::Count, seconds(0, 300), 1),
         ComparisonOperator::LessOrEqual,
         whole(1),
     );
-    assert_eq!(
+    assert!(matches!(
         read(
             &atom,
             &WindowTrace::positions(2),
@@ -522,12 +533,12 @@ fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
             1
         ),
         Err(LetterStop::Window(WindowRefusal::WindowKindMismatch))
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         WindowTrace::timed(vec![whole(2), whole(1)]),
         Err(WindowRefusal::TimestampsDecrease)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         read(
             &atom,
             &WindowTrace::positions(2),
@@ -538,7 +549,7 @@ fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
         Err(LetterStop::Window(WindowRefusal::OutsideTrace {
             position: 2
         }))
-    );
+    ));
 }
 
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -675,7 +686,7 @@ fn the_temporal_layer_reads_the_aggregate_as_a_boolean_signal() {
         whole(1),
     );
     let (outcome, readings) = settle(&errors_at_most_one, vec![true, false, false, false]);
-    assert_eq!(outcome, TemporalOutcome::Holds);
+    assert!(matches!(outcome, TemporalOutcome::Holds));
     assert!(readings
         .iter()
         .all(|reading| matches!(reading, AtomReading::True | AtomReading::False)));
@@ -683,12 +694,10 @@ fn the_temporal_layer_reads_the_aggregate_as_a_boolean_signal() {
     // Two errors inside the window falsify the atom at position 1, and the
     // clause is violated at its activation, position 0.
     let (outcome, _) = settle(&errors_at_most_one, vec![true, true, false, false]);
-    assert_eq!(
-        outcome,
-        TemporalOutcome::Violated {
-            at: TemporalPosition::new(0)
-        }
-    );
+    let TemporalOutcome::Violated { at } = outcome else {
+        panic!("the clause is violated at its activation")
+    };
+    assert_eq!(at, TemporalPosition::new(0));
 }
 
 /// FR-194-AC-3: too few values settle as a distinct insufficient-data result.
@@ -751,20 +760,23 @@ fn a_window_over_the_limit_settles_the_run_with_the_limit_record() {
     );
     // The window at position 2 holds 3 values, one more than the limit 2.
     let (outcome, _) = run(&count, vec![true; 20], 2, SCALAR_LIMITS_UNLIMITED);
+    let TemporalOutcome::WindowLimitReached(limit) = &outcome else {
+        panic!("the oversized window reaches its configured limit")
+    };
     assert_eq!(
-        outcome,
-        TemporalOutcome::WindowLimitReached(WindowLimitReached {
+        *limit,
+        WindowLimitReached {
             limit: 2,
             value: 3,
             setting: "monitor.max_window_values",
             position: TemporalPosition::new(2),
-        })
+        }
     );
     assert_eq!(outcome.category(), Category::Incomplete);
 
     // A limit that admits every window the clause reads does not stop it.
     let (outcome, _) = run(&count, vec![true; 20], 20, SCALAR_LIMITS_UNLIMITED);
-    assert_eq!(outcome, TemporalOutcome::Holds);
+    assert!(matches!(outcome, TemporalOutcome::Holds));
 
     let (outcome, _) = run(
         &count,
@@ -1001,13 +1013,14 @@ fn an_undefined_value_filter_or_predicate_stops_the_window_at_its_first_position
         &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
     )
     .expect("the trace is readable");
-    assert_eq!(
-        outcome,
-        TemporalOutcome::Undefined(UndefinedEvaluation {
-            at: TemporalPosition::new(2),
-            cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
-        })
-    );
+    let TemporalOutcome::Undefined(undefined) = &outcome else {
+        panic!("the sum is undefined at the zero divisor")
+    };
+    assert_eq!(undefined.at, TemporalPosition::new(2));
+    assert!(matches!(
+        &undefined.cause,
+        UndefinedCause::Kernel(Undefined::DivisionByZero)
+    ));
     assert_eq!(outcome.category(), Category::Violation);
 
     // At position 3 the atom is undefined, not the sum 10.5 of the other
@@ -1174,7 +1187,11 @@ fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
             TemporalPosition::new(3),
             &mut meter,
         );
-        assert_eq!(reading, Ok(division_by_zero()), "limit {limit}");
+        assert_eq!(
+            reading.expect("the undefined value is read within the limit"),
+            division_by_zero(),
+            "limit {limit}"
+        );
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 2, "limit {limit}");
         assert_eq!(source.visited, vec![0, 1], "limit {limit}");
     }
@@ -1187,13 +1204,14 @@ fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
         &mut Meter::new(SCALAR_LIMITS_UNLIMITED),
     )
     .expect("the trace is readable");
-    assert_eq!(
-        outcome,
-        TemporalOutcome::Undefined(UndefinedEvaluation {
-            at: TemporalPosition::new(1),
-            cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
-        })
-    );
+    let TemporalOutcome::Undefined(undefined) = &outcome else {
+        panic!("the sum is undefined at the zero divisor")
+    };
+    assert_eq!(undefined.at, TemporalPosition::new(1));
+    assert!(matches!(
+        &undefined.cause,
+        UndefinedCause::Kernel(Undefined::DivisionByZero)
+    ));
     assert_eq!(
         letters.readings,
         vec![AtomReading::True, division_by_zero()]
@@ -1230,9 +1248,6 @@ fn the_window_is_read_oldest_first_and_charges_only_the_positions_visited() {
 #[trace("TC-629")]
 #[test]
 fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
-    let fault = |code: &'static str| {
-        LetterStop::Fault(InternalFault::new("temporal.observed-window", code))
-    };
     let at = TemporalPosition::new;
     let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     let observed = Observed::new(&[2, 1, 0, 4]);
@@ -1244,8 +1259,8 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
         ..ObservedWindowExpressions::default()
     };
     assert_eq!(
-        observed.source(numbers).value(at(3), &mut meter),
-        Ok(WindowRead::Defined(whole(4)))
+        observed.source(numbers).value(at(3), &mut meter).expect("the integer value is readable"),
+        WindowRead::Defined(whole(4))
     );
 
     // A condition that is not a Boolean is a fault, as filter and predicate.
@@ -1254,36 +1269,21 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
         predicate: Some(&integer),
         ..ObservedWindowExpressions::default()
     };
-    assert_eq!(
-        observed.source(wrong).admits(at(0), &mut meter),
-        Err(fault("window-condition-boolean"))
-    );
-    assert_eq!(
-        observed.source(wrong).predicate(at(0), &mut meter),
-        Err(fault("window-condition-boolean"))
-    );
+    assert_fault(observed.source(wrong).admits(at(0), &mut meter), "window-condition-boolean");
+    assert_fault(observed.source(wrong).predicate(at(0), &mut meter), "window-condition-boolean");
 
     // A missing expression: no filter admits every position; no value or
     // predicate is a fault.
     let none = ObservedWindowExpressions::default();
     assert_eq!(
-        observed.source(none).admits(at(0), &mut meter),
-        Ok(WindowRead::Defined(true))
+        observed.source(none).admits(at(0), &mut meter).expect("missing filter admits"),
+        WindowRead::Defined(true)
     );
-    assert_eq!(
-        observed.source(none).value(at(0), &mut meter),
-        Err(fault("aggregate-has-a-value-expression"))
-    );
-    assert_eq!(
-        observed.source(none).predicate(at(0), &mut meter),
-        Err(fault("aggregate-has-a-predicate-expression"))
-    );
+    assert_fault(observed.source(none).value(at(0), &mut meter), "aggregate-has-a-value-expression");
+    assert_fault(observed.source(none).predicate(at(0), &mut meter), "aggregate-has-a-predicate-expression");
 
     // A position the trace has no environment for.
-    assert_eq!(
-        observed.source(numbers).value(at(9), &mut meter),
-        Err(fault("position-has-an-environment"))
-    );
+    assert_fault(observed.source(numbers).value(at(9), &mut meter), "position-has-an-environment");
 
     // A call that fails: the object is absent from that position's
     // environment. The run stops and the failure is kept. The value
@@ -1299,14 +1299,11 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
     });
     assert!(source.stopped().is_none());
     assert_eq!(
-        source.value(at(0), &mut meter),
-        Ok(WindowRead::Defined(whole(2)))
+        source.value(at(0), &mut meter).expect("the first call succeeds"),
+        WindowRead::Defined(whole(2))
     );
     assert!(source.stopped().is_none());
-    assert_eq!(
-        source.value(at(1), &mut meter),
-        Err(fault("window-expression-call-failed"))
-    );
+    assert_fault(source.value(at(1), &mut meter), "window-expression-call-failed");
     assert!(matches!(source.stopped(), Some(HoldsStop::Failed(_))));
 
     // A result the kernel refuses: 6 / 1 is outside the rational domain
@@ -1324,14 +1321,11 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
     };
     let mut source = observed.source(refusing);
     assert_eq!(
-        source.value(at(0), &mut meter),
-        Ok(WindowRead::Defined(whole(3)))
+        source.value(at(0), &mut meter).expect("the in-domain quotient succeeds"),
+        WindowRead::Defined(whole(3))
     );
     assert!(source.stopped().is_none());
-    assert_eq!(
-        source.value(at(1), &mut meter),
-        Err(fault("window-expression-refused"))
-    );
+    assert_fault(source.value(at(1), &mut meter), "window-expression-refused");
     assert!(matches!(source.stopped(), Some(HoldsStop::Refused { .. })));
 
     // An exhausted budget is `Incomplete`, not a value.
@@ -1373,18 +1367,20 @@ fn an_undefined_position_at_the_limit_is_undefined_and_not_an_overflow() {
     let trace = WindowTrace::positions(3);
     let rows = |undefined: &[u64]| Rows::values(&[1, 1, 1]).undefined_at(undefined);
     assert_eq!(
-        read(&sum, &trace, &mut rows(&[2]), 2, 2),
-        Ok(division_by_zero())
+        read(&sum, &trace, &mut rows(&[2]), 2, 2).expect("undefined position is readable"),
+        division_by_zero()
     );
-    assert_eq!(
-        read(&sum, &trace, &mut rows(&[]), 2, 2),
-        Err(LetterStop::WindowLimit(WindowLimitReached {
+    let stop = read(&sum, &trace, &mut rows(&[]), 2, 2)
+        .expect_err("the third defined value exceeds the limit");
+    assert!(matches!(
+        stop,
+        LetterStop::WindowLimit(record) if record == WindowLimitReached {
             limit: 2,
             value: 3,
             setting: MAX_WINDOW_VALUES_SETTING,
             position: TemporalPosition::new(2),
-        }))
-    );
+        }
+    ));
 }
 
 /// A source that charges one work unit for each value it reads.
@@ -1448,15 +1444,16 @@ fn the_read_past_the_limit_is_charged_and_the_budget_stops_before_the_limit() {
             &mut meter,
         )
     };
-    assert_eq!(
-        outcome(6),
-        Err(LetterStop::WindowLimit(WindowLimitReached {
+    let stop = outcome(6).expect_err("the third value exceeds the limit");
+    assert!(matches!(
+        stop,
+        LetterStop::WindowLimit(record) if record == WindowLimitReached {
             limit: 2,
             value: 3,
             setting: MAX_WINDOW_VALUES_SETTING,
             position: TemporalPosition::new(2),
-        }))
-    );
+        }
+    ));
     assert!(
         matches!(outcome(5), Err(LetterStop::Incomplete(record)) if record.limit_kind == LimitKind::WorkUnits)
     );

@@ -4,7 +4,9 @@
 //! terminal record, and of nothing else.
 
 use filament_semantic_value::memory::MemoryModelName::{self, Ra, Sc, Tso};
+use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_eval::simulation::protocol::MemorySelection;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::{
     Execution, InconclusiveCause, MemoryCause, ModelCheckItem, ModelCheckOutcome, ModelCheckRecord,
     RecordWarning, ResultLabel, SettlementBasis, TerminalValue, Truth,
@@ -58,14 +60,24 @@ fn selection(model: MemoryModelName) -> [MemorySelection; 1] {
 fn record(
     case: &Case,
     model: MemoryModelName,
+    output_admission: &mut OutputAdmission,
 ) -> ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition> {
     let selection = selection(model);
     let outcome = case.claim(&selection, None);
-    case.settle(&selection, &outcome, false, None)
+    case.settle(&selection, outcome, false, None, output_admission)
 }
 
-fn warnings(body: &str, model: MemoryModelName) -> Vec<RecordWarning> {
-    record(&Case::with_three_cells(&unit(body)), model).warnings
+fn warnings(
+    body: &str,
+    model: MemoryModelName,
+    output_admission: &mut OutputAdmission,
+) -> fsl_replay::RecordWarnings {
+    record(
+        &Case::with_three_cells(&unit(body)),
+        model,
+        output_admission,
+    )
+    .warnings
 }
 
 /// FR-226-AC-1: under `ra`, `t`'s relaxed load of `x` followed by its
@@ -78,6 +90,9 @@ fn warnings(body: &str, model: MemoryModelName) -> Vec<RecordWarning> {
 #[trace("TC-671", "FR-226-AC-1")]
 #[test]
 fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
     let accesses = case.accesses(&selection(Ra));
@@ -86,13 +101,14 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
         assert_eq!(attempt.instances.len(), 1, "{node}");
         attempt.instances[0].transition.clone()
     };
-    let warned = record(&case, Ra);
-    assert_eq!(
-        warned.warnings,
-        [RecordWarning::LoadBufferingShape {
+    let warned = record(&case, Ra, &mut output_admission);
+    assert_native_warnings(
+        &warned.warnings,
+        &[RecordWarning::LoadBufferingShape {
             load: transition("Both/t/T/Lx"),
             store: transition("Both/t/T/Sy"),
-        }]
+        }],
+        &mut output_admission,
     );
     assert_eq!(warned.warnings[0].code(), "memory.load-buffering-shape");
 
@@ -101,12 +117,12 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
     // as the same shape with the load made `acquire` (no warning) does.
     let selection = selection(Ra);
     let outcome = case.claim(&selection, None);
-    let settled = case.settle(&selection, &outcome, false, None);
-    assert_eq!(settled.warnings, warned.warnings);
     assert!(
         matches!(outcome, fsl_replay::ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
+    let settled = case.settle(&selection, outcome, false, None, &mut output_admission);
+    assert_native_warnings(&settled.warnings, &warned.warnings, &mut output_admission);
     assert_eq!(settled.label, ResultLabel::Proved);
     assert_eq!(settled.basis, SettlementBasis::ClosedScope);
     assert!(
@@ -123,9 +139,24 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
         load("Lx", "X", "acquire"),
         store("Sy", "Y")
     )));
-    let quiet = record(&quiet_case, Ra);
+    let quiet = record(&quiet_case, Ra, &mut output_admission);
     assert!(quiet.warnings.is_empty(), "{:?}", quiet.warnings);
-    assert_eq!(warned.value, quiet.value);
+    match (warned.value.native_value(), quiet.value.native_value()) {
+        (
+            TerminalValue::Proved {
+                basis,
+                certification,
+            },
+            TerminalValue::Proved {
+                basis: quiet_basis,
+                certification: quiet_certification,
+            },
+        ) => {
+            assert_eq!(basis, quiet_basis);
+            assert_eq!(certification, quiet_certification);
+        }
+        _ => panic!("the warned and quiet closed-scope proofs must agree"),
+    }
     assert_eq!(warned.label, quiet.label);
     assert_eq!(warned.basis, quiet.basis);
     assert_eq!(warned.execution, quiet.execution);
@@ -159,13 +190,22 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
         ),
     ];
     for (name, body) in none {
-        assert!(warnings(&body, Ra).is_empty(), "{name}");
+        assert!(
+            warnings(&body, Ra, &mut output_admission).is_empty(),
+            "{name}"
+        );
     }
     // A release fence is no acquire: the shape stays.
-    assert_eq!(warnings(&fence("release"), Ra).len(), 1);
+    assert_eq!(
+        warnings(&fence("release"), Ra, &mut output_admission).len(),
+        1
+    );
 
     for model in [Sc, Tso] {
-        assert!(warnings(&shape, model).is_empty(), "{model:?}");
+        assert!(
+            warnings(&shape, model, &mut output_admission).is_empty(),
+            "{model:?}"
+        );
     }
 }
 
@@ -177,6 +217,9 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
 #[trace("TC-671")]
 #[test]
 fn the_shapes_follow_every_path_through_a_branch() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let lx = load("Lx", "X", "relaxed");
     let sy = store("Sy", "Y");
     let acquire_fences = "choice Pick by w visible () { \
@@ -240,7 +283,11 @@ fn the_shapes_follow_every_path_through_a_branch() {
         ),
     ];
     for (name, body, expected) in cases {
-        assert_eq!(warnings(&body, Ra).len(), expected, "{name}");
+        assert_eq!(
+            warnings(&body, Ra, &mut output_admission).len(),
+            expected,
+            "{name}"
+        );
     }
 }
 
@@ -250,6 +297,9 @@ fn the_shapes_follow_every_path_through_a_branch() {
 #[trace("TC-671")]
 #[test]
 fn a_pre_check_that_cannot_classify_the_subject_fails_the_item() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
     let tso = selection(Tso);
@@ -264,13 +314,38 @@ fn a_pre_check_that_cannot_classify_the_subject_fails_the_item() {
         ),
         "{outcome:?}"
     );
-    let settled = case.settle(&tso, &outcome, true, Some(1));
+    let ModelCheckOutcome::Memory {
+        cause: MemoryCause::BoundReached { bound, states },
+        stats,
+    } = outcome
+    else {
+        panic!("the fixture must retain its exact fixed memory-bound outcome");
+    };
+    let settled = case.settle(
+        &tso,
+        ModelCheckOutcome::Memory {
+            cause: MemoryCause::BoundReached { bound, states },
+            stats,
+        },
+        true,
+        Some(1),
+        &mut output_admission,
+    );
     assert!(matches!(
         settled.value,
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
     ));
-    let failed = case.settle_naming(&tso, &outcome, Some(1), "NoSuchProtocol");
-    assert_eq!(failed.value, TerminalValue::Failed);
+    let failed = case.settle_naming(
+        &tso,
+        ModelCheckOutcome::Memory {
+            cause: MemoryCause::BoundReached { bound, states },
+            stats,
+        },
+        Some(1),
+        "NoSuchProtocol",
+        &mut output_admission,
+    );
+    assert!(matches!(failed.value.native_value(), TerminalValue::Failed));
     assert_eq!(failed.label, ResultLabel::Failed);
     assert_eq!(failed.execution, Execution::Failed);
     assert_eq!(failed.truth, Truth::Unavailable);
@@ -281,14 +356,17 @@ fn a_pre_check_that_cannot_classify_the_subject_fails_the_item() {
 #[trace("TC-671")]
 #[test]
 fn a_repeat_body_runs_at_most_its_maximum() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let body = format!("{} {}", store("Sy", "Y"), load("Lx", "X", "relaxed"));
     let repeated = |max: u32| {
         format!(
             "repeat L by w visible () max {max} while {{ true }} sequence B {{ {body} }} exhausted sequence O {{ }}"
         )
     };
-    assert!(warnings(&repeated(1), Ra).is_empty());
-    assert_eq!(warnings(&repeated(2), Ra).len(), 1);
+    assert!(warnings(&repeated(1), Ra, &mut output_admission).is_empty());
+    assert_eq!(warnings(&repeated(2), Ra, &mut output_admission).len(), 1);
 }
 
 /// The terminal record and JSON preserve the producer's exact warning
@@ -304,11 +382,14 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::shared_wire::TransitionIdentity;
     use fsl_replay::{OutcomeItem, RecordedWarning};
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
 
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
     for model in [Ra, Sc, Tso] {
-        let settled = record(&case, model);
+        let settled = record(&case, model, &mut output_admission);
         let expected = settled
             .warnings
             .iter()
@@ -321,11 +402,24 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
             })
             .collect::<Vec<_>>();
         assert_eq!(expected.len(), usize::from(model == Ra), "{model:?}");
-        let terminal = settled
-            .to_terminal(RequestIndex::new(0), BackendId::new("en-1"))
+        let (terminal, settled) = settled
+            .into_terminal_retaining(
+                RequestIndex::new(0),
+                BackendId::new("en-1"),
+                &mut output_admission,
+                |diagnostics| {
+                    assert!(
+                        diagnostics.is_none(),
+                        "legacy warning route has no diagnostic stream"
+                    );
+                    None::<fsl_replay::RecordedDiagnosticStream>
+                },
+            )
             .expect("a complete model settlement");
-        assert_eq!(terminal.value(), &settled.value);
-        let wire = serde_json::to_value(OutcomeItem::from_terminal(&terminal))
+        assert!(
+            matches!((terminal.value(), settled.value.native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
+        );
+        let wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
             .expect("the terminal outcome writes");
         if model != Ra {
             assert!(
@@ -349,9 +443,12 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
                 tool: "z3".to_owned(),
             })
             .expect("an absent cross-check retains the settlement");
-        assert_eq!(with_cross_check.value(), &settled.value);
-        let combined = serde_json::to_value(OutcomeItem::from_terminal(&with_cross_check))
-            .expect("combined warnings write");
+        assert!(
+            matches!((with_cross_check.value(), settled.value.native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
+        );
+        let combined =
+            OutcomeItem::wire_from_terminal_using(&with_cross_check, &mut output_admission)
+                .expect("combined warnings write");
         assert_eq!(
             combined["accounting"]["warnings"],
             serde_json::json!([
@@ -395,6 +492,7 @@ fn completed_shapes(
     terminal: fsl_replay::TerminalRecord,
     grant: &fsl_foundation::budget::DiagnosticGrant,
     applicable: bool,
+    output_admission: &mut OutputAdmission,
 ) -> std::collections::BTreeSet<fsl_eval::simulation::protocol::LoadBufferingShape> {
     use fsl_eval::simulation::protocol::LoadBufferingShape;
     use fsl_foundation::budget::DiagnosticWarningStream;
@@ -435,26 +533,10 @@ fn completed_shapes(
         assert!(terminal.load_buffering_diagnostics().is_none());
         std::collections::BTreeSet::new()
     };
-    let bytes = fsl_analyze::analyze::document::test_support_prove_item(
-        &terminal,
-        &OutcomeItem::from_terminal(&terminal),
-    )
-    .expect("the actual produced terminal writes");
-    let read = fsl_replay::read_outcome_document_with_diagnostics(
-        &bytes,
-        ReplayLimits::default(),
-        &context,
-    )
-    .expect("the real contextual strict outcome reader accepts the produced record");
-    assert_eq!(read.items().len(), 1);
     let expected = terminal
         .load_buffering_diagnostics()
         .map(|stream| serde_json::to_value(stream).expect("the original Complete codec"));
-    assert_eq!(
-        read.items()[0]["record"].get("load_buffering_diagnostics"),
-        expected.as_ref()
-    );
-    let provider = BackendProviderSource {
+    let mut provider = BackendProviderSource {
         backend_identity: "en-1".to_owned(),
         items: vec![terminal],
     };
@@ -470,6 +552,24 @@ fn completed_shapes(
         .load_buffering_diagnostics()
         .map(|stream| serde_json::to_value(stream).expect("the same admitted codec"));
     assert_eq!(actual, expected);
+    drop(read);
+    let mut terminal = provider.items.pop().expect("the same original terminal");
+    let item = OutcomeItem::from_terminal_using(&mut terminal, output_admission)
+        .expect("the original outcome projects under its request owner");
+    let bytes =
+        fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
+            .expect("the actual produced terminal writes");
+    let read = fsl_replay::read_outcome_document_with_diagnostics(
+        &bytes,
+        ReplayLimits::default(),
+        &context,
+    )
+    .expect("the real contextual strict outcome reader accepts the produced record");
+    assert_eq!(read.items().len(), 1);
+    assert_eq!(
+        read.items()[0]["record"].get("load_buffering_diagnostics"),
+        expected.as_ref()
+    );
     shapes
 }
 
@@ -519,6 +619,7 @@ fn assert_source_and_package_shapes(
     case: &Case,
     model_name: MemoryModelName,
     expected: &[(&str, &str)],
+    output_admission: &mut OutputAdmission,
 ) {
     use filament_exact::{Value, ValueType};
     use fsl_eval::simulation::model::ModelSystem;
@@ -530,7 +631,7 @@ fn assert_source_and_package_shapes(
     let selected = selection(model_name);
     let subject = case.subject(&selected);
     let (source, source_grant, source_applicable) =
-        case.diagnostic_terminal(|| case.subject(&selected));
+        case.diagnostic_terminal(|| case.subject(&selected), output_admission);
     let accesses = case.accesses(&selected);
     let transition = |node: &str| {
         let attempt = accesses
@@ -549,7 +650,7 @@ fn assert_source_and_package_shapes(
         })
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
-        completed_shapes(source, &source_grant, source_applicable),
+        completed_shapes(source, &source_grant, source_applicable, output_admission),
         expected
     );
 
@@ -576,21 +677,29 @@ fn assert_source_and_package_shapes(
             classify_package_accesses(&model, &program, &over, false, &capacities)
                 .expect("package enabled classification");
         assert_eq!(package_accesses.shared(), accesses.shared());
-        let (package, package_grant, package_applicable) = case.diagnostic_terminal(|| {
-            let mut subject = case.subject(&selected);
-            subject.model.simulation.input = input.input();
-            let definition = subject
-                .model
-                .simulation
-                .input
-                .protocol_definition("SB")
-                .expect("the original strict Bare protocol definition");
-            subject.memory = ResolvedMemory::resolve_definition(&definition, &selected)
-                .expect("the actual package memory selection");
-            subject
-        });
+        let (package, package_grant, package_applicable) = case.diagnostic_terminal(
+            || {
+                let mut subject = case.subject(&selected);
+                subject.model.simulation.input = input.input();
+                let definition = subject
+                    .model
+                    .simulation
+                    .input
+                    .protocol_definition("SB")
+                    .expect("the original strict Bare protocol definition");
+                subject.memory = ResolvedMemory::resolve_definition(&definition, &selected)
+                    .expect("the actual package memory selection");
+                subject
+            },
+            output_admission,
+        );
         assert_eq!(
-            completed_shapes(package, &package_grant, package_applicable),
+            completed_shapes(
+                package,
+                &package_grant,
+                package_applicable,
+                output_admission
+            ),
             expected
         );
     });
@@ -602,6 +711,9 @@ fn assert_source_and_package_shapes(
 #[trace("FR-226-AC-5", "FSpec-FR-439-AC-13")]
 #[test]
 fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let lx = |node| attempt(node, "c", "Core::read1", "relaxed", "Read1");
     let sy = |node| attempt(node, "w", "Cell::setw", "relaxed", "FlagOne");
     let nested = format!(
@@ -611,12 +723,12 @@ fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
     );
     let body = format!("{} {nested} {}", lx("Lx"), sy("Sy"));
     let case = thread_case(&body);
-    assert_source_and_package_shapes(&case, Ra, &[("Lx", "Sy")]);
+    assert_source_and_package_shapes(&case, Ra, &[("Lx", "Sy")], &mut output_admission);
     let parent_without_later_store = format!("{} {nested}", lx("Lx"));
     let case = thread_case(&parent_without_later_store);
-    assert_source_and_package_shapes(&case, Ra, &[]);
+    assert_source_and_package_shapes(&case, Ra, &[], &mut output_admission);
     let case = thread_case(&nested);
-    assert_source_and_package_shapes(&case, Ra, &[]);
+    assert_source_and_package_shapes(&case, Ra, &[], &mut output_admission);
 }
 
 /// Subject warnings survive disagreement while the primary evidence is
@@ -624,6 +736,9 @@ fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
 #[trace("FR-226-AC-6", "FR-290-AC-16", "FR-621-AC-37")]
 #[test]
 fn load_buffering_warnings_survive_cross_check_disagreement() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{CrossCheck, CrossCheckRun, CrossCheckVerdict, OutcomeItem};
 
@@ -638,8 +753,11 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
     let source = contracts() + &protocol("SB", &run) + NO_BOTH_ZERO;
     let case = Case::with_three_cells(&source);
     let selected = selection(Ra);
-    let refuted = record(&case, Ra);
-    assert_eq!(refuted.value, TerminalValue::Refuted);
+    let refuted = record(&case, Ra, &mut output_admission);
+    assert!(matches!(
+        refuted.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(refuted.basis, SettlementBasis::DecisiveCounterexample);
     assert!(refuted.counterexample.is_some());
 
@@ -650,7 +768,14 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         Some(1),
         None,
     );
-    let inconclusive = case.settle_with_messages(&selected, &outcome, true, None, Some(1));
+    let inconclusive = case.settle_with_messages(
+        &selected,
+        outcome,
+        true,
+        None,
+        Some(1),
+        &mut output_admission,
+    );
     assert!(matches!(
         inconclusive.value,
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
@@ -663,7 +788,7 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
     ] {
         assert!(!settled.warnings.is_empty());
         let terminal = settled
-            .to_terminal(RequestIndex::new(9), BackendId::new("en-1"))
+            .into_terminal(RequestIndex::new(9), BackendId::new("en-1"))
             .unwrap();
         let expected_warnings = terminal.warnings().collect::<Vec<_>>();
         let disagreed = terminal
@@ -672,20 +797,22 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
                 verdict: CrossCheckVerdict::Proved,
             }))
             .expect("the disagreement table has a row");
-        assert_eq!(
-            disagreed.value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::CrossCheckDisagreement {
-                tool: "z3".to_owned(),
-                primary,
-                cross_check: CrossCheckVerdict::Proved,
-            })
+        assert!(
+            matches!(disagreed.value(), TerminalValue::Inconclusive(InconclusiveCause::CrossCheckDisagreement { tool, primary: actual_primary, cross_check }) if tool == "z3" && *actual_primary == primary && *cross_check == CrossCheckVerdict::Proved)
         );
         assert_eq!(disagreed.request_index(), RequestIndex::new(9));
         assert_eq!(disagreed.backend(), Some(&BackendId::new("en-1")));
         assert!(disagreed.replay_result().is_none());
         assert!(disagreed.cross_check().is_none());
-        assert_eq!(disagreed.warnings().collect::<Vec<_>>(), expected_warnings);
-        let wire = serde_json::to_value(OutcomeItem::from_terminal(&disagreed)).unwrap();
+        let actual_warnings = disagreed.warnings().collect::<Vec<_>>();
+        assert_eq!(actual_warnings.len(), expected_warnings.len());
+        for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
+            assert!(actual
+                .equal_using(expected, &mut output_admission)
+                .expect("the original request admits warning parity"));
+        }
+        let wire =
+            OutcomeItem::wire_from_terminal_using(&disagreed, &mut output_admission).unwrap();
         assert_eq!(
             wire["accounting"]["warnings"],
             serde_json::to_value(expected_warnings).unwrap()
@@ -707,21 +834,14 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         RecordedWarning, ReplayLimits,
     };
 
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
-    let settled = record(&case, Ra);
-    let [warning] = settled.warnings.as_slice() else {
+    let settled = record(&case, Ra, &mut output_admission);
+    let [warning] = &*settled.warnings else {
         panic!("one real subject warning");
-    };
-    let source = |warnings| {
-        let mut held = settled.clone();
-        held.warnings = warnings;
-        BackendProviderSource {
-            backend_identity: "en-1".to_owned(),
-            items: vec![held
-                .to_terminal(RequestIndex::new(0), BackendId::new("en-1"))
-                .unwrap()],
-        }
     };
     let payload = |transition: &ModelTransition| {
         transition.operation().len()
@@ -740,30 +860,11 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let warning_bytes = std::mem::size_of::<RecordedWarning>() + payload(load) + payload(store);
     let at = base + warning_bytes;
     let limits = ReplayLimits::default().with_input_bytes(u64::try_from(at).unwrap());
-    assert_eq!(
-        read_backend_provider_envelope(&source(vec![]), limits)
-            .unwrap()
-            .len(),
-        1,
-        "warning-only below bound"
-    );
-    let accepted = read_backend_provider_envelope(&source(vec![warning.clone()]), limits)
-        .expect("exact bound");
-    assert_eq!(accepted.len(), 1);
-    assert_eq!(accepted[0].record().value(), &settled.value);
-    assert_eq!(accepted[0].record().warnings().count(), 1);
-    let refuse = |warnings, extra: usize| {
-        let result = read_backend_provider_envelope(&source(warnings), limits);
-        assert_eq!(
-            result,
-            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
-                bound: u64::try_from(at).unwrap(),
-                actual: u128::try_from(at + extra).unwrap(),
-            })),
-            "oversized warnings yield no complete or partial envelope"
-        );
-    };
-    refuse(vec![warning.clone(), warning.clone()], warning_bytes);
+    let mut candidates = vec![
+        (Vec::new(), None),
+        (vec![warning.clone()], None),
+        (vec![warning.clone(), warning.clone()], Some(warning_bytes)),
+    ];
 
     let grow_reference = |text: &mut String| {
         let before = text.len();
@@ -787,11 +888,11 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let mut grown_load_receiver = warning.clone();
     let RecordWarning::LoadBufferingShape { load, .. } = &mut grown_load_receiver;
     grow_receiver(load);
-    refuse(vec![grown_load_receiver], 1);
+    candidates.push((vec![grown_load_receiver], Some(1)));
     let mut grown_store_receiver = warning.clone();
     let RecordWarning::LoadBufferingShape { store, .. } = &mut grown_store_receiver;
     grow_receiver(store);
-    refuse(vec![grown_store_receiver], 1);
+    candidates.push((vec![grown_store_receiver], Some(1)));
     let mut grown_load_argument = warning.clone();
     let RecordWarning::LoadBufferingShape { load, .. } = &mut grown_load_argument;
     let mut arguments = load.arguments().to_vec();
@@ -803,7 +904,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         filament_canonical::Limits::new(u64::MAX),
     )
     .unwrap();
-    refuse(vec![grown_load_argument], 1);
+    candidates.push((vec![grown_load_argument], Some(1)));
     let mut grown_store_arguments = warning.clone();
     let RecordWarning::LoadBufferingShape { load, store } = &mut grown_store_arguments;
     let mut arguments = store.arguments().to_vec();
@@ -816,7 +917,69 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     )
     .unwrap();
     let extra = std::mem::size_of::<String>() + load.arguments()[0].len();
-    refuse(vec![grown_store_arguments], extra);
+    candidates.push((vec![grown_store_arguments], Some(extra)));
+
+    let mut held = settled;
+    for (index, (warnings, extra)) in candidates.into_iter().enumerate() {
+        held.warnings = warnings.into();
+        let (terminal, original) = held
+            .into_terminal_retaining(
+                RequestIndex::new(0),
+                BackendId::new("en-1"),
+                &mut output_admission,
+                |diagnostics| {
+                    assert!(
+                        diagnostics.is_none(),
+                        "this legacy warning route has no diagnostic stream"
+                    );
+                    None::<fsl_replay::RecordedDiagnosticStream>
+                },
+            )
+            .expect("the same original settlement retains its native fields");
+        held = original;
+        let source = BackendProviderSource {
+            backend_identity: "en-1".to_owned(),
+            items: vec![terminal],
+        };
+        match extra {
+            None => {
+                let accepted = read_backend_provider_envelope(&source, limits)
+                    .expect("warning-only below or exact bound");
+                assert_eq!(accepted.len(), 1);
+                match (accepted[0].record().value(), held.value.native_value()) {
+                    (
+                        TerminalValue::Proved {
+                            basis,
+                            certification,
+                        },
+                        TerminalValue::Proved {
+                            basis: expected_basis,
+                            certification: expected_certification,
+                        },
+                    ) => {
+                        assert_eq!(basis, expected_basis);
+                        assert_eq!(certification, expected_certification);
+                    }
+                    _ => panic!("the authentic closed-scope proof must survive the envelope"),
+                }
+                assert_eq!(
+                    accepted[0].record().warnings().count(),
+                    usize::from(index == 1)
+                );
+            }
+            Some(extra) => {
+                let refusal = read_backend_provider_envelope(&source, limits)
+                    .expect_err("oversized warnings yield no complete or partial envelope");
+                assert_eq!(
+                    refusal,
+                    ProofResultRefusal::BoundExceeded(BoundExceeded {
+                        bound: u64::try_from(at).unwrap(),
+                        actual: u128::try_from(at + extra).unwrap(),
+                    })
+                );
+            }
+        }
+    }
 }
 
 #[trace(
@@ -847,6 +1010,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
                 value_occurrences: cap,
                 work_units: cap,
                 result_units: cap,
+                projection_bytes: cap,
             },
             max_candidates: cap,
         };
@@ -858,7 +1022,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             cap.to_string()
         );
         let scalars = document["scalar_limits"].as_object().unwrap();
-        assert_eq!(scalars.len(), 10);
+        assert_eq!(scalars.len(), 11);
         assert!(scalars.values().all(|value| value == &cap.to_string()));
         assert_eq!(
             serde_json::from_value::<DiagnosticGrant>(document.clone()).unwrap(),
@@ -928,6 +1092,9 @@ fn rmw(node: &str, cell: &str, ordering: &str, post: &str) -> String {
 #[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
 #[test]
 fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     for ordering in ["relaxed", "release", "", "acquire", "acq_rel", "seq_cst"] {
         let acquires = matches!(ordering, "acquire" | "acq_rel" | "seq_cst");
         let body = format!("{} {}", rmw("F", "X", ordering, "Keep"), store("Sy", "Y"));
@@ -937,7 +1104,7 @@ fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
         } else {
             &[("F", "Sy")][..]
         };
-        assert_source_and_package_shapes(&case, Ra, expected);
+        assert_source_and_package_shapes(&case, Ra, expected, &mut output_admission);
 
         let body = format!(
             "{} {} {}",
@@ -951,7 +1118,7 @@ fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
         } else {
             &[("Lx", "Sy"), ("F", "Sy")][..]
         };
-        assert_source_and_package_shapes(&case, Ra, expected);
+        assert_source_and_package_shapes(&case, Ra, expected, &mut output_admission);
     }
 }
 
@@ -960,6 +1127,9 @@ fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
 #[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
 #[test]
 fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     use filament_checked::model::protocol::AccessClass;
     use fsl_eval::simulation::protocol::InstanceAccess;
 
@@ -1017,12 +1187,12 @@ fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
             ),
             "{node} has a read/write footprint before its application effects"
         );
-        assert_source_and_package_shapes(&case, Ra, expected);
+        assert_source_and_package_shapes(&case, Ra, expected, &mut output_admission);
     }
     let body = format!("{} {sy}", rmw("F", "X", "relaxed", "Keep"));
     let case = Case::with_three_cells(&rmw_unit(&body));
     for model in [Sc, Tso] {
-        assert_source_and_package_shapes(&case, model, &[]);
+        assert_source_and_package_shapes(&case, model, &[], &mut output_admission);
     }
 }
 
@@ -1031,6 +1201,9 @@ fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
 #[trace("FR-226-AC-4", "FR-229-AC-3", "FSpec-FR-435-AC-5")]
 #[test]
 fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     use filament_semantic_value::protocol::AccessOrdering;
     use fsl_eval::simulation::protocol::{Ra as RaMemory, StepKind};
     use fsl_eval::simulation::TransitionSystem;
@@ -1072,13 +1245,16 @@ fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() 
     let cell = accesses.cell(&access.location).expect("the shared x cell");
     assert_eq!(forked.memory().values(cell).len(), 1);
     assert_eq!(after.memory().values(cell).len(), 1);
-    assert_source_and_package_shapes(&case, Ra, &[]);
+    assert_source_and_package_shapes(&case, Ra, &[], &mut output_admission);
 }
 
 /// A writer's reserved potential backing is not enabled sharing evidence.
 #[trace("FR-226-AC-4", "FR-220-AC-11", "FSpec-FR-439-AC-12")]
 #[test]
 fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     use fsl_eval::simulation::model::Cell;
     use fsl_eval::simulation::protocol::{Ra as RaMemory, StepKind};
     use fsl_eval::simulation::TransitionSystem;
@@ -1121,7 +1297,7 @@ fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
             "{key} has reserved potential backing"
         );
     }
-    assert_source_and_package_shapes(&case, Ra, &[]);
+    assert_source_and_package_shapes(&case, Ra, &[], &mut output_admission);
 }
 
 /// True operation preconditions do not enable an application rejected by
@@ -1129,6 +1305,9 @@ fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
 #[trace("FR-220-AC-11", "FR-226-AC-4")]
 #[test]
 fn load_buffering_attempt_constraints_decide_enabled_sharing() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     for admitted in [true, false] {
         let writer = |node, cell| {
             store(node, cell).replace("{ true }", if admitted { "{ true }" } else { "{ false }" })
@@ -1156,7 +1335,7 @@ fn load_buffering_attempt_constraints_decide_enabled_sharing() {
         } else {
             &[][..]
         };
-        assert_source_and_package_shapes(&case, Ra, expected);
+        assert_source_and_package_shapes(&case, Ra, expected, &mut output_admission);
     }
 }
 
@@ -1165,6 +1344,9 @@ fn load_buffering_attempt_constraints_decide_enabled_sharing() {
 #[trace("FR-220-AC-11", "FR-226-AC-4")]
 #[test]
 fn load_buffering_rejects_acquire_applications_before_their_effects() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     use filament_checked::model::protocol::AccessClass;
     use fsl_eval::simulation::protocol::InstanceAccess;
 
@@ -1198,7 +1380,7 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
         } else {
             &[("Lx", "Sy")][..]
         };
-        assert_source_and_package_shapes(&case, Ra, expected);
+        assert_source_and_package_shapes(&case, Ra, expected, &mut output_admission);
     }
 }
 
@@ -1215,7 +1397,10 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
     let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&body));
     let selected = selection(Ra);
-    let execute = |retained_bytes: u64| {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut execute = |retained_bytes: u64| {
         let certificate = fsl_analyze::model_check::protocol_certificate_request(
             case.subject(&selected),
             case.temporal_clock_selections(),
@@ -1240,6 +1425,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
                 value_occurrences: 16_777_216,
                 work_units: 1_000_000_000,
                 result_units: 16_777_216,
+                projection_bytes: 16_777_216,
             },
             max_candidates: 1_000_000,
         };
@@ -1250,6 +1436,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             certificate,
             &cancel,
             &diagnostics,
+            &mut output_admission,
         );
         assert!(previous.is_none());
         assert!(
@@ -1297,21 +1484,73 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
         // pre-H outcome remain. No new native Box/point/cause was projected.
         drop(diagnostics);
         drop(owner);
-        (record, outcome)
+        let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+            panic!("the actual native run settles one terminal");
+        };
+        let mut original_stream = None;
+        let terminal = terminal
+            .try_map_load_buffering_diagnostics(|original| {
+                original_stream = original;
+                Ok::<_, (Option<_>, ())>(None::<fsl_replay::RecordedDiagnosticStream>)
+            })
+            .expect("moving the original stream does not refuse or allocate");
+        (
+            terminal,
+            original_stream
+                .expect("the actual native stream stays owned after its operational owner drops"),
+            outcome,
+        )
     };
-    let (zero, zero_outcome) = execute(0);
-    let (complete, complete_outcome) = execute(268_435_456);
-    assert_eq!(zero.terminal_holder(), complete.terminal_holder(), "existing terminal main/evidence/identity equality is unchanged and deliberately independent of diagnostic field");
+    let (zero, zero_stream, zero_outcome) = execute(0);
+    let (complete, _, complete_outcome) = execute(268_435_456);
+    for terminal in [&zero, &complete] {
+        assert_eq!(
+            terminal.request_index(),
+            fsl_foundation::RequestIndex::new(0)
+        );
+        assert_eq!(
+            terminal.backend().map(fsl_foundation::BackendId::as_str),
+            Some("en-1")
+        );
+        assert!(matches!(
+            terminal.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 0 })
+        ));
+        assert!(terminal.cross_check().is_none());
+        assert!(terminal.replay_result().is_none());
+        assert!(terminal.protocol_analysis_key().is_none());
+        assert!(terminal.protocol_analysis_root().is_none());
+        assert!(terminal.diagnostic().is_none());
+        assert!(terminal.exact_certificate().is_none());
+        assert!(terminal.exact_certificate_document().is_none());
+        assert!(terminal.exact_counterpart_document().is_none());
+        assert!(terminal.disposition_detail().is_none());
+        assert!(!terminal.settled_by_disposition());
+        assert!(terminal.diagnostic_detail().is_none());
+    }
+    let zero_outcome = zero_outcome
+        .expect("the actual zero-grant prepared item")
+        .expect("main spelling precedes H");
+    let complete_outcome = complete_outcome
+        .expect("the actual complete-grant prepared item")
+        .expect("main spelling precedes H");
+    for item in [&zero_outcome, &complete_outcome] {
+        assert_eq!(item.result(), fsl_replay::ItemLabel::Inconclusive);
+        assert_eq!(
+            item.category(),
+            filament_semantic_value::catalog::Category::Inconclusive
+        );
+        assert_eq!(item.request_index(), fsl_foundation::RequestIndex::new(0));
+        assert_eq!(item.certification(), None);
+        assert_eq!(item.clause(), None);
+        assert!(item.load_buffering_diagnostics().is_none());
+    }
     assert_eq!(
-        zero_outcome, complete_outcome,
-        "same original pre-H outcome fields; no native-cause equality or serialization is invented"
+        serde_json::to_value(&zero_outcome).expect("the original pre-H outcome DTO"),
+        serde_json::to_value(&complete_outcome).expect("the original pre-H outcome DTO"),
+        "supplemental complete public DTO parity follows independent native main-field assertions"
     );
-    assert!(!zero
-        .terminal_holder()
-        .unwrap()
-        .load_buffering_diagnostics()
-        .unwrap()
-        .is_complete());
+    assert!(!zero_stream.is_complete());
 }
 
 /// Real scoped Analyze settlement produces the native Incomplete field. Its
@@ -1326,28 +1565,36 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
 )]
 #[test]
 fn scoped_native_incomplete_reaches_recorded_terminal_and_prepared_outcome_without_replacement() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&body));
     let selected = selection(Ra);
-    assert_scoped_native_incomplete(&case, || case.subject(&selected));
+    assert_scoped_native_incomplete(&case, || case.subject(&selected), &mut output_admission);
     with_strict_package_input(&case, |input| {
-        assert_scoped_native_incomplete(&case, || {
-            let mut subject = case.subject(&selected);
-            subject.model.simulation.input = input.input();
-            assert!(subject.model.simulation.source_package().is_none());
-            let definition = subject
-                .model
-                .simulation
-                .input
-                .protocol_definition("SB")
-                .expect("the original strict Bare protocol definition");
-            subject.memory = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
-                &definition,
-                &selected,
-            )
-            .expect("the actual strict Bare memory selection");
-            subject
-        });
+        assert_scoped_native_incomplete(
+            &case,
+            || {
+                let mut subject = case.subject(&selected);
+                subject.model.simulation.input = input.input();
+                assert!(subject.model.simulation.source_package().is_none());
+                let definition = subject
+                    .model
+                    .simulation
+                    .input
+                    .protocol_definition("SB")
+                    .expect("the original strict Bare protocol definition");
+                subject.memory =
+                    fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
+                        &definition,
+                        &selected,
+                    )
+                    .expect("the actual strict Bare memory selection");
+                subject
+            },
+            &mut output_admission,
+        );
     });
 }
 
@@ -1356,6 +1603,7 @@ fn scoped_native_incomplete_reaches_recorded_terminal_and_prepared_outcome_witho
 fn assert_scoped_native_incomplete<'scope>(
     case: &'scope Case,
     mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
+    output_admission: &mut OutputAdmission,
 ) {
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
@@ -1380,8 +1628,13 @@ fn assert_scoped_native_incomplete<'scope>(
     let grant = native_stream_test_grant(0);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-    let (record, outcome, previous, output) =
-        case.scoped_diagnostic_record(subject(), certificate, &cancel, &diagnostics);
+    let (record, outcome, previous, output) = case.scoped_diagnostic_record(
+        subject(),
+        certificate,
+        &cancel,
+        &diagnostics,
+        output_admission,
+    );
     let settled_charges = cancel.charges();
     assert!(previous.is_none(), "no legacy collector ran");
     assert!(
@@ -1452,14 +1705,13 @@ fn assert_scoped_native_incomplete<'scope>(
         matches!(cause.native_stop(), Some(DiagnosticStop::Budget(BudgetStop::Limit(limit)))
         if limit.configured_bound() == 0 && limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes)
     );
-    let model_record = record
-        .protocol_check
-        .as_ref()
-        .expect("same actual EN-1 model record");
-    assert_eq!(
-        model_record.load_buffering_diagnostics.as_ref(),
-        Some(recorded)
-    );
+    assert!(std::ptr::eq(
+        record
+            .protocol_load_buffering_diagnostics()
+            .expect("the original terminal diagnostic link resolves")
+            .expect("the protocol retains its canonical stream"),
+        recorded,
+    ));
     let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
         panic!("the actual scoped checker settled a terminal");
     };
@@ -1511,8 +1763,9 @@ fn assert_scoped_native_incomplete<'scope>(
         actual_main, main,
         "every independent main verdict/evidence/identity field stays unchanged"
     );
-    let bytes = fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item)
-        .expect("actual produced outcome writes");
+    let bytes =
+        fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
+            .expect("actual produced outcome writes");
     assert!(
         fsl_replay::read_outcome_document(&bytes).is_err(),
         "contextless read cannot admit diagnostic grant authority"
@@ -1552,6 +1805,7 @@ fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::Diag
             value_occurrences: 16_777_216,
             work_units: 1_000_000_000,
             result_units: 16_777_216,
+            projection_bytes: 16_777_216,
         },
         max_candidates: 1_000_000,
     }
@@ -1565,34 +1819,43 @@ fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::Diag
 )]
 #[test]
 fn scoped_native_storage_refusal_keeps_actual_prefix_and_unused_token_for_one_consuming_retry() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&body));
     let selected = selection(Ra);
-    assert_scoped_native_storage_token(&case, || case.subject(&selected));
+    assert_scoped_native_storage_token(&case, || case.subject(&selected), &mut output_admission);
     with_strict_package_input(&case, |input| {
-        assert_scoped_native_storage_token(&case, || {
-            let mut subject = case.subject(&selected);
-            subject.model.simulation.input = input.input();
-            assert!(subject.model.simulation.source_package().is_none());
-            let definition = subject
-                .model
-                .simulation
-                .input
-                .protocol_definition("SB")
-                .expect("actual admitted package protocol");
-            subject.memory = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
-                &definition,
-                &selected,
-            )
-            .expect("original strict Bare memory selection");
-            subject
-        });
+        assert_scoped_native_storage_token(
+            &case,
+            || {
+                let mut subject = case.subject(&selected);
+                subject.model.simulation.input = input.input();
+                assert!(subject.model.simulation.source_package().is_none());
+                let definition = subject
+                    .model
+                    .simulation
+                    .input
+                    .protocol_definition("SB")
+                    .expect("actual admitted package protocol");
+                subject.memory =
+                    fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
+                        &definition,
+                        &selected,
+                    )
+                    .expect("original strict Bare memory selection");
+                subject
+            },
+            &mut output_admission,
+        );
     });
 }
 
 fn assert_scoped_native_storage_token<'scope>(
     case: &'scope Case,
     mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
+    output_admission: &mut OutputAdmission,
 ) {
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
@@ -1612,8 +1875,13 @@ fn assert_scoped_native_storage_token<'scope>(
     let grant = native_stream_test_grant(268_435_456);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-    let (record, outcome, previous, mut output) =
-        case.scoped_diagnostic_record(subject(), certificate, &cancel, &diagnostics);
+    let (record, outcome, previous, mut output) = case.scoped_diagnostic_record(
+        subject(),
+        certificate,
+        &cancel,
+        &diagnostics,
+        output_admission,
+    );
     assert!(previous.is_none());
     let original = record
         .terminal_holder()
@@ -1669,7 +1937,7 @@ fn assert_scoped_native_storage_token<'scope>(
     // Restore ONLY that same still-unused original token, by MOVE. No new
     // reservation/allowance/VM is invoked and no consumed token can be reused.
     refused.3 = withheld;
-    let (record, outcome, previous, output) =
+    let (mut record, outcome, previous, output) =
         fsl_analyze::analyze::try_record_native_protocol_record(refused)
             .unwrap_or_else(|_| panic!("same original reservation finishes once"));
     assert!(previous.is_none());
@@ -1689,17 +1957,27 @@ fn assert_scoped_native_storage_token<'scope>(
     };
     assert_eq!(warnings, &endpoints);
     assert_eq!(*actual, usage);
-    assert_eq!(
+    assert!(std::ptr::eq(
         record
-            .protocol_check
-            .as_ref()
-            .unwrap()
-            .load_buffering_diagnostics
-            .as_ref(),
-        Some(recorded)
-    );
+            .protocol_load_buffering_diagnostics()
+            .expect("the original terminal diagnostic link resolves")
+            .expect("the protocol retains its canonical stream"),
+        recorded,
+    ));
     assert_eq!(cancel.charges(), settled_charges);
     assert_eq!(cancel.tripped(), None);
+    // A terminal marker is a checked source link, not an absent stream.
+    // Reuse this same retained record to make its link deliberately invalid.
+    record.settlement =
+        fsl_analyze::analyze::Settlement::Disposed(fsl_analyze::analyze::Disposed {
+            kind: fsl_analyze::analyze::DispositionKind::InvalidRequest,
+            backend: None,
+            diagnostic: None,
+        });
+    let missing = record
+        .protocol_load_buffering_diagnostics()
+        .expect_err("a terminal source marker without its owner is invalid");
+    assert_eq!(missing.request_index, record.request_index);
 }
 
 /// A genuine early work denial has no output token. Its original Accounting
@@ -1707,34 +1985,47 @@ fn assert_scoped_native_storage_token<'scope>(
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[test]
 fn scoped_native_early_accounting_without_token_keeps_original_incomplete_and_main_record() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&body));
     let selected = selection(Ra);
-    assert_scoped_native_accounting_storage(&case, || case.subject(&selected));
+    assert_scoped_native_accounting_storage(
+        &case,
+        || case.subject(&selected),
+        &mut output_admission,
+    );
     with_strict_package_input(&case, |input| {
-        assert_scoped_native_accounting_storage(&case, || {
-            let mut subject = case.subject(&selected);
-            subject.model.simulation.input = input.input();
-            assert!(subject.model.simulation.source_package().is_none());
-            let definition = subject
-                .model
-                .simulation
-                .input
-                .protocol_definition("SB")
-                .expect("actual admitted package protocol");
-            subject.memory = fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
-                &definition,
-                &selected,
-            )
-            .expect("same original strict Bare memory selection");
-            subject
-        });
+        assert_scoped_native_accounting_storage(
+            &case,
+            || {
+                let mut subject = case.subject(&selected);
+                subject.model.simulation.input = input.input();
+                assert!(subject.model.simulation.source_package().is_none());
+                let definition = subject
+                    .model
+                    .simulation
+                    .input
+                    .protocol_definition("SB")
+                    .expect("actual admitted package protocol");
+                subject.memory =
+                    fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
+                        &definition,
+                        &selected,
+                    )
+                    .expect("same original strict Bare memory selection");
+                subject
+            },
+            &mut output_admission,
+        );
     });
 }
 
 fn assert_scoped_native_accounting_storage<'scope>(
     case: &'scope Case,
     mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
+    output_admission: &mut OutputAdmission,
 ) {
     use filament_exact::{Cancel, CancelCause, LimitKind};
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
@@ -1755,8 +2046,13 @@ fn assert_scoped_native_accounting_storage<'scope>(
     grant.scalar_limits.work_units = 0;
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-    let (record, outcome, previous, output) =
-        case.scoped_diagnostic_record(subject(), certificate, &cancel, &diagnostics);
+    let (record, outcome, previous, output) = case.scoped_diagnostic_record(
+        subject(),
+        certificate,
+        &cancel,
+        &diagnostics,
+        output_admission,
+    );
     assert!(previous.is_none());
     assert!(
         output.is_none(),
@@ -1852,6 +2148,9 @@ fn assert_scoped_native_accounting_storage<'scope>(
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[test]
 fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_error() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
     use fsl_foundation::diagnostic::DiagnosticEvaluation;
@@ -1882,8 +2181,13 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
     let grant = native_stream_test_grant(268_435_456);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-    let (record, outcome, previous, output) =
-        case.scoped_diagnostic_record(case.subject(&selected), certificate, &cancel, &diagnostics);
+    let (record, outcome, previous, output) = case.scoped_diagnostic_record(
+        case.subject(&selected),
+        certificate,
+        &cancel,
+        &diagnostics,
+        &mut output_admission,
+    );
     assert!(previous.is_none());
     let main = serde_json::to_value(
         outcome
@@ -1979,4 +2283,28 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
     );
     assert_eq!(cancel.charges(), settled_charges);
     assert_eq!(cancel.tripped(), None);
+}
+
+fn assert_native_warnings(
+    actual: &[RecordWarning],
+    expected: &[RecordWarning],
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    use fsl_replay::{shared_wire::TransitionIdentity, RecordedWarningView};
+    fn view(warning: &RecordWarning) -> RecordedWarningView<TransitionIdentity<'_>> {
+        match warning {
+            RecordWarning::LoadBufferingShape { load, store } => {
+                RecordedWarningView::LoadBufferingShape {
+                    load: TransitionIdentity::borrowed(load),
+                    store: TransitionIdentity::borrowed(store),
+                }
+            }
+        }
+    }
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert!(view(actual)
+            .equal_using(&view(expected), output_owner)
+            .expect("the same parent request admits native warning comparison"));
+    }
 }

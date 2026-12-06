@@ -937,7 +937,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=f2aae42341a987dacda1200e538a2659df3dc0aa#f2aae42341a987dacda1200e538a2659df3dc0aa"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=a8d96c79be8f4f35d985e6e6e586e87a4e626a79#a8d96c79be8f4f35d985e6e6e586e87a4e626a79"
 dependencies = [
  "filament-canonical",
  "filament-exact",

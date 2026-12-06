@@ -1738,7 +1738,6 @@ fn probabilistic_item(
 }
 
 /// One item as [`resolve_items`] resolved it.
-#[derive(Clone)]
 pub enum ResolvedItem {
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
@@ -4877,6 +4876,9 @@ pub enum AnalyzeDocumentError {
     /// Original native physical failure, retaining its available expression point.
     #[error("native construction failed: {0:?}")]
     NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    /// Original native physical failure retained by a shared simulation finding.
+    #[error("native construction failed: {0:?}")]
+    NativeConstructionShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
@@ -4884,6 +4886,9 @@ pub enum AnalyzeDocumentError {
     /// The actual runtime's reference catalog or output policy refused.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    /// Native accounting retained its original warning-storage refusal.
+    #[error(transparent)]
+    Accounting(fsl_replay::outcome::accounting::AccountingError),
     /// The request output owner refused semantic-incomplete materialization.
     #[error("analyze output admission failed: {0:?}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
@@ -5019,7 +5024,7 @@ pub fn analyze_document_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
-    evidence: &[TemporalSmtOutcomeEvidence],
+    evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
     settle_run_with_temporal_smt_outcomes(run, negotiate, cancel, evidence)
         .map(|settled| (settled.document, settled.exit_code))
@@ -5088,6 +5093,7 @@ pub struct SettledRun {
     pub category: Category,
     /// The most severe item's FR-285 exit code; 0 with no item.
     pub exit_code: u8,
+    output_admission: fsl_foundation::budget::OutputAdmission,
     replay: fsl_replay::ReplayLimits,
     diagnostic_grant: Option<fsl_foundation::budget::DiagnosticGrant>,
     diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
@@ -5109,7 +5115,7 @@ impl SettledRun {
         bytes: &[u8],
     ) -> Result<fsl_replay::OutcomeDocumentRead, fsl_replay::OutcomeReadError> {
         match self.diagnostic_grant.as_ref() {
-            Some(grant) => fsl_replay::read_outcome_document_with_diagnostics(
+            Some(grant) => fsl_replay::outcome::read_outcome_document_with_diagnostics(
                 bytes,
                 self.replay,
                 &fsl_replay::DiagnosticReadContext {
@@ -5135,7 +5141,13 @@ pub fn settle_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Analyze)
+    settle_run_for_operation(
+        run,
+        negotiate,
+        cancel,
+        Vec::new(),
+        fsl_replay::Operation::Analyze,
+    )
 }
 
 /// [`settle_run`] with the `prove` operation identity and its shared
@@ -5146,7 +5158,13 @@ pub fn settle_prove_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Prove)
+    settle_run_for_operation(
+        run,
+        negotiate,
+        cancel,
+        Vec::new(),
+        fsl_replay::Operation::Prove,
+    )
 }
 
 /// [`settle_run`] with cvc5 temporal SMT outcomes supplied by request index.
@@ -5165,7 +5183,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
-    evidence: &[TemporalSmtOutcomeEvidence],
+    evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
@@ -5181,7 +5199,7 @@ fn settle_run_for_operation<'a>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
     cancel: &'a Cancel,
-    evidence: &'a [TemporalSmtOutcomeEvidence],
+    evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     with_settlement(
@@ -5219,7 +5237,7 @@ pub fn with_admitted_analyze<'a, R>(
         run,
         negotiate,
         cancel,
-        &[],
+        Vec::new(),
         fsl_replay::Operation::Analyze,
         |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
             visit(AdmittedAnalyze::new(
@@ -5250,7 +5268,7 @@ fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
     cancel: &'a Cancel,
-    evidence: &'a [TemporalSmtOutcomeEvidence],
+    evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(
         Vec<(RequestIndex, BackendId)>,
@@ -5466,9 +5484,11 @@ fn with_settlement<'a, R>(
         |emission, source_input, analyze| {
             let execute = Box::new(move || {
                 let mut outcome = analyze().map_err(analysis_failure)?.into_value();
+                let mut output_admission = outcome.output_admission.into_inner();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
                 // and prepare every replacement before changing any analyzer record.
-                let mut replacements = BTreeMap::new();
+                let mut records = std::mem::take(&mut outcome.records)
+                    .into_iter().map(Some).collect::<Vec<_>>();
                 let mut checker_updates = BTreeSet::new();
                 for (index, evidence) in indexed_evidence {
                     let matching_items: Vec<_> = negotiated
@@ -5533,14 +5553,10 @@ fn with_settlement<'a, R>(
                     if fsl_replay::SubjectIdentity::of(&subject) != *evidence.subject() {
                         return Err(AnalyzeDocumentError::Fault);
                     }
-                    let base_record = outcome
-                        .records
-                        .iter()
-                        .find(|record| record.request_index() == index)
+                    let base_position = records.iter()
+                        .position(|record| record.as_ref().is_some_and(|record| record.request_index() == index))
                         .ok_or(AnalyzeDocumentError::Fault)?;
-                    if outcome
-                        .records
-                        .iter()
+                    if records.iter().filter_map(Option::as_ref)
                         .filter(|record| record.request_index() == index)
                         .count()
                         != 1
@@ -5554,7 +5570,12 @@ fn with_settlement<'a, R>(
                         return Err(AnalyzeDocumentError::Fault);
                     }
 
-                    let mut record = if let Some(settlement) = evidence.settlement() {
+                    let base_record = records[base_position].take()
+                        .ok_or(AnalyzeDocumentError::Fault)?;
+                    let backend = evidence.backend().clone();
+                    let non_proof_status = evidence.non_proof_status();
+                    let (settlement, cross_check_runs) = evidence.into_settlement_and_runs();
+                    let mut record = if let Some(settlement) = settlement {
                         if settlement.cross_check().is_some() {
                             return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
                                 request_index: index,
@@ -5637,7 +5658,7 @@ fn with_settlement<'a, R>(
                         }
                         fsl_replay::TerminalRecord::from_smt_settlement(
                             index,
-                            evidence.backend().clone(),
+                            backend.clone(),
                             settlement,
                         )
                         .map_err(|refused| {
@@ -5647,11 +5668,11 @@ fn with_settlement<'a, R>(
                             }
                         })?
                     } else {
-                        match evidence.non_proof_status() {
+                        match non_proof_status {
                             Some(SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit) => {
                                 fsl_replay::TerminalRecord::inconclusive(
                                     index,
-                                    evidence.backend().clone(),
+                                    backend.clone(),
                                     InconclusiveCause::SolverInconclusive {
                                         trace: None,
                                         replay: None,
@@ -5662,9 +5683,9 @@ fn with_settlement<'a, R>(
                                 let has_reproduced_counterexample =
                                     outcome.counterexamples.iter().any(|counterexample| {
                                         counterexample.request_index == index
-                                            && counterexample.backend == *evidence.backend()
+                                            && counterexample.backend == backend
                                     });
-                                if base_record.value() != &TerminalValue::Refuted
+                                if !matches!(base_record.value(), TerminalValue::Refuted)
                                     || !has_reproduced_counterexample
                                 {
                                     return Err(
@@ -5675,7 +5696,7 @@ fn with_settlement<'a, R>(
                                         .into(),
                                     );
                                 }
-                                base_record.clone()
+                                base_record
                             }
                             Some(SolverStatus::Unsat) => {
                                 return Err(TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
@@ -5707,20 +5728,17 @@ fn with_settlement<'a, R>(
                                         .into(),
                                     );
                                 }
-                                base_record.clone()
+                                base_record
                             }
-                            None => base_record.clone(),
+                            None => base_record,
                         }
                     };
-                    let run = evidence
-                        .cross_check_runs()
-                        .first()
-                        .cloned()
+                    let run = cross_check_runs.into_iter().next()
                         .unwrap_or_else(|| CrossCheckRun::Absent {
                             tool: SmtCrossCheckTool::Z3.name().to_owned(),
                         });
                     record = record.with_cross_check(run).map_err(|refused| {
-                        if let Some(status) = evidence.non_proof_status() {
+                        if let Some(status) = non_proof_status {
                             TemporalSmtOutcomeRefusal::NonProofCrossCheckRefused {
                                 request_index: index,
                                 status,
@@ -5733,24 +5751,15 @@ fn with_settlement<'a, R>(
                             }
                         }
                     })?;
-                    replacements.insert(index, record);
+                    records[base_position] = Some(record);
                 }
-
-                for (index, replacement) in replacements {
-                    let record = outcome
-                        .records
-                        .iter_mut()
-                        .find(|record| record.request_index() == index)
-                        .ok_or_else(|| AnalyzeDocumentError::Fault)?;
-                    *record = replacement;
-                    if checker_updates.contains(&index) {
-                        let detail = outcome
-                            .details
-                            .iter_mut()
-                            .find(|detail| detail.request_index == index)
-                            .ok_or_else(|| AnalyzeDocumentError::Fault)?;
-                        detail.checker = Some(fsl_replay::CertificateChecker::SmtProof);
-                    }
+                outcome.records = records.into_iter().collect::<Option<Vec<_>>>()
+                    .ok_or(AnalyzeDocumentError::Fault)?;
+                for index in checker_updates {
+                    let detail = outcome.details.iter_mut()
+                        .find(|detail| detail.request_index == index)
+                        .ok_or(AnalyzeDocumentError::Fault)?;
+                    detail.checker = Some(fsl_replay::CertificateChecker::SmtProof);
                 }
                 gate_compositions(&mut outcome.records, &gates);
                 let (targets, routes) = negotiated_routes(negotiated, &unrouted_items, engines);
@@ -5758,13 +5767,6 @@ fn with_settlement<'a, R>(
                 // settles no claim, so it is no aggregate gap, and its category ranks
                 // in the exit code.
                 let mut simulated = Vec::new();
-                let mut simulation_output_owner =
-                    fsl_foundation::budget::OutputAdmission::new(
-                        fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.accounting.work_units,
-                            output_bytes: limits.emit.output_bytes,
-                        },
-                    );
                 for item in &simulations {
                     match super::simulation_item::simulate(
                         &source_input,
@@ -5772,13 +5774,18 @@ fn with_settlement<'a, R>(
                         &limits,
                         item,
                         cancel,
-                        &mut simulation_output_owner,
+                        &mut output_admission,
                     ) {
                         Ok(written) => simulated.push(written),
                         Err(super::simulation_item::SimulationFault::NativeConstruction(
                             outcome,
                         )) => {
                             return Err(AnalyzeDocumentError::NativeConstruction(outcome));
+                        }
+                        Err(super::simulation_item::SimulationFault::NativeConstructionShared(
+                            outcome,
+                        )) => {
+                            return Err(AnalyzeDocumentError::NativeConstructionShared(outcome));
                         }
                         Err(super::simulation_item::SimulationFault::Binding(failure)) => {
                             return Err(AnalyzeDocumentError::Refused(
@@ -5810,6 +5817,7 @@ fn with_settlement<'a, R>(
                 }
                 write_run(
                     SettledParts {
+                        output_admission,
                         records: outcome.records,
                         diagnostic_items: outcome.diagnostic_items,
                         counterexamples: outcome.counterexamples,
@@ -5819,7 +5827,7 @@ fn with_settlement<'a, R>(
                         protocol_conformance: outcome.protocol_conformance,
                         graphs: outcome.graphs,
                     },
-                    &settled,
+                    settled,
                     &echoes,
                     &targets,
                     &routes,
@@ -5856,6 +5864,12 @@ fn analysis_failure(
     }
 }
 
+/// Observe a proof through its original basis while retaining the zero-check refusal.
+#[implements("FR-069-AC-1", "FSpec-FR-331-AC-65")]
+fn is_nonvacuous_proof(value: &TerminalValue) -> bool {
+    value.proof_view().is_some() && value.vacuous_proof_cause().is_none()
+}
+
 /// FR-1044, FSpec FR-331 "Result entries": the producer's proof guard. A
 /// routed composition's `proved` stands only when every `component-guarantee`
 /// entry of its `premises` is held by the same request and settled `proved`.
@@ -5869,13 +5883,14 @@ fn analysis_failure(
 /// has no premise to name, so the guard confirms nothing and the answer
 /// stands. A `proved` record that names no backend is a broken invariant and
 /// settles `failed`.
+#[implements("FSpec-FR-331-AC-65")]
 fn gate_compositions(
     records: &mut [TerminalRecord],
     gates: &BTreeMap<RequestIndex, Vec<composition_item::Guarantee>>,
 ) {
     let proved: std::collections::BTreeSet<RequestIndex> = records
         .iter()
-        .filter(|record| matches!(record.value(), TerminalValue::Proved { .. }))
+        .filter(|record| is_nonvacuous_proof(record.value()))
         .map(TerminalRecord::request_index)
         .collect();
     for record in records.iter_mut() {
@@ -5883,7 +5898,7 @@ fn gate_compositions(
         let Some(required) = gates.get(&index) else {
             continue;
         };
-        if !matches!(record.value(), TerminalValue::Proved { .. }) {
+        if !is_nonvacuous_proof(record.value()) {
             continue;
         }
         let Some(unconfirmed) = required
@@ -5914,6 +5929,7 @@ fn gate_compositions(
 
 #[cfg(test)]
 mod composition_gate_tests {
+    use ix_trace_rs::trace;
     use std::collections::BTreeMap;
 
     use fsl_foundation::{BackendId, RequestIndex};
@@ -5921,6 +5937,64 @@ mod composition_gate_tests {
 
     use super::composition_item::Guarantee;
     use super::gate_compositions;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-65", "FR-069-AC-1")]
+    fn capped_proof_sources_preserve_composition_guards_and_zero_checks() {
+        use std::sync::Arc;
+
+        for checks in [0, 1] {
+            let inline = TerminalRecord::proved(index(1), BackendId::new("fixture"), checks);
+            assert_eq!(super::is_nonvacuous_proof(inline.value()), checks > 0);
+            let (parts, value) = inline.into_parts();
+            let original = Arc::new(value);
+            let shared = parts.with_value(TerminalValue::Shared(Arc::clone(&original)));
+            assert_eq!(super::is_nonvacuous_proof(shared.value()), checks > 0);
+            let capped = shared.cap_certification_from_bytes();
+            assert_eq!(super::is_nonvacuous_proof(capped.value()), checks > 0);
+            let (basis, certification) = capped.value().proof_view().expect("original proof");
+            assert!(std::ptr::eq(
+                basis,
+                original.proof_view().expect("original fixture proof").0
+            ));
+            assert!(
+                matches!(basis, fsl_replay::ProofBasis::Checks { success_checks } if *success_checks == checks)
+            );
+            assert_eq!(certification, Certification::Uncertified);
+            assert_eq!(original.certification(), Some(Certification::Certified));
+
+            let composition = TerminalRecord::proved(index(0), BackendId::new("fixture"), 1);
+            let (parts, value) = composition.into_parts();
+            let composition_source = Arc::new(value);
+            let composition = parts
+                .with_value(TerminalValue::Shared(Arc::clone(&composition_source)))
+                .cap_certification_from_bytes();
+            let mut records = vec![composition, capped];
+            gate_compositions(&mut records, &BTreeMap::from([(index(0), entries(&[1]))]));
+            if checks > 0 {
+                let (basis, certification) =
+                    records[0].value().proof_view().expect("confirmed proof");
+                assert!(std::ptr::eq(
+                    basis,
+                    composition_source
+                        .proof_view()
+                        .expect("original composition proof")
+                        .0
+                ));
+                assert_eq!(certification, Certification::Uncertified);
+            } else {
+                assert!(matches!(
+                    records[0].value(),
+                    TerminalValue::Inconclusive(InconclusiveCause::ProviderAnswerUnconfirmed {
+                        premise: 0
+                    })
+                ));
+            }
+        }
+        assert!(!super::is_nonvacuous_proof(
+            TerminalRecord::failed(index(2), BackendId::new("fixture")).value()
+        ));
+    }
 
     fn index(position: usize) -> RequestIndex {
         RequestIndex::new(position)
@@ -6293,6 +6367,7 @@ fn negotiated_routes(
 
 /// What the engines settled for a run's negotiated items.
 struct SettledParts {
+    output_admission: fsl_foundation::budget::OutputAdmission,
     records: Vec<TerminalRecord>,
     diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     counterexamples: Vec<super::ItemCounterexample>,
@@ -6318,7 +6393,7 @@ struct SettledParts {
 #[implements("FR-621-AC-18")]
 fn write_run(
     outcome: SettledParts,
-    settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
+    settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
@@ -6327,8 +6402,26 @@ fn write_run(
     operation: fsl_replay::Operation,
     limits: &AnalyzeLimits,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
+    let mut output_admission = outcome.output_admission;
     let mut records: Vec<TerminalRecord> = outcome.records;
-    records.extend(settled.values().map(|(_, record)| record.clone()));
+    let mut details: BTreeMap<_, _> = outcome
+        .details
+        .into_iter()
+        .map(|detail| (detail.request_index, detail))
+        .collect();
+    let mut settled_names = BTreeMap::new();
+    let mut settled_diagnostic_items = Vec::new();
+    for (index, (name, record)) in settled {
+        settled_names.insert(index, name);
+        if limits.diagnostics.is_some() && operation == fsl_replay::Operation::Prove {
+            settled_diagnostic_items.push(fsl_replay::DiagnosticItemContext {
+                request_index: record.request_index(),
+                applicable: false,
+                disposition_settled: record.settled_by_disposition(),
+            });
+        }
+        records.push(record);
+    }
     records.sort_by_key(TerminalRecord::request_index);
     // The base FR-621 writer turns an unlisted certificate-rejection pair
     // into an internal-failure document. Do not then overlay the original
@@ -6351,14 +6444,8 @@ fn write_run(
         })
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
-    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: limits.accounting.work_units,
-            output_bytes: limits.emit.output_bytes,
-        },
-    );
     let base = super::analyze_document_routed_with_conformance(
-        &records,
+        &mut records,
         &outcome.counterexamples,
         routes,
         &BTreeMap::new(),
@@ -6403,10 +6490,7 @@ fn write_run(
                 record.extend(members);
             }
         }
-        let detail = outcome
-            .details
-            .iter()
-            .find(|detail| detail.request_index == index);
+        let detail = details.remove(&index);
         let echo = echoes.get(&index);
         if let Some(locus) = echo.and_then(|echo| echo.locus.as_ref()) {
             if let Some(verdict) = written.get_mut("verdict") {
@@ -6415,15 +6499,18 @@ fn write_run(
         }
         let claim_name = match echo {
             Some(echo) => Some(echo.claim_name.clone()),
-            None => settled.get(&index).and_then(|(name, _)| name.clone()),
+            None => settled_names.get(&index).cloned().flatten(),
         };
         let required = echo.is_none_or(|echo| echo.required);
         let disposed = record.settled_by_disposition();
-        let accounting = match detail {
+        let accounting = match &detail {
             Some(detail) => detail.accounting.clone(),
-            None => fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record),
+            None => fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
+                record,
+                &mut output_admission,
+            ),
         }
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+        .map_err(accounting_document_error)?;
         let replay_was_published = outcome
             .protocol_conformance
             .get(&index)
@@ -6460,7 +6547,7 @@ fn write_run(
                 request: echo.map(|echo| echo.request.clone()),
                 identity: echo.and_then(|echo| echo.identity.clone()),
                 target,
-                detail: detail.cloned(),
+                detail,
                 scoped: echo.is_some_and(|echo| echo.scoped),
                 axes,
                 producer: record
@@ -6469,20 +6556,20 @@ fn write_run(
                 disposed,
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
+            Some(&mut output_admission),
         )?;
         if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
             };
             *record = unavailable_graph_record(index, &cause)?;
-            item = unavailable_graph_item(record, item["claim_name"].clone())?;
+            item =
+                unavailable_graph_item(record, item["claim_name"].clone(), &mut output_admission)?;
             unavailable.insert(index);
         }
         if required
-            && !matches!(
-                record.value(),
-                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
-            )
+            && !(is_nonvacuous_proof(record.value())
+                || matches!(record.value(), TerminalValue::Measured(_)))
         {
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
@@ -6501,8 +6588,12 @@ fn write_run(
                 .and_then(|index| usize::try_from(index).ok())
                 .map(RequestIndex::new)
                 .ok_or(AnalyzeDocumentError::Fault)?;
-            let record = unavailable_graph_record(index, &cause)?;
-            item = unavailable_graph_item(&record, item["claim_name"].clone())?;
+            let mut record = unavailable_graph_record(index, &cause)?;
+            item = unavailable_graph_item(
+                &mut record,
+                item["claim_name"].clone(),
+                &mut output_admission,
+            )?;
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
             unavailable.insert(index);
@@ -6528,8 +6619,13 @@ fn write_run(
             .filter(|(index, _)| !unavailable.contains(index))
             .map(|(index, route)| (*index, *route))
             .collect();
-        let base = super::analyze_document_routed(&records, &counterexamples, &routes)
-            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        let base = super::analyze_document_routed(
+            &mut records,
+            &counterexamples,
+            &routes,
+            &mut output_admission,
+        )
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
         category = base.category();
         document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
         document["operation"] =
@@ -6571,13 +6667,7 @@ fn write_run(
     let mut diagnostic_items = outcome.diagnostic_items;
     if limits.diagnostics.is_some() && operation == fsl_replay::Operation::Prove {
         // These items settled before native dispatch. They own no diagnostic stream.
-        diagnostic_items.extend(settled.values().map(|(_, record)| {
-            fsl_replay::DiagnosticItemContext {
-                request_index: record.request_index(),
-                applicable: false,
-                disposition_settled: record.settled_by_disposition(),
-            }
-        }));
+        diagnostic_items.extend(settled_diagnostic_items);
         // A graph refusal replaces the record with its final disposition.
         for item in &mut diagnostic_items {
             if unavailable.contains(&item.request_index) {
@@ -6594,6 +6684,7 @@ fn write_run(
         document,
         category,
         exit_code,
+        output_admission,
         replay: limits.replay,
         diagnostic_grant: limits.diagnostics,
         diagnostic_items,
@@ -6662,20 +6753,41 @@ fn unavailable_graph_record(
     ))
 }
 
+#[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
+fn accounting_document_error(
+    error: fsl_replay::outcome::accounting::AccountingError,
+) -> AnalyzeDocumentError {
+    match error {
+        fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure) => {
+            AnalyzeDocumentError::OutputAdmission(failure)
+        }
+        original => AnalyzeDocumentError::Accounting(original),
+    }
+}
+
 /// A graph stop carries no request locus or evidence requiring that graph.
 #[implements("FR-621-AC-30")]
 fn unavailable_graph_item(
-    record: &TerminalRecord,
+    record: &mut TerminalRecord,
     claim_name: Value,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, AnalyzeDocumentError> {
-    let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let base = super::analyze_document_routed(
+        std::slice::from_mut(record),
+        &[],
+        &BTreeMap::new(),
+        output_owner,
+    )
+    .map_err(|_| AnalyzeDocumentError::Fault)?;
     let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
     item_document(
         document["items"][0].clone(),
         ItemMembers {
-            accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record)
-                .map_err(|_| AnalyzeDocumentError::Fault)?,
+            accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
+                record,
+                output_owner,
+            )
+            .map_err(accounting_document_error)?,
             claim_name: claim_name.as_str().map(str::to_owned),
             request: None,
             identity: None,
@@ -6687,6 +6799,7 @@ fn unavailable_graph_item(
             disposed: true,
             smt_cross_check_disagreement: None,
         },
+        None,
     )
 }
 
@@ -7095,14 +7208,18 @@ fn generic_finite_replay_disposition(
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-941-AC-8")]
-fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeDocumentError> {
+fn item_document(
+    written: Value,
+    members: ItemMembers,
+    output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
         accounting,
         claim_name,
         request,
         identity,
         target,
-        detail,
+        mut detail,
         scoped,
         axes,
         producer,
@@ -7193,8 +7310,11 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
         .and_then(|detail| detail.refinement_replay.as_ref());
     if let Some(replay) = refinement_replay {
         let name = claim_name.as_deref().ok_or(AnalyzeDocumentError::Fault)?;
-        let replay = fsl_replay::outcome::RefinementReplayOutput::from_settlement(name, replay)
-            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        let replay = fsl_replay::outcome::RefinementReplayOutput::from_settlement(
+            name,
+            replay.borrowed_settlement(),
+        )
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
         item.insert(
             "replay".to_owned(),
             serde_json::to_value(replay).map_err(|_| AnalyzeDocumentError::Fault)?,
@@ -7291,14 +7411,26 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
     // FR-941: a claim's required clauses are read by the temporal evaluator,
     // whose reading is the item's FSpec FR-352 `disposition.temporal`; a
     // protocol expression undefined at a replayed state names where.
-    if let Some(finite) = detail
+    let had_finite_evaluation = detail
         .as_ref()
         .and_then(|detail| detail.finite_replay.as_ref())
+        .is_some_and(|finite| finite.evaluation.is_some());
+    if let Some(finite) = detail
+        .as_mut()
+        .and_then(|detail| detail.finite_replay.as_mut())
     {
-        if let Some(evaluation) = &finite.evaluation {
-            if let Ok(disposition) =
-                fsl_replay::temporal_disposition_json(evaluation.as_ref(), spelled.clone())
-            {
+        if let Some(evaluation) = finite.evaluation.take() {
+            let owner =
+                output_owner.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
+            let disposition =
+                match fsl_replay::temporal_disposition_json(evaluation, spelled.clone(), owner) {
+                    Ok(disposition) => Some(disposition),
+                    Err(fsl_replay::NativeRunResultError::Witness(error)) => {
+                        return Err(error.into())
+                    }
+                    Err(_) => None,
+                };
+            if let Some(disposition) = disposition {
                 if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis"))
                 {
                     axes["settlement"] = basis.clone();
@@ -7318,10 +7450,7 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
             .and_then(|request| request.get("kind"))
             .and_then(Value::as_str)
             == Some("finite-replay")
-        && detail
-            .as_ref()
-            .and_then(|detail| detail.finite_replay.as_ref())
-            .is_none_or(|finite| finite.evaluation.is_none())
+        && !had_finite_evaluation
     {
         if let Some(disposition) = generic_finite_replay_disposition(&record, detail.as_ref())? {
             if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis")) {
@@ -7389,10 +7518,12 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
 pub fn test_support_prove_item(
     record: &TerminalRecord,
     item: &fsl_replay::OutcomeItem,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<u8>, AnalyzeDocumentError> {
     let disposed = record.settled_by_disposition();
-    let accounting = fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record)
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let accounting =
+        fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(record, output_owner)
+            .map_err(accounting_document_error)?;
     let entry = item_document(
         serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::Fault)?,
         ItemMembers {
@@ -7410,6 +7541,7 @@ pub fn test_support_prove_item(
             disposed,
             smt_cross_check_disagreement: None,
         },
+        None,
     )?;
     let mut items = [entry];
     project_prove_results(&mut items)?;
@@ -7422,10 +7554,9 @@ pub fn test_support_prove_item(
         .with_empty_lifecycle_members(),
     )
     .map_err(|_| AnalyzeDocumentError::Fault)?;
-    let gaps = if matches!(
-        record.value(),
-        TerminalValue::Proved { .. } | TerminalValue::Measured(_)
-    ) {
+    let gaps = if is_nonvacuous_proof(record.value())
+        || matches!(record.value(), TerminalValue::Measured(_))
+    {
         Vec::new()
     } else {
         vec![json!({
@@ -7453,13 +7584,25 @@ mod unlisted_rejection_route_tests {
         rule: CertificateRule,
         at: CertificateLocus,
     ) -> Result<SettledRun, AnalyzeDocumentError> {
+        let limits = AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
         let record = TerminalRecord::inconclusive(
             RequestIndex::new(0),
             fsl_foundation::BackendId::new("backend"),
-            InconclusiveCause::CertificateRejected { rule, at },
+            InconclusiveCause::CertificateRejected {
+                rule,
+                at: fsl_replay::SharedCertificateLocus::try_new(at, &mut output_admission)
+                    .expect("the declared run owner admits the authored locus"),
+            },
         );
         write_run(
             SettledParts {
+                output_admission,
                 records: vec![record],
                 diagnostic_items: Vec::new(),
                 counterexamples: Vec::new(),
@@ -7469,14 +7612,14 @@ mod unlisted_rejection_route_tests {
                 protocol_conformance: BTreeMap::new(),
                 graphs: super::super::DocumentGraphs::default(),
             },
-            &BTreeMap::new(),
+            BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
             &[],
             &Engines::default(),
             operation,
-            &AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded),
+            &limits,
         )
     }
 
@@ -7487,23 +7630,19 @@ mod unlisted_rejection_route_tests {
     #[trace("TC-1197", "FR-338-AC-13")]
     #[test]
     fn analyze_and_prove_fault_instead_of_publishing_unlisted_rejection() {
-        let query_base = CertificateLocus::Query {
+        let query_base = || CertificateLocus::Query {
             part: QueryPart::Base,
         };
         for operation in [fsl_replay::Operation::Analyze, fsl_replay::Operation::Prove] {
-            let fault =
-                run_with_rejection(operation, CertificateRule::BadState, query_base.clone());
+            let fault = run_with_rejection(operation, CertificateRule::BadState, query_base());
             assert!(
                 matches!(fault, Err(AnalyzeDocumentError::Fault)),
                 "{operation:?} must propagate the internal fault before producing an FR-621 record, exit code or aggregate"
             );
 
-            let listed = run_with_rejection(
-                operation,
-                CertificateRule::NotRefutation,
-                query_base.clone(),
-            )
-            .expect("the listed neighbor remains a result");
+            let listed =
+                run_with_rejection(operation, CertificateRule::NotRefutation, query_base())
+                    .expect("the listed neighbor remains a result");
             assert_eq!(listed.category, Category::Inconclusive);
             assert_eq!(listed.exit_code, Category::Inconclusive.exit_code());
             assert_eq!(listed.document["category"], "inconclusive");
@@ -7604,6 +7743,7 @@ mod item_notes_tests {
                 disposed: false,
                 smt_cross_check_disagreement: Some(disagreement.clone()),
             },
+            None,
         )
         .expect("complete item");
 

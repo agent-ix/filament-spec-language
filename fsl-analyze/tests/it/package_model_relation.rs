@@ -23,6 +23,22 @@ use serde_json::{json, Value};
 use crate::analyze_cli_support::{
     analyze, label, package_selection, request_members, request_over, Workspace, HANDOFF,
 };
+
+fn relation_evaluations_equal(
+    actual: &fsl_eval::value::ModelRelationEvaluation,
+    expected: &fsl_eval::value::ModelRelationEvaluation,
+) -> bool {
+    use fsl_eval::value::ModelRelationEvaluation as Evaluation;
+
+    match (actual, expected) {
+        (Evaluation::Holds, Evaluation::Holds) | (Evaluation::Refuted, Evaluation::Refuted) => true,
+        (Evaluation::Undefined(actual), Evaluation::Undefined(expected)) => actual == expected,
+        // This fixture rejects an undecided result below, so an undecided
+        // evaluation cannot be an equal successful oracle result.
+        (Evaluation::Undetermined(_), Evaluation::Undetermined(_)) => false,
+        _ => false,
+    }
+}
 use crate::counter::UNLIMITED;
 use crate::hyper_world::{self, request_files_over_starts, Vault, STARTS};
 use crate::relation_claims_support::{initial_world, step_with_result_document, DETERMINISTIC};
@@ -217,7 +233,7 @@ pub(super) fn assert_tuple_evaluator_parity(
                     &mut package_meter,
                 )
                 .expect("package tuple evaluates");
-            assert_eq!(actual, expected);
+            assert!(relation_evaluations_equal(&actual, &expected));
             assert!(!source_meter.charge_log_truncated());
             assert!(!package_meter.charge_log_truncated());
             assert_eq!(
@@ -255,7 +271,7 @@ pub(super) fn assert_tuple_evaluator_parity(
                         &mut Meter::new(UNLIMITED),
                     )
                     .expect("swapped observation projection evaluates");
-                swapped_differs |= swapped != actual;
+                swapped_differs |= !relation_evaluations_equal(&swapped, &actual);
             }
         }
     }
@@ -477,7 +493,7 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
         let result = check_model_relation_closure(&request, &certificate, &limits, &Cancel::new())
             .expect("checker reconstructs from package inputs");
         if allowance == 64 {
-            assert_eq!(result, ProductClosureCheck::Accepted);
+            assert!(matches!(result, ProductClosureCheck::Accepted));
         } else {
             let ProductClosureCheck::Stopped {
                 tuple: Some(tuple), ..
@@ -524,10 +540,10 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
         if defect == 0 {
             assert!(matches!(checked, Ok(ProductClosureCheck::Rejected(_))));
         } else {
-            assert_eq!(
+            assert!(matches!(
                 checked,
                 Err(ProductClosureRefusal::Input("execution-edges"))
-            );
+            ));
         }
     }
 }

@@ -241,21 +241,22 @@ fn timed_fair_writer_carries_the_records() {
         filament_canonical::Limits::new(u64::MAX),
     )
     .unwrap();
-    assert_eq!(
-        FairnessRecord::from_canonical_bytes(&octets, limits, &cancel, &mut meter, &mut 0),
-        FairnessRecord::from_canonical_bytes(
-            &record("strong", "whole", &package, &node, "send"),
-            limits,
-            &cancel,
-            &mut meter,
-            &mut 0
-        )
-    );
+    let decoded =
+        FairnessRecord::from_canonical_bytes(&octets, limits, &cancel, &mut meter, &mut 0).unwrap();
+    let expected = FairnessRecord::from_canonical_bytes(
+        &record("strong", "whole", &package, &node, "send"),
+        limits,
+        &cancel,
+        &mut meter,
+        &mut 0,
+    )
+    .unwrap();
+    assert_eq!(decoded, expected);
     let reach = elapsed_document(&system, claim, fsl_replay::TimedProbabilityForm::Reach);
-    assert_eq!(
+    assert!(matches!(
         write_timed_fair_document(&system, claim, &reach, limits, &cancel),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
-    );
+    ));
     let unfair = timed_world(false);
     let unfair_system = unfair.system();
     let unfair_claim = timed_claim(&unfair);
@@ -264,10 +265,10 @@ fn timed_fair_writer_carries_the_records() {
         unfair_claim,
         fsl_replay::TimedProbabilityForm::ExpectedElapsed,
     );
-    assert_eq!(
+    assert!(matches!(
         write_timed_fair_document(&unfair_system, unfair_claim, &elapsed, limits, &cancel),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
-    );
+    ));
 }
 
 fn growth(claim: &str) -> World {
@@ -356,32 +357,32 @@ fn long_run_subject_refusals() {
         "probabilistic Growth using inf on M over (s: M::Server) under Steady on origin { long_run_fraction holds(s.level = 99) weighted by cost >= rational(1,2) }",
     );
     assert_eq!(
-        read(&weighted, "Growth", &cancel),
-        Ok((true, Some(("cost".to_owned(), None)), 0))
+        read(&weighted, "Growth", &cancel).unwrap(),
+        (true, Some(("cost".to_owned(), None)), 0)
     );
     let fair_weighted = growth(
         "probabilistic Growth using inf on M over (s: M::Server) under every scheduler fair weak Server::grow on origin { long_run_fraction holds(s.level = 99) weighted by cost >= rational(1,2) }",
     );
-    assert_eq!(
+    assert!(matches!(
         read(&fair_weighted, "Growth", &cancel),
         Err(ProbabilityDocumentError::Unsupported)
-    );
+    ));
     let reach = growth(
         "probabilistic Growth using inf on M over (s: M::Server) under Steady on origin { probability >= rational(1,2) [ eventually holds(s.level = 99) ] }",
     );
-    assert_eq!(
+    assert!(matches!(
         read(&reach, "Growth", &cancel),
         Err(ProbabilityDocumentError::Unsupported)
-    );
+    ));
     let fair = growth(
         "probabilistic Growth using inf on M over (s: M::Server) under every scheduler fair weak Server::grow on origin { long_run_fraction holds(s.level = 99) >= rational(1,2) }",
     );
     let stopped = Cancel::new();
     stopped.cancel(CancelCause::Deadline);
-    assert_eq!(
+    assert!(matches!(
         read(&fair, "Growth", &stopped),
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-    );
+    ));
 }
 
 const CYCLIC_FAIR: &str = "probabilistic Fair using inf on M over (m: M::Msg) under every scheduler fair strong Msg::send_a on origin { probability >= 0.5 [ eventually holds(m.delivered) ] }\n";
@@ -400,42 +401,46 @@ fn the_fair_profile_form_check_admits_fair_eventualities_only() {
     ];
     for (name, source, claim) in admitted {
         let world = World::new(&source);
-        assert_eq!(admit_fair_profile(world.claim(claim)), Ok(()), "{name}");
+        admit_fair_profile(world.claim(claim)).unwrap_or_else(|error| panic!("{name}: {error:?}"));
     }
     let unfair = BOUNDED_FAIR
         .replace(" fair weak Msg::send_a", "")
         .replace(" fair strong each Msg::send_b", "");
     let world = World::new(&prob_world::link(&unfair));
-    assert_eq!(
-        admit_fair_profile(world.claim("Likely")),
-        Err(ProbabilityDocumentError::Unsupported),
+    assert!(
+        matches!(
+            admit_fair_profile(world.claim("Likely")),
+            Err(ProbabilityDocumentError::Unsupported)
+        ),
         "no fairness clause"
     );
     let world = World::new(&prob_world::link(
         &CYCLIC_FAIR.replace(" fair strong Msg::send_a", ""),
     ));
-    assert_eq!(
-        admit_fair_profile(world.claim("Fair")),
-        Err(ProbabilityDocumentError::Unsupported),
+    assert!(
+        matches!(
+            admit_fair_profile(world.claim("Fair")),
+            Err(ProbabilityDocumentError::Unsupported)
+        ),
         "no fairness clause on an unbounded reach"
     );
     let world = growth(
         "probabilistic Growth using inf on M over (s: M::Server) under every scheduler fair weak Server::grow on origin { long_run_fraction holds(s.level = 99) >= rational(1,2) }",
     );
-    assert_eq!(
-        admit_fair_profile(world.claim("Growth")),
-        Err(ProbabilityDocumentError::Unsupported),
+    assert!(
+        matches!(
+            admit_fair_profile(world.claim("Growth")),
+            Err(ProbabilityDocumentError::Unsupported)
+        ),
         "the long-run form has its own subject"
     ); // The mean-time arm: a fair expected-elapsed claim under the
        // infinite-trace profile.
-    assert_eq!(
-        admit_fair_profile(timed_claim(&timed_world(true))),
-        Ok(()),
-        "mean time"
-    );
-    assert_eq!(
-        admit_fair_profile(timed_claim(&timed_world(false))),
-        Err(ProbabilityDocumentError::Unsupported),
+    admit_fair_profile(timed_claim(&timed_world(true))).expect("mean time");
+    assert!(
+        matches!(
+            admit_fair_profile(timed_claim(&timed_world(false))),
+            Err(ProbabilityDocumentError::Unsupported)
+        ),
         "mean time with no fairness clause"
     );
     // The event-position arm: a fair quantile under the event-position
@@ -447,15 +452,13 @@ fn the_fair_profile_form_check_admits_fair_eventualities_only() {
         ))
     };
     let world = World::new(&quantile("ev"));
-    assert_eq!(
-        admit_fair_profile(world.claim("FairQuantile")),
-        Ok(()),
-        "quantile"
-    );
+    admit_fair_profile(world.claim("FairQuantile")).expect("quantile");
     let world = World::new(&quantile("inf"));
-    assert_eq!(
-        admit_fair_profile(world.claim("FairQuantile")),
-        Err(ProbabilityDocumentError::Unsupported),
+    assert!(
+        matches!(
+            admit_fair_profile(world.claim("FairQuantile")),
+            Err(ProbabilityDocumentError::Unsupported)
+        ),
         "quantile under the infinite-trace profile"
     );
 }
@@ -554,23 +557,29 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
     };
     let mut wrong = accepted.clone();
     wrong.fairness.clear();
-    assert_eq!(
-        check(&wrong),
-        Err(ProbabilityDocumentError::ObjectiveMismatch),
+    assert!(
+        matches!(
+            check(&wrong),
+            Err(ProbabilityDocumentError::ObjectiveMismatch)
+        ),
         "record dropped"
     );
     let mut wrong = accepted.clone();
     wrong.predicate_states.clear();
-    assert_eq!(
-        check(&wrong),
-        Err(ProbabilityDocumentError::ObjectiveMismatch),
+    assert!(
+        matches!(
+            check(&wrong),
+            Err(ProbabilityDocumentError::ObjectiveMismatch)
+        ),
         "predicate state dropped"
     );
     let mut wrong = accepted.clone();
     wrong.optimization = fsl_replay::LongRunOptimization::Maximum;
-    assert_eq!(
-        check(&wrong),
-        Err(ProbabilityDocumentError::ObjectiveMismatch),
+    assert!(
+        matches!(
+            check(&wrong),
+            Err(ProbabilityDocumentError::ObjectiveMismatch)
+        ),
         "optimisation"
     );
     assert!(matches!(
@@ -619,15 +628,15 @@ fn weighted_long_run_document_carries_the_reward_objective() {
         document.certificate.optimization,
         fsl_replay::LongRunOptimization::Workload
     );
-    assert_eq!(
+    assert!(matches!(
         long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, None),
         Err(ProbabilityDocumentError::Unsupported)
-    );
+    ));
     let unweighted = growth(FAIR_GROWTH);
     let system = ModelSystem::new(unweighted.subject().simulation).unwrap();
     let claim = unweighted.claim("Growth");
     let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
-    assert_eq!(
+    assert!(matches!(
         fsl_analyze::analyze::weighted_long_run_document(
             &system,
             claim,
@@ -639,7 +648,7 @@ fn weighted_long_run_document_carries_the_reward_objective() {
             None,
         ),
         Err(ProbabilityDocumentError::Unsupported)
-    );
+    ));
 }
 
 /// The producer's octets read back as the checker's one record type, and

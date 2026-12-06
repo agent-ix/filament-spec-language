@@ -248,6 +248,18 @@ fn violated(index: u64) -> TemporalOutcome {
     }
 }
 
+/// Compare only the complete decisions these fixtures admit; typed stops fail.
+fn assert_decision(actual: &TemporalOutcome, expected: &TemporalOutcome) {
+    match (actual, expected) {
+        (TemporalOutcome::Holds, TemporalOutcome::Holds)
+        | (TemporalOutcome::Pending, TemporalOutcome::Pending) => {}
+        (TemporalOutcome::Violated { at: actual }, TemporalOutcome::Violated { at: expected }) => {
+            assert_eq!(actual, expected);
+        }
+        _ => panic!("expected {expected:?}, got {actual:?}"),
+    }
+}
+
 fn lasso(prefix: u64, loop_len: u64) -> ComponentTrace {
     ComponentTrace::Lasso { prefix, loop_len }
 }
@@ -299,9 +311,9 @@ fn the_vault_pair_is_false_at_joint_position_one_when_leaky_and_true_when_secure
     let pair = |vault: Vault| vec![vault.observations((0, 0), 2), vault.observations((1, 0), 2)];
     assert_eq!(pair(Vault::Leaky), [vec![0, 0], vec![0, 1]]);
     let (leaky, _) = run(&fixture, &shape, pair(Vault::Leaky));
-    assert_eq!(leaky, violated(1));
+    assert_decision(&leaky, &violated(1));
     let (secure, _) = run(&fixture, &shape, pair(Vault::Secure));
-    assert_eq!(secure, TemporalOutcome::Holds);
+    assert_decision(&secure, &TemporalOutcome::Holds);
 }
 
 /// FR-175-AC-2: a lasso with loop length 2 and one with loop length 3 are
@@ -315,13 +327,13 @@ fn a_tuple_of_two_and_three_position_loops_is_read_over_a_joint_period_of_six() 
     let fixture = fixture(ALWAYS_EQUAL);
     let shape = [lasso(0, 2), lasso(0, 3)];
     let (differing, _) = run(&fixture, &shape, vec![vec![0, 1], vec![0, 1, 0]]);
-    assert_eq!(differing, violated(3));
+    assert_decision(&differing, &violated(3));
     // A difference at offset 2 is found at offset 2.
     let (earlier, _) = run(&fixture, &shape, vec![vec![0, 1], vec![0, 1, 2]]);
-    assert_eq!(earlier, violated(2));
+    assert_decision(&earlier, &violated(2));
     // Equal outputs hold and read exactly one period: joint positions 0..=5.
     let (equal, letters) = run(&fixture, &shape, vec![vec![5, 5], vec![5, 5, 5]]);
-    assert_eq!(equal, TemporalOutcome::Holds);
+    assert_decision(&equal, &TemporalOutcome::Holds);
     assert_eq!(letters.joints, [0, 1, 2, 3, 4, 5]);
 }
 
@@ -335,10 +347,10 @@ fn the_joint_stem_is_the_longest_component_stem() {
     let fixture = fixture(ALWAYS_EQUAL);
     let shape = [lasso(3, 2), lasso(0, 3)];
     let (differing, letters) = run(&fixture, &shape, vec![vec![0, 1, 2, 0, 7], vec![0, 1, 2]]);
-    assert_eq!(differing, violated(4));
+    assert_decision(&differing, &violated(4));
     assert_eq!(letters.joints.iter().max(), Some(&8));
     let (equal, letters) = run(&fixture, &shape, vec![vec![5, 5, 5, 5, 5], vec![5, 5, 5]]);
-    assert_eq!(equal, TemporalOutcome::Holds);
+    assert_decision(&equal, &TemporalOutcome::Holds);
     assert_eq!(letters.joints.iter().max(), Some(&8));
 }
 
@@ -366,8 +378,8 @@ fn a_past_operator_gives_the_same_outcome_at_a_loop_position_and_its_unrolled_co
         vec![unrolled(&[1, 0], 2), unrolled(&[2, 0], 2)],
     )
     .0;
-    assert_eq!(compact, violated(2));
-    assert_eq!(compact, twice);
+    assert_decision(&compact, &violated(2));
+    assert_decision(&compact, &twice);
 
     // The 2-and-3 pair against its common unrolling (4 and 6).
     for (a, b) in [
@@ -387,7 +399,7 @@ fn a_past_operator_gives_the_same_outcome_at_a_loop_position_and_its_unrolled_co
             vec![unrolled(&a, 2), unrolled(&b, 2)],
         )
         .0;
-        assert_eq!(compact, twice, "{a:?} {b:?}");
+        assert_decision(&compact, &twice);
     }
 }
 
@@ -410,9 +422,9 @@ fn locating_the_false_position_costs_no_more_work_than_the_evaluation() {
         (outcome, meter.consumed(LimitKind::WorkUnits), letters.reads)
     };
     let (held, held_work, _) = consumed(SCALAR_LIMITS_UNLIMITED, holding);
-    assert_eq!(held, TemporalOutcome::Holds);
+    assert_decision(&held, &TemporalOutcome::Holds);
     let (violated_outcome, work, reads) = consumed(SCALAR_LIMITS_UNLIMITED, differing.clone());
-    assert_eq!(violated_outcome, violated(6));
+    assert_decision(&violated_outcome, &violated(6));
     assert_eq!(work, held_work);
     let distinct: std::collections::BTreeSet<_> = reads.iter().collect();
     assert_eq!(distinct.len(), reads.len());
@@ -422,7 +434,10 @@ fn locating_the_false_position_costs_no_more_work_than_the_evaluation() {
         ..SCALAR_LIMITS_UNLIMITED
     };
     // Headroom above what the evaluation needs still gives the verdict.
-    assert_eq!(consumed(within(work + 2), differing.clone()).0, violated(6));
+    assert_decision(
+        &consumed(within(work + 2), differing.clone()).0,
+        &violated(6),
+    );
     let (short, _, _) = consumed(within(work - 1), differing);
     assert!(matches!(short, TemporalOutcome::Incomplete(_)), "{short:?}");
 }
@@ -490,8 +505,8 @@ fn a_violation_at_the_last_unrolled_position_is_located_through_the_future_reach
         vec![vec![0, 1, 0, 1], vec![0, 2, 0, 2]],
     )
     .0;
-    assert_eq!(compact, unrolled);
-    assert_eq!(compact, violated(4));
+    assert_decision(&compact, &unrolled);
+    assert_decision(&compact, &violated(4));
 }
 
 /// FR-175 "Outputs": a body that is undefined on the tuple is undefined at
@@ -521,7 +536,7 @@ fn a_clause_with_align_skip_is_refused_in_lockstep() {
         &mut meter,
     )
     .expect_err("align skip is not lockstep");
-    assert_eq!(refusal, TemporalRefusal::AlignSkipNotLockstep);
+    assert!(matches!(refusal, TemporalRefusal::AlignSkipNotLockstep));
     assert_eq!(
         refusal.catalog_code(),
         filament_semantic_value::catalog::CatalogCode::new(
@@ -549,7 +564,7 @@ fn a_terminal_component_stutters_at_its_terminal_state_and_intervals_count_joint
     // stutter step.
     let shape = [ComponentTrace::Terminal { len: 2 }, lasso(0, 3)];
     let (outcome, letters) = run(&fixture, &shape, vec![vec![1, 1], vec![1, 1, 1]]);
-    assert_eq!(outcome, TemporalOutcome::Holds);
+    assert_decision(&outcome, &TemporalOutcome::Holds);
     assert_eq!(
         letters.stutters,
         [
@@ -563,7 +578,7 @@ fn a_terminal_component_stutters_at_its_terminal_state_and_intervals_count_joint
     // The terminal observation is what `a` reads: a `b` that differs from it
     // at joint position 2 is false there.
     let (outcome, _) = run(&fixture, &shape, vec![vec![1, 1], vec![1, 1, 2]]);
-    assert_eq!(outcome, violated(2));
+    assert_decision(&outcome, &violated(2));
 
     // The other component has period 1: the joint stem is `a`'s stutter
     // position, so the flag is read there and at every later joint step.
@@ -572,7 +587,7 @@ fn a_terminal_component_stutters_at_its_terminal_state_and_intervals_count_joint
         &[ComponentTrace::Terminal { len: 2 }, lasso(0, 1)],
         vec![vec![1, 1], vec![1]],
     );
-    assert_eq!(outcome, TemporalOutcome::Holds);
+    assert_decision(&outcome, &TemporalOutcome::Holds);
     assert_eq!(
         letters.stutters,
         [
@@ -593,8 +608,8 @@ fn a_terminal_component_stutters_at_its_terminal_state_and_intervals_count_joint
     };
     // The 1 at joint position 2 is inside [0, 2]; at joint position 3 it is
     // not, and the `false` is fixed once position 2 is read.
-    assert_eq!(a_terminal(3, vec![0, 0, 1]), TemporalOutcome::Holds);
-    assert_eq!(a_terminal(4, vec![0, 0, 0, 1]), violated(2));
+    assert_decision(&a_terminal(3, vec![0, 0, 1]), &TemporalOutcome::Holds);
+    assert_decision(&a_terminal(4, vec![0, 0, 0, 1]), &violated(2));
 }
 
 /// FR-175 "Inputs": one component per variable, none empty.
@@ -604,14 +619,14 @@ fn a_tuple_of_the_wrong_size_or_with_an_empty_component_is_refused() {
     let fixture = fixture(ALWAYS_EQUAL);
     let mut letters = Letters::new(&fixture, vec![vec![0]]);
     let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    assert_eq!(
+    assert!(matches!(
         evaluate_tuple(&fixture.clause, &[lasso(0, 1)], &mut letters, &mut meter,),
         Err(TemporalRefusal::TupleArity {
             expected: 2,
             found: 1
         })
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         evaluate_tuple(
             &fixture.clause,
             &[lasso(0, 1), lasso(0, 0)],
@@ -619,7 +634,7 @@ fn a_tuple_of_the_wrong_size_or_with_an_empty_component_is_refused() {
             &mut meter,
         ),
         Err(TemporalRefusal::EmptyLoop)
-    );
+    ));
 }
 
 /// The tuple of projected prefixes `observations`, one per component, read by
@@ -656,9 +671,9 @@ fn projected(body: &str) -> Fixture {
 fn a_prefix_ending_in_unequal_values_is_false_and_an_equal_one_is_not() {
     let fixture = projected(ALWAYS_EQUAL);
     let (unequal, _) = prefix(&fixture, 3, vec![vec![0, 1, 2], vec![0, 1, 3]]);
-    assert_eq!(unequal, violated(0));
+    assert_decision(&unequal, &violated(0));
     let (equal, _) = prefix(&fixture, 3, vec![vec![0, 1, 2], vec![0, 1, 2]]);
-    assert_eq!(equal, TemporalOutcome::Pending);
+    assert_decision(&equal, &TemporalOutcome::Pending);
 }
 
 /// FR-178-AC-3, the extent of the prefix: only the projected positions below
@@ -671,12 +686,12 @@ fn only_the_projected_positions_of_the_prefix_are_read() {
     let fixture = projected(ALWAYS_EQUAL);
     let observations = || vec![vec![0, 1, 5], vec![0, 1, 6]];
     let (short, letters) = prefix(&fixture, 2, observations());
-    assert_eq!(short, TemporalOutcome::Pending);
+    assert_decision(&short, &TemporalOutcome::Pending);
     assert!(letters.joints.iter().all(|joint| *joint < 2));
     let (long, _) = prefix(&fixture, 3, observations());
-    assert_eq!(long, violated(0));
+    assert_decision(&long, &violated(0));
     let (middle, _) = prefix(&fixture, 3, vec![vec![0, 4, 2], vec![0, 1, 2]]);
-    assert_eq!(middle, violated(0));
+    assert_decision(&middle, &violated(0));
 }
 
 /// FR-178-AC-3, indexing: joint position `j` is projected position `j` of
@@ -716,7 +731,7 @@ fn a_prefix_of_no_position_is_refused() {
     let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     let refusal = evaluate_projected_prefix(&fixture.clause, 0, &mut letters, &mut meter)
         .expect_err("an empty prefix");
-    assert_eq!(refusal, TemporalRefusal::EmptyTrace);
+    assert!(matches!(refusal, TemporalRefusal::EmptyTrace));
 }
 
 /// A projected prefix is read for a projection-aligned clause only: a
@@ -730,7 +745,7 @@ fn a_clause_without_align_skip_is_refused_a_projected_prefix() {
     let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     let refusal = evaluate_projected_prefix(&fixture.clause, 1, &mut letters, &mut meter)
         .expect_err("a lockstep clause has no projection");
-    assert_eq!(refusal, TemporalRefusal::NotProjectionAligned);
+    assert!(matches!(refusal, TemporalRefusal::NotProjectionAligned));
     assert_eq!(
         refusal.catalog_code(),
         filament_semantic_value::catalog::CatalogCode::new(

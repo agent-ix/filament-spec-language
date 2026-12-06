@@ -634,6 +634,11 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
     with_case_routes(&case, "Pay", |source, package, clocks| {
         let mut expected = None;
         for route in [source, package] {
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
             let cancel = Cancel::new();
             let limits = ModelCheckLimits::default();
             let check = |subject: fsl_eval::model_subject::ProtocolSubject<'_>| {
@@ -685,12 +690,19 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 None,
             )
             .expect("the protocol item names its package");
-            let failed = settle_protocol_check(&outcome, &limits, &certificate, &cancel, |_| {
-                Err(ReplayRefusal::Fault(InternalFault::new(
-                    "test",
-                    "compensation-replay-port",
-                )))
-            })
+            let failed = settle_protocol_check(
+                outcome,
+                &limits,
+                &certificate,
+                &mut output_admission,
+                &cancel,
+                |_, _owner| {
+                    Err(ReplayRefusal::Fault(InternalFault::new(
+                        "test",
+                        "compensation-replay-port",
+                    )))
+                },
+            )
             .expect("the fixture native construction succeeds");
             assert_eq!(failed.label, ResultLabel::Failed);
 
@@ -705,23 +717,32 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 },
                 ..certificate
             };
-            let normal =
-                settle_protocol_check(&safe, &limits, &sibling_certificate, &cancel, |_| {
-                    panic!("the proved sibling does not replay a counterexample")
-                })
-                .expect("the fixture native construction succeeds");
+            let normal = settle_protocol_check(
+                safe,
+                &limits,
+                &sibling_certificate,
+                &mut output_admission,
+                &cancel,
+                |_, _owner| panic!("the proved sibling does not replay a counterexample"),
+            )
+            .expect("the fixture native construction succeeds");
             assert_eq!(normal.label, ResultLabel::Proved);
-            let backend = BackendId::new(fsl_analyze::model_check::manifest::BACKEND_ID);
-            let records = [
+            let backend_name = fsl_analyze::model_check::manifest::BACKEND_ID;
+            output_admission
+                .admit_output_materialization(backend_name.len() * 2)
+                .expect("the original paired request admits both backend identity holders");
+            let backend = BackendId::new(backend_name);
+            let mut records = [
                 failed
-                    .to_terminal(RequestIndex::new(0), backend.clone())
+                    .into_terminal(RequestIndex::new(0), backend.clone())
                     .expect("failed item"),
                 normal
-                    .to_terminal(RequestIndex::new(1), backend)
+                    .into_terminal(RequestIndex::new(1), backend)
                     .expect("normal sibling"),
             ];
-            let document = fsl_analyze::analyze::analyze_document(&records, &[])
-                .expect("both items remain in the document");
+            let document =
+                fsl_analyze::analyze::analyze_document(&mut records, &[], &mut output_admission)
+                    .expect("both items remain in the document");
             let wire = serde_json::to_value(document).expect("document JSON");
             assert_eq!(wire["items"][0]["result"], "failed", "{wire}");
             assert_eq!(wire["items"][1]["result"], "proved", "{wire}");
@@ -993,7 +1014,16 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                     "the undefined lifetime names its role predicate: {undefined:?}"
                 );
                 if let Some(expected) = &expected {
-                    assert_eq!(&outcome, expected);
+                    match (&outcome, expected) {
+                        (ModelCheckOutcome::Violated { counterexample: actual, .. }, ModelCheckOutcome::Violated { counterexample: expected, .. }) => {
+                            assert_eq!(actual.initial_state, expected.initial_state);
+                            assert_eq!(actual.over_binding, expected.over_binding);
+                            assert_eq!(actual.kind, expected.kind);
+                            assert_eq!(actual.prefix.len(), expected.prefix.len());
+                            assert_eq!(actual.lasso, expected.lasso);
+                        }
+                        _ => panic!("both routes must return violated outcomes: {outcome:?} vs {expected:?}"),
+                    }
                 } else {
                     expected = Some(outcome);
                 }

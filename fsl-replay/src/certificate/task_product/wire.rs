@@ -191,7 +191,6 @@ fn positive_integer(value: &Value, pointer: &str) -> Result<Integer, TaskProduct
     Ok(value)
 }
 
-
 /// Whether two source transitions have one wire spelling. The FR-331 wire
 /// carries an operation as one string, the declaration identity text or a name
 /// (FR-120), so a transition read from a certificate equals the checker's own
@@ -1007,12 +1006,12 @@ mod tests {
             assert_eq!(refused.pointer, pointer, "{id}");
             let rejection = refused.rejection();
             assert_eq!(rejection.rule, CertificateRule::Malformed);
-            assert_eq!(
+            assert!(matches!(
                 rejection.at,
                 CertificateLocus::CertificateMember(
                     filament_contract_model::CertificateMember::TaskProduct
                 )
-            );
+            ));
         }
     }
 

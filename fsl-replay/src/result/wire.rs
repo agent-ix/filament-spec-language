@@ -20,7 +20,6 @@ use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
 #[cfg(test)]
 use filament_semantic_value::provenance::OccurrenceKey;
-#[cfg(test)]
 use filament_semantic_value::value_path::{
     InvocationBinding, InvocationDocumentRef, InvocationIdentity, ObservationIdentity,
     RuntimeValuePath, ValuePathStep, ValuePathSubject,
@@ -44,6 +43,7 @@ use crate::identity::TracePosition;
 use filament_semantic_value::catalog::Category;
 
 mod replay;
+mod diagnostic;
 #[cfg(test)]
 mod value;
 use fsl_foundation::value_wire::{
@@ -54,6 +54,17 @@ use fsl_foundation::value_wire::{
 /// Why a [`DisagreementCause`] did not encode or read.
 #[derive(Debug, thiserror::Error)]
 pub enum CauseCodecError {
+    /// The exact native rational-copy allocator or reservation failure.
+    #[error("proof basis integer copy refused: {0:?}")]
+    ProofBasisIntegerCopy(filament_exact::IntegerReserveError),
+    /// A typed identity copy retained its original native failure.
+    #[error("proof basis identity copy refused: {0:?}")]
+    ProofBasisIdentityCopy(
+        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
+    ),
+    /// The admitted native proof projection could not reserve its storage.
+    #[error("proof basis projection could not allocate {requested} bytes")]
+    ProofBasisAllocation { requested: usize },
     /// Original error from the shared typed-value/path owner.
     #[error(transparent)]
     ValueWire(#[from] fsl_foundation::value_wire::ValueWireError),
@@ -116,6 +127,19 @@ pub enum CauseCodecError {
     /// Path work or byte counts overflowed native addressable size.
     #[error("runtime value path output size overflowed")]
     PathAdmissionSizeOverflow,
+    /// A shared structural node comparison could not reserve its continuation.
+    #[error("checked node comparison allocation failed: {0:?}")]
+    NodeComparisonAllocation(
+        filament_contract_model::CheckedNodeComparisonError<core::convert::Infallible>,
+    ),
+    /// A shared exact identity decoder refused its typed input or allocation.
+    #[error("exact identity read failed: {0}")]
+    IdentityRead(filament_exact::node_wire::NodeWireError),
+    /// A shared exact identity comparison retained its native or caller failure.
+    #[error("exact identity comparison failed: {0:?}")]
+    IdentityComparison(
+        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
+    ),
     /// A member's membership in its declared type was not decided because
     /// the type environment could not reserve storage (`resource_exhausted`):
     /// never a [`Self::Value`] refusal.
@@ -824,7 +848,7 @@ pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option
 /// refuses), a `deciding_element` holding a node id's canonical text, a
 /// `value_path` at the assessed root with no steps, and a canonical decimal
 /// `trace_position`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProtocolWitnessWire {
     deciding_element: String,
@@ -873,6 +897,122 @@ impl ProtocolWitnessWire {
         Ok(())
     }
 
+    /// Compare the closed protocol witness against its native record with the
+    /// originating output owner. Reject nonprotocol members before any payload read.
+    #[implements("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
+    pub(crate) fn equal_record_using(
+        &self,
+        record: &SeparatingWitnessRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<bool, CauseCodecError> {
+        use crate::id_text::funded::{effective_matches_node, identity_document, text_equal};
+        owner
+            .admit_work(1)
+            .map_err(CauseCodecError::OutputAdmission)?;
+        let DecidingElement::Protocol(node) = &record.deciding_element else {
+            return Err(CauseCodecError::Shape("deciding_element"));
+        };
+        if record.quantifier.is_some()
+            || record.index.is_some()
+            || !record.value_path.steps.is_empty()
+        {
+            return Err(CauseCodecError::Shape("protocol_witness"));
+        }
+        let Some(path) = self.value_path.object_root() else {
+            return Err(CauseCodecError::Shape("value_path"));
+        };
+        let ValuePathSubject::Object(object) = &record.value_path.subject else {
+            return Err(CauseCodecError::Shape("value_path"));
+        };
+        if path.object_identity.is_empty() {
+            return Err(CauseCodecError::Empty("object_identity"));
+        }
+        let position = record
+            .trace_position
+            .as_ref()
+            .ok_or(CauseCodecError::Shape("trace_position"))?;
+        let left_node = read_protocol_node(&self.deciding_element, owner)?;
+        let right_node = read_protocol_node(node, owner)?;
+        let node_equal = protocol_nodes_equal(&left_node, &right_node, owner)?;
+        owner
+            .admit_work(
+                u64::try_from(self.trace_position.len())
+                    .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
+            )
+            .map_err(CauseCodecError::OutputAdmission)?;
+        canonical_decimal(&self.trace_position).ok_or(CauseCodecError::Shape("trace_position"))?;
+        let position_equal = text_equal(&self.trace_position, position.as_str(), owner)?;
+        let universe = read_protocol_universe(path.universe, owner)?;
+        let universe_equal = universe
+            .compare_with_funding(object.universe().root_type(), &mut |event| {
+                owner.admit_value_funding(event)
+            })
+            .map_err(CauseCodecError::IdentityComparison)?
+            .is_eq();
+        let effective = identity_document(path.object_type, owner, false)?;
+        let effective_equal =
+            effective_matches_node(effective.root(), object.object_type(), owner)?;
+        let observation = &record.value_path.observation;
+        let authority_equal = text_equal(path.authority, &observation.authority, owner)?;
+        let observation_equal = text_equal(path.identity, &observation.identity, owner)?;
+        let object_equal = text_equal(path.object_identity, object.object().as_str(), owner)?;
+        Ok(node_equal
+            && position_equal
+            && universe_equal
+            && effective_equal
+            && authority_equal
+            && observation_equal
+            && object_equal)
+    }
+
+    /// Compare two admitted protocol rows through their typed identity components.
+    #[implements("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
+    pub(crate) fn equal_using(
+        &self,
+        other: &Self,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<bool, CauseCodecError> {
+        use crate::id_text::funded::{effective_nodes_equal, identity_document, text_equal};
+        owner
+            .admit_work(2)
+            .map_err(CauseCodecError::OutputAdmission)?;
+        let (Some(left_path), Some(right_path)) = (
+            self.value_path.object_root(),
+            other.value_path.object_root(),
+        ) else {
+            return Err(CauseCodecError::Shape("value_path"));
+        };
+        if left_path.object_identity.is_empty() || right_path.object_identity.is_empty() {
+            return Err(CauseCodecError::Empty("object_identity"));
+        }
+        let ln = read_protocol_node(&self.deciding_element, owner)?;
+        let rn = read_protocol_node(&other.deciding_element, owner)?;
+        let node = protocol_nodes_equal(&ln, &rn, owner)?;
+        for position in [&self.trace_position, &other.trace_position] {
+            owner
+                .admit_work(
+                    u64::try_from(position.len())
+                        .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
+                )
+                .map_err(CauseCodecError::OutputAdmission)?;
+            canonical_decimal(position).ok_or(CauseCodecError::Shape("trace_position"))?;
+        }
+        let position = text_equal(&self.trace_position, &other.trace_position, owner)?;
+        let lu = read_protocol_universe(left_path.universe, owner)?;
+        let ru = read_protocol_universe(right_path.universe, owner)?;
+        let universe = lu
+            .compare_with_funding(&ru, &mut |event| owner.admit_value_funding(event))
+            .map_err(CauseCodecError::IdentityComparison)?
+            .is_eq();
+        let lt = identity_document(left_path.object_type, owner, false)?;
+        let rt = identity_document(right_path.object_type, owner, false)?;
+        let effective = effective_nodes_equal(lt.root(), rt.root(), owner)?;
+        let authority = text_equal(left_path.authority, right_path.authority, owner)?;
+        let observation = text_equal(left_path.identity, right_path.identity, owner)?;
+        let object = text_equal(left_path.object_identity, right_path.object_identity, owner)?;
+        Ok(node && position && universe && effective && authority && observation && object)
+    }
+
     /// The deciding node, `None` for a record that did not validate.
     pub(crate) fn deciding_node(&self) -> Option<filament_contract_model::CheckedNodeId> {
         crate::protocol_analysis::read_node_text(&self.deciding_element).ok()
@@ -882,6 +1022,64 @@ impl ProtocolWitnessWire {
     pub(crate) fn trace_position(&self) -> Option<u64> {
         canonical_decimal(&self.trace_position)
     }
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn read_protocol_node(
+    text: &str,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<filament_contract_model::CheckedNodeId, CauseCodecError> {
+    let document = crate::id_text::funded::identity_document(text, owner, true)?;
+    let locus = filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
+        form: "protocol_witness_node",
+    };
+    filament_contract_model::read_checked_node_id_with_budget(
+        document.root(),
+        &mut crate::id_text::funded::IdentityAdmission::new(owner),
+        locus,
+    )?
+    .ok_or(CauseCodecError::Shape("deciding_element"))
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn protocol_nodes_equal(
+    left: &filament_contract_model::CheckedNodeId,
+    right: &filament_contract_model::CheckedNodeId,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<bool, CauseCodecError> {
+    use filament_contract_model::CheckedNodeComparisonError;
+    let locus = filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
+        form: "protocol_witness_node",
+    };
+    filament_contract_model::compare_checked_node_ids(
+        left,
+        right,
+        &mut crate::id_text::funded::IdentityAdmission::new(owner),
+        locus,
+    )
+    .map(|order| order.is_eq())
+    .map_err(|error| match error {
+        CheckedNodeComparisonError::Budget(error) => error,
+        CheckedNodeComparisonError::Allocation { requested, source } => {
+            CauseCodecError::NodeComparisonAllocation(CheckedNodeComparisonError::Allocation {
+                requested,
+                source,
+            })
+        }
+    })
+}
+
+#[implements("FSpec-FR-331-AC-87")]
+fn read_protocol_universe(
+    text: &str,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<filament_exact::NodeKey, CauseCodecError> {
+    let mut admission = crate::id_text::funded::IdentityAdmission::new(owner);
+    let key = fsl_foundation::node_wire::node_key_from_text_with_budget(text, &mut admission);
+    admission.stopped()?;
+    key.map_err(CauseCodecError::IdentityRead)
 }
 
 /// The value of a canonical decimal string: ASCII digits only, with no sign
@@ -1245,7 +1443,19 @@ mod tc235_path_tests {
         };
         let receiver = path(InvocationBinding::Receiver);
         let parameter = path(InvocationBinding::Parameter("flags".to_owned()));
-        assert!(InvocationBinding::Parameter("flags".to_owned()) < InvocationBinding::Receiver);
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            },
+        );
+        assert_eq!(
+            fsl_foundation::runtime_value_path::runtime_value_path_cmp_with_funding(
+                &parameter, &receiver, &mut owner,
+            )
+            .unwrap(),
+            std::cmp::Ordering::Less,
+        );
         let encode = |path: &RuntimeValuePath| {
             serde_json::to_value(RuntimeValuePathWire::of(path).unwrap()).unwrap()
         };
@@ -1297,7 +1507,9 @@ mod tc235_path_tests {
         let wire: RuntimeValuePathWire = serde_json::from_value(missing_parameter).unwrap();
         assert!(matches!(
             wire.validate_shape(),
-            Err(CauseCodecError::Shape("invocation_binding"))
+            Err(fsl_foundation::value_wire::ValueWireError::Shape(
+                "invocation_binding"
+            ))
         ));
         let mut unknown_binding = receiver_json;
         unknown_binding["root"]["subject"]["binding"] = serde_json::json!("context");

@@ -500,6 +500,8 @@ pub enum StatisticalStop {
     Expansion(ExpansionStop),
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// The original shared semantic-family stop, retained without copying its cause.
+    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The caller's `Cancel` handle was cancelled (FR-276).
     Cancelled(CancelCause),
     /// The bounded event's automaton would exceed FR-126's
@@ -600,7 +602,7 @@ pub enum StatisticalOutcome {
 
 /// FR-875 "Profile boundary": what reading an `on each` claim's instance set
 /// found when statistical evidence was requested. No sample is drawn.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum OnEachRead {
     /// The subject has no initial state: the item settles `no-initial-state`,
     /// before `no-instance` (FR-125 "Instancing").
@@ -629,6 +631,9 @@ pub enum StatisticalRefusal {
     /// EN-5 returns for the same read).
     #[error("a claim predicate's read was refused: {0:?}")]
     PredicateRefused(ClauseOutcome),
+    /// A refused read retained by its original predicate owner.
+    #[error("a claim predicate's shared read was refused: {0:?}")]
+    PredicateShared(std::sync::Arc<ClauseOutcome>),
     /// FR-120's admission of the subject's `ModelSystem` failed.
     #[error("the subject's model system did not admit: {0:?}")]
     Admission(Box<AdmissionFailure>),

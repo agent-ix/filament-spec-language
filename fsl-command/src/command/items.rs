@@ -1018,7 +1018,9 @@ fn value_invariant_items(
                 .map(|result| {
                     Ok(json!({
                         "invariant": {"package": result.clause.package, "node": result.clause.node},
-                        "path": fsl_replay::runtime_value_path_json(&result.path, output_owner.as_mut())?,
+                        "path": fsl_replay::runtime_value_path_json(&result.path, output_owner.as_mut())
+                            .map_err(fsl_replay::spine::NativeRunResultError::Witness)
+                            .map_err(RunCause::ClauseOutput)?,
                         "result": item_document(
                             &fsl_replay::spine::ItemRunOutcome::Settled(result.holds()),
                             &outcome.admission_usage,
@@ -1059,6 +1061,9 @@ fn value_invariant_items(
         )) => Err(cancelled_cause(cause)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {
             Err(refused("evaluation", failure.to_string()))
+        }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::PathComparison(_)) => {
+            Err(RunCause::ItemsFault)
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::TypeInvariantsUnavailable) => {
             Err(super::package_run::unsupported_over_package(

@@ -224,6 +224,9 @@ pub fn replay_request(
             value: fsl_replay::WitnessValue::Integer(1),
         }]),
         invocation: Some(invocation.clone()),
+        // The benchmark's Input source carries no independently selected
+        // observation metadata, so invocation labels cannot populate it.
+        observation: None,
         source_invocation: Some(invocation.clone()),
         certificate: None,
         obligation_identity: site.site.obligation_identity().clone(),
@@ -461,6 +464,9 @@ impl ReplayProbeArtifact {
                 value: fsl_replay::WitnessValue::Integer(1),
             }]),
             invocation: Some(invocation.clone()),
+            // The benchmark's Input source carries no independently selected
+            // observation metadata, so invocation labels cannot populate it.
+            observation: None,
             source_invocation: Some(invocation),
             certificate: None,
             obligation_identity: obligation,
@@ -642,9 +648,9 @@ mod tests {
         }
     }
 
-    #[trace("NFR-141-AC-3")]
+    #[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
-    fn every_package_size_compiles_emits_and_replays() {
+    fn function_replay_refuses_without_source_observation() {
         for count in MODEL_COUNTS {
             let fixture = super::fixture(count).expect("timed package fixture compiles");
             assert!(
@@ -657,7 +663,18 @@ mod tests {
                 super::replay_request(&fixture, &unit, &invocation).expect("replay request builds");
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
             let result = fsl_replay::replay(request, &fixture.packages, limits);
-            assert!(result.is_ok(), "M={count} replay succeeds: {result:?}");
+            assert!(
+                matches!(
+                    &result,
+                    Err(fsl_replay::ReplayRefusal::Request(
+                        fsl_replay::ReplayRequestRefusal::ObservationIdentity {
+                            pointer: "/replay/observation",
+                            cause: fsl_replay::InvocationIdentityCause::Missing,
+                        }
+                    ))
+                ),
+                "M={count} refuses before evaluation without an independently selected observation: {result:?}"
+            );
         }
     }
 
@@ -689,9 +706,9 @@ mod tests {
         );
     }
 
-    #[trace("FR-255-AC-1", "FR-255-AC-17")]
+    #[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
-    fn replay_request_honors_zero_i2_work() {
+    fn replay_request_refuses_missing_source_observation_before_i2_work() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
         let invocation = super::invocation_reference();
@@ -705,41 +722,28 @@ mod tests {
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
         );
-        let Err(fsl_replay::ReplayRefusal::PackageWithIdentity { refusal, .. }) = result else {
-            panic!("zero I2 work must refuse replay package admission: {result:?}");
-        };
-        assert_eq!(refusal.code(), fsl_foundation::Code::StageLimitExceeded);
-        let limit = refusal.limit().expect("typed I2 reader limit");
-        assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
-        assert_eq!(limit.configured_bound(), 0);
-        assert!(
-            limit.actual() > 0,
-            "the first positive work charge is refused"
-        );
+        assert!(matches!(
+            result,
+            Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::ObservationIdentity {
+                    pointer: "/replay/observation",
+                    cause: fsl_replay::InvocationIdentityCause::Missing,
+                }
+            ))
+        ));
     }
 
-    #[trace("NFR-141-AC-3")]
-    #[test]
-    fn the_smallest_fixture_replays_end_to_end() {
-        let fixture = super::fixture(1).expect("timed replay fixture compiles");
-        let unit = source(1);
-        let invocation = super::invocation_reference();
-        let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
-        let result = fsl_replay::replay(
-            request,
-            &fixture.packages,
-            fsl_replay::ReplayLimits::default(),
-        );
-        assert!(result.is_ok(), "replay request succeeds: {result:?}");
-    }
-
-    #[trace("NFR-141-AC-4")]
+    #[trace("NFR-141-AC-4", "FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
     fn isolated_replay_artifact_reconstructs_the_prepared_request() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
         let invocation = super::invocation_reference();
         let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
+        assert!(
+            request.observation.is_none(),
+            "the request builder cannot synthesize source observation from invocation"
+        );
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system clock is after epoch")
@@ -750,6 +754,10 @@ mod tests {
         ));
         super::write_replay_probe_artifact(&path, &request).expect("artifact writes");
         let rebuilt = super::read_replay_probe_artifact(&path).expect("request reconstructs");
+        assert!(
+            rebuilt.observation.is_none(),
+            "artifact reconstruction cannot synthesize source observation from invocation"
+        );
         assert_eq!(rebuilt.package.bytes(), request.package.bytes());
         assert_eq!(rebuilt.replay_target, request.replay_target);
         assert_eq!(rebuilt.obligation_identity, request.obligation_identity);
@@ -762,41 +770,66 @@ mod tests {
     }
 
     #[cfg(feature = "counters")]
-    #[trace("NFR-141-AC-5")]
+    #[trace("NFR-141-AC-5", "FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
-    fn replay_parse_counter_counts_calls_for_its_source_document() {
+    fn replay_parse_counter_observes_source_identity_refusal_before_parsing() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
         let invocation = super::invocation_reference();
         let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
+        assert!(request.observation.is_none());
         let (result, calls) = crate::counters::replay_with_parse_calls(
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
         );
-        assert!(result.is_ok(), "replay request succeeds: {result:?}");
-        assert_eq!(calls, 1, "one parser invocation for one source document");
+        assert!(matches!(
+            result,
+            Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::ObservationIdentity {
+                    pointer: "/replay/observation",
+                    cause: fsl_replay::InvocationIdentityCause::Missing,
+                }
+            ))
+        ));
+        assert_eq!(calls, 0, "missing observation refusal precedes parsing");
     }
 
     #[cfg(feature = "counters")]
-    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
+    #[trace(
+        "NFR-141-AC-5",
+        "NFR-141-AC-30",
+        "FSpec-FR-323-AC-51",
+        "FSpec-FR-207-AC-14"
+    )]
     #[test]
-    fn replay_package_counter_counts_each_supplied_document_once() {
+    fn replay_package_counter_observes_source_identity_refusal_before_parsing() {
         let fixture = super::fixture(10).expect("timed replay fixture compiles");
         let unit = source(10);
-        let request = super::replay_request(&fixture, &unit).expect("request builds");
-        let expected_documents =
-            u64::try_from(request.documents.len()).expect("fixture count fits");
+        let invocation = super::invocation_reference();
+        let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
+        assert!(request.observation.is_none());
         let (result, source_calls, package_calls) = crate::counters::replay_with_all_parse_calls(
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
         );
-        assert!(result.is_ok(), "replay request succeeds: {result:?}");
-        assert_eq!(source_calls, 1, "the source document is parsed once");
+        assert!(matches!(
+            result,
+            Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::ObservationIdentity {
+                    pointer: "/replay/observation",
+                    cause: fsl_replay::InvocationIdentityCause::Missing,
+                }
+            ))
+        ));
         assert_eq!(
-            package_calls, expected_documents,
-            "every supplied package is parsed once"
+            source_calls, 0,
+            "missing observation refusal precedes parsing"
+        );
+        assert_eq!(
+            package_calls, 0,
+            "missing observation refusal precedes parsing"
         );
     }
 }

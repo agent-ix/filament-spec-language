@@ -321,7 +321,10 @@ fn refuted(world: &World, name: &str) -> fsl_analyze::analyze::AnalyzeRecord {
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("{name} settles: {:?}", record.settlement));
-    assert_eq!(terminal.value(), &TerminalValue::Refuted, "{name}");
+    assert!(
+        matches!(terminal.value().native_value(), TerminalValue::Refuted),
+        "{name}"
+    );
     assert!(record.exact_probabilistic.is_none());
     record
 }
@@ -429,42 +432,78 @@ fn settle_tampered(
     name: &str,
     tamper: impl Fn(&mut ProbabilisticCounterexample) + 'static,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
+    settle_tampered_with_owner(world, name, tamper).0
+}
+
+fn settle_tampered_with_owner(
+    world: &World,
+    name: &str,
+    tamper: impl Fn(&mut ProbabilisticCounterexample) + 'static,
+) -> (
+    fsl_analyze::analyze::AnalyzeRecord,
+    fsl_foundation::budget::OutputAdmission,
+) {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
         world.request(name, ModelCheckLimits::default()),
         tamper,
     );
-    analyze_items(
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
-    .remove(0)
+    .expect("the declared analysis output allowance admits this request")
+    .remove(0);
+    (record, output_admission)
 }
 
 fn replay_refused(record: &fsl_analyze::analyze::AnalyzeRecord) {
-    assert_eq!(
-        record.terminal().expect("a terminal record").value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+    assert!(matches!(
+        record
+            .terminal()
+            .expect("a terminal record")
+            .value()
+            .native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
             fsl_foundation::diagnostic::Code::InvalidRuntimeInput
         ))
-    );
+    ));
     assert!(record.probabilistic_counterexample.is_none());
 }
 
 fn certificate_rejected(
     record: &fsl_analyze::analyze::AnalyzeRecord,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     rule: CertificateRule,
     at: &ProbabilityProductKey,
 ) {
-    assert_eq!(
-        record.terminal().expect("a terminal record").value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule,
-            at: CertificateLocus::ProbabilityProductState(at.clone()),
-        })
-    );
+    let terminal = record.terminal().expect("a terminal record");
+    let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+        rule: actual_rule,
+        at: actual_at,
+    }) = terminal.value().native_value()
+    else {
+        panic!(
+            "expected a certificate rejection, got {:?}",
+            terminal.value()
+        );
+    };
+    assert_eq!(*actual_rule, rule);
+    let CertificateLocus::ProbabilityProductState(actual) = actual_at.as_locus() else {
+        panic!("the rejection must identify a probability product state");
+    };
+    output_owner
+        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
+        .expect("the request output allowance funds the key comparison");
+    assert_eq!(actual.as_bytes(), at.as_bytes());
     assert!(record.probabilistic_counterexample.is_none());
 }
 
@@ -580,10 +619,10 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     ));
     let (source_record, source_checkpoints) =
         settle_with_work_and_checkpoints(&world, "Fails", SUBSYSTEM_ITEM_WORK);
-    assert_eq!(
-        source_record.terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        source_record.terminal().unwrap().value().native_value(),
+        TerminalValue::Refuted
+    ));
     let (production_start, production_end) =
         phase_span(&source_checkpoints, ExactWorkPhase::WitnessProduction);
     assert_eq!(production_start, SUBSYSTEM_PREFIX_WORK);
@@ -609,10 +648,14 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     ));
     let (package_source_record, package_source_checkpoints) =
         settle_with_work_and_checkpoints(&package_world, "ComesUp", EVENT_SUBSYSTEM_ITEM_WORK);
-    assert_eq!(
-        package_source_record.terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        package_source_record
+            .terminal()
+            .unwrap()
+            .value()
+            .native_value(),
+        TerminalValue::Refuted
+    ));
     let package_witness = package_source_record
         .probabilistic_counterexample
         .as_ref()
@@ -885,10 +928,10 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     });
     replay_refused(&scheduled);
     let bare = settle_tampered(&world, "Fails", |witness| witness.subsystem = None);
-    assert_ne!(
-        bare.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Refuted)
-    );
+    assert!(!bare
+        .terminal()
+        .map(|terminal| terminal.value())
+        .is_some_and(|value| matches!(value.native_value(), TerminalValue::Refuted)));
     assert!(bare.probabilistic_counterexample.is_none());
 }
 
@@ -957,15 +1000,21 @@ fn a_failing_workload_expected_total_is_refuted_by_a_strict_lower_certificate() 
         ProbabilityCertificateRule::InequalityFails,
         &up,
     );
-    let equality = settle_tampered(&world, "Fails", move |witness| {
-        *witness = offering(witness, &equal);
-    });
-    certificate_rejected(&equality, CertificateRule::ThresholdMissed, &down);
-    let bare = settle_tampered(&world, "Fails", |witness| witness.subsystem = None);
-    assert_ne!(
-        bare.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Refuted)
+    let (equality, mut output_owner) =
+        settle_tampered_with_owner(&world, "Fails", move |witness| {
+            *witness = offering(witness, &equal);
+        });
+    certificate_rejected(
+        &equality,
+        &mut output_owner,
+        CertificateRule::ThresholdMissed,
+        &down,
     );
+    let bare = settle_tampered(&world, "Fails", |witness| witness.subsystem = None);
+    assert!(!bare
+        .terminal()
+        .map(|terminal| terminal.value())
+        .is_some_and(|value| matches!(value.native_value(), TerminalValue::Refuted)));
 }
 
 #[trace("TC-3158", "FR-202-AC-33")]
@@ -1060,13 +1109,17 @@ fn an_every_scheduler_expected_total_carries_its_scheduler_and_a_proper_upper_ce
     });
     // Never calling with `ok` no longer reaches `up`: the upper certificate's
     // values no longer cover exactly the rebuilt chain.
-    assert_eq!(
-        changed.terminal().expect("a terminal record").value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+    assert!(matches!(
+        changed
+            .terminal()
+            .expect("a terminal record")
+            .value()
+            .native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: CertificateRule::Malformed,
-            at: CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values),
-        })
-    );
+            at,
+        }) if matches!(at.as_locus(), CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values))
+    ));
     assert!(changed.probabilistic_counterexample.is_none());
     let mut equal = doc.clone();
     set_value(&mut equal, &down, q(2, 1));
@@ -1152,10 +1205,16 @@ fn an_every_scheduler_eventually_without_random_is_refuted_by_event_avoidance() 
     // Calling with `ok` reaches the event: the rebuilt chain's only bottom
     // component contains an event state and avoids nothing.
     let go = call(&world, true);
-    let changed = settle_tampered(&world, "ComesUp", move |witness| {
-        witness.scheduler[0].1 = ProbabilisticSchedulerChoice::Deterministic(go.clone());
-    });
-    certificate_rejected(&changed, CertificateRule::InequalityFails, &down);
+    let (changed, mut output_owner) =
+        settle_tampered_with_owner(&world, "ComesUp", move |witness| {
+            witness.scheduler[0].1 = ProbabilisticSchedulerChoice::Deterministic(go.clone());
+        });
+    certificate_rejected(
+        &changed,
+        &mut output_owner,
+        CertificateRule::InequalityFails,
+        &down,
+    );
 }
 
 /// An unwindowed `always` under a workload whose calls fail 1 time in 1,000
@@ -1429,10 +1488,10 @@ fn an_infinite_expected_total_is_refuted_by_a_finite_lower_certificate() {
         &down,
     );
     let bare = settle_tampered(&world, "Bounded", |witness| witness.subsystem = None);
-    assert_ne!(
-        bare.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Refuted)
-    );
+    assert!(!bare
+        .terminal()
+        .map(|terminal| terminal.value())
+        .is_some_and(|value| matches!(value.native_value(), TerminalValue::Refuted)));
     assert!(bare.probabilistic_counterexample.is_none());
 
     // The proof side keeps its inclusive claim-side rule: the minimum 1
@@ -2357,9 +2416,9 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
         "long_run_fraction holds(s.up) >= rational(1000, 1001)",
     )));
     let equality_record = settle(&equality, "Equality", ModelCheckLimits::default());
-    assert_ne!(
-        equality_record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Refuted)
-    );
+    assert!(!equality_record
+        .terminal()
+        .map(|terminal| terminal.value())
+        .is_some_and(|value| matches!(value.native_value(), TerminalValue::Refuted)));
     assert!(equality_record.probabilistic_counterexample.is_none());
 }
