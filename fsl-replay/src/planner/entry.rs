@@ -155,13 +155,7 @@ impl ResultEntry {
     pub fn read_from_bytes(mut self) -> Self {
         if self.certification == Some(Certification::Certified) {
             self.certification = Some(Certification::Uncertified);
-            self.record = self.record.map_value(|value| match value {
-                TerminalValue::Proved { basis, .. } => TerminalValue::Proved {
-                    basis,
-                    certification: Certification::Uncertified,
-                },
-                other => other,
-            });
+            self.record = self.record.cap_certification_from_bytes();
         }
         self
     }
@@ -1690,6 +1684,88 @@ fn assemble(
         limit_reached,
         task_search: rest.task_search,
     })
+}
+
+#[cfg(test)]
+mod byte_certification_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    fn byte_read_caps_inline_and_shared_proofs_without_changing_their_source_or_entry() {
+        for shared in [false, true] {
+            let mut entry = read_result_entry(
+                &serde_json::json!({
+                    "request_index": 7,
+                    "backend": "model-check",
+                    "kind": "temporal-satisfaction",
+                    "result": "proved",
+                    "basis": {"type": "bounded-proof", "checks": 4},
+                    "certification": "certified"
+                }),
+                3,
+                EntryOrigin::FirstParty,
+            )
+            .expect("the strict first-party reader accepts this proof");
+            assert_eq!(entry.certification, Some(Certification::Certified));
+            assert_eq!(
+                entry.record.value().certification(),
+                Some(Certification::Certified)
+            );
+            let source = if shared {
+                let (parts, value) = entry.record.into_parts();
+                let source = Arc::new(value);
+                entry.record = parts.with_value(TerminalValue::Shared(Arc::clone(&source)));
+                Some(source)
+            } else {
+                None
+            };
+
+            let read = entry.read_from_bytes();
+            assert_eq!(read.request_index, 7);
+            assert_eq!(read.backend, BackendId::new("model-check"));
+            assert_eq!(read.kind, ClaimKind::TemporalSatisfaction);
+            assert_eq!(read.certification, Some(Certification::Uncertified));
+            assert!(read.diagnostic.is_none());
+            assert!(read.not_digitisable.is_none());
+            assert!(read.limit_reached.is_none());
+            assert!(read.task_search.is_none());
+            assert_eq!(read.record.request_index(), RequestIndex::new(7));
+            assert_eq!(read.record.backend(), Some(&read.backend));
+            let (basis, certification) = read.record.value().proof_view().expect("still proved");
+            assert!(matches!(basis, ProofBasis::Checks { success_checks: 4 }));
+            assert_eq!(certification, Certification::Uncertified);
+            if let Some(source) = source {
+                let TerminalValue::ProofView(view) = read.record.value() else {
+                    panic!("the shared source must remain a retained proof view");
+                };
+                assert!(std::ptr::eq(view.original_value(), source.as_ref()));
+                assert!(std::ptr::eq(
+                    basis,
+                    source.proof_view().expect("original proof").0
+                ));
+                let sibling = TerminalValue::Shared(Arc::clone(&source));
+                assert_eq!(sibling.certification(), Some(Certification::Certified));
+                assert!(matches!(
+                    view.original_value(),
+                    TerminalValue::Proved {
+                        basis: ProofBasis::Checks { success_checks: 4 },
+                        certification: Certification::Certified,
+                    }
+                ));
+            } else {
+                assert!(matches!(
+                    read.record.value(),
+                    TerminalValue::Proved {
+                        certification: Certification::Uncertified,
+                        ..
+                    }
+                ));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
