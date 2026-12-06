@@ -354,6 +354,7 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
     })
 }
 
+#[implements("FR-262-AC-14")]
 fn native_evaluation_value(
     original: &fsl_eval::simulation::model::ClauseOutcome,
 ) -> Result<Value, serde_json::Error> {

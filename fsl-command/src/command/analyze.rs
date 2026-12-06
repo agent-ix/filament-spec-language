@@ -3626,6 +3626,7 @@ mod diagnostic_grant_intake_tests {
 }
 
 /// Preserve the native error from the same semantic projection boundary.
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
     use fsl_replay::spine::NativeRunResultError;
     use fsl_replay::{CauseCodecError, IncompleteProjectionNativeFailure};
@@ -3664,6 +3665,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
     }
 }
 
+#[implements("FR-262-AC-14")]
 pub(super) fn native_construction_shared_cause(
     outcome: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
 ) -> RunCause {

@@ -3412,6 +3412,7 @@ impl<'a> AnalyzeItem<'a> {
     }
 
     /// Engine work that compares or materializes under the request's original owner.
+    #[implements("FSpec-FR-331-AC-87")]
     pub(crate) fn new_with_output_admission(
         index: RequestIndex,
         kind: Capability,
@@ -5088,6 +5089,7 @@ fn claim_terminal(
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 #[implements("FR-281-AC-27")]
 #[implements("FR-941-AC-8")]
+#[implements("FSpec-FR-331-AC-87")]
 fn settle(
     index: RequestIndex,
     kind: Capability,

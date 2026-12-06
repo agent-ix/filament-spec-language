@@ -1306,6 +1306,7 @@ fn join_terminals<'p>(
 /// recompiled package it replayed over declares other terminal states than
 /// `expected` (FR-411 "Deadlock-freedom verdict join"), so a refutation
 /// found under one declaration never settles the item under another.
+#[implements("FR-411-AC-8")]
 pub(super) fn joined_replay<'a>(
     replay: Box<CounterexampleReplayFn<'a>>,
     expected: TerminalKeys,
@@ -2946,6 +2947,7 @@ pub(crate) fn model_settlement_refusal(
 }
 
 /// Keep product construction refusals distinct from request-owned retention denial.
+#[implements("FR-262-AC-14", "FSpec-FR-331-AC-87")]
 pub(super) fn product_settlement_refusal(
     original: fsl_replay::ProductClosureRefusal,
 ) -> Result<Refusal, AnalyzeRefusal> {

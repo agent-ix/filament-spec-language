@@ -1037,6 +1037,7 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
 }
 
 /// The verdict `disposition` stands for, or the whole-request failure.
+#[implements("FR-283-AC-5")]
 pub(crate) fn verdict_of(
     clause: &str,
     disposition: &ClauseDisposition,

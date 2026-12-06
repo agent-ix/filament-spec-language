@@ -613,6 +613,7 @@ impl SettledRun {
     /// projection fault is reported separately from a binding refusal.
     #[implements("FR-1046-AC-4", "FR-1046-AC-5")]
     #[implements("FR-621-AC-37", "FR-621-AC-36")]
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn bind_effect_decisions(
         &mut self,
         items: &[ItemSelection],
