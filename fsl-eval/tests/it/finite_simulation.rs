@@ -1446,7 +1446,10 @@ fn seeded_sampling_reproduces_the_same_trace() {
         IdentityLimits::default(),
     )
     .expect("a bounded, generator-matched sample");
-    assert_eq!(first, second);
+    assert_eq!(first.initial, second.initial);
+    assert_eq!(first.steps, second.steps);
+    assert_eq!(first.provenance, second.provenance);
+    assert_findings_same(&first.findings, &second.findings);
     let first_provenance = first.provenance.as_ref().expect("sampled trace");
     assert_eq!(first_provenance.seed, 42);
     assert_eq!(first_provenance.trace, 0);
@@ -1926,13 +1929,13 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
     let system = branch_graph().with_finding("2", "f");
     let exploration = explore_474(&system, hundred_limits(), None);
     assert!(matches!(exploration.outcome, Outcome::Exhaustive(_)));
-    assert_eq!(
-        exploration.findings,
-        vec![fsl_eval::simulation::StateFindings {
+    assert_findings_same(
+        &exploration.findings,
+        &vec![fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 1,
             findings: vec!["f".to_owned()],
-        }]
+        }],
     );
 
     // Entries come in expansion order: breadth-first, then canonical order
@@ -1943,9 +1946,9 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
         .with_finding("1", "g")
         .with_finding("1", "g2");
     let ordered = explore_474(&several, hundred_limits(), None);
-    assert_eq!(
-        ordered.findings,
-        vec![
+    assert_findings_same(
+        &ordered.findings,
+        &vec![
             fsl_eval::simulation::StateFindings {
                 state: key("1"),
                 depth: 1,
@@ -1961,7 +1964,7 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
                 depth: 2,
                 findings: vec!["h".to_owned()],
             },
-        ]
+        ],
     );
 
     let horizon = explore_474(&system, hundred_limits(), Some(1));
@@ -1977,7 +1980,7 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
             frontier: vec![key("1"), key("2")],
         }
     );
-    assert_eq!(horizon.findings, vec![]);
+    assert!(horizon.findings.is_empty());
 
     // `max_states` 2 stops while 0 is mid-expansion: 0 goes back into the
     // frontier, unexpanded, so neither 0 nor 2 has an entry.
@@ -1994,14 +1997,14 @@ fn tc_474_findings_cover_exactly_the_expanded_states() {
         panic!("expected Bounded, got {:?}", bounded.outcome);
     };
     assert_eq!(frontier, &vec![key("0"), key("1"), key("2")]);
-    assert_eq!(bounded.findings, vec![]);
+    assert!(bounded.findings.is_empty());
 
     let stopping = branch_graph()
         .with_stop("1", EXHAUSTED)
         .with_finding("1", "g");
     let stopped = explore_474(&stopping, hundred_limits(), None);
     assert!(matches!(stopped.outcome, Outcome::Stopped { .. }));
-    assert_eq!(stopped.findings, vec![]);
+    assert!(stopped.findings.is_empty());
 }
 
 /// TC-474 steps 3 to 5, FR-101-AC-14: a stop at the trace's last state ends
@@ -2096,13 +2099,13 @@ fn tc_474_replay_refuses_a_trace_whose_findings_differ() {
         trace.provenance.as_ref().expect("sampled trace").stopped,
         StopReason::NoSuccessors
     );
-    assert_eq!(
-        trace.findings,
-        vec![fsl_eval::simulation::StateFindings {
+    assert_findings_same(
+        &trace.findings,
+        &vec![fsl_eval::simulation::StateFindings {
             state: key("2"),
             depth: 1,
             findings: vec!["f".to_owned()],
-        }]
+        }],
     );
     assert_eq!(replay(&system, &trace, IdentityLimits::default()), Ok(()));
 
@@ -2322,4 +2325,16 @@ fn replay_skips_the_unexpanded_last_state_of_a_reached_trace() {
             replayed: Some(replayed),
         }) if replayed == cause
     ));
+}
+
+fn assert_findings_same(
+    actual: &[fsl_eval::simulation::StateFindings<String>],
+    expected: &[fsl_eval::simulation::StateFindings<String>],
+) {
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert_eq!(actual.state, expected.state);
+        assert_eq!(actual.depth, expected.depth);
+        assert_eq!(actual.findings, expected.findings);
+    }
 }
