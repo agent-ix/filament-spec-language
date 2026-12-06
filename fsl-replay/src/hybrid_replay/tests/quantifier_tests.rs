@@ -900,8 +900,8 @@ fn cad_replay_work_boundary_is_deterministic_and_both_provider_paths_settle_inco
         .settle(
             &unit,
             checked,
-            &mut output_owner,
             &mut HybridReplayMeter::new(work - 1),
+            &mut output_owner,
         )
         .unwrap();
     for settled in [provider, solver] {
@@ -966,8 +966,8 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
         .settle(
             &unit,
             checked,
-            &mut output_owner,
             &mut HybridReplayMeter::new(u64::MAX),
+            &mut output_owner,
         )
         .unwrap();
     for settled in [provider, solver] {
