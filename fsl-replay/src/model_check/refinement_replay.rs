@@ -25,6 +25,7 @@
 //! belong to the separate request facade.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -32,6 +33,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{Constraint, Identity};
 use fsl_eval::simulation::model::{ClockValuation, ModelFinding, TimedSystem};
 use fsl_eval::simulation::{Limits, TransitionSystem};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -81,6 +83,83 @@ pub enum RefinementTraceSettlement {
     /// A run budget stopped the replay: V-7 with the limit and its value
     /// (FR-145-AC-6), never `ReplayParity`.
     Stopped(ReachedLimit),
+}
+
+#[derive(Debug)]
+enum RetainedRefinementTraceStorage {
+    Inline(RefinementTraceSettlement),
+    Shared(Arc<RefinementTraceSettlement>),
+}
+
+/// The last native refinement replay result retained by its provider.
+///
+/// Reproduced and stopped results stay inline. An inconclusive result shares
+/// one admitted allocation with its terminal `ReplayParity` cause.
+#[derive(Debug)]
+pub struct RetainedRefinementTraceSettlement {
+    storage: RetainedRefinementTraceStorage,
+}
+
+impl RetainedRefinementTraceSettlement {
+    /// Retain the original result, charging shared storage to the request's
+    /// existing output owner before allocating it.
+    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Admission denial must return the original native replay result"
+    )]
+    pub fn try_retain(
+        original: RefinementTraceSettlement,
+        owner: &mut OutputAdmission,
+    ) -> Result<Self, (RefinementTraceSettlement, OutputAdmissionFailure)> {
+        if matches!(&original, RefinementTraceSettlement::Inconclusive(_)) {
+            if let Err(failure) = owner.admit_output_materialization(Self::retained_bytes()) {
+                return Err((original, failure));
+            }
+            Ok(Self {
+                storage: RetainedRefinementTraceStorage::Shared(Arc::new(original)),
+            })
+        } else {
+            Ok(Self {
+                storage: RetainedRefinementTraceStorage::Inline(original),
+            })
+        }
+    }
+
+    /// Borrow the original native settlement without projecting or rebuilding it.
+    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    pub fn borrowed_settlement(&self) -> &RefinementTraceSettlement {
+        match &self.storage {
+            RetainedRefinementTraceStorage::Inline(settlement) => settlement,
+            RetainedRefinementTraceStorage::Shared(settlement) => settlement.as_ref(),
+        }
+    }
+
+    /// Share the already-admitted original source with its terminal cause.
+    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    pub fn replay_parity_handle(&self) -> Option<RetainedRefinementReplayParity> {
+        let RetainedRefinementTraceStorage::Shared(source) = &self.storage else {
+            return None;
+        };
+        Some(
+            RetainedRefinementReplayParity::new(Arc::clone(source)).unwrap_or_else(|_| {
+                unreachable!("only an inconclusive result is stored in shared retention")
+            }),
+        )
+    }
+
+    fn retained_bytes() -> usize {
+        let header = std::alloc::Layout::new::<(
+            std::sync::atomic::AtomicUsize,
+            std::sync::atomic::AtomicUsize,
+        )>();
+        header
+            .extend(std::alloc::Layout::new::<RefinementTraceSettlement>())
+            .expect("Arc header and refinement replay settlement fit address space")
+            .0
+            .pad_to_align()
+            .size()
+    }
 }
 
 /// The original inconclusive replay shared with its native report.
@@ -2996,12 +3075,82 @@ mod tests {
     use fsl_eval::model_subject::ModelInstance;
     use fsl_eval::simulation::model::operation_identity_text;
     use fsl_eval::simulation::protocol::StepKind;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
     use super::cas_fixture::{failing_compensation, key, CAS, SPEC, UNLIMITED};
     use super::*;
     use crate::refinement::open_protocol_systems;
     use crate::{ProtocolPathNode, ProtocolPathRef, ProtocolTrace};
+
+    #[test]
+    #[trace("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    fn retained_refinement_replay_shares_only_admitted_original_inconclusive_source() {
+        let original = RefinementTraceSettlement::Inconclusive(disagreement(Category::Success));
+        let original_cause = match &original {
+            RefinementTraceSettlement::Inconclusive(cause) => cause as *const _,
+            _ => unreachable!(),
+        };
+        let requested = u64::try_from(RetainedRefinementTraceSettlement::retained_bytes()).unwrap();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: requested,
+        });
+
+        let retained = RetainedRefinementTraceSettlement::try_retain(original, &mut owner)
+            .expect("the request owner admits the one shared native settlement");
+        let RefinementTraceSettlement::Inconclusive(cause) = retained.borrowed_settlement() else {
+            panic!("the source remains its original inconclusive settlement")
+        };
+        let parity = retained
+            .replay_parity_handle()
+            .expect("the admitted inconclusive source yields its checked handle");
+        assert!(std::ptr::eq(original_cause, cause as *const _));
+        assert!(std::ptr::eq(cause as *const _, parity.cause() as *const _));
+
+        let denied_original =
+            RefinementTraceSettlement::Inconclusive(disagreement(Category::Success));
+        let denied_cause = match &denied_original {
+            RefinementTraceSettlement::Inconclusive(cause) => cause as *const _,
+            _ => unreachable!(),
+        };
+        let (returned, failure) =
+            RetainedRefinementTraceSettlement::try_retain(denied_original, &mut owner)
+                .expect_err("the same owner rejects an unbudgeted second source");
+        let RefinementTraceSettlement::Inconclusive(returned_cause) = returned else {
+            panic!("denial preserves the original settlement variant")
+        };
+        assert!(std::ptr::eq(
+            denied_cause as *const _,
+            returned_cause as *const _
+        ));
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: requested,
+                consumed: requested,
+                requested,
+            }
+        );
+
+        let mut inline_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let inline = RetainedRefinementTraceSettlement::try_retain(
+            RefinementTraceSettlement::Stopped(ReachedLimit {
+                limit: ModelCheckLimit::MaxStates,
+                value: 1,
+            }),
+            &mut inline_owner,
+        )
+        .expect("a stopped result stays inline without output admission");
+        assert!(matches!(
+            &inline.storage,
+            RetainedRefinementTraceStorage::Inline(RefinementTraceSettlement::Stopped(_))
+        ));
+        assert!(inline.replay_parity_handle().is_none());
+    }
 
     /// One concrete step of [`failing_compensation`]: in the candidate graph
     /// replay rebuilds, the rows apply `add` and never `inc`, whose
