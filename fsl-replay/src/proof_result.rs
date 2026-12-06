@@ -2799,6 +2799,7 @@ impl TerminalRecord {
         "FR-1052-AC-4",
         "FR-1052-AC-5"
     )]
+    #[implements("FSpec-FR-331-AC-8")]
     pub fn require_certified(
         mut self: Box<Self>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
