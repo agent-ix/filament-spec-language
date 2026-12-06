@@ -874,7 +874,7 @@ fn a_tick_source_admits_only_behaviours_that_tick() {
     };
     match claim(&ticks(false), ZoneCheckLimits::default(), &Cancel::new()) {
         ZoneCheckOutcome::Undecided { cause, .. } => {
-            assert_eq!(cause, ZoneUndecided::NoAdmittedBehaviour);
+            assert!(matches!(cause, ZoneUndecided::NoAdmittedBehaviour));
         }
         other => panic!("expected no admitted behaviour, got {other:?}"),
     }
