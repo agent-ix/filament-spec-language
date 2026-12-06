@@ -462,13 +462,8 @@ fn an_abstract_model_relationship_refuses_the_refinement() {
         (Code::UnsupportedConstruct, Some("declaration-form"))
     );
     assert_eq!(refusal.at, "Q");
-    assert_eq!(
-        refusal.refinement(),
-        &RefinementCause::AbstractRelationships {
-            form: "relationship",
-            refinement: "RingIsQueue".to_owned(),
-            profile: "filament.temporal.infinite-trace/v1".to_owned(),
-        }
+    assert!(
+        matches!(&(refusal.refinement()), RefinementCause::AbstractRelationships { form: found_form, refinement: found_refinement, profile: found_profile } if found_form == &("relationship") && found_refinement == &("RingIsQueue".to_owned()) && found_profile == &("filament.temporal.infinite-trace/v1".to_owned()))
     );
 }
 
@@ -923,9 +918,8 @@ fn each_malformed_header_and_row_refuses_at_its_span() {
         row.code_and_cause(),
         (Code::MissingDeclaration, Some("missing-name"))
     );
-    assert_eq!(
-        row.refinement(),
-        &missing(RowClass::Population, "Spec::counters")
+    assert!(
+        matches!(&(row.refinement()), RefinementCause::MissingRow { class: found_class, name: found_name } if found_class == &(RowClass::Population) && found_name == &("Spec::counters".to_owned()))
     );
     assert_eq!(row.at, "CasRefinesCounter");
 
@@ -966,9 +960,8 @@ fn each_malformed_header_and_row_refuses_at_its_span() {
     // The object row removed.
     let found = refused_counter(&mutated(&base, object_row, ""));
     let row = only(&found);
-    assert_eq!(
-        row.refinement(),
-        &missing(RowClass::Object, "Spec::Counter")
+    assert!(
+        matches!(&(row.refinement()), RefinementCause::MissingRow { class: found_class, name: found_name } if found_class == &(RowClass::Object) && found_name == &("Spec::Counter".to_owned()))
     );
     assert_eq!(row.at, "CasRefinesCounter");
 
@@ -1574,11 +1567,8 @@ fn a_shared_reference_without_an_object_row_is_refused() {
         let RefinementCause::Check(CheckCause::Refinement(nested)) = &refinement.cause else {
             panic!("the nested refusal retains its typed mismatch path");
         };
-        assert_eq!(
-            nested.cause,
-            RefinementCause::CompositeTypeMismatch {
-                path: path.to_owned(),
-            },
+        assert!(
+            matches!(&(nested.cause), RefinementCause::CompositeTypeMismatch { path: found_path } if found_path == &(path.to_owned())),
             "{row}"
         );
     }
@@ -1696,17 +1686,14 @@ fn mismatched_composite_reference_shapes_are_refused() {
         let RefinementCause::Check(CheckCause::Refinement(structural)) = &refinement.cause else {
             panic!("the nested structural refusal retains its typed mismatch path");
         };
-        assert_eq!(
-            structural.cause,
-            RefinementCause::CompositeTypeMismatch {
-                path: match mismatch {
+        assert!(
+            matches!(&(structural.cause), RefinementCause::CompositeTypeMismatch { path: found_path } if found_path == &(match mismatch {
                     "record field" => "box.target",
                     "tuple arity" => "[2]",
                     "union tag" => "holder.variant",
                     _ => unreachable!(),
                 }
-                .to_owned(),
-            },
+                .to_owned())),
             "{mismatch}"
         );
     }
@@ -1962,12 +1949,8 @@ fn step_rows_cover_each_concrete_operation_exactly_once() {
         missing.code_and_cause(),
         (Code::MissingDeclaration, Some("missing-name"))
     );
-    assert_eq!(
-        missing.refinement(),
-        &RefinementCause::MissingRow {
-            class: RowClass::Step,
-            name: "Impl::Counter::peek".to_owned(),
-        }
+    assert!(
+        matches!(&(missing.refinement()), RefinementCause::MissingRow { class: found_class, name: found_name } if found_class == &(RowClass::Step) && found_name == &("Impl::Counter::peek".to_owned()))
     );
     assert_eq!(missing.at, "CasRefinesCounter");
 
@@ -2169,12 +2152,8 @@ fn a_fairness_row_names_an_operation_of_its_own_model() {
         assumed.code_and_cause(),
         (Code::MissingDeclaration, Some("missing-name"))
     );
-    assert_eq!(
-        assumed.refinement(),
-        &RefinementCause::Unresolved {
-            name: "Spec::Counter::inc".to_owned(),
-            held_by: Some("Spec".to_owned()),
-        }
+    assert!(
+        matches!(&(assumed.refinement()), RefinementCause::Unresolved { name: found_name, held_by: found_held_by } if found_name == &("Spec::Counter::inc".to_owned()) && found_held_by == &(Some("Spec".to_owned())))
     );
 
     let found = refused_counter(&mutated(
@@ -2183,12 +2162,8 @@ fn a_fairness_row_names_an_operation_of_its_own_model() {
         &format!("{ensure}\nensure fair weak Impl::Counter::peek;"),
     ));
     let ensured = only(&found);
-    assert_eq!(
-        ensured.refinement(),
-        &RefinementCause::Unresolved {
-            name: "Impl::Counter::peek".to_owned(),
-            held_by: Some("Impl".to_owned()),
-        }
+    assert!(
+        matches!(&(ensured.refinement()), RefinementCause::Unresolved { name: found_name, held_by: found_held_by } if found_name == &("Impl::Counter::peek".to_owned()) && found_held_by == &(Some("Impl".to_owned())))
     );
 
     let found = refused_counter(&mutated(
@@ -2197,12 +2172,8 @@ fn a_fairness_row_names_an_operation_of_its_own_model() {
         &format!("{ensure}\nassume fair weak Impl::Counter::nope;"),
     ));
     let nope = only(&found);
-    assert_eq!(
-        nope.refinement(),
-        &RefinementCause::Unresolved {
-            name: "Impl::Counter::nope".to_owned(),
-            held_by: None,
-        }
+    assert!(
+        matches!(&(nope.refinement()), RefinementCause::Unresolved { name: found_name, held_by: found_held_by } if found_name == &("Impl::Counter::nope".to_owned()) && found_held_by == &(None))
     );
 
     // A `weak` and a `strong` row on one operation are different constraints.
@@ -2292,12 +2263,8 @@ fn protocol_step_rows_refuse_over_a_model_subject() {
         begin,
         &format!("{begin}\nstep memory flush -> stutter;"),
     ));
-    assert_eq!(
-        only(&found).refinement(),
-        &RefinementCause::Unresolved {
-            name: "flush".to_owned(),
-            held_by: None,
-        }
+    assert!(
+        matches!(&(only(&found).refinement()), RefinementCause::Unresolved { name: found_name, held_by: found_held_by } if found_name == &("flush".to_owned()) && found_held_by == &(None))
     );
 
     let commit = "step Impl::Counter::commitA -> Spec::Counter::inc(self);";
@@ -2311,11 +2278,8 @@ fn protocol_step_rows_refuse_over_a_model_subject() {
         node.code_and_cause(),
         (Code::InvalidModelBinding, Some("malformed-declaration"))
     );
-    assert_eq!(
-        node.refinement(),
-        &RefinementCause::Malformed {
-            name: "Spec::Twice::a1".to_owned()
-        }
+    assert!(
+        matches!(&(node.refinement()), RefinementCause::Malformed { name: found_name } if found_name == &("Spec::Twice::a1".to_owned()))
     );
 }
 
@@ -2362,11 +2326,8 @@ fn refinement_rows_use_the_governing_layers_and_refuse_protocol_references() {
         (Code::UnsupportedConstruct, Some("expression-form"))
     );
     assert_eq!(refusal.at, "protocol Twice");
-    assert_eq!(
-        refusal.refinement(),
-        &RefinementCause::UnsupportedRowForm {
-            layer: "filament.protocol.complete/v1"
-        }
+    assert!(
+        matches!(&(refusal.refinement()), RefinementCause::UnsupportedRowForm { layer: found_layer } if found_layer == &("filament.protocol.complete/v1"))
     );
 }
 
