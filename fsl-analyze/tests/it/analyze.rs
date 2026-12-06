@@ -172,7 +172,7 @@ fn a_broken_item_settles_refuted_and_its_counterexample_replays() {
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.clone())
+        .and_then(|model| model.counterexample.as_deref())
         .expect("the record carries the counterexample");
     assert_eq!(counterexample.kind, CounterexampleKind::Deadlock);
     let replayed = replay(&case, counterexample, &filament_exact::Cancel::new())
