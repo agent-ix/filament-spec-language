@@ -669,7 +669,7 @@ mod tests {
                     Err(fsl_replay::ReplayRefusal::Request(
                         fsl_replay::ReplayRequestRefusal::ObservationIdentity {
                             pointer: "/replay/observation",
-                            cause: fsl_replay::InvocationIdentityCause::SourceUnavailable,
+                            cause: fsl_replay::InvocationIdentityCause::Missing,
                         }
                     ))
                 ),
@@ -727,7 +727,7 @@ mod tests {
             Err(fsl_replay::ReplayRefusal::Request(
                 fsl_replay::ReplayRequestRefusal::ObservationIdentity {
                     pointer: "/replay/observation",
-                    cause: fsl_replay::InvocationIdentityCause::SourceUnavailable,
+                    cause: fsl_replay::InvocationIdentityCause::Missing,
                 }
             ))
         ));
@@ -788,11 +788,11 @@ mod tests {
             Err(fsl_replay::ReplayRefusal::Request(
                 fsl_replay::ReplayRequestRefusal::ObservationIdentity {
                     pointer: "/replay/observation",
-                    cause: fsl_replay::InvocationIdentityCause::SourceUnavailable,
+                    cause: fsl_replay::InvocationIdentityCause::Missing,
                 }
             ))
         ));
-        assert_eq!(calls, 0, "source identity refusal precedes parsing");
+        assert_eq!(calls, 0, "missing observation refusal precedes parsing");
     }
 
     #[cfg(feature = "counters")]
@@ -806,7 +806,8 @@ mod tests {
     fn replay_package_counter_observes_source_identity_refusal_before_parsing() {
         let fixture = super::fixture(10).expect("timed replay fixture compiles");
         let unit = source(10);
-        let request = super::replay_request(&fixture, &unit).expect("request builds");
+        let invocation = super::invocation_reference();
+        let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
         assert!(request.observation.is_none());
         let (result, source_calls, package_calls) = crate::counters::replay_with_all_parse_calls(
             request,
@@ -818,11 +819,17 @@ mod tests {
             Err(fsl_replay::ReplayRefusal::Request(
                 fsl_replay::ReplayRequestRefusal::ObservationIdentity {
                     pointer: "/replay/observation",
-                    cause: fsl_replay::InvocationIdentityCause::SourceUnavailable,
+                    cause: fsl_replay::InvocationIdentityCause::Missing,
                 }
             ))
         ));
-        assert_eq!(source_calls, 0, "source identity refusal precedes parsing");
-        assert_eq!(package_calls, 0, "source identity refusal precedes parsing");
+        assert_eq!(
+            source_calls, 0,
+            "missing observation refusal precedes parsing"
+        );
+        assert_eq!(
+            package_calls, 0,
+            "missing observation refusal precedes parsing"
+        );
     }
 }
