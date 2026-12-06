@@ -327,6 +327,25 @@ impl<T: SubjectTransition, D> SettlementProduct<T, D> {
     fn into_record(self) -> ModelCheckRecord<T, D> {
         self.record
     }
+
+    fn clear_counterexample(&mut self) {
+        let source = std::mem::replace(&mut self.source, RetainedModelCheckSource::Unavailable);
+        self.source = match source {
+            RetainedModelCheckSource::ViolatedInRecord { stats } => {
+                self.record.counterexample.take().map_or(
+                    RetainedModelCheckSource::Unavailable,
+                    |counterexample| RetainedModelCheckSource::ViolatedInSource {
+                        counterexample,
+                        stats,
+                    },
+                )
+            }
+            source => {
+                self.record.counterexample = None;
+                source
+            }
+        };
+    }
 }
 
 /// A model-check settlement failure that preserves either the native stop or
@@ -1151,6 +1170,48 @@ pub fn settle_protocol_check(
     )
 }
 
+/// Settle a protocol outcome while retaining its original Holds or Violated
+/// source for inspection and a later settlement.
+///
+/// This uses the same protocol checks, row mapper, diagnostic policy, output
+/// owner, cancellation token, and replay callback as [`settle_protocol_check`].
+/// On failure, the error pair returns the untouched protocol outcome and the
+/// original typed settlement error.
+///
+/// # Errors
+///
+/// Returns the original protocol outcome with the typed settlement error when
+/// checking, replay, or request-owned output admission fails.
+#[cfg(feature = "test-support")]
+pub fn settle_protocol_check_with_source(
+    outcome: ModelCheckOutcome<ProtocolTransition>,
+    limits: &ModelCheckLimits,
+    certificate: &ProtocolCertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<
+    SettledModelCheck<ProtocolTransition>,
+    (
+        ModelCheckOutcome<ProtocolTransition>,
+        ModelCheckSettlementError,
+    ),
+> {
+    settle_protocol_check_product(
+        outcome,
+        limits,
+        certificate,
+        output_owner,
+        cancel,
+        replay,
+        true,
+    )
+    .map(|inner| SettledModelCheck { inner })
+}
+
 /// Settle the original semantic verdict before the actual native diagnostic
 /// producer consumes its retained protocol system. This shares the ordinary
 /// settlement core but does not reconstruct a second model to collect warnings.
@@ -1193,12 +1254,43 @@ fn settle_protocol_check_using(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
+    settle_protocol_check_product(
+        outcome,
+        limits,
+        certificate,
+        output_owner,
+        cancel,
+        replay,
+        legacy_warnings,
+    )
+    .map_err(|(_, error)| error)
+    .map(SettlementProduct::into_record)
+}
+
+fn settle_protocol_check_product(
+    outcome: ModelCheckOutcome<ProtocolTransition>,
+    limits: &ModelCheckLimits,
+    certificate: &ProtocolCertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+    legacy_warnings: bool,
+) -> Result<
+    SettlementProduct<ProtocolTransition>,
+    (
+        ModelCheckOutcome<ProtocolTransition>,
+        ModelCheckSettlementError,
+    ),
+> {
     let stopped = matches!(
         &outcome,
         ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. }
     );
     let stats = outcome.stats();
-    let mut record = settle(
+    let mut product = settle_with_source(
         outcome,
         limits,
         output_owner,
@@ -1226,7 +1318,7 @@ fn settle_protocol_check_using(
         },
         replay,
     )?;
-    record.verdict_cancellation =
+    product.record.verdict_cancellation =
         Some(fsl_foundation::budget::VerdictCancellation::capture(cancel));
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
@@ -1262,7 +1354,7 @@ fn settle_protocol_check_using(
         match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
             &certificate.subject,
         )) {
-            Ok(warnings) => record.warnings = warnings.into(),
+            Ok(warnings) => product.record.warnings = warnings.into(),
             // FR-220, FR-126: the pre-check stopped on the budget the run's own
             // construction stopped on, before any state was explored. It decided
             // no shared location, so FR-226 has no shape to warn of, and the
@@ -1273,25 +1365,25 @@ fn settle_protocol_check_using(
                 // an internal fault, so the item fails rather than settle
                 // without the warnings it owes.
                 let failed = Row::failed();
-                record.value = failed.value;
-                record.label = failed.label;
-                record.basis = failed.basis;
-                record.execution = failed.execution;
-                record.truth = failed.truth;
-                record.limit_reached = failed.limit_reached;
-                record.counterexample = None;
-                record.hints = Vec::new();
+                product.clear_counterexample();
+                product.record.value = failed.value;
+                product.record.label = failed.label;
+                product.record.basis = failed.basis;
+                product.record.execution = failed.execution;
+                product.record.truth = failed.truth;
+                product.record.limit_reached = failed.limit_reached;
+                product.record.hints = Vec::new();
             }
         }
     }
-    record.memory_bound = bound.map(|bound| StatedMemoryBound {
+    product.record.memory_bound = bound.map(|bound| StatedMemoryBound {
         bound,
         // Reached whenever a memory-bound step was cut. `max_messages` also
         // records channel cuts separately from RA message cuts.
         reached: stats.bound_limited > 0
             || (bound.member == MemoryBoundMember::MaxMessages && stats.message_bound_limited > 0)
             || matches!(
-                record.value.native_value(),
+                product.record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
             ),
     });
@@ -1303,17 +1395,17 @@ fn settle_protocol_check_using(
     let on_each = input
         .protocol_definition(&certificate.subject.protocol)
         .is_some_and(|definition| input.protocol_activates_on_each(&definition));
-    record.instance_bound = on_each.then(|| StatedInstanceBound {
+    product.record.instance_bound = on_each.then(|| StatedInstanceBound {
         bound: InstanceBound {
             value: live_instance_bound(certificate.max_live_instances),
         },
         reached: stats.instance_limited > 0
             || matches!(
-                record.value.native_value(),
+                product.record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
             ),
     });
-    Ok(record)
+    Ok(product)
 }
 
 /// FR-226: EN-1's pre-check warnings for `subject`, one per load-buffering
