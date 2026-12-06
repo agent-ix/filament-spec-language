@@ -9,9 +9,7 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
     UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
-use filament_exact::{
-    Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits, Value,
-};
+use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, Meter, Value};
 use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::{Category, InternalFault};
@@ -535,13 +533,8 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             &cancel,
         )
         .expect("the interpreter completes or reports incomplete");
-        let rendered = convert_outcome(
-            evaluation,
-            unit.package().graph(),
-            &sources,
-            &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
-        )
-        .expect("the evaluation renders");
+        let rendered = convert_outcome(evaluation, unit.package().graph(), &sources)
+            .expect("the evaluation renders");
         assert_eq!(
             document_outcome(&ran),
             document_outcome(&rendered),
@@ -1382,8 +1375,8 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
     );
 }
 
-/// FR-090-AC-27: the execution-produced call path retains funded fields and
-/// returns the typed projection denial when its single Call meter is exhausted.
+/// FR-090-AC-27: execution retains its family source for the supplied output owner
+/// to project, preserving that owner's original projection denial.
 #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
 #[test]
 fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
@@ -1432,24 +1425,78 @@ fn run_with_backends_projects_fields_and_propagates_same_meter_exhaustion() {
     };
 
     let funded = run(u64::MAX).expect("the Call meter funds prefix and snapshot");
-    let CallOutcome::FamilyIncomplete(funded) = funded else {
+    let CallOutcome::FamilyIncomplete(mut funded) = funded else {
         panic!("expected the original family incomplete, got {funded:?}");
     };
     assert_eq!(funded.code, "incomplete_population");
     assert_eq!(funded.cause, "missing-required-artifact");
-    assert_eq!(
+    assert!(matches!(
         funded.fields,
-        Some([("member".to_owned(), "sender".to_owned())].into())
+        fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+    ));
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    funded
+        .project_fields(&mut |request| owner.admit_value_funding(request))
+        .expect("the actual output owner funds projection");
+    assert_eq!(
+        funded
+            .projected_fields()
+            .unwrap()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+        [("member", "sender")]
     );
     assert_eq!(funded.occurrence_index, None);
+    assert!(owner.output_bytes() > 0);
 
-    let exhausted = run(1).expect("evaluation prefix fits; snapshot projection is denied");
-    let CallOutcome::Incomplete(exhausted) = exhausted else {
-        panic!("expected typed projection incomplete, got {exhausted:?}");
+    let exhausted = run(1).expect("evaluation prefix fits before deferred projection");
+    let CallOutcome::FamilyIncomplete(mut exhausted) = exhausted else {
+        panic!("the original source remains available until projection");
     };
-    assert_eq!(exhausted.record.limit_kind, LimitKind::ProjectionBytes);
-    assert_eq!(exhausted.record.limit, 1);
-    assert_eq!(exhausted.record.consumed, 1);
+    let mut denied = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1,
+        },
+    );
+    let mut original_denial = None;
+    let result = exhausted.project_fields(&mut |request| {
+        denied.admit_value_funding(request).inspect_err(|failure| {
+            original_denial = Some(*failure);
+        })
+    });
+    let original_denial =
+        original_denial.expect("the supplied one-byte output owner denied projection");
+    assert_eq!(
+        result,
+        Err(
+            fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                filament_exact::ValueFundingError::Policy(original_denial)
+            )
+        )
+    );
+    let fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+        limit,
+        consumed,
+        requested,
+    } = original_denial
+    else {
+        panic!("the output byte limit is preserved");
+    };
+    assert_eq!(limit, 1);
+    assert_eq!(consumed, 0);
+    assert!(requested > 1);
+    assert_eq!(denied.output_bytes(), 0);
+    assert!(matches!(
+        exhausted.fields,
+        fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+    ));
 }
 
 /// FR-294, FR-279: the native result's refusal record carries the
