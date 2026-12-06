@@ -24,6 +24,8 @@ use crate::{
 pub struct ExistentialRecord {
     /// The FR-169 terminal record.
     pub record: StateGraphRecord,
+    /// The original input binding, in parameter order and with its admitted key text.
+    pub instance: Vec<(String, String)>,
     /// A reproduced lasso tuple or refuting product trap/undefined prefix.
     pub evidence: Option<GraphEvidence>,
 }
@@ -187,7 +189,7 @@ fn settle_existential_read(
             ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
         )
     {
-        return settle_closed(request, &system, over, &instance, method, cancel);
+        return settle_closed(request, &system, over, instance, method, cancel);
     }
     let mut evidence = None;
     let mut undefined = None;
@@ -404,6 +406,7 @@ fn settle_existential_read(
             end,
             undefined,
         },
+        instance: instance.instance,
         evidence,
     })
 }
@@ -418,7 +421,7 @@ fn settle_closed(
     request: ExistentialRequest<'_, '_>,
     system: &ModelSystem<'_>,
     over: Vec<fsl_eval::model_subject::ModelInstance>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -615,6 +618,7 @@ fn settle_closed(
             end: None,
             undefined: None,
         },
+        instance: instance.instance,
         evidence,
     })
 }
