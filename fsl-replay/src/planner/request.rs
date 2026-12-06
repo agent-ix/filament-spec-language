@@ -803,7 +803,7 @@ pub(crate) struct FixedPointResult {
 
 /// A request the planner refuses; nothing is settled and no planner result is
 /// written.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum RequestRefusal {
     /// The original operation stopped before another work unit.
     #[error("contextual planner stopped: {0:?}")]

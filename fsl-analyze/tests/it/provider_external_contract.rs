@@ -875,6 +875,7 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
 fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
     let fixture = Fixture::new(UNBOUNDED);
     let refusal = fsl_replay::planner::ResultEntryRefusal {
+        original_inconclusive: None,
         item_index: 0,
         pointer: "/basis/type".to_owned(),
         cause: fsl_replay::planner::EntryCause::UnsupportedFeature {
