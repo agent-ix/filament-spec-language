@@ -453,6 +453,7 @@ impl<T: SubjectTransition> TemporalCounterexample<T> {
 
 impl<T: SubjectTransition> FamilyPayload for &TemporalCounterexample<T> {
     /// A borrowed payload retains its native reader measurement.
+    #[implements("FR-070-AC-5", "FR-070-AC-7", "FR-128-AC-14")]
     fn measured_bytes(&self) -> usize {
         <TemporalCounterexample<T> as FamilyPayload>::measured_bytes(*self)
     }

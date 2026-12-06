@@ -1812,6 +1812,13 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     )
 }
 
+#[implements(
+    "FR-128-AC-1",
+    "FR-128-AC-4",
+    "FR-128-AC-5",
+    "FR-128-AC-13",
+    "FR-128-AC-20"
+)]
 fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     wire: ReplayRequestWire,
     packages: &ModelPackageInput,
@@ -1920,6 +1927,7 @@ fn replay_model_trace_with_target<P: FamilyPayload + Borrow<TemporalCounterexamp
     }
 }
 
+#[implements("FR-071-AC-34")]
 fn validate_model_subject_target<P: FamilyPayload>(
     target: &ModelSubjectTarget,
     envelope: &WitnessEnvelope<P>,
