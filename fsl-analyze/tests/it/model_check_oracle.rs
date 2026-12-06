@@ -498,6 +498,11 @@ mod catalogue_verdicts {
     #[test]
     fn state_graph_query_answers_equal_the_enumerator() {
         use fsl_replay::StateGraphOutcome;
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_owner =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
 
         let case = Case::catalogue()
             .into_iter()
@@ -531,11 +536,14 @@ mod catalogue_verdicts {
         });
         let paths = enumerate_paths(&case, &case.initial, max);
 
-        let possible = crate::state_graph::run(world.request(
-            &["x"],
-            vec![world.item("ReachMax"), world.item("Never")],
-            ModelCheckLimits::default(),
-        ));
+        let possible = crate::state_graph::run(
+            world.request(
+                &["x"],
+                vec![world.item("ReachMax"), world.item("Never")],
+                ModelCheckLimits::default(),
+            ),
+            &mut output_owner,
+        );
         assert_eq!(
             matches!(
                 possible.items[0][0].outcome,
@@ -549,11 +557,14 @@ mod catalogue_verdicts {
             StateGraphOutcome::Trapped { .. }
         ));
 
-        let always_possible = crate::state_graph::run(world.request(
-            &["x"],
-            vec![world.item("EveryCanReachMax")],
-            ModelCheckLimits::default(),
-        ));
+        let always_possible = crate::state_graph::run(
+            world.request(
+                &["x"],
+                vec![world.item("EveryCanReachMax")],
+                ModelCheckLimits::default(),
+            ),
+            &mut output_owner,
+        );
         assert_eq!(
             matches!(
                 always_possible.items[0][0].outcome,
@@ -563,11 +574,14 @@ mod catalogue_verdicts {
             "always possible query"
         );
 
-        let unique_path = crate::state_graph::run(world.request(
-            &["x"],
-            vec![world.item("UniqueToMax")],
-            ModelCheckLimits::default(),
-        ));
+        let unique_path = crate::state_graph::run(
+            world.request(
+                &["x"],
+                vec![world.item("UniqueToMax")],
+                ModelCheckLimits::default(),
+            ),
+            &mut output_owner,
+        );
         assert_eq!(paths, 1, "reference counts all finite step sequences");
         assert!(matches!(
             unique_path.items[0][0].outcome,
