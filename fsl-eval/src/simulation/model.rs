@@ -88,6 +88,10 @@ pub use model_based_test::{
 mod key_budget;
 mod letters;
 pub use behaviours::{model_behaviours, BehaviourState, BehavioursEnd};
+pub(crate) use key_budget::{
+    own_clause_outcome, own_declaration, own_effective, own_reference, own_semantic_incomplete,
+    own_transition, own_value, OwnershipScope,
+};
 pub use key_budget::{
     ModelKeyBudget, ModelKeyError, ModelKeyExpansionError, ModelKeyPurpose, ModelKeyResultBudget,
 };

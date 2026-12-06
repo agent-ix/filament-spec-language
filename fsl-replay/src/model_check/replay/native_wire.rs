@@ -320,20 +320,27 @@ enum ProtocolStepMismatch {
 #[implements("FR-217-AC-11")]
 #[allow(
     clippy::type_complexity,
+    clippy::too_many_arguments,
     reason = "a native successor, its supplied-member mismatch, or the caller's typed refusal"
 )]
-fn matching_protocol_successor<M: MemoryModel, E>(
+fn matching_protocol_successor<M: MemoryModel, E, W>(
     step: &crate::ProtocolWireStep,
     successors: impl IntoIterator<Item = (ProtocolTransition, ProtocolState<M>)>,
-    mut transition_wire: impl FnMut(&ProtocolTransition) -> Result<Option<Json>, E>,
-    mut send_record_wire: impl FnMut(&ProtocolTransition) -> Result<Option<Json>, E>,
+    mut before_next: impl FnMut() -> Result<(), E>,
+    mut transition_wire: impl FnMut(&ProtocolTransition) -> Result<Option<W>, E>,
+    mut send_record_wire: impl FnMut(&ProtocolTransition) -> Result<Option<W>, E>,
     mut state_key: impl FnMut(&ProtocolState<M>) -> Result<StateKey, E>,
-    mut same_value: impl FnMut(&Json, &Json) -> Result<bool, E>,
+    mut same_value: impl FnMut(&W, &Json) -> Result<bool, E>,
     mut same_key: impl FnMut(&StateKey, &StateKey) -> Result<bool, E>,
 ) -> Result<Result<(ProtocolTransition, ProtocolState<M>, StateKey), ProtocolStepMismatch>, E> {
     let mut named_transition = false;
     let mut named_record = false;
-    for (transition, next) in successors {
+    let mut successors = successors.into_iter();
+    loop {
+        before_next()?;
+        let Some((transition, next)) = successors.next() else {
+            break;
+        };
         let Some(written) = transition_wire(&transition)? else {
             continue;
         };
@@ -409,6 +416,7 @@ impl WireRun<'_> {
             let matched = matching_protocol_successor(
                 step,
                 expansion.successors,
+                || Ok(()),
                 |transition| Ok(protocol_transition_wire(transition)),
                 |transition| Ok(transition.send_record().and_then(protocol_send_record_wire)),
                 |state| state_key_of(system, state),
@@ -696,4 +704,708 @@ fn written_position<T: fsl_eval::simulation::SubjectTransition>(
         })
         .count();
     position.saturating_sub(u64::try_from(dropped).unwrap_or(u64::MAX))
+}
+
+/// The supplied member that failed to name the original native successor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeProtocolPrefixMember {
+    /// Transition identity.
+    Transition,
+    /// Optional send record, including presence.
+    SendRecord,
+    /// Full concrete post-state identity.
+    PostState,
+}
+
+/// A strict prefix could not be established over the original native owner.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum NativeProtocolPrefixRefusal {
+    /// The genuine input carries no original ledger/identity policy.
+    #[error("native prefix has no original reference budget")]
+    MissingBudget,
+    /// A nominally equal but different ledger is not the original owner.
+    #[error("native prefix reference budget is foreign")]
+    ForeignBudget,
+    /// The supplied, actual-input and native-system identity policies differ.
+    #[error("native prefix identity policy differs from its original owner")]
+    IdentityPolicy {
+        /// The supplied original operation's identity ceiling.
+        expected: filament_semantic_value::identity_limits::IdentityLimits,
+        /// The genuine input's actual ceiling.
+        input: filament_semantic_value::identity_limits::IdentityLimits,
+        /// The already constructed native system's actual ceiling.
+        system: filament_semantic_value::identity_limits::IdentityLimits,
+    },
+    /// The system has no original request token attached.
+    #[error("native prefix has no original cancellation handle")]
+    MissingCancellation,
+    /// A different request token cannot replace the original handle.
+    #[error("native prefix cancellation handle is foreign")]
+    ForeignCancellation,
+    /// The exact original cancellation reason.
+    #[error("native prefix cancelled: {0:?}")]
+    Cancelled(filament_exact::CancelCause),
+    /// The first native-join denial, with unchanged original limits/counters.
+    #[error("native prefix original allowance exhausted: {denied:?}")]
+    Budget {
+        /// The full first attempted charge.
+        denied: filament_contract_model::NativeJoinDeniedCharge,
+        /// Previously admitted cumulative work/storage.
+        consumed: filament_contract_model::NativeJoinCharge,
+        /// Original configured limits, not a fresh remaining allowance.
+        limits: filament_contract_model::NativeJoinCharge,
+        /// Original non-owning first-denial location.
+        locus: Option<filament_contract_model::NativeJoinLocus>,
+    },
+    /// The existing identity codec's typed refusal.
+    #[error(transparent)]
+    Key(fsl_eval::simulation::model::ModelKeyError),
+    /// The existing engine's typed expansion refusal.
+    #[error(transparent)]
+    Expansion(fsl_eval::simulation::model::ModelKeyExpansionError),
+    /// The numeric initial selector is outside the original lazy roots.
+    #[error("native prefix initial selector {index} is unavailable")]
+    Initial {
+        /// Original raw selector, not an external workflow identity.
+        index: usize,
+    },
+    /// A supplied wrapper could not match the original native successor.
+    #[error("native prefix step {step} disagrees at {member:?}")]
+    Mismatch {
+        /// Original supplied prefix index.
+        step: usize,
+        /// Member whose native value could not be established.
+        member: NativeProtocolPrefixMember,
+    },
+    /// An original method bound prevents completing the matching decision.
+    #[error("native prefix step {step} is limited by the original engine")]
+    Limited {
+        /// Original supplied prefix index.
+        step: usize,
+        /// Original memory-bound cut.
+        memory: bool,
+        /// Original message-bound cut.
+        messages: bool,
+        /// Original live-instance-bound cut.
+        instances: bool,
+    },
+    /// The original native reader already refused its physical storage.
+    #[error("native prefix original read storage exhausted: {attempted}")]
+    ReadStorage {
+        /// First attempted byte charge, never a reconstructed remaining limit.
+        attempted: u128,
+        /// Original native-read consumed bytes.
+        consumed: u64,
+        /// Original native-read configured byte ceiling.
+        limit: u64,
+        /// Original non-owning first-denial location.
+        locus: Option<filament_contract_model::NativeJoinLocus>,
+    },
+    /// The actual original ledger mutex is poisoned.
+    #[error("native prefix original ledger is poisoned")]
+    Poisoned,
+    /// A supported owner invariant failed without a supplied state to trust.
+    #[error("native prefix owner fault: {0}")]
+    Fault(&'static str),
+}
+
+/// Read-only checkpoints from a fully matched native prefix. This view has
+/// no constructor, decoder, mutable state, registry or caller-supplied facts.
+pub struct NativeProtocolPrefixView<'p, M: MemoryModel> {
+    positions: &'p [Position<ProtocolState<M>>],
+    transitions: &'p [ProtocolTransition],
+}
+impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
+    /// Number of genuinely matched transitions.
+    pub fn len(&self) -> usize {
+        self.transitions.len()
+    }
+    /// Whether the matched prefix has no transitions.
+    pub fn is_empty(&self) -> bool {
+        self.transitions.is_empty()
+    }
+    /// Original native state at position `index`, zero being the initial root.
+    pub fn checkpoint(&self, index: usize) -> Option<&'p ProtocolState<M>> {
+        self.positions.get(index).map(|position| &position.state)
+    }
+    /// Full concrete native identity at the same checkpoint.
+    pub fn state_key(&self, index: usize) -> Option<&'p StateKey> {
+        self.positions
+            .get(index)
+            .map(|position| &position.state_key)
+    }
+    /// Original native transition at the supplied prefix index.
+    pub fn transition(&self, index: usize) -> Option<&'p ProtocolTransition> {
+        self.transitions.get(index)
+    }
+}
+
+struct NativeProtocolPrefixScope<'a> {
+    original: &'a fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &'a filament_exact::Cancel,
+    position: std::cell::Cell<usize>,
+    form: std::cell::Cell<&'static str>,
+    refused: std::cell::RefCell<Option<NativeProtocolPrefixRefusal>>,
+}
+impl NativeProtocolPrefixScope<'_> {
+    fn remember<T>(
+        &self,
+        result: Result<T, NativeProtocolPrefixRefusal>,
+    ) -> Result<T, NativeProtocolPrefixRefusal> {
+        if let Err(error) = &result {
+            let mut first = self.refused.borrow_mut();
+            if first.is_none() {
+                *first = Some(error.clone());
+            }
+        }
+        result
+    }
+    fn stopped(
+        budget: &filament_contract_model::NativeJoinBudget,
+    ) -> Option<NativeProtocolPrefixRefusal> {
+        if let Some(denied) = budget.first_unpaid() {
+            Some(NativeProtocolPrefixRefusal::Budget {
+                denied,
+                consumed: budget.consumed(),
+                limits: filament_contract_model::NativeJoinCharge {
+                    work: budget.work_limit(),
+                    storage: budget.storage_limit(),
+                },
+                locus: budget.first_unpaid_locus(),
+            })
+        } else {
+            budget.first_unpaid_read_storage().map(|attempted| {
+                NativeProtocolPrefixRefusal::ReadStorage {
+                    attempted,
+                    consumed: budget.read_storage_consumed(),
+                    limit: budget.read_storage_limit(),
+                    locus: budget.first_unpaid_locus(),
+                }
+            })
+        }
+    }
+    fn original_stop(&self) -> Result<(), NativeProtocolPrefixRefusal> {
+        let result = {
+            let budget = self
+                .original
+                .0
+                .lock()
+                .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?;
+            Self::stopped(&budget).map_or(Ok(()), Err)
+        };
+        self.remember(result)
+    }
+    fn poll(&self) -> Result<(), NativeProtocolPrefixRefusal> {
+        if let Some(error) = self.refused.borrow().as_ref() {
+            return Err(error.clone());
+        }
+        self.original_stop()?;
+        // No original ledger guard survives this observer callback.
+        self.cancel.poll();
+        self.original_stop()?;
+        self.remember(self.cancel.tripped().map_or(Ok(()), |cause| {
+            Err(NativeProtocolPrefixRefusal::Cancelled(cause))
+        }))
+    }
+    fn charge(
+        &self,
+        kind: filament_contract_model::NativeJoinChargeKind,
+        amount: u128,
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.poll()?;
+        let result = {
+            let mut budget = self
+                .original
+                .0
+                .lock()
+                .map_err(|_| NativeProtocolPrefixRefusal::Poisoned)?;
+            if let Some(error) = Self::stopped(&budget) {
+                Err(error)
+            } else {
+                budget
+                    .accounted_charge(
+                        kind,
+                        amount,
+                        filament_contract_model::NativeJoinLocus {
+                            source: filament_contract_model::NativeJoinLocusSource::Package,
+                            form: self.form.get(),
+                        },
+                    )
+                    .map_err(|denied| NativeProtocolPrefixRefusal::Budget {
+                        denied,
+                        consumed: budget.consumed(),
+                        limits: filament_contract_model::NativeJoinCharge {
+                            work: budget.work_limit(),
+                            storage: budget.storage_limit(),
+                        },
+                        locus: budget.first_unpaid_locus(),
+                    })
+            }
+        };
+        self.remember(result)?;
+        self.poll()
+    }
+    fn work(&self, units: usize) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.charge(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            units as u128,
+        )
+    }
+    fn admit(&self, bytes: usize) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.charge(
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            bytes as u128,
+        )
+    }
+    fn reserve<T>(
+        &self,
+        list: &mut Vec<T>,
+        extra: usize,
+    ) -> Result<(), NativeProtocolPrefixRefusal> {
+        let needed = list
+            .len()
+            .checked_add(extra)
+            .ok_or(NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))?;
+        if needed > list.capacity() {
+            let capacity = list
+                .capacity()
+                .checked_mul(2)
+                .ok_or(NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                ))?
+                .max(needed);
+            let bytes =
+                capacity
+                    .checked_mul(size_of::<T>())
+                    .ok_or(NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                    ))?;
+            self.admit(bytes)?;
+            list.try_reserve_exact(capacity - list.len()).map_err(|_| {
+                NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_eval::simulation::EncodingRefusal::Allocation { requested: bytes },
+                    ),
+                )
+            })?;
+        }
+        Ok(())
+    }
+    fn push<T>(&self, list: &mut Vec<T>, value: T) -> Result<(), NativeProtocolPrefixRefusal> {
+        self.work(1)?;
+        self.reserve(list, 1)?;
+        list.push(value);
+        Ok(())
+    }
+    fn key<T>(
+        &self,
+        result: Result<T, fsl_eval::simulation::model::ModelKeyError>,
+    ) -> Result<T, NativeProtocolPrefixRefusal> {
+        self.original_stop()?;
+        if let Some(error) = self.refused.borrow().as_ref() {
+            return Err(error.clone());
+        }
+        result.map_err(|error| match error {
+            fsl_eval::simulation::model::ModelKeyError::Cancelled(cause) => {
+                NativeProtocolPrefixRefusal::Cancelled(cause)
+            }
+            other => NativeProtocolPrefixRefusal::Key(other),
+        })
+    }
+    fn expansion<T>(
+        &self,
+        result: Result<T, fsl_eval::simulation::model::ModelKeyExpansionError>,
+    ) -> Result<T, NativeProtocolPrefixRefusal> {
+        self.original_stop()?;
+        if let Some(error) = self.refused.borrow().as_ref() {
+            return Err(error.clone());
+        }
+        result.map_err(|error| match error {
+            fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                fsl_eval::simulation::model::ModelKeyError::Cancelled(cause),
+            ) => NativeProtocolPrefixRefusal::Cancelled(cause),
+            other => NativeProtocolPrefixRefusal::Expansion(other),
+        })
+    }
+    fn same_key(
+        &self,
+        written: &StateKey,
+        supplied: &StateKey,
+    ) -> Result<bool, NativeProtocolPrefixRefusal> {
+        self.work(1)?;
+        let written = written.as_bytes();
+        let supplied = supplied.as_bytes();
+        self.work(written.len().min(supplied.len()).saturating_add(1))?;
+        Ok(written == supplied)
+    }
+
+    // Compare the genuine wire spelling with the supplied raw JSON through
+    // the shared canonical reader. No supplied State or transition is imported.
+    fn same_wire(
+        &self,
+        written: &[u8],
+        supplied: &Json,
+    ) -> Result<bool, NativeProtocolPrefixRefusal> {
+        let maximum = u64::try_from(written.len()).map_err(|_| {
+            NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            )
+        })?;
+        let read = filament_canonical::read_with_reservation(
+            written,
+            maximum,
+            &mut NativeProtocolPrefixReservation(self),
+        );
+        let document = match read {
+            Ok(document) => document,
+            Err(error) => {
+                if let Some(first) = self.refused.borrow().as_ref() {
+                    return Err(first.clone());
+                }
+                return Err(match error {
+                    filament_canonical::ReadError::Allocation { requested } => {
+                        NativeProtocolPrefixRefusal::Key(
+                            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            ),
+                        )
+                    }
+                    _ => NativeProtocolPrefixRefusal::Fault(
+                        "original protocol writer produces canonical JSON",
+                    ),
+                });
+            }
+        };
+        let mut pending = Vec::new();
+        self.push(&mut pending, (document.root(), supplied))?;
+        loop {
+            self.work(1)?;
+            let Some((native, supplied)) = pending.pop() else {
+                break;
+            };
+            match (native.node(), supplied) {
+                (filament_canonical::Node::Null, Json::Null) => {}
+                (filament_canonical::Node::Bool(native), Json::Bool(supplied))
+                    if native == *supplied => {}
+                (filament_canonical::Node::String(native), Json::String(supplied)) => {
+                    self.work(native.len().min(supplied.len()).saturating_add(1))?;
+                    if native != supplied {
+                        return Ok(false);
+                    }
+                }
+                (filament_canonical::Node::Number(native), Json::Number(supplied)) => {
+                    // serde_json's declared arbitrary_precision feature
+                    // retains the original number text. Compare that exact
+                    // spelling, as the legacy Value equality does; never
+                    // normalize a caller's float/exponent into an integer.
+                    self.work(1)?;
+                    let supplied = supplied.as_str();
+                    self.work(native.text().len().min(supplied.len()).saturating_add(1))?;
+                    if native.text() != supplied {
+                        return Ok(false);
+                    }
+                }
+                (filament_canonical::Node::Array(native), Json::Array(supplied)) => {
+                    if native.len() != supplied.len() {
+                        return Ok(false);
+                    }
+                    for (native, supplied) in native.zip(supplied) {
+                        self.push(&mut pending, (native, supplied))?;
+                    }
+                }
+                (filament_canonical::Node::Object(native), Json::Object(supplied)) => {
+                    if native.len() != supplied.len() {
+                        return Ok(false);
+                    }
+                    let height = (usize::BITS - supplied.len().leading_zeros()) as usize;
+                    for (name, value) in native {
+                        self.work(
+                            name.len()
+                                .saturating_add(1)
+                                .saturating_mul(height.saturating_mul(2).saturating_add(1)),
+                        )?;
+                        let Some(supplied) = supplied.get(name) else {
+                            return Ok(false);
+                        };
+                        self.push(&mut pending, (value, supplied))?;
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        self.poll()?;
+        Ok(true)
+    }
+}
+
+struct NativeProtocolPrefixModelBudget<'s, 'a>(&'s NativeProtocolPrefixScope<'a>);
+impl filament_exact::Reservation for NativeProtocolPrefixModelBudget<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .admit(bytes)
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
+impl filament_exact::IntegerDecimalBudget for NativeProtocolPrefixModelBudget<'_, '_> {
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .charge(
+                filament_contract_model::NativeJoinChargeKind::Work,
+                u128::from(units),
+            )
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
+impl fsl_eval::simulation::model::ModelKeyBudget for NativeProtocolPrefixModelBudget<'_, '_> {
+    fn owned_storage(
+        &mut self,
+        units: u128,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.0
+            .charge(
+                filament_contract_model::NativeJoinChargeKind::Storage,
+                units,
+            )
+            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
+    }
+
+    fn integer(
+        &mut self,
+        _: &filament_exact::Integer,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .work(1)
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
+struct NativeProtocolPrefixReservation<'s, 'a>(&'s NativeProtocolPrefixScope<'a>);
+impl filament_canonical::Reservation for NativeProtocolPrefixReservation<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        self.0
+            .admit(bytes)
+            .map_err(|_| filament_canonical::ReservationDenied)
+    }
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        let result = match request {
+            filament_canonical::ReservationRequest::Work { units, .. } => self.0.work(units),
+            filament_canonical::ReservationRequest::Capacity { bytes }
+            | filament_canonical::ReservationRequest::Initialized { bytes, .. } => {
+                self.0.admit(bytes)
+            }
+            _ => self.0.remember(Err(NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                    "canonical admission request",
+                ),
+            ))),
+        };
+        result.map_err(|_| filament_canonical::ReservationDenied)
+    }
+}
+
+/// Establish a supplied raw prefix over its original borrowed native system.
+///
+/// The numeric selector is resolved lazily by the actual initial owner. Each
+/// transition, optional send record and full concrete post-state is matched
+/// against actual successors. No formula, counterexample, fairness shell,
+/// imported state, fresh allowance or cancellation handle is constructed.
+///
+/// The view cannot outlive the callback; the original ledger's guards are
+/// dropped before initial/expansion/writer/callback calls. Engine-internal
+/// allocation/evaluation retains its existing model/scalar/candidate bounds.
+///
+/// # Errors
+/// Returns the exact original ownership, representation, resource or typed
+/// cancellation refusal before exposing any checkpoint view.
+pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
+    system: &ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    initial_state: usize,
+    steps: &[crate::ProtocolWireStep],
+    cancel: &filament_exact::Cancel,
+    visit: impl for<'p> FnOnce(NativeProtocolPrefixView<'p, M>) -> R,
+) -> Result<R, NativeProtocolPrefixRefusal> {
+    let Some((actual, identity)) = system.model().input().reference_budget() else {
+        return Err(NativeProtocolPrefixRefusal::MissingBudget);
+    };
+    if !std::sync::Arc::ptr_eq(actual, &original.0) {
+        return Err(NativeProtocolPrefixRefusal::ForeignBudget);
+    }
+    if identity != original.1 || system.identity_limits() != original.1 {
+        return Err(NativeProtocolPrefixRefusal::IdentityPolicy {
+            expected: original.1,
+            input: identity,
+            system: system.identity_limits(),
+        });
+    }
+    let actual_cancel = system
+        .model()
+        .plan_cancel_handle()
+        .ok_or(NativeProtocolPrefixRefusal::MissingCancellation)?;
+    if actual_cancel != *cancel {
+        return Err(NativeProtocolPrefixRefusal::ForeignCancellation);
+    }
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new("protocol-native-prefix-initial"),
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.work(1)?;
+    // Only the actual selected Sc owner has the supported shallow component.
+    // Refuse before invoking another owner's initial, codec or evaluator.
+    if (system.memory() as &dyn std::any::Any)
+        .downcast_ref::<Sc>()
+        .is_none()
+    {
+        return Err(NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "native prefix memory ownership",
+            ),
+        ));
+    }
+    let mut positions = Vec::new();
+    let mut transitions = Vec::new();
+    scope.reserve(&mut positions, 1)?;
+    let initial = scope
+        .expansion(system.initial_at_for_prefix_with_budget(
+            initial_state,
+            &mut NativeProtocolPrefixModelBudget(&scope),
+            &actual_cancel,
+        ))?
+        .ok_or(NativeProtocolPrefixRefusal::Initial {
+            index: initial_state,
+        })?;
+    let key = scope.key(system.concrete_key_with_budget(
+        &initial,
+        original.1,
+        &mut NativeProtocolPrefixModelBudget(&scope),
+        &actual_cancel,
+    ))?;
+    admit_native_prefix_transfer(system, &initial, None, &scope)?;
+    scope.push(
+        &mut positions,
+        Position {
+            state: initial,
+            state_key: key,
+        },
+    )?;
+    for (index, step) in steps.iter().enumerate() {
+        scope.position.set(index);
+        scope.form.set("protocol-native-prefix-expansion");
+        scope.work(1)?;
+        scope.reserve(&mut positions, 1)?;
+        scope.reserve(&mut transitions, 1)?;
+        let current = positions.last().ok_or(NativeProtocolPrefixRefusal::Fault(
+            "native prefix retains its initial checkpoint",
+        ))?;
+        let (expansion, cut) =
+            scope.expansion(system.concrete_successors_for_prefix_with_budget(
+                &current.state,
+                original.1,
+                &mut NativeProtocolPrefixModelBudget(&scope),
+                &actual_cancel,
+            ))?;
+        let matched = matching_protocol_successor(
+            step,
+            expansion.successors,
+            || scope.work(1),
+            |transition| {
+                scope.form.set("protocol-native-prefix-transition");
+                scope
+                    .key(crate::shared_wire::protocol_transition_wire_with_budget(
+                        transition,
+                        original.1,
+                        &mut NativeProtocolPrefixModelBudget(&scope),
+                        &actual_cancel,
+                    ))
+                    .map(Some)
+            },
+            |transition| {
+                scope.form.set("protocol-native-prefix-send");
+                transition
+                    .send_record()
+                    .map(|record| {
+                        scope.key(crate::shared_wire::protocol_send_record_wire_with_budget(
+                            record,
+                            original.1,
+                            &mut NativeProtocolPrefixModelBudget(&scope),
+                            &actual_cancel,
+                        ))
+                    })
+                    .transpose()
+            },
+            |state| {
+                scope.form.set("protocol-native-prefix-key");
+                scope.key(system.concrete_key_with_budget(
+                    state,
+                    original.1,
+                    &mut NativeProtocolPrefixModelBudget(&scope),
+                    &actual_cancel,
+                ))
+            },
+            |native: &Vec<u8>, supplied| scope.same_wire(native, supplied),
+            |native, supplied| scope.same_key(native, supplied),
+        )?;
+        let (transition, next, key) = match matched {
+            Ok(matched) => matched,
+            Err(_) if cut.memory || cut.messages || cut.instances => {
+                return Err(NativeProtocolPrefixRefusal::Limited {
+                    step: index,
+                    memory: cut.memory,
+                    messages: cut.messages,
+                    instances: cut.instances,
+                });
+            }
+            Err(member) => {
+                return Err(NativeProtocolPrefixRefusal::Mismatch {
+                    step: index,
+                    member: match member {
+                        ProtocolStepMismatch::Transition => NativeProtocolPrefixMember::Transition,
+                        ProtocolStepMismatch::SendRecord => NativeProtocolPrefixMember::SendRecord,
+                        ProtocolStepMismatch::PostState => NativeProtocolPrefixMember::PostState,
+                    },
+                });
+            }
+        };
+        scope.form.set("protocol-native-prefix-retention");
+        admit_native_prefix_transfer(system, &next, Some(&transition), &scope)?;
+        scope.work(1)?;
+        scope.reserve(&mut transitions, 1)?;
+        transitions.push(transition);
+        scope.push(
+            &mut positions,
+            Position {
+                state: next,
+                state_key: key,
+            },
+        )?;
+    }
+    scope.form.set("protocol-native-prefix-callback");
+    scope.poll()?;
+    let result = visit(NativeProtocolPrefixView {
+        positions: &positions,
+        transitions: &transitions,
+    });
+    scope.poll()?;
+    Ok(result)
+}
+
+fn admit_native_prefix_transfer<M: MemoryModel + 'static>(
+    system: &ProtocolSystem<'_, M>,
+    state: &ProtocolState<M>,
+    transition: Option<&ProtocolTransition>,
+    scope: &NativeProtocolPrefixScope<'_>,
+) -> Result<(), NativeProtocolPrefixRefusal> {
+    scope.key(system.admit_prefix_ownership(
+        state,
+        transition,
+        &mut NativeProtocolPrefixModelBudget(scope),
+        scope.cancel,
+    ))
 }

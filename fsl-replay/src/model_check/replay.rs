@@ -83,7 +83,10 @@ mod native_wire;
 mod task_product;
 mod timed;
 mod undefined;
-pub use native_wire::{replay_model_wire, replay_protocol_wire, CheckedItemSource};
+pub use native_wire::{
+    replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
+    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+};
 pub use task_product::replay_task_product_counterexample;
 
 #[cfg(test)]

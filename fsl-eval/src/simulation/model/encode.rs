@@ -299,25 +299,25 @@ impl Clone for Enc {
         let mut built: Vec<Enc> = Vec::new();
         while let Some(step) = steps.pop() {
             match step {
-                CloneStep::Enter(value) => match value {
-                    Self::Null => built.push(Self::Null),
-                    Self::Bool(flag) => built.push(Self::Bool(*flag)),
-                    Self::Str(text) => built.push(Self::Str(text.clone())),
-                    Self::Node(key) => built.push(Self::Node(key.clone())),
-                    Self::Effective(id) => built.push(Self::Effective(id.clone())),
-                    Self::Shared(shared) => built.push(Self::Shared(Arc::clone(shared))),
-                    Self::Declaration(key) => built.push(Self::Declaration(key.clone())),
-                    Self::Json(value) => built.push(Self::Json(value.clone())),
-                    Self::Unencodable(what) => built.push(Self::Unencodable(what)),
-                    Self::Array(items) => {
+                CloneStep::Enter(value) => match value.owned_parts() {
+                    OwnedEnc::Null => built.push(Self::Null),
+                    OwnedEnc::Bool(flag) => built.push(Self::Bool(*flag)),
+                    OwnedEnc::Str(text) => built.push(Self::Str(text.clone())),
+                    OwnedEnc::Node(key) => built.push(Self::Node(key.clone())),
+                    OwnedEnc::Effective(id) => built.push(Self::Effective(id.clone())),
+                    OwnedEnc::Shared(shared) => built.push(Self::Shared(Arc::clone(shared))),
+                    OwnedEnc::Declaration(key) => built.push(Self::Declaration(key.clone())),
+                    OwnedEnc::Json(value) => built.push(Self::Json(value.clone())),
+                    OwnedEnc::Unencodable(what) => built.push(Self::Unencodable(what)),
+                    OwnedEnc::Array(items) => {
                         steps.push(CloneStep::Build(value));
                         steps.extend(items.iter().rev().map(CloneStep::Enter));
                     }
-                    Self::Object(members) => {
+                    OwnedEnc::Object(members) => {
                         steps.push(CloneStep::Build(value));
                         steps.extend(members.iter().rev().map(|(_, item)| CloneStep::Enter(item)));
                     }
-                    Self::Map(entries) => {
+                    OwnedEnc::Map(entries) => {
                         steps.push(CloneStep::Build(value));
                         for (key, item) in entries.iter().rev() {
                             steps.push(CloneStep::Enter(item));
@@ -4002,5 +4002,154 @@ mod tests {
                 Some(encoded)
             );
         });
+    }
+}
+
+// One borrowed ownership decomposition shared with the original iterative
+// clone. Shared's Arc terminates retention, independently of its payload.
+enum OwnedEnc<'a> {
+    Null,
+    Bool(&'a bool),
+    Str(&'a String),
+    Array(&'a [Enc]),
+    Node(&'a NodeKey),
+    Effective(&'a EffectiveId),
+    Object(&'a [(&'static str, Enc)]),
+    Shared(&'a Arc<SharedEnc>),
+    Declaration(&'a DeclarationKey),
+    Json(&'a Json),
+    Map(&'a [(Enc, Enc)]),
+    Unencodable(&'static str),
+}
+impl Enc {
+    fn owned_parts(&self) -> OwnedEnc<'_> {
+        match self {
+            Self::Null => OwnedEnc::Null,
+            Self::Bool(value) => OwnedEnc::Bool(value),
+            Self::Str(value) => OwnedEnc::Str(value),
+            Self::Array(value) => OwnedEnc::Array(value),
+            Self::Node(value) => OwnedEnc::Node(value),
+            Self::Effective(value) => OwnedEnc::Effective(value),
+            Self::Object(value) => OwnedEnc::Object(value),
+            Self::Shared(value) => OwnedEnc::Shared(value),
+            Self::Declaration(value) => OwnedEnc::Declaration(value),
+            Self::Json(value) => OwnedEnc::Json(value),
+            Self::Map(value) => OwnedEnc::Map(value),
+            Self::Unencodable(value) => OwnedEnc::Unencodable(value),
+        }
+    }
+
+    /// Inspect directly owned encoding material with an admitted explicit
+    /// stack. The identity writer and clone retain their original tariffs.
+    pub(crate) fn admit_prefix_ownership(
+        &self,
+        scope: &super::OwnershipScope<'_>,
+    ) -> Result<(), super::ModelKeyError> {
+        enum Task<'a> {
+            Enc(&'a Enc),
+            EncArray(std::slice::Iter<'a, Enc>),
+            EncObject(std::slice::Iter<'a, (&'static str, Enc)>),
+            EncMap(std::slice::Iter<'a, (Enc, Enc)>),
+            Json(&'a Json),
+            JsonArray(std::slice::Iter<'a, Json>),
+            JsonObject(serde_json::map::Iter<'a>),
+        }
+        let mut tasks = scope.scratch()?;
+        scope.push(&mut tasks, Task::Enc(self))?;
+        loop {
+            scope.visit()?;
+            let Some(task) = tasks.pop() else { break };
+            match task {
+                Task::Enc(value) => {
+                    scope.visit()?;
+                    match value.owned_parts() {
+                        OwnedEnc::Null | OwnedEnc::Bool(_) | OwnedEnc::Unencodable(_) => {}
+                        OwnedEnc::Str(value) => scope.text(|| value)?,
+                        OwnedEnc::Node(_) | OwnedEnc::Shared(_) => scope.shared()?,
+                        OwnedEnc::Effective(value) => super::own_effective(value, scope)?,
+                        OwnedEnc::Declaration(value) => super::own_declaration(value, scope)?,
+                        OwnedEnc::Json(value) => scope.push(&mut tasks, Task::Json(value))?,
+                        OwnedEnc::Array(values) => {
+                            scope.visit()?;
+                            scope.owned(1)?;
+                            scope.push(&mut tasks, Task::EncArray(values.iter()))?;
+                        }
+                        OwnedEnc::Object(values) => {
+                            scope.visit()?;
+                            scope.owned(1)?;
+                            scope.push(&mut tasks, Task::EncObject(values.iter()))?;
+                        }
+                        OwnedEnc::Map(values) => {
+                            scope.visit()?;
+                            scope.owned(1)?;
+                            scope.push(&mut tasks, Task::EncMap(values.iter()))?;
+                        }
+                    }
+                }
+                Task::EncArray(mut values) => {
+                    scope.visit()?;
+                    if let Some(value) = values.next() {
+                        scope.owned(1)?;
+                        scope.push(&mut tasks, Task::EncArray(values))?;
+                        scope.push(&mut tasks, Task::Enc(value))?;
+                    }
+                }
+                Task::EncObject(mut values) => {
+                    scope.visit()?;
+                    if let Some((_, value)) = values.next() {
+                        scope.owned(1)?; // names are static borrowed strings
+                        scope.push(&mut tasks, Task::EncObject(values))?;
+                        scope.push(&mut tasks, Task::Enc(value))?;
+                    }
+                }
+                Task::EncMap(mut values) => {
+                    scope.visit()?;
+                    if let Some((key, value)) = values.next() {
+                        scope.owned(1)?; // one tuple entry, not two inline rows
+                        scope.push(&mut tasks, Task::EncMap(values))?;
+                        scope.push(&mut tasks, Task::Enc(value))?;
+                        scope.push(&mut tasks, Task::Enc(key))?;
+                    }
+                }
+                Task::Json(value) => {
+                    scope.visit()?;
+                    match value {
+                        Json::Null | Json::Bool(_) => {}
+                        // The declared arbitrary_precision feature retains
+                        // this owned literal; its borrowed view is not parsed.
+                        Json::Number(value) => scope.text(|| value.as_str())?,
+                        Json::String(value) => scope.text(|| value)?,
+                        Json::Array(values) => {
+                            scope.visit()?;
+                            scope.owned(1)?;
+                            scope.push(&mut tasks, Task::JsonArray(values.iter()))?;
+                        }
+                        Json::Object(values) => {
+                            scope.visit()?;
+                            scope.owned(1)?;
+                            scope.push(&mut tasks, Task::JsonObject(values.iter()))?;
+                        }
+                    }
+                }
+                Task::JsonArray(mut values) => {
+                    scope.visit()?;
+                    if let Some(value) = values.next() {
+                        scope.owned(1)?;
+                        scope.push(&mut tasks, Task::JsonArray(values))?;
+                        scope.push(&mut tasks, Task::Json(value))?;
+                    }
+                }
+                Task::JsonObject(mut values) => {
+                    scope.visit()?;
+                    if let Some((name, value)) = values.next() {
+                        scope.owned(1)?;
+                        scope.text(|| name)?;
+                        scope.push(&mut tasks, Task::JsonObject(values))?;
+                        scope.push(&mut tasks, Task::Json(value))?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

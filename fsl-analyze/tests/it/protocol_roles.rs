@@ -3211,3 +3211,5 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
     assert!(bump(&mut step["prefix"][last]["transition"]));
     refused(step, &format!("/prefix/{last}/transition"));
 }
+
+mod native_prefix;

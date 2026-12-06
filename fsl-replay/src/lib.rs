@@ -484,6 +484,7 @@ pub use model_check::refinement_settle::{
 pub use model_check::replay::replay_timed_counterexample;
 pub(crate) use model_check::replay::{handoff_identities_refusal, handoff_join_refusal};
 pub use model_check::replay::{
+    with_native_protocol_prefix, NativeProtocolPrefixView, NativeProtocolPrefixRefusal, NativeProtocolPrefixMember,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,

@@ -3437,3 +3437,84 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         )
     }
 }
+
+impl<M: MemoryModel> super::ProtocolSystem<'_, M> {
+    /// Pull only the original initial roots needed by the numeric selector.
+    ///
+    /// Original engine/model/scalar bounds govern root construction. The
+    /// supplied budget admits the new prefix's pull/inspection work before
+    /// invoking the original iterator; it does not fund engine internals.
+    ///
+    /// # Errors
+    /// Original initial construction, resource and typed cancellation refusals.
+    pub fn initial_at_for_prefix_with_budget(
+        &self,
+        selected: usize,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<super::ProtocolState<M>>, crate::simulation::model::ModelKeyExpansionError>
+    {
+        let poll = || {
+            cancel.poll();
+            cancel.tripped().map_or(Ok(()), |cause| {
+                Err(crate::simulation::model::ModelKeyError::Cancelled(cause))
+            })
+        };
+        poll()?;
+        filament_exact::IntegerDecimalBudget::work(budget, 1)
+            .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+        poll()?;
+        let mut initial = crate::simulation::TransitionSystem::initial_iter(self);
+        for ordinal in 0..=selected {
+            poll()?;
+            filament_exact::IntegerDecimalBudget::work(budget, 1)
+                .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+            let next = match initial.next() {
+                Some(Err(refusal)) => return Err(refusal.into()),
+                other => other,
+            };
+            poll()?;
+            match next {
+                None => return Ok(None),
+                Some(Err(refusal)) => return Err(refusal.into()),
+                Some(Ok(state)) if ordinal == selected => return Ok(Some(state)),
+                Some(Ok(_)) => {}
+            }
+        }
+        Ok(None)
+    }
+
+    /// Expand the actual execution state without applying cycle/visited
+    /// quotient renaming. Existing candidates, scalar evaluation, memory,
+    /// live-instance and identity bounds remain the original engine's.
+    ///
+    /// # Errors
+    /// Original expansion, resource and typed cancellation refusals.
+    pub fn concrete_successors_for_prefix_with_budget(
+        &self,
+        state: &super::ProtocolState<M>,
+        identity: IdentityLimits,
+        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        crate::simulation::subject::Bounded<ProtocolTransition, super::ProtocolState<M>>,
+        crate::simulation::model::ModelKeyExpansionError,
+    > {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
+        }
+        filament_exact::IntegerDecimalBudget::work(budget, 1)
+            .map_err(|_| crate::simulation::model::ModelKeyError::Denied)?;
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
+        }
+        let result = self.expand_bounded_with_identity(state, identity)?;
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(crate::simulation::model::ModelKeyError::Cancelled(cause).into());
+        }
+        Ok(result)
+    }
+}
