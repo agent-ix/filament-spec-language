@@ -187,13 +187,6 @@ mod tests {
     use super::*;
     use crate::certificate::CertificateLocus;
 
-    fn proved(certification: Certification) -> TerminalValue {
-        TerminalValue::Proved {
-            basis: ProofBasis::Inductive { depth: 1 },
-            certification,
-        }
-    }
-
     /// TC-551 step 4, settlement only: a holding obligation settles
     /// `Proved{Inductive{1}}`, `Certified` only on a verified certificate.
     #[trace("TC-551", "FR-146-AC-7")]
@@ -205,7 +198,13 @@ mod tests {
             (BackendCertificate::Verified, Certification::Certified),
         ] {
             let settled = settle_step_simulation(StepBackendOutcome::Holds { certificate });
-            assert_eq!(settled.value, proved(certification));
+            assert!(matches!(
+                &settled.value,
+                TerminalValue::Proved {
+                    basis: ProofBasis::Inductive { depth: 1 },
+                    certification: actual,
+                } if *actual == certification
+            ));
             assert_eq!(settled.basis, SettlementBasis::DecisiveWitness);
             assert_eq!(settled.truth, Truth::Satisfied);
         }
@@ -218,17 +217,17 @@ mod tests {
     #[test]
     fn a_counterexample_is_inconclusive_and_no_candidate_is_unsupported() {
         let failed = settle_step_simulation(StepBackendOutcome::Counterexample);
-        assert_eq!(
-            failed.value,
+        assert!(matches!(
+            &failed.value,
             TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
-        );
+        ));
         assert_eq!(failed.basis, SettlementBasis::Unsettled);
-        assert_ne!(failed.value, TerminalValue::Refuted);
+        assert!(!matches!(&failed.value, TerminalValue::Refuted));
         let none = settle_step_simulation(StepBackendOutcome::NoCandidate);
-        assert_eq!(
-            none.value,
+        assert!(matches!(
+            &none.value,
             TerminalValue::Unsupported(UnavailabilityCause::BackendAbsent)
-        );
+        ));
         assert_eq!(none.truth, Truth::Unavailable);
     }
 
