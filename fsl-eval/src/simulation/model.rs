@@ -2134,24 +2134,6 @@ fn record(code: Code, cause: &'static str, fields: &[(&'static str, String)]) ->
 }
 
 impl<'a> ModelSystem<'a> {
-    /// Run one operation under this request's persistent output admission.
-    /// The owner is shared by every replay and candidate of this system;
-    /// acquiring it never initializes or resets either allowance.
-    ///
-    /// # Errors
-    /// Returns the distinct owner-unavailable refusal if an earlier operation panicked.
-    #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
-    pub fn with_output_admission<R>(
-        &self,
-        operation: impl FnOnce(&mut OutputAdmission) -> R,
-    ) -> Result<R, ModelFindingCompareFailure> {
-        let mut owner = self
-            .output_admission
-            .lock()
-            .map_err(|_| ModelFindingCompareFailure::OutputOwnerUnavailable)?;
-        Ok(operation(&mut owner))
-    }
-
     /// The actual admitted model used by this system's reference operations.
     /// Borrowing this owner preserves the connection to native state identity.
     pub fn reference_model(&self) -> &StateModel {

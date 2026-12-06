@@ -6328,6 +6328,11 @@ fn write_run(
     limits: &AnalyzeLimits,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let mut records: Vec<TerminalRecord> = outcome.records;
+    let mut details: BTreeMap<_, _> = outcome
+        .details
+        .into_iter()
+        .map(|detail| (detail.request_index, detail))
+        .collect();
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
     // The base FR-621 writer turns an unlisted certificate-rejection pair
@@ -6403,10 +6408,7 @@ fn write_run(
                 record.extend(members);
             }
         }
-        let detail = outcome
-            .details
-            .iter()
-            .find(|detail| detail.request_index == index);
+        let detail = details.remove(&index);
         let echo = echoes.get(&index);
         if let Some(locus) = echo.and_then(|echo| echo.locus.as_ref()) {
             if let Some(verdict) = written.get_mut("verdict") {
@@ -6419,7 +6421,7 @@ fn write_run(
         };
         let required = echo.is_none_or(|echo| echo.required);
         let disposed = record.settled_by_disposition();
-        let accounting = match detail {
+        let accounting = match &detail {
             Some(detail) => detail.accounting.clone(),
             None => fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record),
         }
@@ -6460,7 +6462,7 @@ fn write_run(
                 request: echo.map(|echo| echo.request.clone()),
                 identity: echo.and_then(|echo| echo.identity.clone()),
                 target,
-                detail: detail.cloned(),
+                detail,
                 scoped: echo.is_some_and(|echo| echo.scoped),
                 axes,
                 producer: record
@@ -7121,7 +7123,7 @@ fn item_document(
         request,
         identity,
         target,
-        detail,
+        mut detail,
         scoped,
         axes,
         producer,
@@ -7310,22 +7312,23 @@ fn item_document(
     // FR-941: a claim's required clauses are read by the temporal evaluator,
     // whose reading is the item's FSpec FR-352 `disposition.temporal`; a
     // protocol expression undefined at a replayed state names where.
-    if let Some(finite) = detail
+    let had_finite_evaluation = detail
         .as_ref()
         .and_then(|detail| detail.finite_replay.as_ref())
+        .is_some_and(|finite| finite.evaluation.is_some());
+    if let Some(finite) = detail
+        .as_mut()
+        .and_then(|detail| detail.finite_replay.as_mut())
     {
-        if let Some(evaluation) = &finite.evaluation {
-            let owner =
-                output_owner.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
-            let disposition = match fsl_replay::temporal_disposition_json(
-                evaluation.as_ref(),
-                spelled.clone(),
-                owner,
-            ) {
-                Ok(disposition) => Some(disposition),
-                Err(fsl_replay::NativeRunResultError::Witness(error)) => return Err(error.into()),
-                Err(_) => None,
-            };
+        if let Some(evaluation) = finite.evaluation.take() {
+            let disposition =
+                match fsl_replay::temporal_disposition_json(evaluation, spelled.clone()) {
+                    Ok(disposition) => Some(disposition),
+                    Err(fsl_replay::NativeRunResultError::Witness(error)) => {
+                        return Err(error.into())
+                    }
+                    Err(_) => None,
+                };
             if let Some(disposition) = disposition {
                 if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis"))
                 {
@@ -7346,10 +7349,7 @@ fn item_document(
             .and_then(|request| request.get("kind"))
             .and_then(Value::as_str)
             == Some("finite-replay")
-        && detail
-            .as_ref()
-            .and_then(|detail| detail.finite_replay.as_ref())
-            .is_none_or(|finite| finite.evaluation.is_none())
+        && !had_finite_evaluation
     {
         if let Some(disposition) = generic_finite_replay_disposition(&record, detail.as_ref())? {
             if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis")) {

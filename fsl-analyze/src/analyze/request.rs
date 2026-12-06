@@ -877,7 +877,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
     let execute = Box::new(|| {
-        let settled = super::analyze_items_with_diagnostics(
+        let mut settled = super::analyze_items_with_diagnostics(
             engines,
             items,
             cancel,
@@ -886,7 +886,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
         )
         .map_err(StageFailure::Refused)?;
         let aggregate = super::aggregate(&requirements, &settled);
-        let details = settled.iter().map(super::ItemDetail::of).collect();
+        let details = settled.iter_mut().map(super::ItemDetail::of).collect();
         let protocol_conformance = settled
             .iter()
             .filter_map(|record| {

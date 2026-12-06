@@ -1621,7 +1621,7 @@ impl std::fmt::Debug for DocumentGraphs {
 }
 
 /// What an item's engine reported beside its terminal record (FR-621).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ItemDetail {
     /// The actual refinement replay, retained independently of the verdict label.
     pub refinement_replay: Option<fsl_replay::RefinementTraceSettlement>,
@@ -1671,7 +1671,7 @@ pub struct ItemDetail {
 
 /// FR-941: what a `finite-replay` item reports of a protocol claim beyond its
 /// terminal record.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct FiniteReplayDetail {
     /// The deciding required clause's reading over the replayed behaviour,
     /// which writes the item's `disposition.temporal` (FSpec FR-352).
@@ -1687,11 +1687,11 @@ pub struct FiniteReplayDetail {
 
 impl ItemDetail {
     #[implements("FR-621-AC-37")]
-    fn of(record: &AnalyzeRecord) -> Self {
+    fn of(record: &mut AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
-            refinement_replay: record.refinement_replay.clone(),
+            refinement_replay: record.refinement_replay.take(),
             request_index: record.request_index,
             accounting: record.accounting.clone(),
             recording_identity: record.recording_identity.clone(),
@@ -1735,7 +1735,7 @@ impl ItemDetail {
                 .non_zeno
                 .or_else(|| record.zone_check.as_deref().and_then(|zone| zone.non_zeno)),
             memory_bound: protocol.and_then(|protocol| protocol.memory_bound),
-            finite_replay: record.finite_replay.clone(),
+            finite_replay: record.finite_replay.take(),
             unusable_counterexample: record.unusable_counterexample,
             item_admission_diagnostic: record.item_admission_diagnostic.clone(),
             hybrid_certificate: record.hybrid_certificate.clone(),
@@ -2149,12 +2149,10 @@ impl AnalyzeOutcome {
     ///
     /// [`OutcomeItemError`] for a `refuted` record without its counterexample
     /// or whose counterexample has no wire spelling.
-    pub fn document(
-        &self,
-    ) -> Result<OutcomeDocument<&fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
+    pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         analyze_document_routed_with_conformance(
-            &self.records,
+            &mut self.records,
             &self.counterexamples,
             &std::collections::BTreeMap::new(),
             &self.protocol_conformance,
@@ -2178,11 +2176,11 @@ impl AnalyzeOutcome {
 /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record with
 /// none in `counterexamples`, and [`OutcomeItemError::Unspelled`] for one
 /// whose counterexample has no wire spelling.
-pub fn analyze_document<'a>(
-    records: &'a [TerminalRecord],
+pub fn analyze_document(
+    records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument<&'a fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
+) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed(
         records,
         counterexamples,
@@ -2210,12 +2208,12 @@ pub enum ItemRoute {
 /// # Errors
 ///
 /// As [`analyze_document`].
-pub fn analyze_document_routed<'a>(
-    records: &'a [TerminalRecord],
+pub fn analyze_document_routed(
+    records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument<&'a fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
+) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed_with_conformance(
         records,
         counterexamples,
@@ -2226,16 +2224,16 @@ pub fn analyze_document_routed<'a>(
     )
 }
 
-fn analyze_document_routed_with_conformance<'a>(
-    records: &'a [TerminalRecord],
+fn analyze_document_routed_with_conformance(
+    records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     conformance: &std::collections::BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument<&'a fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
+) -> Result<OutcomeDocument, OutcomeItemError> {
     let items = records
-        .iter()
+        .iter_mut()
         .map(|record| {
             let item = analyze_item(record, counterexamples, output_admission)?;
             let item = match conformance.get(&record.request_index()) {
@@ -2348,11 +2346,11 @@ fn item_stage(
 ///
 /// As [`analyze_document`].
 #[implements("FR-621-AC-24", "FR-628-AC-4")]
-pub fn analyze_item<'a>(
-    record: &'a TerminalRecord,
+pub fn analyze_item(
+    record: &mut TerminalRecord,
     counterexamples: &[ItemCounterexample],
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeItem<&'a fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
+) -> Result<OutcomeItem, OutcomeItemError> {
     let found = counterexamples
         .iter()
         .find(|found| found.request_index == record.request_index());
@@ -4010,18 +4008,17 @@ impl AnalyzeRecord {
     /// diagnostic.
     #[implements("FR-286-AC-14")]
     pub fn outcome_item(
-        &self,
+        &mut self,
         package: &CheckedPackage,
-    ) -> Option<Result<OutcomeItem<&fsl_replay::RecordedDiagnosticStream>, OutcomeItemError>> {
+    ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         self.outcome_item_using(Some(package))
     }
 
     #[implements("FR-286-AC-14")]
     fn outcome_item_using(
-        &self,
+        &mut self,
         package: Option<&CheckedPackage>,
-    ) -> Option<Result<OutcomeItem<&fsl_replay::RecordedDiagnosticStream>, OutcomeItemError>> {
-        let terminal = self.terminal()?;
+    ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         let kind = self
             .counterexample()
             .map(|counterexample| &counterexample.kind)
@@ -4031,6 +4028,10 @@ impl AnalyzeRecord {
             });
         let undefined = undefined_cause(kind, self.value_check.as_deref());
         let wire = self.spell(package).transpose();
+        let terminal = match &mut self.settlement {
+            Settlement::Terminal(terminal) => terminal.as_mut(),
+            Settlement::Disposed(_) => return None,
+        };
         Some(
             wire.map_err(OutcomeItemError::from)
                 .and_then(|wire| OutcomeItem::from_analyze(terminal, wire, undefined))

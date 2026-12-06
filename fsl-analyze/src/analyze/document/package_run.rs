@@ -1329,7 +1329,7 @@ fn with_package_settlement<R>(
                 analyzed.push(work.item(route, item));
             }
         }
-        let records = super::super::analyze_items_with_diagnostics(
+        let mut records = super::super::analyze_items_with_diagnostics(
             engines,
             analyzed,
             cancel,
@@ -1337,7 +1337,10 @@ fn with_package_settlement<R>(
             limits.diagnostics,
         )
         .map_err(|refusal| AnalyzeDocumentError::Refused(refusal))?;
-        let details = records.iter().map(super::super::ItemDetail::of).collect();
+        let details = records
+            .iter_mut()
+            .map(super::super::ItemDetail::of)
+            .collect();
         let item_diagnostics = records
             .iter()
             .filter(|record| !record.item_diagnostics.is_empty())
