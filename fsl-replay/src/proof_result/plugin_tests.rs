@@ -21,6 +21,82 @@ use crate::result::ReplayResult;
 use crate::spine::{compose_in_mode, ComposeModes, DependencyInput};
 use crate::witness::{CanonicalAssignment, WitnessValue};
 
+fn assert_plugin_cause(actual: &InconclusiveCause, expected: &InconclusiveCause) {
+    match (actual, expected) {
+        (InconclusiveCause::MappingUndetermined, InconclusiveCause::MappingUndetermined)
+        | (InconclusiveCause::UndecidedSuccessor, InconclusiveCause::UndecidedSuccessor)
+        | (InconclusiveCause::NoInitialState, InconclusiveCause::NoInitialState)
+        | (InconclusiveCause::NoInstance, InconclusiveCause::NoInstance)
+        | (InconclusiveCause::SufficientTestFailed, InconclusiveCause::SufficientTestFailed)
+        | (
+            InconclusiveCause::SolverInconclusive {
+                trace: None,
+                replay: None,
+            },
+            InconclusiveCause::SolverInconclusive {
+                trace: None,
+                replay: None,
+            },
+        )
+        | (InconclusiveCause::MatchUndetermined, InconclusiveCause::MatchUndetermined)
+        | (InconclusiveCause::VacuousMatch, InconclusiveCause::VacuousMatch) => {}
+        (
+            InconclusiveCause::BoundReached { depth: actual },
+            InconclusiveCause::BoundReached { depth: expected },
+        ) => assert_eq!(actual, expected),
+        (
+            InconclusiveCause::ReductionNotPreserving { reduction, form },
+            InconclusiveCause::ReductionNotPreserving {
+                reduction: expected_reduction,
+                form: expected_form,
+            },
+        ) => assert_eq!((reduction, form), (expected_reduction, expected_form)),
+        (
+            InconclusiveCause::StateGraphReductionNotPreserving { reduction, form },
+            InconclusiveCause::StateGraphReductionNotPreserving {
+                reduction: expected_reduction,
+                form: expected_form,
+            },
+        ) => assert_eq!((reduction, form), (expected_reduction, expected_form)),
+        (
+            InconclusiveCause::ConstraintReached {
+                boundary_states: actual,
+            },
+            InconclusiveCause::ConstraintReached {
+                boundary_states: expected,
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            InconclusiveCause::ReductionHorizon { max_depth: actual },
+            InconclusiveCause::ReductionHorizon {
+                max_depth: expected,
+            },
+        ) => assert_eq!(actual, expected),
+        (
+            InconclusiveCause::MemoryBoundReached { bound, states },
+            InconclusiveCause::MemoryBoundReached {
+                bound: expected_bound,
+                states: expected_states,
+            },
+        ) => assert_eq!((bound, states), (expected_bound, expected_states)),
+        (
+            InconclusiveCause::InstanceBoundReached { bound, states },
+            InconclusiveCause::InstanceBoundReached {
+                bound: expected_bound,
+                states: expected_states,
+            },
+        ) => assert_eq!((bound, states), (expected_bound, expected_states)),
+        (
+            InconclusiveCause::HypothesesNotEstablished { hypothesis, result },
+            InconclusiveCause::HypothesesNotEstablished {
+                hypothesis: expected_hypothesis,
+                result: expected_result,
+            },
+        ) => assert_eq!((hypothesis, result), (expected_hypothesis, expected_result)),
+        _ => panic!("cause differs: actual={actual:?}, expected={expected:?}"),
+    }
+}
+
 fn wrong(pointer: &str) -> PluginResultRefusal {
     PluginResultRefusal::Malformed {
         pointer: pointer.to_owned(),
@@ -274,9 +350,9 @@ fn tc_774_mapping_undetermined_reads_state_objects() {
                 {"type": "transition", "operation": "tick", "receiver": null,
                     "arguments": []}}]})
     };
-    assert_eq!(
-        read_plugin_inconclusive_cause(&cause(&state, &state)),
-        Ok(InconclusiveCause::MappingUndetermined)
+    assert_plugin_cause(
+        &(read_plugin_inconclusive_cause(&cause(&state, &state))).unwrap(),
+        &InconclusiveCause::MappingUndetermined,
     );
     let hex = json!("0".repeat(64));
     for (value, pointer) in [
@@ -284,11 +360,11 @@ fn tc_774_mapping_undetermined_reads_state_objects() {
         (cause(&state, &hex), "/cause/prefix/0/post_state"),
     ] {
         assert_eq!(
-            read_plugin_inconclusive_cause(&value),
-            Err(PluginResultRefusal::Malformed {
+            (read_plugin_inconclusive_cause(&value)).unwrap_err(),
+            PluginResultRefusal::Malformed {
                 pointer: pointer.to_owned(),
                 cause: ValueFault::WrongValueKind,
-            })
+            }
         );
     }
 }
@@ -315,9 +391,9 @@ fn tc_774_cause_reader_accepts_the_plugin_spellings() {
         ("match-undetermined", InconclusiveCause::MatchUndetermined),
         ("vacuous-match", InconclusiveCause::VacuousMatch),
     ] {
-        assert_eq!(
-            read_plugin_inconclusive_cause(&json!({"type": spelling})),
-            Ok(expected)
+        assert_plugin_cause(
+            &(read_plugin_inconclusive_cause(&json!({"type": spelling}))).unwrap(),
+            &expected,
         );
     }
     let cases: Vec<(Value, InconclusiveCause)> = vec![
@@ -395,10 +471,16 @@ fn tc_774_cause_reader_accepts_the_plugin_spellings() {
     ];
     for (cause, expected) in cases {
         let read = read_plugin_inconclusive_cause(&cause).unwrap();
-        assert_eq!(read, expected, "{cause}");
+        assert_plugin_cause(&read, &expected);
         let record =
             TerminalRecord::from_plugin_inconclusive(RequestIndex::new(1), plugin(), read).unwrap();
-        assert_eq!(record.value(), &TerminalValue::Inconclusive(expected));
+        assert_plugin_cause(
+            match record.value() {
+                TerminalValue::Inconclusive(cause) => cause,
+                other => panic!("expected inconclusive, got {other:?}"),
+            },
+            &expected,
+        );
     }
 }
 
@@ -412,16 +494,17 @@ fn the_cause_reader_reads_hypotheses_not_established() {
     let node = |ordinal: u64| json!({"package": "fixture", "path": ["clause"], "ordinal": ordinal});
     let hypothesis = crate::fixture_node(0xdc);
     let wire = fsl_foundation::node_wire::node_key_to_json(&hypothesis).unwrap();
-    assert_eq!(
-        read_plugin_inconclusive_cause(&json!({
+    assert_plugin_cause(
+        &(read_plugin_inconclusive_cause(&json!({
             "type": "hypotheses-not-established",
             "hypothesis": wire,
             "result": "refuted",
-        })),
-        Ok(InconclusiveCause::HypothesesNotEstablished {
+        })))
+        .unwrap(),
+        &InconclusiveCause::HypothesesNotEstablished {
             hypothesis,
             result: crate::outcome::ItemLabel::Refuted,
-        })
+        },
     );
     let cases: Vec<(Value, PluginResultRefusal)> = vec![
         (
@@ -450,8 +533,8 @@ fn the_cause_reader_reads_hypotheses_not_established() {
     ];
     for (cause, expected) in cases {
         assert_eq!(
-            read_plugin_inconclusive_cause(&cause),
-            Err(expected),
+            (read_plugin_inconclusive_cause(&cause)).unwrap_err(),
+            expected,
             "{cause}"
         );
     }
@@ -481,8 +564,8 @@ fn tc_774_cause_reader_refuses_in_order() {
             json!({"type": spelling, "extra": 1}),
         ] {
             assert_eq!(
-                read_plugin_inconclusive_cause(&body),
-                Err(PluginResultRefusal::FslOnlyCause(cause))
+                (read_plugin_inconclusive_cause(&body)).unwrap_err(),
+                PluginResultRefusal::FslOnlyCause(cause)
             );
         }
     }
@@ -493,10 +576,11 @@ fn tc_774_cause_reader_refuses_in_order() {
         "bound_reached",
     ] {
         assert_eq!(
-            read_plugin_inconclusive_cause(&json!({"type": spelling, "analysis": "edf"})),
-            Err(PluginResultRefusal::UnknownSpelling {
+            (read_plugin_inconclusive_cause(&json!({"type": spelling, "analysis": "edf"})))
+                .unwrap_err(),
+            PluginResultRefusal::UnknownSpelling {
                 pointer: "/cause/type".to_owned()
-            })
+            }
         );
     }
     for spelling in [
@@ -507,11 +591,11 @@ fn tc_774_cause_reader_refuses_in_order() {
         "no-admitted-behaviour",
     ] {
         assert_eq!(
-            read_plugin_inconclusive_cause(&json!({"type": spelling})),
-            Err(PluginResultRefusal::Unsupported {
+            (read_plugin_inconclusive_cause(&json!({"type": spelling}))).unwrap_err(),
+            PluginResultRefusal::Unsupported {
                 pointer: "/cause/type".to_owned(),
                 feature: spelling.to_owned()
-            })
+            }
         );
     }
     let cases: Vec<(Value, PluginResultRefusal)> = vec![
@@ -562,8 +646,8 @@ fn tc_774_cause_reader_refuses_in_order() {
     ];
     for (cause, expected) in cases {
         assert_eq!(
-            read_plugin_inconclusive_cause(&cause),
-            Err(expected),
+            (read_plugin_inconclusive_cause(&cause)).unwrap_err(),
+            expected,
             "{cause}"
         );
     }
@@ -776,7 +860,7 @@ fn tc_774_refusal_diagnostics_carry_the_table_codes() {
             );
         }
         let record = refusal.record(RequestIndex::new(3), plugin());
-        assert_eq!(record.value(), &TerminalValue::Failed);
+        assert!(matches!(record.value(), TerminalValue::Failed));
         assert_eq!(record.backend(), Some(&plugin()));
     }
 }
@@ -887,7 +971,8 @@ fn settle(
 ) -> TerminalRecord {
     match context.request(key, bounds, &plugin(), assignments) {
         Ok(wire) => {
-            let replayed = crate::replay(wire, ReplayLimits::default());
+            let packages = crate::package_input_for_wire(&wire);
+            let replayed = crate::replay(wire, &packages, ReplayLimits::default());
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed)
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
@@ -929,7 +1014,8 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert!(wire.object_environment.is_none());
     assert_eq!(wire.byte_provision.len(), 1);
     assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
-    let replayed = crate::replay(wire.clone(), ReplayLimits::default());
+    let packages = crate::package_input_for_wire(&wire);
+    let replayed = crate::replay(wire.clone(), &packages, ReplayLimits::default());
     let Ok(ReplayResult::Input(arm)) = &replayed else {
         panic!("expected an input replay, got {replayed:?}");
     };
@@ -957,7 +1043,7 @@ fn tc_774_function_contract_and_application_items_replay() {
     ));
 
     let refuted = settle(&context, &p, &bounds, input(p_x.clone(), 0));
-    assert_eq!(refuted.value(), &TerminalValue::Refuted);
+    assert!(matches!(refuted.value(), TerminalValue::Refuted));
     assert_eq!(refuted.backend(), Some(&plugin()));
     let parity = settle(&context, &p, &bounds, input(p_x, 5));
     assert!(matches!(
@@ -1017,10 +1103,10 @@ fn tc_774_function_contract_and_application_items_replay() {
         );
         assert_eq!(record.backend(), Some(&plugin()));
     }
-    assert_eq!(
+    assert!(matches!(
         settle(&context, &r, &[bound_at(r_x.clone())], input(r_x, 0)).value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
 
     // FR-290-AC-12: the application item of `q`'s `x + 1` at `x = 9` selects
     // `q` at the item's occurrence and settles `replay-parity`.
@@ -1086,12 +1172,12 @@ fn tc_774_function_contract_and_application_items_replay() {
         PluginReplayRefusal::NotReplayable { key: q.clone() }
     );
     let record = settle(&context, &q, &[bound_at(q_x.clone())], input(q_x, 9));
-    assert_eq!(
+    assert!(matches!(
         record.value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
             Code::UnknownRequiredFeature
         ))
-    );
+    ));
     assert!(record.replay_result().is_none());
     assert_eq!(record.backend(), Some(&plugin()));
 }
@@ -1122,7 +1208,7 @@ fn tc_774_an_undefined_application_item_is_refuted() {
         .expect("m's application has a requirement record");
     let bounds = [bound_at(x.clone())];
     let refuted = settle(&context, &application, &bounds, input(x.clone(), 0));
-    assert_eq!(refuted.value(), &TerminalValue::Refuted);
+    assert!(matches!(refuted.value(), TerminalValue::Refuted));
     assert_eq!(refuted.backend(), Some(&plugin()));
     let defined = settle(&context, &application, &bounds, input(x.clone(), 3));
     assert!(matches!(
@@ -1130,10 +1216,10 @@ fn tc_774_an_undefined_application_item_is_refuted() {
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
     let outside = settle(&context, &application, &bounds, input(x, 12));
-    assert_eq!(
+    assert!(matches!(
         outside.value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
-    );
+        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
+    ));
 }
 
 /// FR-290-AC-14.
@@ -1233,7 +1319,7 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
         (refusal, "invalid_runtime_input", "duplicate-member"),
     ] {
         let record = refusal.record(RequestIndex::new(0), plugin());
-        assert_eq!(record.value(), &TerminalValue::Failed);
+        assert!(matches!(record.value(), TerminalValue::Failed));
         assert_eq!(record.backend(), Some(&plugin()));
         let diagnostic = refusal.diagnostic(0);
         assert_eq!(diagnostic.code(), code);
@@ -1259,10 +1345,12 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
         .request(&p, &[bound_at(p_x.clone())], &plugin(), input(p_x, 0))
         .expect("a function-contract item");
     assert_eq!(wire.stage_limits.get("emit.output_bytes"), Some(&raised));
-    crate::replay(wire.clone(), ReplayLimits::default()).expect("the raised limit replays");
+    let packages = crate::package_input_for_wire(&wire);
+    crate::replay(wire.clone(), &packages, ReplayLimits::default())
+        .expect("the raised limit replays");
 
     wire.stage_limits.insert("emit.output_bytes".to_owned(), 1);
-    let replayed = crate::replay(wire, ReplayLimits::default());
+    let replayed = crate::replay(wire, &packages, ReplayLimits::default());
     let Err(crate::ReplayRefusal::Recompile { refusal, .. }) = &replayed else {
         panic!("the recompile emits under the request's bound: {replayed:?}");
     };
@@ -1295,12 +1383,12 @@ fn tc_774_a_state_clause_record_is_not_replayable() {
             Some(PluginReplayRefusal::NotReplayable { key: key.clone() })
         );
         let record = settle(&context, &key, &[], Vec::new());
-        assert_eq!(
+        assert!(matches!(
             record.value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                 Code::UnknownRequiredFeature
             ))
-        );
+        ));
     }
 }
 
@@ -1347,7 +1435,7 @@ fn tc_774_a_transitive_dependency_replays() {
         .map(|entry| entry.identity.as_str())
         .collect();
     assert_eq!(identities, ["test/b", "test/c"]);
-    assert_eq!(
+    assert!(matches!(
         settle(
             &context,
             &q,
@@ -1355,8 +1443,8 @@ fn tc_774_a_transitive_dependency_replays() {
             input(q_x.clone(), 0)
         )
         .value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     assert!(matches!(
         settle(&context, &q, &[bound_at(q_x.clone())], input(q_x, 7)).value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
@@ -1433,7 +1521,10 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
                     && bytes == &library.bytes
             }));
     }
-    let ReplayResult::Input(result) = crate::replay(wire, ReplayLimits::default()).unwrap() else {
+    let packages = crate::package_input_for_wire(&wire);
+    let ReplayResult::Input(result) =
+        crate::replay(wire, &packages, ReplayLimits::default()).unwrap()
+    else {
         panic!("the genuine multi-source function replays");
     };
     assert_eq!(result.value(), Some(crate::EvaluatedValue::Boolean(false)));
@@ -1463,20 +1554,24 @@ fn tc_774_plugin_proof_settles_trusted_and_kani_proof_certified() {
     };
     let basis = json!({"type": "inductive-solver", "method": "inductive-enclosure"});
     let record = settle_entry(&json!({"certification": "trusted", "basis": basis})).unwrap();
-    assert_eq!(
-        record.value(),
-        &TerminalValue::Proved {
-            basis: read_plugin_basis(&basis).unwrap(),
-            certification: Certification::Trusted,
-        }
-    );
+    {
+        let TerminalValue::Proved {
+            basis: actual_basis,
+            certification,
+        } = record.value()
+        else {
+            panic!("expected a native proof");
+        };
+        assert_eq!(actual_basis, &read_plugin_basis(&basis).unwrap());
+        assert_eq!(*certification, Certification::Trusted);
+    };
     assert_eq!(record.backend(), Some(&plugin()));
     assert_eq!(record.request_index(), RequestIndex::new(3));
     assert_eq!(
-        settle_entry(&json!({"certification": "certified", "basis": basis})),
-        Err(PluginResultRefusal::CertificationNotTrusted {
+        (settle_entry(&json!({"certification": "certified", "basis": basis}))).unwrap_err(),
+        PluginResultRefusal::CertificationNotTrusted {
             received: "certified".to_owned()
-        })
+        }
     );
 
     let solver = read_plugin_basis(&json!({
@@ -1485,20 +1580,24 @@ fn tc_774_plugin_proof_settles_trusted_and_kani_proof_certified() {
     }))
     .unwrap();
     assert_eq!(
-        TerminalRecord::from_plugin_proof(RequestIndex::new(3), plugin(), solver),
-        Err(PluginResultRefusal::Malformed {
+        (TerminalRecord::from_plugin_proof(RequestIndex::new(3), plugin(), solver)).unwrap_err(),
+        PluginResultRefusal::Malformed {
             pointer: "/basis/type".to_owned(),
             cause: ValueFault::InvalidValue,
-        })
+        }
     );
 
     let kani = TerminalRecord::proved(RequestIndex::new(4), BackendId::new("kani-backend-1"), 3);
-    assert_eq!(
-        kani.value(),
-        &TerminalValue::Proved {
-            basis: ProofBasis::Checks { success_checks: 3 },
-            certification: Certification::Certified,
-        }
-    );
+    {
+        let TerminalValue::Proved {
+            basis,
+            certification,
+        } = kani.value()
+        else {
+            panic!("expected a native proof");
+        };
+        assert_eq!(basis, &ProofBasis::Checks { success_checks: 3 });
+        assert_eq!(*certification, Certification::Certified);
+    };
     assert_eq!(kani.backend(), Some(&BackendId::new("kani-backend-1")));
 }
