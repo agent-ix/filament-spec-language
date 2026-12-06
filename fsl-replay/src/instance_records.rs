@@ -201,15 +201,16 @@ impl<O> InstanceFold<O> {
 /// of [`InstanceFold`]: a record is settled per instance, so none is a run
 /// stop.
 #[implements("FR-621-AC-9", "FR-621-AC-23", "FR-621-AC-24", "FR-621-AC-25")]
+#[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
 pub fn combine_instance_records<T: InstanceRecord>(records: &[T]) -> usize {
     let Some(count) = NonZeroUsize::new(records.len()) else {
         return 0;
     };
     let mut fold = InstanceFold::new(count);
     for (index, record) in records.iter().enumerate() {
-        let verdict = match record.terminal_value() {
+        let verdict = match record.terminal_value().native_value() {
             TerminalValue::Refuted => InstanceVerdict::Refuted(index),
-            TerminalValue::Proved { .. } => InstanceVerdict::Proved(index),
+            value if value.proof_view().is_some() => InstanceVerdict::Proved(index),
             _ => InstanceVerdict::NotProved(index),
         };
         if fold.push(verdict) == Step::Stop {
@@ -224,13 +225,8 @@ pub fn combine_instance_records<T: InstanceRecord>(records: &[T]) -> usize {
                 .into_iter()
                 .filter_map(|index| {
                     let record = records.get(index)?;
-                    match record.terminal_value() {
-                        TerminalValue::Proved {
-                            basis,
-                            certification,
-                        } => Some((basis, *certification, record.state_constraint())),
-                        _ => None,
-                    }
+                    record.terminal_value().proof_view()
+                        .map(|(basis, certification)| (basis, certification, record.state_constraint()))
                 })
                 .collect();
             weakest(&proofs)
