@@ -318,6 +318,7 @@ enum CertificateInputs<'a, 'p> {
     Relation(&'a crate::ModelRelationClosureRequest<'p>),
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn certificate_rejection_cause(
     rejection: crate::CertificateRejection,
     output: &mut OutputAdmission,
