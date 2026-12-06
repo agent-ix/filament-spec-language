@@ -227,6 +227,7 @@ impl ProductMember {
 ///
 /// [`HyperSettleRefusal`] when a holding outcome lacks its original request,
 /// reconstruction fails, or a reduction cannot be represented.
+#[implements("FR-182-AC-1")]
 pub fn settle_hyper_check(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
@@ -250,6 +251,7 @@ pub fn settle_hyper_check(
 /// # Errors
 ///
 /// As [`settle_hyper_check`], using the independent relation checker.
+#[implements("FR-182-AC-1")]
 pub fn settle_model_relation_check(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
@@ -272,6 +274,7 @@ pub fn settle_model_relation_check(
 ///
 /// # Errors
 /// As [`settle_hyper_check`], using independently rebuilt package originals.
+#[implements("FR-182-AC-1")]
 pub fn settle_package_hyper_check(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,
@@ -298,6 +301,7 @@ enum CertificateInputs<'a, 'p> {
 }
 
 #[implements("FR-090-AC-27")]
+#[implements("FR-182-AC-1")]
 fn settle_hyper_check_with(
     outcome: HyperOutcome,
     limits: &ModelCheckLimits,

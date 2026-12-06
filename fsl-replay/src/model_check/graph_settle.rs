@@ -131,6 +131,7 @@ pub struct StateGraphRecord {
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-169-AC-19", "FR-160-AC-2")]
+#[implements("FR-169-AC-4", "FR-169-AC-8")]
 pub fn settle_state_graph(
     instance: StateGraphInstanceOutcome,
     method: &StateGraphMethod,
