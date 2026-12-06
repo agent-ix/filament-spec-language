@@ -67,7 +67,7 @@ fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
         )
         .expect("the declared analysis output allowance admits this request")
     };
-    let (records, found) = split_records(records, case.checked());
+    let (mut records, found) = split_records(records, case.checked());
     assert!(found.is_empty());
     assert_eq!(calls.get(), 1);
     assert_allocation_outcome(&records, 7331);
