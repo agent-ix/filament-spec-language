@@ -64,12 +64,12 @@ pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
         .terminal()
         .unwrap_or_else(|| panic!("cancellation must settle: {:?}", record.settlement));
     assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
         })
-    );
+    ));
 }
 
 /// The native Boolean type reference.
