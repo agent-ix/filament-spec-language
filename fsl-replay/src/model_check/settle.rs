@@ -567,7 +567,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         } = self;
 
         let terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
-        let terminal = match retained_warnings {
+        let mut terminal = match retained_warnings {
             Some(source) => terminal.with_retained_warnings(source),
             None => terminal,
         };
