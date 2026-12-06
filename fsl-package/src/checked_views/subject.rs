@@ -280,6 +280,7 @@ pub struct TemporalSubjectView<'p> {
     activation: Activation,
     captures: Vec<CheckedNodeId>,
     capture_names: Vec<String>,
+    capture_parameters: Vec<Option<&'p CheckedNodeId>>,
     formula: Vec<OperatorUse<'p>>,
     formula_graph: Vec<FormulaNodeUse<'p>>,
     predicate_leaves: Vec<CheckedNodeId>,
@@ -454,6 +455,10 @@ impl<'p> TemporalSubjectView<'p> {
         &self.capture_names
     }
 
+    pub(crate) fn capture_parameters(&self) -> &[Option<&'p CheckedNodeId>] {
+        &self.capture_parameters
+    }
+
     /// Every formula node the clause reads in pre-order, with the positions
     /// in this list of its operand entries: the temporal applications, the
     /// `holds` applications, the connectives and the constants. A `holds`
@@ -476,9 +481,9 @@ impl<'p> TemporalSubjectView<'p> {
         wire_graph(self.package).ok()?.key(self.declaration).ok()
     }
 
-    /// The declared value type of each capture, in source order, projected
-    /// from the typed result type of its initializer term as FR-390
-    /// projects a binder type (FR-532 `captures`). The actual checked package
+    /// Each read capture's declared parameter type, in source order. An unread
+    /// capture absent from the reachable graph keeps its initializer's type.
+    /// The actual checked package
     /// is the projection authority; caller-created maps cannot supply types.
     /// All captures charge the same caller-owned native `budget`.
     ///
@@ -499,6 +504,7 @@ impl<'p> TemporalSubjectView<'p> {
     ///     let _ = view.capture_value_types(foreign, budget);
     /// }
     /// ```
+    #[implements("FR-337-AC-12", "FR-338-AC-27")]
     pub fn capture_value_types(
         &self,
         identities: &filament_contract_model::SelectedExactIdentities,
@@ -507,9 +513,14 @@ impl<'p> TemporalSubjectView<'p> {
     {
         self.captures
             .iter()
-            .map(|initializer| {
+            .enumerate()
+            .map(|(index, initializer)| {
                 self.package
-                    .project_exact_type(initializer, identities, budget)
+                    .project_exact_type(
+                        self.capture_parameters[index].unwrap_or(initializer),
+                        identities,
+                        budget,
+                    )
                     .map(|projected| projected.value_type().clone())
             })
             .collect()
@@ -596,6 +607,7 @@ pub(crate) fn temporal_subject_within<'p>(
 }
 
 /// The view of `clause` over a graph index the caller built once.
+#[implements("FR-337-AC-12", "FR-338-AC-27")]
 pub(super) fn subject_in<'p>(
     graph: &Graph<'p>,
     clause: &CheckedNodeId,
@@ -651,6 +663,14 @@ pub(super) fn subject_in<'p>(
             interval: node.interval.clone(),
         })
         .collect();
+    let activation = read_activation(activation)?;
+    let capture_names = read_capture_names(captures)?;
+    let capture_parameters =
+        select_capture_parameters(graph, &formula_graph, &capture_names, &activation, None)
+            .map_err(|error| match error {
+                ClauseBodyRefusal::View(error) => error,
+                _ => unreachable!("the legacy selector performs no funded operation"),
+            })?;
     Ok(TemporalSubjectView {
         package,
         declaration,
@@ -659,9 +679,10 @@ pub(super) fn subject_in<'p>(
         requirements: requirements(graph, declaration),
         source_span,
         profile,
-        activation: read_activation(activation)?,
+        activation,
         captures: read_captures(captures)?,
-        capture_names: read_capture_names(captures)?,
+        capture_names,
+        capture_parameters,
         formula,
         formula_graph,
         predicate_leaves,
@@ -889,6 +910,38 @@ pub(crate) enum ClauseBodyRefusal {
     Native(#[from] NativeRowError),
     #[error("clause-body allocation failed: {0}")]
     Allocation(#[from] std::collections::TryReserveError),
+    #[error("native clause continuation allocation of {requested} bytes failed: {source}")]
+    NativeAllocation {
+        requested: usize,
+        source: std::collections::TryReserveError,
+    },
+    #[error("the native scope owner retained its first unpaid charge")]
+    Unpaid,
+}
+
+impl From<fsl_semantics::check::wire_id::WireGraphPreparationError> for ClauseBodyRefusal {
+    fn from(error: fsl_semantics::check::wire_id::WireGraphPreparationError) -> Self {
+        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+        match error {
+            Error::Denied => Self::Unpaid,
+            Error::Allocation(source) => Self::Allocation(source),
+            Error::NativeAllocation { requested, source } => {
+                Self::NativeAllocation { requested, source }
+            }
+            Error::References(_)
+            | Error::Body(_)
+            | Error::Literal(_)
+            | Error::IdentityCopy(_)
+            | Error::Integer(_)
+            | Error::TextPayload(_)
+            | Error::TextStorage(_)
+            | Error::Fields(_)
+            | Error::SizeOverflow
+            | Error::Wire(_) => unreachable!(
+                "the native scope entry only orders borrowed IDs and reserves its own work lists"
+            ),
+        }
+    }
 }
 
 /// One owner index shared by the requested clause bodies. No source graph or
@@ -904,8 +957,162 @@ pub(crate) struct ClauseBody<'p> {
     pub(crate) activation: Activation,
     pub(crate) captures: Vec<CheckedNodeId>,
     pub(crate) capture_names: Vec<String>,
+    pub(crate) capture_parameters: Vec<Option<&'p CheckedNodeId>>,
     pub(crate) profile: &'p CheckedSelection,
     pub(crate) formula: Vec<FormulaNodeUse<'p>>,
+}
+
+#[implements("FR-337-AC-12", "FR-338-AC-27", "FR-226-AC-13")]
+fn select_capture_parameters<'p>(
+    graph: &Graph<'p>,
+    formula: &[FormulaNodeUse<'p>],
+    names: &[String],
+    activation: &Activation,
+    mut native: Option<(&mut NativeJoinBudget, NativeJoinLocus)>,
+) -> Result<Vec<Option<&'p CheckedNodeId>>, ClauseBodyRefusal> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some((budget, locus)) = &mut native {
+        native_row::items(budget, *locus, names.len())?;
+    }
+    let mut parameters = Vec::new();
+    if native.is_some() {
+        parameters.try_reserve_exact(names.len())?;
+    }
+    parameters.resize(names.len(), None);
+    let first = match activation {
+        Activation::Origin => 1,
+        Activation::Each { .. } => 2,
+    };
+    for atom in formula
+        .iter()
+        .filter(|atom| atom.kind().is_some_and(FormulaOperation::is_atom))
+    {
+        let mut selected = None;
+        for candidate in &graph.package().resolved_graph().nodes {
+            if let Some((budget, locus)) = &mut native {
+                native_row::work(budget, *locus, 1)?;
+            }
+            // Formula metadata borrows the exact original owner's node id.
+            if std::ptr::eq(&candidate.node_id, atom.node) {
+                selected = Some(candidate);
+                break;
+            }
+        }
+        let node = selected.ok_or(ViewRefusal::UnresolvedClause)?;
+        match &mut native {
+            Some((budget, locus)) => {
+                let result = crate::introduced_binders::reach_term_native(
+                    &mut |id, budget| {
+                        for candidate in &graph.package().resolved_graph().nodes {
+                            native_row::work(budget, *locus, 1)?;
+                            if crate::introduced_binders::compare_ids_native(
+                                &candidate.node_id,
+                                id,
+                                budget,
+                                *locus,
+                            )?
+                            .is_eq()
+                            {
+                                return Ok::<_, ClauseBodyRefusal>(Some(candidate));
+                            }
+                        }
+                        Ok(None)
+                    },
+                    &node.body,
+                    None,
+                    &mut |parameter, budget| {
+                        record_capture_parameter(
+                            parameter,
+                            names,
+                            first,
+                            &mut parameters,
+                            Some((budget, *locus)),
+                        )
+                    },
+                    budget,
+                    *locus,
+                );
+                if let Some(denied) = budget.first_unpaid() {
+                    return Err(NativeRowError::exhausted(denied, budget).into());
+                }
+                result?;
+            }
+            None => {
+                let mut failure = None;
+                crate::introduced_binders::reach_term(
+                    &|id| graph.position(id).and_then(|at| graph.node(at)),
+                    &node.body,
+                    None,
+                    &mut |parameter| {
+                        if failure.is_none() {
+                            failure = record_capture_parameter(
+                                parameter,
+                                names,
+                                first,
+                                &mut parameters,
+                                None,
+                            )
+                            .err();
+                        }
+                    },
+                );
+                if let Some(failure) = failure {
+                    return Err(failure);
+                }
+            }
+        }
+    }
+    Ok(parameters)
+}
+
+#[implements("FR-337-AC-12", "FR-338-AC-27", "FR-226-AC-13")]
+fn record_capture_parameter<'p>(
+    parameter: &'p CheckedSemanticNodeV2,
+    names: &[String],
+    first: usize,
+    parameters: &mut [Option<&'p CheckedNodeId>],
+    mut native: Option<(&mut NativeJoinBudget, NativeJoinLocus)>,
+) -> Result<(), ClauseBodyRefusal> {
+    let CheckedTerm::Aggregate { members, .. } = &parameter.body else {
+        return Err(ViewRefusal::UnresolvedClause.into());
+    };
+    if let Some((budget, locus)) = &mut native {
+        native_row::work(budget, *locus, members.len() as u128)?;
+    }
+    let name = binding(members, "name")
+        .and_then(crate::protocol_view::text)
+        .ok_or(ViewRefusal::UnresolvedClause)?;
+    let level = binding(members, "level").ok_or(ViewRefusal::UnresolvedClause)?;
+    if let Some((budget, locus)) = &mut native {
+        native_row::work(budget, *locus, name.len() as u128)?;
+        if let CheckedTerm::Literal { value, .. } = level {
+            if let Some(digits) = value.as_str() {
+                native_row::work(budget, *locus, digits.len() as u128)?;
+            }
+        }
+    }
+    let level = crate::protocol_view::integer(level)
+        .and_then(|level| usize::try_from(level).ok())
+        .ok_or(ViewRefusal::UnresolvedClause)?;
+    let Some(index) = level
+        .checked_sub(first)
+        .filter(|index| *index < names.len())
+    else {
+        return Ok(());
+    };
+    if let Some((budget, locus)) = &mut native {
+        native_row::work(budget, *locus, names[index].len() as u128)?;
+    }
+    if names[index] != name {
+        return Ok(());
+    }
+    if parameters[index].is_some_and(|previous| !std::ptr::eq(previous, &parameter.node_id)) {
+        return Err(ViewRefusal::UnresolvedClause.into());
+    }
+    parameters[index] = Some(&parameter.node_id);
+    Ok(())
 }
 
 impl<'p> ClauseBodies<'p> {
@@ -920,6 +1127,7 @@ impl<'p> ClauseBodies<'p> {
         })
     }
 
+    #[implements("FR-337-AC-12", "FR-338-AC-27", "FR-226-AC-13")]
     pub(crate) fn body(
         &self,
         declaration: &CheckedNodeId,
@@ -982,11 +1190,19 @@ impl<'p> ClauseBodies<'p> {
         let captures = read_captures_with(captures, &mut work)?;
         let root = reference_position(graph, formula)?;
         let (formula, _leaves) = formula_reads_with(graph, root, None, &mut work)?;
+        let capture_parameters = select_capture_parameters(
+            graph,
+            &formula,
+            &capture_names,
+            &activation,
+            Some((work.budget, work.locus)),
+        )?;
         Ok(ClauseBody {
             over,
             activation,
             captures,
             capture_names,
+            capture_parameters,
             profile: profile.ok_or(ViewRefusal::UnresolvedClause)?,
             formula,
         })
