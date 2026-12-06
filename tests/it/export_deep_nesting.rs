@@ -13,46 +13,46 @@ const DEPTH: usize = 1_000;
 const TLA: &str = "filament.output.tla2/v1";
 const LEAN: &str = "filament.output.lean4/v1";
 
-// Per-case bounds. Each is the measured need of its case: the smallest value of
-// the setting at which the case's exports (all of them, maximum taken) are not
-// refused on it, found by bisection with the other setting lifted (ix-build
-// run on 731cf47b3a, QSL-3542; all nine cases pass with both lifted).
+// Per-case bounds. Work-unit values are the measured need of each case. The
+// read-storage values are the complete consumed charges from ample-limit reads
+// of each emitted package; the controls below require N to admit and N-1 to
+// refuse.
 // The published defaults (16 MiB read storage, 1,000,000 work units) are
 // unchanged; ADR-030 D-4: the deep cases set their own limits.
 pub(crate) const AND_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 46358961,
+    read_storage_bytes: 46360553,
     work_units: 18312776,
 };
 pub(crate) const NOT_NEST: DeepLimits = DeepLimits {
-    read_storage_bytes: 23971453,
+    read_storage_bytes: 23973045,
     work_units: 3488534,
 };
 pub(crate) const SUM: DeepLimits = DeepLimits {
-    read_storage_bytes: 26317314,
+    read_storage_bytes: 26318906,
     work_units: 3481639,
 };
 pub(crate) const OPERATION_CLAUSE: DeepLimits = DeepLimits {
-    read_storage_bytes: 46444737,
+    read_storage_bytes: 46446329,
     work_units: 18014989,
 };
 pub(crate) const TEMPORAL_FORMULAS: DeepLimits = DeepLimits {
-    read_storage_bytes: 62466322,
+    read_storage_bytes: 62467914,
     work_units: 24555629,
 };
 pub(crate) const PAST_OPERATORS: DeepLimits = DeepLimits {
-    read_storage_bytes: 25256564,
+    read_storage_bytes: 25258156,
     work_units: 5560203,
 };
 pub(crate) const UNTIL_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 62841524,
+    read_storage_bytes: 62843116,
     work_units: 26179486,
 };
 pub(crate) const TABLEAU_CONJUNCTION: DeepLimits = DeepLimits {
-    read_storage_bytes: 107018316,
+    read_storage_bytes: 107020772,
     work_units: 66680429,
 };
 pub(crate) const DENSE_PREDICATE: DeepLimits = DeepLimits {
-    read_storage_bytes: 141409008,
+    read_storage_bytes: 141410792,
     work_units: 49305258,
 };
 
