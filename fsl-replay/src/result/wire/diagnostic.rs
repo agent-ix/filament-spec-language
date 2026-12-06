@@ -242,6 +242,18 @@ mod tests {
                 std::ptr::from_ref(error.output_admission_failure().unwrap()),
                 pointer
             );
+            let refusal = crate::ReplayRefusal::WitnessCodec(error);
+            let original = std::ptr::from_ref(refusal.output_admission_failure().unwrap());
+            let document = crate::OutcomeDocument::from_replay_refusal(&refusal);
+            let document = serde_json::to_value(document).expect("canonical refused replay");
+            assert_eq!(document["last_stage"], "S8");
+            assert!(document["result"].is_null());
+            assert_eq!(document["category"], code.category().as_str());
+            assert_eq!(document["diagnostics"][0], wire);
+            assert_eq!(
+                std::ptr::from_ref(refusal.output_admission_failure().unwrap()),
+                original
+            );
         }
     }
 
@@ -311,6 +323,13 @@ mod tests {
                 wire["details"],
                 serde_json::json!({"requested": requested.to_string()})
             );
+            let refusal = crate::ReplayRefusal::WitnessCodec(error);
+            let document =
+                serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&refusal))
+                    .unwrap();
+            assert_eq!(document["last_stage"], "S8");
+            assert!(document["result"].is_null());
+            assert_eq!(document["diagnostics"][0], wire);
         }
         let overflow = CauseCodecError::PathAdmissionSizeOverflow;
         assert_eq!(
@@ -329,6 +348,19 @@ mod tests {
             CauseCodecError::Shape("record").catalog(),
             (Code::OutputFailure, "output-failure")
         );
+        for error in [
+            CauseCodecError::Shape("record"),
+            CauseCodecError::OutputAdmissionUnavailable,
+        ] {
+            let document = serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(
+                &crate::ReplayRefusal::WitnessCodec(error),
+            ))
+            .unwrap();
+            assert!(
+                document["last_stage"].is_null(),
+                "internal failures have no fabricated stage"
+            );
+        }
         assert_eq!(
             CauseCodecError::ValueWire(ValueWireError::PathAdmissionSizeOverflow).catalog(),
             overflow.catalog(),
