@@ -4274,8 +4274,9 @@ pub fn test_support_state_graph_item<'a>(
     provision: &'a SourceProvision,
     target: &StateGraphItemTarget<'_>,
     cancel: &Cancel,
-) -> Option<AnalyzeRecord> {
-    let item = state_graph_item::state_graph_item(
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Option<AnalyzeRecord>, AnalyzeRefusal> {
+    let Some(item) = state_graph_item::state_graph_item(
         analysis,
         binding,
         limits,
@@ -4284,15 +4285,18 @@ pub fn test_support_state_graph_item<'a>(
         target.index,
         target.form,
         target.method,
-    )?;
-    analyze_items(
+    ) else {
+        return Ok(None);
+    };
+    Ok(analyze_items(
         engines,
         vec![item],
         cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    )
+        output_admission,
+    )?
     .into_iter()
-    .next()
+    .next())
 }
 
 /// The caller's requiredness for one request index.
