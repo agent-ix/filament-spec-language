@@ -20,7 +20,6 @@ use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
 #[cfg(test)]
 use filament_semantic_value::provenance::OccurrenceKey;
-#[cfg(test)]
 use filament_semantic_value::value_path::{
     InvocationBinding, InvocationDocumentRef, InvocationIdentity, ObservationIdentity,
     RuntimeValuePath, ValuePathStep, ValuePathSubject,
@@ -31,7 +30,7 @@ use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWi
 use fsl_foundation::witness::SeparationStep;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedHybridModel;
-use ix_trace_rs::string_edge;
+use ix_trace_rs::{implements, string_edge};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
@@ -904,22 +903,16 @@ impl ProtocolWitnessWire {
         if record.quantifier.is_some()
             || record.index.is_some()
             || !record.value_path.steps.is_empty()
-            || !self.value_path.steps.is_empty()
         {
             return Err(CauseCodecError::Shape("protocol_witness"));
         }
+        let Some(path) = self.value_path.object_root() else {
+            return Err(CauseCodecError::Shape("value_path"));
+        };
         let ValuePathSubject::Object(object) = &record.value_path.subject else {
             return Err(CauseCodecError::Shape("value_path"));
         };
-        let SubjectWire::Object {
-            universe,
-            object_type,
-            object_identity,
-        } = &self.value_path.root.subject
-        else {
-            return Err(CauseCodecError::Shape("value_path"));
-        };
-        if object_identity.is_empty() {
+        if path.object_identity.is_empty() {
             return Err(CauseCodecError::Empty("object_identity"));
         }
         let position = record
@@ -937,28 +930,20 @@ impl ProtocolWitnessWire {
             .map_err(CauseCodecError::OutputAdmission)?;
         canonical_decimal(&self.trace_position).ok_or(CauseCodecError::Shape("trace_position"))?;
         let position_equal = text_equal(&self.trace_position, position.as_str(), owner)?;
-        let universe = read_protocol_universe(universe, owner)?;
+        let universe = read_protocol_universe(path.universe, owner)?;
         let universe_equal = universe
             .compare_with_funding(object.universe().root_type(), &mut |event| {
                 owner.admit_value_funding(event)
             })
             .map_err(CauseCodecError::IdentityComparison)?
             .is_eq();
-        let effective = identity_document(object_type, owner, false)?;
+        let effective = identity_document(path.object_type, owner, false)?;
         let effective_equal =
             effective_matches_node(effective.root(), object.object_type(), owner)?;
         let observation = &record.value_path.observation;
-        let authority_equal = text_equal(
-            &self.value_path.root.observation.authority,
-            &observation.authority,
-            owner,
-        )?;
-        let observation_equal = text_equal(
-            &self.value_path.root.observation.identity,
-            &observation.identity,
-            owner,
-        )?;
-        let object_equal = text_equal(object_identity, object.object().as_str(), owner)?;
+        let authority_equal = text_equal(path.authority, &observation.authority, owner)?;
+        let observation_equal = text_equal(path.identity, &observation.identity, owner)?;
+        let object_equal = text_equal(path.object_identity, object.object().as_str(), owner)?;
         Ok(node_equal
             && position_equal
             && universe_equal
@@ -979,26 +964,13 @@ impl ProtocolWitnessWire {
         owner
             .admit_work(2)
             .map_err(CauseCodecError::OutputAdmission)?;
-        if !self.value_path.steps.is_empty() || !other.value_path.steps.is_empty() {
-            return Err(CauseCodecError::Shape("value_path"));
-        }
-        let SubjectWire::Object {
-            universe: lu,
-            object_type: lt,
-            object_identity: li,
-        } = &self.value_path.root.subject
-        else {
+        let (Some(left_path), Some(right_path)) = (
+            self.value_path.object_root(),
+            other.value_path.object_root(),
+        ) else {
             return Err(CauseCodecError::Shape("value_path"));
         };
-        let SubjectWire::Object {
-            universe: ru,
-            object_type: rt,
-            object_identity: ri,
-        } = &other.value_path.root.subject
-        else {
-            return Err(CauseCodecError::Shape("value_path"));
-        };
-        if li.is_empty() || ri.is_empty() {
+        if left_path.object_identity.is_empty() || right_path.object_identity.is_empty() {
             return Err(CauseCodecError::Empty("object_identity"));
         }
         let ln = read_protocol_node(&self.deciding_element, owner)?;
@@ -1014,26 +986,18 @@ impl ProtocolWitnessWire {
             canonical_decimal(position).ok_or(CauseCodecError::Shape("trace_position"))?;
         }
         let position = text_equal(&self.trace_position, &other.trace_position, owner)?;
-        let lu = read_protocol_universe(lu, owner)?;
-        let ru = read_protocol_universe(ru, owner)?;
+        let lu = read_protocol_universe(left_path.universe, owner)?;
+        let ru = read_protocol_universe(right_path.universe, owner)?;
         let universe = lu
             .compare_with_funding(&ru, &mut |event| owner.admit_value_funding(event))
             .map_err(CauseCodecError::IdentityComparison)?
             .is_eq();
-        let lt = identity_document(lt, owner, false)?;
-        let rt = identity_document(rt, owner, false)?;
+        let lt = identity_document(left_path.object_type, owner, false)?;
+        let rt = identity_document(right_path.object_type, owner, false)?;
         let effective = effective_nodes_equal(lt.root(), rt.root(), owner)?;
-        let authority = text_equal(
-            &self.value_path.root.observation.authority,
-            &other.value_path.root.observation.authority,
-            owner,
-        )?;
-        let observation = text_equal(
-            &self.value_path.root.observation.identity,
-            &other.value_path.root.observation.identity,
-            owner,
-        )?;
-        let object = text_equal(li, ri, owner)?;
+        let authority = text_equal(left_path.authority, right_path.authority, owner)?;
+        let observation = text_equal(left_path.identity, right_path.identity, owner)?;
+        let object = text_equal(left_path.object_identity, right_path.object_identity, owner)?;
         Ok(node && position && universe && effective && authority && observation && object)
     }
 
