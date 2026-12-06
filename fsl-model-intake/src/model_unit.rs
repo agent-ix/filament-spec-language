@@ -1303,6 +1303,7 @@ fn push_model_type(
 
 /// FR-710 projects shared FR-154 refusals of the newly linked non-object
 /// clauses back to their authored declaration, before publishing a document.
+#[implements("FR-710-AC-4")]
 fn validate_nonobject_links(
     tree: &Value,
     encoded: &[u8],

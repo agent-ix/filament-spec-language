@@ -308,7 +308,7 @@ pub fn check_fences(
     Ok(Staged::new(report).with_work(work))
 }
 
-#[implements("FR-355-AC-5")]
+#[implements("FR-355-AC-1", "FR-355-AC-5")]
 fn package_has_object_type(packages: &ModelPackageInput, package_identity: &str, id: &str) -> bool {
     let Some(document) = packages.get(package_identity) else {
         return false;
