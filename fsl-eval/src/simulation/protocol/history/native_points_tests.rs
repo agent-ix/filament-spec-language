@@ -55,7 +55,7 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
             };
             // This is genuine capacity-only preflight; the ready verdict slot
             // is still uninitialized while the ORIGINAL native VM executes.
-            let mut seen = super::driver::capacity::<crate::value::ClauseSetVerdict>(1, &owner)
+            let mut seen = super::driver::capacity::<crate::value::ClauseSetOutcome>(1, &owner)
                 .expect("actual capacity preflight");
             let original = native
                 .evaluate_with_points(
@@ -84,14 +84,14 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
                     &mut |_, _, admission| {
                         filament_exact::Reservation::reserve(
                             admission,
-                            std::mem::size_of::<crate::value::ClauseSetVerdict>(),
+                            std::mem::size_of::<crate::value::ClauseSetOutcome>(),
                         )
                         .map_err(|_| {
                             crate::simulation::model::ModelKeyExpansionError::Key(
                                 crate::simulation::model::ModelKeyError::Denied,
                             )
                         })?;
-                        seen.push(crate::value::ClauseSetVerdict::Undecided);
+                        seen.push(crate::value::ClauseSetOutcome::Undecided);
                         Ok(None)
                     },
                     SESSION,

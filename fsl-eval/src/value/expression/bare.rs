@@ -2270,16 +2270,6 @@ impl ProjectedReward {
 }
 
 impl super::clause_set::ClauseHost for BarePackage<'_> {
-    type Evaluation = ClauseEvaluation;
-    fn verdict(&self, evaluation: &Self::Evaluation) -> super::clause_set::Verdict {
-        super::clause_set::verdict(evaluation)
-    }
-
-    #[implements("FR-262-AC-14", "FR-1040-AC-13")]
-    fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
-        super::clause_set::allocation_failed(evaluation)
-    }
-
     fn clause_observation(
         &self,
         name: &QualifiedName,
