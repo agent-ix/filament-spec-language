@@ -11,9 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{
-    compare_keys, Incomplete, NodeKey, NodeKeyView, PathSegmentView, ScalarLimits, Value,
-};
+use filament_exact::{compare_keys, Incomplete, ScalarLimits, Value};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -35,6 +33,7 @@ use crate::model_check::counterexample::ObservedTemporalKind;
 mod wire;
 use crate::identity::TracePosition;
 use filament_semantic_value::catalog::Category;
+use fsl_foundation::runtime_value_path_wire::{path_identity_count, path_output_work};
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
 pub use wire::CauseCodecError;
@@ -56,11 +55,11 @@ pub fn runtime_value_path_json(
     owner
         .admit_work(work)
         .map_err(CauseCodecError::OutputAdmission)?;
-    // PathWire owns the identity strings, step vector and canonical MapKey
+    // RuntimeValuePathWire owns the identity strings, step vector and canonical MapKey
     // RawValues. Reserve a conservative output-retention bound before those
     // copies/encodings are made. The source value's retained bytes bound the
     // counting pass; the exact encoded size is then charged as work before
-    // PathWire performs the encoding that creates each RawValue.
+    // RuntimeValuePathWire performs the encoding that creates each RawValue.
     let text_bound = usize::try_from(work)
         .ok()
         .and_then(|work| work.checked_mul(6))
@@ -75,7 +74,7 @@ pub fn runtime_value_path_json(
     let structure_bytes = structure_count
         .checked_mul(64)
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    let structure_bound = wire::PathWire::materialized_structure_bytes(path)?
+    let structure_bound = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::materialized_structure_bytes(path)?
         .checked_add(structure_bytes)
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
     let materialization_bound = text_bound
@@ -91,7 +90,8 @@ pub fn runtime_value_path_json(
     owner
         .admit_output_bytes(materialization_bound)
         .map_err(CauseCodecError::OutputAdmission)?;
-    let key_wire_bytes = wire::PathWire::map_key_wire_bytes(path)?;
+    let key_wire_bytes =
+        fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::map_key_wire_bytes(path)?;
     let key_bound = path.steps.iter().try_fold(0_usize, |bytes, step| {
         let ValuePathStep::MapKey(key) = step else {
             return Ok(bytes);
@@ -113,7 +113,7 @@ pub fn runtime_value_path_json(
                 .map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
         )
         .map_err(CauseCodecError::OutputAdmission)?;
-    let wire = wire::PathWire::of(path)?;
+    let wire = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::of(path)?;
     let output_bytes = wire.serialized_len()?;
     owner
         .admit_output_bytes(output_bytes)
@@ -208,151 +208,6 @@ pub fn incomplete_fields_json(
     fields
         .map(|fields| projected_fields_json(&fields, owner))
         .transpose()
-}
-
-fn path_output_work(path: &RuntimeValuePath) -> Result<u64, CauseCodecError> {
-    let mut units = 1_usize
-        .checked_add(path.observation.authority.len())
-        .and_then(|units| units.checked_add(path.observation.identity.len()))
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    match &path.subject {
-        ValuePathSubject::Object(object) => {
-            let (universe_text, universe_nodes) =
-                node_text_complexity(object.universe().root_type())?;
-            let (type_text, type_nodes) = effective_text_complexity(object.object_type())?;
-            units = add_path_work(units, universe_text)?;
-            units = add_path_work(units, type_text)?;
-            units = add_path_work(units, object.object().as_str().len())?;
-            units = add_path_work(units, universe_nodes.saturating_add(type_nodes))?;
-        }
-        ValuePathSubject::Invocation {
-            invocation,
-            binding,
-        } => {
-            let add_identity = |units, authority: &str, identity: &str| {
-                add_path_work(add_path_work(units, authority.len())?, identity.len())
-            };
-            units = match invocation {
-                InvocationIdentity::Observation(identity) => {
-                    add_identity(units, &identity.authority, &identity.identity)?
-                }
-                InvocationIdentity::Document(identity) => {
-                    let units = add_identity(units, &identity.authority, &identity.identity)?;
-                    add_path_work(
-                        add_path_work(units, identity.revision_namespace.len())?,
-                        identity.revision.len(),
-                    )?
-                }
-            };
-            if let InvocationBinding::Parameter(parameter) = binding {
-                units = add_path_work(units, parameter.len())?;
-            }
-        }
-        ValuePathSubject::Population(universe) => {
-            let (text, nodes) = node_text_complexity(universe.root_type())?;
-            units = add_path_work(add_path_work(units, text)?, nodes)?;
-        }
-        ValuePathSubject::Built(occurrence) => {
-            let (text, nodes) = node_text_complexity(occurrence.node())?;
-            units = add_path_work(add_path_work(units, text)?, nodes)?;
-            units = add_path_work(units, occurrence.origin().role().as_str().len())?;
-        }
-    }
-    for step in &path.steps {
-        units = units
-            .checked_add(1)
-            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-        match step {
-            ValuePathStep::Field(name) | ValuePathStep::Member(name) => {
-                units = units
-                    .checked_add(name.len())
-                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-            }
-            ValuePathStep::OptionValue | ValuePathStep::Index(_) => {}
-            ValuePathStep::MapKey(value) => {
-                units = units
-                    .checked_add(value.retained_bytes())
-                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-            }
-            ValuePathStep::Reference(object) => {
-                let (universe_text, universe_nodes) =
-                    node_text_complexity(object.universe().root_type())?;
-                let (type_text, type_nodes) = effective_text_complexity(object.object_type())?;
-                units = add_path_work(units, universe_text)?;
-                units = add_path_work(units, type_text)?;
-                units = add_path_work(units, object.object().as_str().len())?;
-                units = add_path_work(units, universe_nodes.saturating_add(type_nodes))?;
-            }
-        }
-    }
-    u64::try_from(units).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)
-}
-
-fn add_path_work(units: usize, amount: usize) -> Result<usize, CauseCodecError> {
-    units
-        .checked_add(amount)
-        .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
-}
-
-fn node_text_complexity(node: &NodeKey) -> Result<(usize, usize), CauseCodecError> {
-    fn visit(view: NodeKeyView<'_>) -> Result<(usize, usize), CauseCodecError> {
-        let mut text = view.package().len();
-        let mut nodes = 1_usize;
-        for segment in view.path() {
-            match segment {
-                PathSegmentView::Text(segment) => text = add_path_work(text, segment.len())?,
-                PathSegmentView::Node(node) => {
-                    let (nested_text, nested_nodes) = visit(node)?;
-                    text = add_path_work(text, nested_text)?;
-                    nodes = add_path_work(nodes, nested_nodes)?;
-                }
-            }
-        }
-        Ok((text, nodes))
-    }
-    visit(node.view())
-}
-
-fn effective_text_complexity(
-    identity: &filament_exact::EffectiveId,
-) -> Result<(usize, usize), CauseCodecError> {
-    let (text, count) =
-        identity
-            .owner_chain()
-            .iter()
-            .try_fold((0_usize, 0_usize), |(text, count), original| {
-                Ok::<_, CauseCodecError>((
-                    add_path_work(
-                        add_path_work(text, original.package().len())?,
-                        original.node().len(),
-                    )?,
-                    add_path_work(count, 1)?,
-                ))
-            })?;
-    Ok((text, count))
-}
-
-fn path_identity_count(path: &RuntimeValuePath) -> Result<usize, CauseCodecError> {
-    let mut count = match &path.subject {
-        ValuePathSubject::Object(object) => {
-            let (_, universe) = node_text_complexity(object.universe().root_type())?;
-            let (_, declarations) = effective_text_complexity(object.object_type())?;
-            add_path_work(universe, declarations)?
-        }
-        ValuePathSubject::Invocation { .. } => 1,
-        ValuePathSubject::Population(universe) => node_text_complexity(universe.root_type())?.1,
-        ValuePathSubject::Built(occurrence) => {
-            add_path_work(node_text_complexity(occurrence.node())?.1, 1)?
-        }
-    };
-    for step in &path.steps {
-        if let ValuePathStep::Reference(object) = step {
-            let (_, universe) = node_text_complexity(object.universe().root_type())?;
-            let (_, declarations) = effective_text_complexity(object.object_type())?;
-            count = add_path_work(count, add_path_work(universe, declarations)?)?;
-        }
-    }
-    Ok(count)
 }
 
 pub(crate) fn expression_location_json(location: &Location) -> serde_json::Value {

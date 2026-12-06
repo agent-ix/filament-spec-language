@@ -83,3 +83,13 @@ pub use source::{
     LocatedSpan, Position, Source, SourceCoordinates, SourceIdentity, SourceLabel, SourcePoint,
     Span, Spanned,
 };
+
+/// Shared structural identity spellings.
+pub mod identity_text;
+/// Shared typed value codec and declaration context.
+pub mod value_wire;
+/// Shared runtime-value path wire shape.
+pub mod runtime_value_path_wire;
+
+/// Shared semantic expression location wire shape.
+pub mod expression_location_wire;
