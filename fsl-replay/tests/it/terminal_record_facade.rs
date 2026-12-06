@@ -21,16 +21,39 @@ fn violating_replay() -> ReplayResult {
     ))
 }
 
+fn assert_range_violation_replay(
+    actual: Option<&ReplayResult>,
+    charges: fsl_replay::ScalarLimits,
+) {
+    let Some(ReplayResult::Witness(actual)) = actual else {
+        panic!("the original range-violation witness must be retained");
+    };
+    assert_eq!(
+        actual.settlement(),
+        fsl_replay::WitnessSettlement::ReproducedWithEvaluatedWitness
+    );
+    assert_eq!(actual.category(), Category::Violation);
+    assert_eq!(actual.value(), None);
+    assert!(actual.record().is_none());
+    assert!(actual.disagreement().is_none());
+    assert!(actual.resolved_regions().is_empty());
+    assert_eq!(actual.charges(), charges);
+    assert!(actual.limit().is_none());
+    assert!(actual.pre_call_limit().is_none());
+    assert!(actual.function_parameter_paths().is_empty());
+}
+
 /// A violation replay is the only public source of a refuted terminal record;
 /// the backend identity is carried through the envelope and its round trip.
 #[trace("TC-773", "FR-289-AC-3")]
 #[test]
 fn refuted_record_requires_replay_and_backend_evidence() {
     let replay = violating_replay();
+    let charges = replay.charges();
     let record = TerminalRecord::new(
         RequestIndex::new(7),
         BackendId::new("replay-backend"),
-        &replay,
+        replay,
     )
     .unwrap();
     let source = BackendProviderSource {
@@ -39,20 +62,20 @@ fn refuted_record_requires_replay_and_backend_evidence() {
     };
     let first =
         read_backend_provider_envelope(&source, fsl_replay::ReplayLimits::default()).unwrap();
-    assert_eq!(first[0].record().value(), &TerminalValue::Refuted);
+    assert!(matches!(first[0].record().value(), TerminalValue::Refuted));
     assert_eq!(first[0].backend().as_str(), "replay-backend");
     assert_eq!(
         first[0].record().backend().unwrap().as_str(),
         "replay-backend"
     );
-    assert_eq!(first[0].record().replay_result(), Some(&replay));
+    assert_range_violation_replay(first[0].record().replay_result(), charges);
 
     let serialized = fsl_replay::ProofResultEnvelope::to_source(&first).unwrap();
     let second =
         read_backend_provider_envelope(&serialized, fsl_replay::ReplayLimits::default()).unwrap();
-    assert_eq!(second[0].record().value(), &TerminalValue::Refuted);
+    assert!(matches!(second[0].record().value(), TerminalValue::Refuted));
     assert_eq!(second[0].backend().as_str(), "replay-backend");
-    assert_eq!(second[0].record().replay_result(), Some(&replay));
+    assert_range_violation_replay(second[0].record().replay_result(), charges);
 }
 
 /// FR-289-AC-3 / TC-773 step 3: a replay that did not reproduce a violation
@@ -74,11 +97,10 @@ fn non_violating_replay_is_refused() {
         TerminalRecord::new(
             RequestIndex::new(9),
             BackendId::new("replay-backend"),
-            &replay,
-        ),
-        Err(fsl_replay::TerminalRecordRefusal::ReplayDidNotRefute(
-            Category::Success
-        ))
+            replay,
+        )
+        .unwrap_err(),
+        fsl_replay::TerminalRecordRefusal::ReplayDidNotRefute(Category::Success)
     );
 }
 
@@ -103,10 +125,9 @@ fn inconclusive_witness_replay_cannot_refute() {
             fsl_replay::spine::default_accounting(0),
         ));
         assert_eq!(
-            TerminalRecord::new(RequestIndex::new(0), BackendId::new("backend"), &replay),
-            Err(fsl_replay::TerminalRecordRefusal::ReplayDidNotRefute(
-                Category::Inconclusive
-            ))
+            TerminalRecord::new(RequestIndex::new(0), BackendId::new("backend"), replay)
+                .unwrap_err(),
+            fsl_replay::TerminalRecordRefusal::ReplayDidNotRefute(Category::Inconclusive)
         );
     }
 }
@@ -127,8 +148,8 @@ fn violating_input_arm_cannot_refute() {
         fsl_replay::spine::default_accounting(0),
     ));
     assert_eq!(
-        TerminalRecord::new(RequestIndex::new(0), BackendId::new("backend"), &replay),
-        Err(fsl_replay::TerminalRecordRefusal::ReplayLacksWitness)
+        TerminalRecord::new(RequestIndex::new(0), BackendId::new("backend"), replay).unwrap_err(),
+        fsl_replay::TerminalRecordRefusal::ReplayLacksWitness
     );
 }
 
@@ -140,7 +161,7 @@ fn record_backend_must_match_provider_identity() {
     let record = TerminalRecord::new(
         RequestIndex::new(4),
         BackendId::new("record-backend"),
-        &violating_replay(),
+        violating_replay(),
     )
     .unwrap();
     let result = read_backend_provider_envelope(

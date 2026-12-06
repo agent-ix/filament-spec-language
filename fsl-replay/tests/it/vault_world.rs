@@ -1198,7 +1198,7 @@ mod tp4 {
         let refuted = TerminalRecord::new(
             index,
             BackendId::new("cvc5"),
-            &ReplayResult::Witness(WitnessArmResult::settle_range_violation(
+            ReplayResult::Witness(WitnessArmResult::settle_range_violation(
                 None,
                 Vec::new(),
                 fsl_replay::spine::default_accounting(0),
