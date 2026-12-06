@@ -227,17 +227,25 @@ pub enum ProtocolSettlementEntry {
 }
 
 impl ProtocolSettlementEntry {
-    #[implements("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
+    #[implements(
+        "FSpec-FR-352-AC-14",
+        "FR-574-AC-8",
+        "FSpec-FR-331-AC-87",
+        "FR-529-AC-12",
+        "FSpec-FR-492-AC-8"
+    )]
     fn of(value: &TerminalValue, max_depth: u64) -> Result<Self, ProtocolRecordError> {
+        if let Some((basis, certification)) = value.proof_view() {
+            return match basis {
+                ProofBasis::Exhaustive => Ok(Self::Proved {
+                    basis: ProtocolProofBasis::Exhaustive {},
+                    certification,
+                }),
+                _ => Err(ProtocolRecordError::NotProtocolSettlement),
+            };
+        }
         let value = value.native_value();
         Ok(match value {
-            TerminalValue::Proved {
-                basis: ProofBasis::Exhaustive,
-                certification,
-            } => Self::Proved {
-                basis: ProtocolProofBasis::Exhaustive {},
-                certification: *certification,
-            },
             TerminalValue::Refuted => Self::Refuted {},
             TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth }) => {
                 Self::Inconclusive {
