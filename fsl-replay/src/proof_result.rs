@@ -3219,18 +3219,41 @@ impl TerminalRecord {
     ///
     /// # Errors
     ///
-    /// Returns `RefutedWithoutCounterexample` for an invalid refuted record.
+    /// Return the same native report box on validation or retention denial.
     pub fn of_hyper(
         request_index: RequestIndex,
         backend: BackendId,
-        record: crate::HyperRecord,
-    ) -> Result<Self, TerminalRecordRefusal> {
+        mut record: Box<crate::HyperRecord>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(Self, Box<crate::HyperRecord>), HyperTerminalRetentionError> {
         if matches!(record.value.native_value(), TerminalValue::Refuted)
             && record.counterexample.is_none()
         {
-            return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
+            return Err(HyperTerminalRetentionError::Terminal {
+                original: record,
+                refusal: TerminalRecordRefusal::RefutedWithoutCounterexample,
+            });
         }
-        Ok(Self::with_backend(request_index, backend, record.value))
+        if record.value.invalid_not_markov() {
+            return Err(HyperTerminalRetentionError::Terminal {
+                original: record,
+                refusal: TerminalRecordRefusal::InvalidNotMarkov,
+            });
+        }
+        let value = record.value;
+        match value.try_split_for_retention(owner) {
+            Ok((native, terminal)) => {
+                record.value = native;
+                Ok((Self::with_backend(request_index, backend, terminal), record))
+            }
+            Err((original, failure)) => {
+                record.value = original;
+                Err(HyperTerminalRetentionError::OutputAdmission {
+                    original: record,
+                    failure,
+                })
+            }
+        }
     }
 
     /// Settle the terminal half of an owner-admitted hypervalue split.
@@ -3668,6 +3691,27 @@ impl TerminalRecord {
         self.diagnostic = diagnostic;
         self
     }
+}
+
+/// Why a public terminal-record construction was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum HyperTerminalRetentionError {
+    /// The original report fails a terminal-record evidence invariant.
+    #[error("{refusal}")]
+    Terminal {
+        /// The same original report box and native source.
+        original: Box<crate::HyperRecord>,
+        /// The exact evidence-validation refusal.
+        refusal: TerminalRecordRefusal,
+    },
+    /// The real request owner cannot admit shared native value storage.
+    #[error("hyper terminal retention refused: {failure:?}")]
+    OutputAdmission {
+        /// The same report box restored with its original value.
+        original: Box<crate::HyperRecord>,
+        /// The original cumulative output-admission failure.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
 }
 
 /// Why a public terminal-record construction was refused.
