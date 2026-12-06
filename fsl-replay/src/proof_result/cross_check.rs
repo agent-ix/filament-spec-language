@@ -218,10 +218,11 @@ impl TerminalRecord {
     pub fn from_smt_settlement(
         request_index: RequestIndex,
         backend: BackendId,
-        settlement: &SmtProofSettlement,
+        settlement: SmtProofSettlement,
     ) -> Result<Self, Box<CrossCheckRefused>> {
-        let record = Self::with_backend(request_index, backend, settlement.value().clone());
-        record.settled_beside_handed_cross_check(settlement)
+        let (value, _, _, cross_check) = settlement.into_parts();
+        let record = Self::with_backend(request_index, backend, value);
+        record.settled_beside_handed_cross_check(cross_check)
     }
 
     /// FR-290's table applied to the cross-check the handoff carried;
@@ -234,12 +235,13 @@ impl TerminalRecord {
     /// caller, with the settlement as it was in `record`, so the absence or
     /// verdict is never lost without a trace; FSpec FR-331's one record per
     /// item stays the caller's to settle.
+    #[implements("FR-290-AC-16", "FR-290-AC-17")]
     pub(super) fn settled_beside_handed_cross_check(
         self,
-        settlement: &SmtProofSettlement,
+        cross_check: Option<CrossCheckRun>,
     ) -> Result<Self, Box<CrossCheckRefused>> {
-        match settlement.cross_check() {
-            Some(run) => self.with_cross_check(run.clone()),
+        match cross_check {
+            Some(run) => self.with_cross_check(run),
             None => Ok(self),
         }
     }
