@@ -199,11 +199,13 @@ fn refused_world(claim: &str) -> World {
 fn settles_undecided_successor(claim: &str) {
     let record = record(&refused_world(claim), "P");
     let value = record.terminal().map(|terminal| terminal.value());
-    assert_eq!(
-        value,
-        Some(TerminalValue::Inconclusive(
-            InconclusiveCause::UndecidedSuccessor
-        )),
+    assert!(
+        matches!(
+            value,
+            Some(TerminalValue::Inconclusive(
+                InconclusiveCause::UndecidedSuccessor
+            ))
+        ),
         "a refused conjunction is not undefined: {value:?}"
     );
 }
