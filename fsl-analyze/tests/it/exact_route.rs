@@ -328,14 +328,14 @@ fn exact_state_budget_settles_incomplete_through_both_entries() {
     let records = served(&world, &[routed], &Cancel::new());
     assert_same_records(&analyzed.records, &records, &mut route_comparison_owner());
     assert_eq!(records.len(), 1);
-    assert_eq!(
+    assert!(matches!(
         records[0].value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
 }
 
 #[trace("TC-761", "FR-280-AC-6")]
@@ -510,11 +510,11 @@ fn cancellation_preserves_the_cause_for_exact_members() {
         &cancel,
     );
     assert_eq!(records.len(), 1);
-    assert_eq!(
+    assert!(matches!(
         records[0].value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })
-    );
+    ));
     assert_eq!(records[0].backend().map(BackendId::as_str), Some("en-5"));
 }
