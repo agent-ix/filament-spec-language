@@ -3473,6 +3473,36 @@ where
 }
 
 impl OutcomeDiagnostic {
+    /// Attach the original request output owner's counters without changing
+    /// its catalog classification. Shared by replay and analyze retention.
+    /// QSL-3899's owner-forwarding ruling requires these native counters;
+    /// no separate acceptance-criterion mapping is claimed here.
+    pub fn with_output_admission_details(
+        self,
+        failure: &fsl_foundation::budget::OutputAdmissionFailure,
+    ) -> Self {
+        use fsl_foundation::budget::OutputAdmissionFailure;
+
+        let (kind, limit, consumed, requested) = match failure {
+            OutputAdmissionFailure::Work {
+                limit,
+                consumed,
+                requested,
+            } => ("work", limit, consumed, requested),
+            OutputAdmissionFailure::OutputBytes {
+                limit,
+                consumed,
+                requested,
+            } => ("output_bytes", limit, consumed, requested),
+        };
+        self.with_details(Some(serde_json::Map::from_iter([
+            ("limit_kind".to_owned(), kind.into()),
+            ("limit".to_owned(), (*limit).into()),
+            ("consumed".to_owned(), (*consumed).into()),
+            ("requested".to_owned(), (*requested).into()),
+        ])))
+    }
+
     /// A diagnostic with the catalog `code` and its typed `cause` (the
     /// catalog's cause tag, where the code has one), raised at `locus`.
     pub fn new(
@@ -5343,6 +5373,17 @@ impl OutcomeDocument {
         {
             return Self::native_allocation(Operation::Replay, *requested, location.as_ref())
                 .with_last_stage(replay_stage(refusal));
+        }
+        if let Some(failure) = refusal.output_admission_failure() {
+            let (code, cause) = crate::execute::output_admission_catalog(failure);
+            return Self::new(Operation::Replay, replay_stage(refusal), code.category())
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some(cause),
+                    code.as_str(),
+                    locus,
+                    refusal.to_string(),
+                )
+                .with_output_admission_details(failure)]);
         }
         Self::new(
             Operation::Replay,
@@ -9228,6 +9269,68 @@ mod tests {
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["last_stage"], Value::Null);
         assert_eq!(document["diagnostics"][0]["code"], "runtime_invariant");
+    }
+
+    /// FR-286-AC-21: owner-denied replay has no result row. QSL-3899 also
+    /// requires the unchanged native denial counters in its diagnostic.
+    #[trace("FR-286-AC-21")]
+    #[test]
+    fn replay_output_admission_preserves_native_denial_details() {
+        use fsl_foundation::budget::OutputAdmissionFailure;
+
+        for (failure, kind) in [
+            (
+                OutputAdmissionFailure::Work {
+                    limit: 13,
+                    consumed: 11,
+                    requested: 3,
+                },
+                "work",
+            ),
+            (
+                OutputAdmissionFailure::OutputBytes {
+                    limit: u64::MAX,
+                    consumed: u64::MAX - 1,
+                    requested: 2,
+                },
+                "output_bytes",
+            ),
+        ] {
+            let refusal = ReplayRefusal::OutputAdmission(failure);
+            let original = refusal.output_admission_failure().expect("original denial");
+            let original_pointer = std::ptr::from_ref(original);
+            let (limit, consumed, requested) = match original {
+                OutputAdmissionFailure::Work {
+                    limit,
+                    consumed,
+                    requested,
+                }
+                | OutputAdmissionFailure::OutputBytes {
+                    limit,
+                    consumed,
+                    requested,
+                } => (*limit, *consumed, *requested),
+            };
+            let (code, cause) = crate::execute::output_admission_catalog(original);
+            let document = json_of(&OutcomeDocument::from_replay_refusal(&refusal));
+            assert_eq!(document["category"], code.category().as_str());
+            assert_eq!(document["last_stage"], "S8");
+            assert_eq!(document["result"], Value::Null);
+            assert_eq!(document["diagnostics"][0]["code"], code.as_str());
+            assert_eq!(document["diagnostics"][0]["cause"], cause);
+            assert_eq!(
+                document["diagnostics"][0]["details"],
+                json!({
+                    "limit_kind": kind, "limit": limit,
+                    "consumed": consumed, "requested": requested,
+                })
+            );
+            let after = refusal
+                .output_admission_failure()
+                .expect("same native denial");
+            assert_eq!(std::ptr::from_ref(after), original_pointer);
+            assert_eq!(after, &failure);
+        }
     }
 
     /// FSpec FR-286-AC-21: a refused replay outcome has no result row.
