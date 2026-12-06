@@ -248,6 +248,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 trace: None,
                 traces: None,
                 recording: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: selection.population.clone(),
                 assessment: selection.assessment,
                 backend_options,

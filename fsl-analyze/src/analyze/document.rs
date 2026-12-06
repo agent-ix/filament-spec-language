@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 
+use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
@@ -22,7 +23,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
 use fsl_foundation::source::provenance::RawSourceRef;
-use fsl_foundation::{BackendId, RequestIndex};
+use fsl_foundation::{BackendId, RequestIndex, WorkflowInstanceKey};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CrossCheckRefusal, CrossCheckRun, InconclusiveCause, OutcomeAxes, SmtCrossCheckTool,
@@ -51,6 +52,14 @@ pub use admitted::{AdmittedAnalyze, AnalyzeSelection, CompositionSettlementRefus
 
 /// The request document format FR-620 reads.
 pub const REQUEST_FORMAT: &str = fsl_foundation::wire_format::WireFormat::AnalyzeRequest.as_str();
+
+fn present_selection<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(decoder).map(Some)
+}
 
 fn present_json_value<'de, D: serde::Deserializer<'de>>(
     decoder: D,
@@ -1269,6 +1278,10 @@ pub struct ItemSelection {
     /// A `global-conformance` item's supplied FR-737 recording.
     #[serde(default)]
     pub recording: Option<DocumentSelection>,
+    /// The runtime-selected origin workflow key (FSpec FR-520-AC-22).
+    pub execution_instance: Option<WorkflowInstanceKey>,
+    /// Selected on-each workflow relationships (FSpec FR-520-AC-23).
+    pub workflow_bindings: Option<RecordingWorkflowBindings>,
     /// FR-1046 receipt selectors, validated before document intake.
     #[serde(default, deserialize_with = "present_json_value")]
     pub effect_decisions: Option<Value>,
@@ -1319,6 +1332,10 @@ struct ItemSelectionWire {
     recording: Option<DocumentSelection>,
     #[serde(default, deserialize_with = "present_json_value")]
     effect_decisions: Option<Value>,
+    #[serde(default, deserialize_with = "present_selection")]
+    execution_instance: Option<WorkflowInstanceKey>,
+    #[serde(default, deserialize_with = "present_selection")]
+    workflow_bindings: Option<RecordingWorkflowBindings>,
     #[serde(default, deserialize_with = "present_json_value")]
     population: Option<Value>,
     #[serde(default)]
@@ -1378,6 +1395,8 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
             traces: wire.traces,
             recording: wire.recording,
             effect_decisions: wire.effect_decisions,
+            execution_instance: wire.execution_instance,
+            workflow_bindings: wire.workflow_bindings,
             population: wire.population,
             assessment: wire.assessment,
             simulation: wire.simulation,
@@ -1386,6 +1405,44 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
 }
 
 impl ItemSelection {
+    fn recording_selection_member(
+        &self,
+        on_each: Option<bool>,
+    ) -> Option<(&'static str, &'static str)> {
+        let selected = if self.workflow_bindings.is_some() {
+            Some("workflow_bindings")
+        } else if self.execution_instance.is_some() {
+            Some("execution_instance")
+        } else {
+            None
+        };
+        let recording_mode = self.recording.is_some()
+            && self
+                .kind
+                .as_deref()
+                .is_none_or(|kind| kind == "global-conformance")
+            && self
+                .temporal
+                .as_ref()
+                .and_then(|temporal| temporal.item_kind)
+                .is_none_or(|kind| kind.kind() == ItemKind::Formula);
+        if !recording_mode || on_each.is_none() {
+            return selected.map(|member| (member, "invalid-value"));
+        }
+        match on_each {
+            Some(true) if self.execution_instance.is_some() => {
+                Some(("execution_instance", "invalid-value"))
+            }
+            Some(false) if self.workflow_bindings.is_some() => {
+                Some(("workflow_bindings", "invalid-value"))
+            }
+            Some(false) if self.execution_instance.is_none() => {
+                Some(("execution_instance", "missing-member"))
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the item carries a member whose in-process route `analyze`
     /// does not build yet, so the item settles `unsupported` on its own.
     #[implements("FR-1048-AC-5")]
@@ -2227,6 +2284,23 @@ pub fn resolve_items(
             let mut resolved = Vec::with_capacity(selections.len());
             let mut premises = Vec::new();
             for selection in selections {
+                let on_each = selection.claim.as_deref().and_then(|name| {
+                    package.graph().protocol(name).map(|protocol| {
+                        matches!(
+                            protocol.obligations.activation,
+                            fsl_semantics::check::CheckedActivation::OnEach { .. }
+                        )
+                    })
+                });
+                if let Some((member, cause)) = selection.recording_selection_member(on_each) {
+                    resolved.push(invalid_member_cause(
+                        RequestIndex::new(resolved.len()),
+                        selection.claim.as_deref().unwrap_or_default(),
+                        member,
+                        cause,
+                    ));
+                    continue;
+                }
                 if let Some(occurrences) =
                     refinement_operation_contract_occurrences(package, selection)
                 {
@@ -2503,6 +2577,8 @@ fn resolve_call_item(
             trace: None,
             traces: None,
             recording: None,
+            execution_instance: None,
+            workflow_bindings: None,
             population: None,
             assessment: None,
             backend_options: call_item.options.clone(),
@@ -3140,6 +3216,8 @@ fn resolve_one_at_occurrence(
                 .recording
                 .as_ref()
                 .map(DocumentSelection::reference),
+            execution_instance: selection.execution_instance.clone(),
+            workflow_bindings: selection.workflow_bindings.clone(),
             population: selection.population.clone(),
             assessment: selection.assessment,
             backend_options,
@@ -3323,6 +3401,8 @@ fn resolve_derived(
         trace: None,
         traces: None,
         recording: None,
+        execution_instance: None,
+        workflow_bindings: None,
         population: None,
         assessment: None,
         backend_options,
@@ -3439,6 +3519,8 @@ fn resolve_schedule_claim(
                 trace: None,
                 traces: None,
                 recording: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: selection.population.clone(),
                 assessment: selection.assessment,
                 backend_options,
@@ -3744,6 +3826,8 @@ fn resolve_protocol_freedom(
                 trace: None,
                 traces: selection.traces.as_ref().map(DocumentSelection::reference),
                 recording: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: selection.population.clone(),
                 assessment: selection.assessment,
                 backend_options,
@@ -4398,6 +4482,8 @@ fn derived_claim(
                 trace: None,
                 traces: None,
                 recording: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: None,
                 assessment: None,
                 backend_options: BTreeMap::new(),
@@ -4578,6 +4664,18 @@ impl ClaimItem {
             item.insert(
                 "recording".to_owned(),
                 json!({"authority": recording.authority, "identity": recording.identity}),
+            );
+        }
+        if let Some(instance) = &self.options.execution_instance {
+            item.insert(
+                "execution_instance".to_owned(),
+                serde_json::to_value(instance)?,
+            );
+        }
+        if let Some(bindings) = &self.options.workflow_bindings {
+            item.insert(
+                "workflow_bindings".to_owned(),
+                serde_json::to_value(bindings)?,
             );
         }
         if let Some(population) = &self.options.population {

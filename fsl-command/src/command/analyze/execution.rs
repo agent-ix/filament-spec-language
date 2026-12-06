@@ -336,18 +336,7 @@ impl<'a> AnalyzeInputs<'a> {
         let declared = self
             .selections
             .iter()
-            .map(|selection| DeclaredMeaning {
-                claim: selection.claim.as_deref(),
-                kind: selection.kind.as_deref(),
-                backend: selection.backend.as_deref(),
-                options: selection.options.as_ref(),
-                correspondence: selection.correspondence.as_ref(),
-                premises: selection.premises.as_ref(),
-                assessed_root: selection.assessed_root.as_ref(),
-                effect_decisions: selection.effect_decisions.as_ref(),
-                population: selection.population.as_ref(),
-                assessment: selection.assessment.map(|mode| mode.word()),
-            })
+            .map(DeclaredMeaning::selected)
             .collect();
         let fingerprint = self
             .limits
@@ -517,6 +506,29 @@ struct DeclaredMeaning<'a> {
     effect_decisions: Option<&'a serde_json::Value>,
     population: Option<&'a serde_json::Value>,
     assessment: Option<&'a str>,
+    execution_instance: Option<&'a fsl_foundation::WorkflowInstanceKey>,
+    workflow_bindings: Option<
+        &'a fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings,
+    >,
+}
+
+impl<'a> DeclaredMeaning<'a> {
+    fn selected(selection: &'a ItemSelection) -> Self {
+        Self {
+            claim: selection.claim.as_deref(),
+            kind: selection.kind.as_deref(),
+            backend: selection.backend.as_deref(),
+            options: selection.options.as_ref(),
+            correspondence: selection.correspondence.as_ref(),
+            premises: selection.premises.as_ref(),
+            assessed_root: selection.assessed_root.as_ref(),
+            effect_decisions: selection.effect_decisions.as_ref(),
+            population: selection.population.as_ref(),
+            execution_instance: selection.execution_instance.as_ref(),
+            workflow_bindings: selection.workflow_bindings.as_ref(),
+            assessment: selection.assessment.map(|mode| mode.word()),
+        }
+    }
 }
 
 struct Meaning<'a> {
@@ -592,7 +604,15 @@ impl Encode for DeclaredMeaning<'_> {
             writer.name(stringify!($name))?;
             writer.serialize(&self.$name)?;
         )+ }; }
-        field!(claim, kind, backend, options, assessment);
+        field!(
+            claim,
+            kind,
+            backend,
+            options,
+            assessment,
+            execution_instance,
+            workflow_bindings
+        );
         for (name, value) in [
             ("correspondence", self.correspondence),
             ("premises", self.premises),
@@ -607,6 +627,77 @@ impl Encode for DeclaredMeaning<'_> {
             }
         }
         writer.end_object()
+    }
+}
+
+#[cfg(test)]
+mod recording_selection_meaning_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    fn meaning(value: &Value) -> Vec<u8> {
+        let selection: ItemSelection = serde_json::from_value(value.clone()).unwrap();
+        filament_canonical::to_vec(&DeclaredMeaning::selected(&selection), Limits::new(1 << 20))
+            .unwrap()
+    }
+
+    #[test]
+    #[trace("FSpec-FR-520-AC-23")]
+    fn selected_workflow_authority_keys_and_both_selectors_change_declared_meaning() {
+        let selected = json!({"claim":"Flow","kind":"global-conformance",
+        "recording":{"authority":"test","identity":"recording"},
+        "workflow_bindings":{"authority":"runtime-B","entries":[
+            {"observation":3,"activation":1,"instance":{"authority":"runtime-B",
+                "kind":"workflow-instance","identity":[0,255,128]}},
+            {"observation":0,"activation":4,"instance":{"authority":"runtime-B",
+                "kind":"workflow-instance","identity":[0,255,129]}}
+        ]}});
+        let original = meaning(&selected);
+        let encoded: Value = serde_json::from_slice(&original).unwrap();
+        assert_eq!(encoded["workflow_bindings"], selected["workflow_bindings"]);
+        for (pointer, replacement) in [
+            ("/workflow_bindings/authority", json!("runtime-C")),
+            (
+                "/workflow_bindings/entries/0/instance/authority",
+                json!("runtime-C"),
+            ),
+            (
+                "/workflow_bindings/entries/0/instance/identity/2",
+                json!(129),
+            ),
+            ("/workflow_bindings/entries/0/observation", json!(2)),
+            ("/workflow_bindings/entries/0/activation", json!(2)),
+        ] {
+            let mut changed = selected.clone();
+            *changed.pointer_mut(pointer).unwrap() = replacement;
+            assert_ne!(meaning(&changed), original, "{pointer}");
+        }
+        let mut reordered = selected;
+        reordered["workflow_bindings"]["entries"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        assert_ne!(
+            meaning(&reordered),
+            original,
+            "supplied entry order is retained"
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-520-AC-22")]
+    fn selected_origin_opaque_key_changes_declared_meaning() {
+        let mut selected = json!({"execution_instance":{"authority":"runtime-B",
+            "kind":"workflow-instance","identity":[0,255,128]}});
+        let original = meaning(&selected);
+        let encoded: Value = serde_json::from_slice(&original).unwrap();
+        assert_eq!(
+            encoded["execution_instance"],
+            selected["execution_instance"]
+        );
+        selected["execution_instance"]["identity"][2] = json!(129);
+        assert_ne!(meaning(&selected), original);
     }
 }
 

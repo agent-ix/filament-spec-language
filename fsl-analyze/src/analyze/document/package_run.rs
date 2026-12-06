@@ -1626,6 +1626,25 @@ fn resolve_names<'s>(
         let resolved = (|| {
             let index = RequestIndex::new(position);
             let pending = |family| pending(Some(index), family);
+            let on_each = if selection.recording.is_some()
+                || selection.execution_instance.is_some()
+                || selection.workflow_bindings.is_some()
+            {
+                match selection.claim.as_deref() {
+                    Some(name) => recording_activation(view, name)?,
+                    None => None,
+                }
+            } else {
+                None
+            };
+            if let Some((member, cause)) = selection.recording_selection_member(on_each) {
+                return Ok(Named::Settled(super::invalid_member_cause(
+                    index,
+                    selection.claim.as_deref().unwrap_or_default(),
+                    member,
+                    cause,
+                )));
+            }
             let item_kind = selection
                 .temporal
                 .as_ref()
@@ -1995,6 +2014,26 @@ fn resolve_names<'s>(
         }
     }
     Ok(named)
+}
+
+fn recording_activation(
+    view: &BarePackage<'_>,
+    name: &str,
+) -> Result<Option<bool>, PackageRunError> {
+    let fault = || PackageRunError::Document(AnalyzeDocumentError::Fault);
+    let Some(protocol) = view.protocol_execution_named(name).map_err(|_| fault())? else {
+        return Ok(None);
+    };
+    let clause = view
+        .package()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == protocol.protocol.clause())
+        .ok_or_else(fault)?;
+    fsl_package::protocol_view::clause_activation(clause)
+        .map(|activation| Some(activation == fsl_package::protocol_view::ClauseActivation::Each))
+        .map_err(|_| fault())
 }
 
 /// Refine only the pending diagnostic of an already resolved declaration.
@@ -3919,6 +3958,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     .as_ref()
                     .map(super::DocumentSelection::reference),
                 recording: None,
+                execution_instance: None,
+                workflow_bindings: None,
                 population: None,
                 assessment: None,
                 backend_options,
@@ -4173,6 +4214,8 @@ fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>)
             .recording
             .as_ref()
             .map(super::DocumentSelection::reference),
+        execution_instance: selection.execution_instance.clone(),
+        workflow_bindings: selection.workflow_bindings.clone(),
         population: selection.population.clone(),
         assessment: selection.assessment,
         backend_options,

@@ -14,6 +14,134 @@ use crate::analyze_cli_support::{
 };
 use crate::protocol_composition::{order_steps, order_steps_with_roles, trace_document};
 
+fn selected_recording_routes(name: &str, protocol: &str, item: Value) -> (Run, Run) {
+    let ws = Workspace::new(name);
+    let path = litmus_request(&ws, protocol, json!({"items":[item]}));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // Selection retention is independent of later recording evidence admission.
+    let mut recording = recording_document("Flow");
+    recording["execution_instance"] = workflow_key();
+    for observation in recording["observations"].as_array_mut().unwrap() {
+        observation["instance"] = workflow_key();
+    }
+    ws.write("selected-recording.json", recording.to_string().as_bytes());
+    request["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"file":"selected-recording.json"}));
+    ws.write("analyze.json", request.to_string().as_bytes());
+    let source = analyze(&path);
+    let (members, _) = package_selection(&ws, &request["request"]);
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package = analyze(
+        &ws.write(
+            "selected-package.json",
+            json!({"format":"native-analyze/1","request":members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    (source, package)
+}
+
+fn workflow_key() -> Value {
+    json!({"authority":"runtime-B","kind":"workflow-instance","identity":[0,255,128]})
+}
+
+#[test]
+#[trace("FSpec-FR-520-AC-22")]
+fn selected_origin_key_echoes_exactly_on_source_and_admitted_package_routes() {
+    let item = json!({"claim":"Flow","kind":"global-conformance",
+        "recording":{"authority":"test","identity":"recording"},
+        "execution_instance":workflow_key()});
+    let (source, package) =
+        selected_recording_routes("origin-selection-echo", &order_protocol(true), item);
+    for run in [&source, &package] {
+        assert_eq!(
+            run.item(0)["request"]["execution_instance"],
+            workflow_key(),
+            "{}",
+            run.document()
+        );
+        assert!(run.item(0)["request"].get("workflow_bindings").is_none());
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+fn selected_workflow_carriers_refuse_wrong_routes_and_actual_activation_arms() {
+    let bindings = json!({"authority":"runtime-B","entries":[]});
+    let origin = order_protocol(true);
+    let each = origin.replace("on origin", "on each (t: M::Cell)");
+    assert_ne!(
+        origin, each,
+        "the control must change the authored activation"
+    );
+    for (name, protocol, item, member, cause) in [
+        (
+            "origin-bindings",
+            origin.as_str(),
+            json!({"claim":"Flow","kind":"global-conformance",
+            "recording":{"authority":"test","identity":"recording"},
+            "execution_instance":workflow_key(),"workflow_bindings":bindings}),
+            "workflow_bindings",
+            "invalid-value",
+        ),
+        (
+            "each-origin-key",
+            each.as_str(),
+            json!({"claim":"Flow","kind":"global-conformance",
+            "recording":{"authority":"test","identity":"recording"},
+            "execution_instance":workflow_key()}),
+            "execution_instance",
+            "invalid-value",
+        ),
+        (
+            "origin-missing-key",
+            origin.as_str(),
+            json!({"claim":"Flow","kind":"global-conformance",
+            "recording":{"authority":"test","identity":"recording"}}),
+            "execution_instance",
+            "missing-member",
+        ),
+        (
+            "enumeration-bindings",
+            origin.as_str(),
+            json!({"claim":"Flow","kind":"global-conformance",
+            "workflow_bindings":{"authority":"runtime-B","entries":[]}}),
+            "workflow_bindings",
+            "invalid-value",
+        ),
+        (
+            "finite-bindings",
+            origin.as_str(),
+            json!({"claim":"Flow","kind":"finite-replay",
+            "workflow_bindings":{"authority":"runtime-B","entries":[]}}),
+            "workflow_bindings",
+            "invalid-value",
+        ),
+        (
+            "value-key",
+            origin.as_str(),
+            json!({"claim":"Flow","kind":"value-validity","execution_instance":workflow_key()}),
+            "execution_instance",
+            "invalid-value",
+        ),
+    ] {
+        let (source, package) = selected_recording_routes(name, protocol, item);
+        for run in [&source, &package] {
+            assert_eq!(run.exit, 20, "{}", run.document());
+            let item = run.item(0);
+            assert_eq!(item["record"]["diagnostic"]["cause"], cause, "{item}");
+            assert_eq!(
+                item["record"]["diagnostic"]["detail"]["member"], member,
+                "{item}"
+            );
+        }
+    }
+}
+
 /// The source run of `items` over the order protocol with `documents`
 /// provisioned, then the package run of the same request once the authored
 /// unit and the handoff's `sources/` directory are deleted.
