@@ -347,7 +347,7 @@ fn classify_with_range_violations(
 
 /// FR-265's output for a clause that completed a Boolean: the basis, and
 /// the record exactly when the basis is decisive.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Derived {
     /// `decisive-counterexample`, `decisive-witness` or `closed-scope`.
     pub(crate) basis: SettlementBasis,
