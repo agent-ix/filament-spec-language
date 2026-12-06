@@ -306,12 +306,13 @@ const STREAM_DEPTH: usize = 5_000;
 #[test]
 fn clause_stream_carries_a_deep_residual_on_a_small_stack() {
     let shallow = stream_outcome(3);
-    assert_eq!(
-        shallow,
-        TemporalOutcome::Violated {
-            at: TemporalPosition::new(0)
-        }
-    );
+    match shallow {
+        TemporalOutcome::Violated { at } => assert_eq!(at, TemporalPosition::new(0)),
+        other => panic!("the shallow stream violates at position zero: {other:?}"),
+    }
     let deep = on_small_stack(|| stream_outcome(STREAM_DEPTH));
-    assert_eq!(deep, shallow);
+    match deep {
+        TemporalOutcome::Violated { at } => assert_eq!(at, TemporalPosition::new(0)),
+        other => panic!("the deep stream matches the shallow violation: {other:?}"),
+    }
 }
