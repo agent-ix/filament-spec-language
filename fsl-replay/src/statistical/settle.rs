@@ -525,8 +525,7 @@ mod tests {
             basis: ProofBasis::BoundedComplete { depth: 3 },
             certification: Certification::Certified,
         }
-        .try_cap_certification_from_bytes(&mut owner)
-        .unwrap();
+        .cap_certification_from_bytes();
         let prefix = (owner.work_units(), owner.output_bytes());
         let record = StatisticalRecord::of(value);
         assert_eq!(record.measured(), None);
