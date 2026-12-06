@@ -6003,7 +6003,7 @@ mod tests {
     fn fingerprint_collision_cause_reports_its_selected_parameters() {
         let seed = [0xab; 32];
         let cause =
-            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+            ReportedInconclusiveCause::Cause(&InconclusiveCause::FingerprintCollisionBound {
                 fingerprint_bits: 64,
                 fingerprint_seed: seed,
                 fingerprint_key_inputs: 19,
@@ -6023,7 +6023,7 @@ mod tests {
     #[trace("TC-3245", "FSpec-FR-331-AC-77")]
     #[test]
     fn spill_storage_failure_serializes_the_provider_cause() {
-        let record = TerminalRecord::spill_storage_failed(
+        let mut record = TerminalRecord::spill_storage_failed(
             RequestIndex::new(0),
             BackendId::new("fsl-model-check"),
             SpillStorageFailure {
@@ -6033,7 +6033,7 @@ mod tests {
                 segment: Some(3),
             },
         );
-        let item = OutcomeItem::from_terminal(&record);
+        let item = OutcomeItem::from_terminal(&mut record);
         let written = serde_json::to_value(item).expect("the failure cause serializes");
 
         assert_eq!(written["result"], "failed");
@@ -6531,12 +6531,12 @@ mod tests {
         ];
 
         for (cause, kind, detail, states) in cases {
-            let record = TerminalRecord::unsupported(
+            let mut record = TerminalRecord::unsupported(
                 RequestIndex::new(0),
                 BackendId::new("fsl-en-5"),
                 cause,
             );
-            let wire = serde_json::to_value(OutcomeItem::from_terminal(&record))
+            let wire = serde_json::to_value(OutcomeItem::from_terminal(&mut record))
                 .expect("the FR-331 item serializes");
             assert_eq!(wire["cause"]["kind"], kind);
             if kind == "strict-clock-constraint" {
@@ -6548,7 +6548,7 @@ mod tests {
             }
         }
 
-        let timed_form = TerminalRecord::unsupported(
+        let mut timed_form = TerminalRecord::unsupported(
             RequestIndex::new(1),
             BackendId::new("fsl-en-5"),
             UnavailabilityCause::TimedFormShape {
@@ -6557,7 +6557,7 @@ mod tests {
                 member: None,
             },
         );
-        let wire = serde_json::to_value(OutcomeItem::from_terminal(&timed_form))
+        let wire = serde_json::to_value(OutcomeItem::from_terminal(&mut timed_form))
             .expect("the FR-331 item serializes");
         assert_eq!(wire["cause"]["kind"], "timed-form-shape");
         assert_eq!(wire["cause"]["where"], "20..32");
@@ -7286,7 +7286,7 @@ mod tests {
     #[trace("FSpec-FR-520-AC-15", "FSpec-FR-331-AC-74")]
     #[test]
     fn item_diagnostics_accept_canonical_document_loci() {
-        let terminal = TerminalRecord::declined_with(
+        let mut terminal = TerminalRecord::declined_with(
             RequestIndex::new(0),
             BackendId::new("fsl-analyze"),
             ProofRefusalCause::InvalidInput,
@@ -7294,7 +7294,7 @@ mod tests {
             CatalogCode::new("invalid_runtime_input", "invalid-value"),
         );
         let document = OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
-            .with_items(vec![OutcomeItem::from_terminal(&terminal)
+            .with_items(vec![OutcomeItem::from_terminal(&mut terminal)
                 .with_outcome_diagnostics(vec![OutcomeDiagnostic::new(
                     Some("invalid-value"),
                     "invalid_runtime_input",
@@ -7347,7 +7347,7 @@ mod tests {
     #[trace("FR-621-AC-18", "FSpec-FR-520-AC-15")]
     #[test]
     fn invalid_result_item_diagnostic_keeps_its_code_cause_reason_shape() {
-        let terminal = TerminalRecord::declined_with(
+        let mut terminal = TerminalRecord::declined_with(
             RequestIndex::new(0),
             BackendId::new("fsl-analyze"),
             ProofRefusalCause::InvalidInput,
@@ -7355,7 +7355,7 @@ mod tests {
             CatalogCode::new("invalid_runtime_input", "invalid-value"),
         );
         let document = OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
-            .with_items(vec![OutcomeItem::from_terminal(&terminal)])
+            .with_items(vec![OutcomeItem::from_terminal(&mut terminal)])
             .with_empty_analyze_members();
         let mut base: Value = serde_json::from_slice(&document.to_bytes().expect("outcome writes"))
             .expect("outcome is JSON");

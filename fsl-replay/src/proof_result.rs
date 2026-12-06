@@ -3981,10 +3981,10 @@ mod tests {
         assert_eq!(cause.code(), Some("unsupported_projection"));
         assert_eq!(cause.basis().as_str(), "unavailable");
 
-        let record =
+        let mut record =
             TerminalRecord::unsupported(RequestIndex::new(0), BackendId::new("backend"), cause);
         assert_eq!(record.value().category(), Category::Unsupported);
-        let item = crate::outcome::OutcomeItem::from_terminal(&record);
+        let item = crate::outcome::OutcomeItem::from_terminal(&mut record);
         let wire = serde_json::to_value(&item).expect("the item serialises");
         assert_eq!(wire["result"], "unsupported");
         assert_eq!(wire["cause"]["kind"], "missing-fairness-premise");
@@ -4041,7 +4041,7 @@ mod tests {
     #[trace("TC-770")]
     #[test]
     fn a_disposition_marked_unsupported_record_carries_its_diagnostic_and_no_cause() {
-        let record = TerminalRecord::unsupported(
+        let mut record = TerminalRecord::unsupported(
             RequestIndex::new(0),
             BackendId::new("en-1"),
             UnavailabilityCause::Disposition,
@@ -4053,7 +4053,7 @@ mod tests {
                 "unsupported-requested-capability"
             ))
         );
-        let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&record))
+        let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&mut record))
             .expect("an item is JSON");
         assert!(item.get("cause").is_none(), "{item}");
         assert_eq!(item["diagnostic"]["code"], "unsupported_projection");
@@ -4211,10 +4211,13 @@ mod tests {
         };
         let bare = source(vec![terminal(None)]);
         let result = source(vec![terminal(Some(fields))]);
-        let measured = measured_encoded_bytes(&result);
+        let measured = measured_encoded_bytes(&result, ReplayLimits::default())
+            .expect("the fixture's diagnostic traversal is admitted");
         let expected_field_bytes = "field".len() + "Aλ".len();
         assert_eq!(
-            measured - measured_encoded_bytes(&bare),
+            measured
+                - measured_encoded_bytes(&bare, ReplayLimits::default())
+                    .expect("the bare fixture's diagnostic traversal is admitted"),
             u128::try_from(expected_field_bytes).expect("small field payload")
         );
 
@@ -4225,11 +4228,11 @@ mod tests {
             u64::try_from(measured - 1).expect("small semantic incomplete result"),
         );
         assert_eq!(
-            read_backend_provider_envelope(&result, one_short),
-            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+            read_backend_provider_envelope(&result, one_short).unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
                 bound: one_short.input_bytes,
                 actual: measured,
-            }))
+            })
         );
     }
 
@@ -4320,11 +4323,11 @@ mod tests {
 
         assert!(read_backend_provider_envelope(&bare, limits).is_ok());
         assert_eq!(
-            read_backend_provider_envelope(&provider(Some(spelled)), limits),
-            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+            read_backend_provider_envelope(&provider(Some(spelled)), limits).unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
                 bound: limits.input_bytes,
                 actual: u128::from(limits.input_bytes) + 4107,
-            }))
+            })
         );
     }
 
@@ -4369,11 +4372,11 @@ mod tests {
 
         assert!(read_backend_provider_envelope(&bare, limits).is_ok());
         assert_eq!(
-            read_backend_provider_envelope(&provider(Some(spelled)), limits),
-            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+            read_backend_provider_envelope(&provider(Some(spelled)), limits).unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
                 bound: limits.input_bytes,
                 actual: u128::from(limits.input_bytes) + 2 * 4107,
-            }))
+            })
         );
     }
 
@@ -4445,10 +4448,7 @@ mod tests {
                 };
                 let source = BackendProviderSource {
                     backend_identity: "proof-provider".to_owned(),
-                    items: vec![TerminalRecord::from_value(
-                        RequestIndex::new(0),
-                        value.clone(),
-                    )],
+                    items: vec![TerminalRecord::from_value(RequestIndex::new(0), value)],
                 };
                 let envelopes = read_backend_provider_envelope(&source, ReplayLimits::default())
                     .expect("the complete proof record admits");
@@ -4459,7 +4459,10 @@ mod tests {
                     category,
                     "{basis:?}, {certification:?}"
                 );
-                assert_eq!(envelope.record().value(), &value);
+                assert!(std::ptr::eq(
+                    envelope.record().value(),
+                    source.items[0].value(),
+                ));
                 let TerminalValue::Proved {
                     basis: retained_basis,
                     certification: retained_certification,
@@ -4469,12 +4472,14 @@ mod tests {
                 };
                 assert_eq!(*retained_basis, basis);
                 assert_eq!(retained_certification.as_str(), spelling);
-                let expected_cause = if category == Category::Inconclusive {
-                    Some(&ReportedInconclusiveCause::KaniVacuousProof)
+                if category == Category::Inconclusive {
+                    assert!(matches!(
+                        envelope.inconclusive_cause(),
+                        Some(ReportedInconclusiveCause::KaniVacuousProof)
+                    ));
                 } else {
-                    None
-                };
-                assert_eq!(envelope.inconclusive_cause(), expected_cause);
+                    assert!(envelope.inconclusive_cause().is_none());
+                }
             }
         }
     }
@@ -4499,18 +4504,23 @@ mod tests {
                 backend_identity: "model-provider".to_owned(),
                 items: vec![TerminalRecord::from_value(
                     RequestIndex::new(7),
-                    TerminalValue::Inconclusive(cause.clone()),
+                    TerminalValue::Inconclusive(cause),
                 )],
             };
             let envelopes = read_backend_provider_envelope(&source, ReplayLimits::default())
                 .expect("the complete inconclusive record admits");
             assert_eq!(envelopes.len(), 1);
             assert_eq!(envelopes[0].category(), Category::Inconclusive);
-            assert_eq!(envelopes[0].record(), &source.items[0]);
-            assert_eq!(
-                envelopes[0].inconclusive_cause(),
-                Some(&ReportedInconclusiveCause::Cause(cause))
-            );
+            assert!(std::ptr::eq(envelopes[0].record(), &source.items[0]));
+            let TerminalValue::Inconclusive(original) = source.items[0].value() else {
+                panic!("the native record remains inconclusive");
+            };
+            let Some(ReportedInconclusiveCause::Cause(retained)) =
+                envelopes[0].inconclusive_cause()
+            else {
+                panic!("the reader retains the native cause");
+            };
+            assert!(std::ptr::eq(*retained, original));
             assert_eq!(
                 envelopes[0].inconclusive_cause().unwrap().as_str(),
                 spelling
@@ -4652,16 +4662,17 @@ mod tests {
             let value = TerminalValue::Incomplete(IncompleteCause::Cancelled { source });
             let input = BackendProviderSource {
                 backend_identity: "model-provider".to_owned(),
-                items: vec![TerminalRecord::from_value(
-                    RequestIndex::new(0),
-                    value.clone(),
-                )],
+                items: vec![TerminalRecord::from_value(RequestIndex::new(0), value)],
             };
             let envelopes =
                 read_backend_provider_envelope(&input, ReplayLimits::default()).unwrap();
             assert_eq!(envelopes.len(), 1);
             assert_eq!(envelopes[0].category(), Category::Incomplete);
-            assert_eq!(envelopes[0].record().value(), &value);
+            assert!(matches!(
+                envelopes[0].record().value(),
+                TerminalValue::Incomplete(IncompleteCause::Cancelled { source: retained })
+                    if *retained == source
+            ));
             assert_eq!(IncompleteCause::Cancelled { source }.as_str(), "cancelled");
         }
     }
@@ -4712,13 +4723,13 @@ mod tests {
                     certification: Certification::Certified,
                 },
                 Category::Inconclusive,
-                Some(ReportedInconclusiveCause::KaniVacuousProof),
+                Some("kani-vacuous-proof"),
             ),
             (
                 "inconclusive",
                 TerminalValue::Inconclusive(InconclusiveCause::KaniVacuousProof),
                 Category::Inconclusive,
-                Some(ReportedInconclusiveCause::KaniVacuousProof),
+                Some("kani-vacuous-proof"),
             ),
             ("tested", TerminalValue::Tested, Category::Success, None),
             ("refuted", TerminalValue::Refuted, Category::Violation, None),
@@ -4764,9 +4775,7 @@ mod tests {
                 "inconclusive",
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(parity_cause())),
                 Category::Inconclusive,
-                Some(ReportedInconclusiveCause::Cause(
-                    InconclusiveCause::ReplayParity(parity_cause()),
-                )),
+                Some("replay-parity"),
             ),
             (
                 "inconclusive",
@@ -4774,17 +4783,13 @@ mod tests {
                     Code::StaleDependency,
                 )),
                 Category::Inconclusive,
-                Some(ReportedInconclusiveCause::Cause(
-                    InconclusiveCause::ReplayRefused(Code::StaleDependency),
-                )),
+                Some("replay-refused"),
             ),
             (
                 "inconclusive",
                 TerminalValue::Inconclusive(InconclusiveCause::ScalarAgrees(agreement())),
                 Category::Inconclusive,
-                Some(ReportedInconclusiveCause::Cause(
-                    InconclusiveCause::ScalarAgrees(agreement()),
-                )),
+                Some("scalar-agrees"),
             ),
             (
                 "measured",
@@ -4818,57 +4823,64 @@ mod tests {
             covered_values, schema_values,
             "TC-177 samples every current FR-331 result value exactly at the wire-value level"
         );
-        let items: Vec<TerminalRecord> = cases
+        let expected: Vec<_> = cases
             .iter()
-            .enumerate()
-            .map(|(i, (_, value, _, _))| {
-                TerminalRecord::from_value(RequestIndex::new(i), value.clone())
-            })
+            .map(|(wire, _, category, cause)| (*wire, *category, *cause))
             .collect();
+        let items: Vec<TerminalRecord> = cases
+            .into_iter()
+            .enumerate()
+            .map(|(i, (_, value, _, _))| TerminalRecord::from_value(RequestIndex::new(i), value))
+            .collect();
+        let input = source(items);
         let envelopes =
-            read_backend_provider_envelope(&source(items), crate::ReplayLimits::default()).unwrap();
-        for (i, (envelope, (_, value, expected_category, expected_cause))) in
-            envelopes.iter().zip(cases.iter()).enumerate()
+            read_backend_provider_envelope(&input, crate::ReplayLimits::default()).unwrap();
+        for (i, (envelope, (_, expected_category, expected_cause))) in
+            envelopes.iter().zip(expected.iter()).enumerate()
         {
             assert_eq!(
                 envelope.category(),
                 *expected_category,
-                "{value:?} should map to {expected_category:?}"
+                "item {i} should map to {expected_category:?}"
             );
-            assert_eq!(envelope.record().value(), value);
+            assert!(std::ptr::eq(envelope.record(), &input.items[i]));
             assert_eq!(envelope.record().request_index(), RequestIndex::new(i));
             assert_eq!(
-                envelope.inconclusive_cause(),
-                expected_cause.as_ref(),
+                envelope.inconclusive_cause().map(|cause| cause.as_str()),
+                *expected_cause,
                 "item {i}"
             );
+            if let Some(ReportedInconclusiveCause::Cause(cause)) = envelope.inconclusive_cause() {
+                let TerminalValue::Inconclusive(original) = input.items[i].value() else {
+                    panic!("a reported native cause belongs to the original inconclusive value");
+                };
+                assert!(std::ptr::eq(*cause, original));
+            }
         }
         // `tested` never gets rewritten to `proved`, despite sharing a
         // category with it. Find both samples from the schema-driven cases
         // instead of depending on their position in the array.
-        let proved = cases
+        let proved = expected
             .iter()
-            .position(|(_, value, ..)| {
-                matches!(
-                    value,
-                    TerminalValue::Proved {
-                        basis: ProofBasis::Checks { success_checks: 1 },
-                        ..
-                    }
-                )
-            })
+            .position(|(wire, category, _)| *wire == "proved" && *category == Category::Success)
             .expect("ordinary proved case");
-        let tested = cases
+        let tested = expected
             .iter()
-            .position(|(_, value, ..)| *value == TerminalValue::Tested)
+            .position(|(wire, ..)| *wire == "tested")
             .expect("tested case");
         assert_eq!(envelopes[proved].category(), Category::Success);
         assert_eq!(envelopes[tested].category(), Category::Success);
-        assert_eq!(envelopes[tested].record().value(), &TerminalValue::Tested);
-        assert_ne!(
+        assert!(matches!(
+            envelopes[tested].record().value(),
+            TerminalValue::Tested
+        ));
+        assert!(matches!(
             envelopes[proved].record().value(),
-            envelopes[tested].record().value()
-        );
+            TerminalValue::Proved {
+                basis: ProofBasis::Checks { success_checks: 1 },
+                ..
+            }
+        ));
         // An ordinary and a vacuous `Proved` record take different
         // categories, showing the reader inspects the SUCCESS-check count
         // and not merely the outer `Proved` tag.
@@ -4884,10 +4896,11 @@ mod tests {
         use filament_semantic_value::catalog::InternalFault;
 
         let refusal = ReplayRefusal::UnboundParameter(crate::fixture_node(1));
-        assert_eq!(
+        assert!(matches!(
             TerminalValue::from_replay_refusal(&refusal),
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(refusal.code()))
-        );
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(code))
+                if code == refusal.code()
+        ));
         assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
         assert_eq!(
             TerminalValue::from_replay_refusal(&refusal).category(),
@@ -4895,17 +4908,17 @@ mod tests {
         );
 
         let fault = ReplayRefusal::Fault(InternalFault::new("replay", "broken"));
-        assert_eq!(
+        assert!(matches!(
             TerminalValue::from_replay_refusal(&fault),
             TerminalValue::Failed
-        );
+        ));
         let admission_fault = ReplayRefusal::Admission(AdmissionFailure::Fault(
             InternalFault::new("admission", "broken"),
         ));
-        assert_eq!(
+        assert!(matches!(
             TerminalValue::from_replay_refusal(&admission_fault),
             TerminalValue::Failed
-        );
+        ));
     }
 
     /// FR-285-AC-1 (TC-769 step 1): a `refuted` terminal record reports
@@ -4914,14 +4927,12 @@ mod tests {
     #[trace("TC-769", "FR-285-AC-1")]
     #[test]
     fn tc_769_refuted_terminal_record_is_violation_exit_10() {
-        let envelopes = read_backend_provider_envelope(
-            &source(vec![TerminalRecord::from_value(
-                RequestIndex::new(0),
-                TerminalValue::Refuted,
-            )]),
-            crate::ReplayLimits::default(),
-        )
-        .unwrap();
+        let input = source(vec![TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Refuted,
+        )]);
+        let envelopes =
+            read_backend_provider_envelope(&input, crate::ReplayLimits::default()).unwrap();
         assert_eq!(envelopes[0].category(), Category::Violation);
         assert_eq!(envelopes[0].category().exit_code(), 10);
         for value in [
@@ -4976,7 +4987,7 @@ mod tests {
         source(vec![TerminalRecord::new(
             RequestIndex::new(0),
             BackendId::new("kani-backend-1"),
-            &replay,
+            replay,
         )
         .unwrap()])
     }
@@ -5003,11 +5014,11 @@ mod tests {
 
         let over_limit = refuted_source_with_region("registry", "source!".to_owned());
         assert_eq!(
-            read_backend_provider_envelope(&over_limit, limits),
-            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+            read_backend_provider_envelope(&over_limit, limits).unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
                 bound: expected as u64,
                 actual: (expected + 1) as u128,
-            }))
+            })
         );
 
         let huge_identity =
@@ -5063,7 +5074,7 @@ mod tests {
         let provider = source(vec![TerminalRecord::new(
             RequestIndex::new(0),
             BackendId::new("kani-backend-1"),
-            &replay,
+            replay,
         )
         .unwrap()]);
         assert!(matches!(
@@ -5094,7 +5105,7 @@ mod tests {
         let provider = source(vec![TerminalRecord::new(
             RequestIndex::new(0),
             BackendId::new("kani-backend-1"),
-            &replay,
+            replay,
         )
         .unwrap()]);
         let base = provider.backend_identity.len()
@@ -5103,20 +5114,32 @@ mod tests {
             + "kani-backend-1".len();
         let limits = ReplayLimits::default().with_input_bytes((base + 1) as u64);
         assert_eq!(
-            read_backend_provider_envelope(&provider, limits),
-            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+            read_backend_provider_envelope(&provider, limits).unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
                 bound: (base + 1) as u64,
                 actual: (base + 2) as u128,
-            }))
+            })
         );
 
-        let mut huge_limit = replay.limit().unwrap().clone();
+        let mut huge_limit = provider.items[0]
+            .replay_result()
+            .unwrap()
+            .limit()
+            .unwrap()
+            .clone();
         huge_limit.next_charge = filament_exact::Integer::power_of_ten(DEFAULT_INPUT_BYTES as u64);
-        let huge_replay = replay.with_limit(huge_limit);
+        let huge_replay = ReplayResult::Witness(
+            crate::WitnessArmResult::settle_range_violation(
+                None,
+                Vec::new(),
+                crate::spine::default_accounting(0),
+            )
+            .with_limit(huge_limit),
+        );
         let huge_source = source(vec![TerminalRecord::new(
             RequestIndex::new(0),
             BackendId::new("kani-backend-1"),
-            &huge_replay,
+            huge_replay,
         )
         .unwrap()]);
         assert!(matches!(
@@ -5141,7 +5164,7 @@ mod tests {
             source(vec![TerminalRecord::new(
                 RequestIndex::new(0),
                 BackendId::new("kani-backend-1"),
-                &replay,
+                replay,
             )
             .unwrap()])
         }
@@ -5183,13 +5206,16 @@ mod tests {
             }
         }
 
-        let base = replay_source(ReplayResult::Witness(
-            crate::WitnessArmResult::settle_range_violation(
-                None,
-                Vec::new(),
-                crate::spine::default_accounting(0),
-            ),
-        ));
+        let base_source = || {
+            replay_source(ReplayResult::Witness(
+                crate::WitnessArmResult::settle_range_violation(
+                    None,
+                    Vec::new(),
+                    crate::spine::default_accounting(0),
+                ),
+            ))
+        };
+        let base = base_source();
         let mut cases: Vec<(&str, u128, u128)> = Vec::new();
         fn replay_size(replay: &ReplayResult) -> u128 {
             u128::try_from(crate::result::measured_encoded_bytes(replay))
@@ -5205,16 +5231,16 @@ mod tests {
             ));
         };
 
-        let mut grown = base.clone();
+        let mut grown = base_source();
         grown.backend_identity.push('x');
         check("provider identity String", &base, &grown);
-        let mut grown = base.clone();
+        let mut grown = base_source();
         grown.items.push(TerminalRecord::tested(
             RequestIndex::new(1),
             BackendId::new("kani-backend-1"),
         ));
         check("terminal records Vec", &base, &grown);
-        let mut grown = base.clone();
+        let mut grown = base_source();
         grown.items[0].backend = Some(BackendId::new("kani-backend-1x"));
         check("record backend String", &base, &grown);
 
@@ -5224,7 +5250,7 @@ mod tests {
         )]);
         check("retained ReplayResult", &bare, &base);
 
-        let short_cause = DisagreementCause::Witness {
+        let refusal_cause = || DisagreementCause::Witness {
             proved: Verdict::from_category(Category::Violation),
             replayed: Verdict::from_category(Category::Violation),
             given: None,
@@ -5238,7 +5264,8 @@ mod tests {
                 }),
             },
         };
-        let mut longer_cause = short_cause.clone();
+        let short_cause = refusal_cause();
+        let mut longer_cause = refusal_cause();
         if let DisagreementCause::Witness {
             failure:
                 crate::WitnessFailure::Separation {
@@ -5272,11 +5299,10 @@ mod tests {
         );
         check("resolved regions Vec", &base, &short_region);
 
-        let witness = base_witness();
         check(
             "nested witness record",
             &base,
-            &witness_source(witness.clone()),
+            &witness_source(base_witness()),
         );
         type WitnessEdit = (&'static str, fn(&mut crate::SeparatingWitnessRecord));
         let witness_edits: &[WitnessEdit] = &[
@@ -5313,11 +5339,11 @@ mod tests {
             }),
         ];
         for (name, edit) in witness_edits {
-            let mut grown = witness.clone();
+            let mut grown = base_witness();
             edit(&mut grown);
             check(
                 name,
-                &witness_source(witness.clone()),
+                &witness_source(base_witness()),
                 &witness_source(grown),
             );
         }
@@ -5440,32 +5466,32 @@ mod tests {
             selection: None,
             region: None,
         };
-        assert_eq!(
+        assert!(matches!(
             TerminalValue::from_call_site_refusal(&compile),
             TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(Code::StaleDependency),
             }
-        );
+        ));
         let unknown = CallSiteRefusal::UnknownFunction {
             selection: QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
             package: fsl_semantics::library::LibraryName::new("fixture").unwrap(),
         };
         let settled = TerminalValue::from_call_site_refusal(&unknown);
-        assert_eq!(
+        assert!(matches!(
             settled,
             TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(Code::MissingDeclaration),
             }
-        );
+        ));
         assert_eq!(settled.category(), Category::Refusal);
 
         let fault = CallSiteRefusal::Fault(InternalFault::new("call_site", "broken"));
-        assert_eq!(
+        assert!(matches!(
             TerminalValue::from_call_site_refusal(&fault),
             TerminalValue::Failed
-        );
+        ));
     }
 
     /// FR-069-AC-1 (TC-177): a `Declined` with a STD-001 code, even an
@@ -5490,11 +5516,36 @@ mod tests {
             cause: ProofRefusalCause::Refused,
             code: DeclineCode::Fsl(Code::MissingDeclaration),
         };
-        assert_eq!(std001, same);
-        assert_ne!(std001, fsl);
+        let TerminalValue::Declined { cause, code } = &std001 else {
+            panic!("STD-001 fixture is declined");
+        };
+        let TerminalValue::Declined {
+            cause: same_cause,
+            code: same_code,
+        } = same
+        else {
+            panic!("the equal-code fixture is declined");
+        };
+        let TerminalValue::Declined {
+            cause: fsl_cause,
+            code: fsl_code,
+        } = fsl
+        else {
+            panic!("the FSL-code fixture is declined");
+        };
+        assert_eq!(*cause, same_cause);
+        assert_eq!(*code, same_code);
+        assert_eq!(*cause, fsl_cause);
+        assert_ne!(*code, fsl_code);
         assert_eq!(std001.category(), Category::Refusal);
-        let record = TerminalRecord::from_value(RequestIndex::new(3), std001.clone());
-        assert_eq!(record.value(), &std001);
+        let record = TerminalRecord::from_value(RequestIndex::new(3), std001);
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Declined {
+                cause: ProofRefusalCause::Refused,
+                code: DeclineCode::Std001(retained),
+            } if *retained == parsed
+        ));
     }
 
     /// FR-069-AC-4 (TC-178): an oversized replay-parity cause refuses even
@@ -5847,10 +5898,15 @@ mod diagnostic_transport_tests {
             let owner = grant.budget(&request);
             let before = owner.usage();
             let stop = DiagnosticStop::from(error);
-            let original = stop.clone();
             let cause_record = DiagnosticCause::from_native(stop, None, &grant).unwrap();
             assert!(cause_record.is_fixed_storage());
-            assert_eq!(cause_record.native_stop(), Some(&original));
+            match (cause_record.native_stop(), requested) {
+                (Some(DiagnosticStop::Allocation { requested: actual }), Some(expected)) => {
+                    assert_eq!(*actual, expected);
+                }
+                (Some(DiagnosticStop::SizeOverflow), None) => {}
+                _ => panic!("the native frame storage failure retains its exact typed payload"),
+            }
             let stream =
                 crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
                     warnings: Vec::new(),
@@ -5862,10 +5918,17 @@ mod diagnostic_transport_tests {
                 basis: ProofBasis::BoundedComplete { depth: 1 },
                 certification: Certification::Uncertified,
             };
-            let terminal = TerminalRecord::from_value(RequestIndex::new(0), value.clone())
+            let mut terminal = TerminalRecord::from_value(RequestIndex::new(0), value)
                 .with_load_buffering_diagnostics(stream);
-            assert_eq!(terminal.value(), &value);
-            let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&terminal)).unwrap();
+            assert!(matches!(
+                terminal.value(),
+                TerminalValue::Proved {
+                    basis: ProofBasis::BoundedComplete { depth: 1 },
+                    certification: Certification::Uncertified,
+                }
+            ));
+            let item =
+                serde_json::to_value(crate::OutcomeItem::from_terminal(&mut terminal)).unwrap();
             let diagnostic = &item["load_buffering_diagnostics"];
             assert_eq!(diagnostic["status"], "incomplete");
             assert_eq!(diagnostic["warnings"], serde_json::json!([]));
@@ -6085,7 +6148,7 @@ mod diagnostic_transport_tests {
         .with_verdict_cancellation(snapshot);
         let before = serde_json::to_value(record.load_buffering_diagnostics()).unwrap();
         cancel.cancel(CancelCause::Requested);
-        let settled = record
+        let mut settled = record
             .with_cross_check(CrossCheckRun::Ran(CrossCheck {
                 tool: "z3".into(),
                 verdict: CrossCheckVerdict::Refuted,
@@ -6101,7 +6164,7 @@ mod diagnostic_transport_tests {
             serde_json::to_value(settled.load_buffering_diagnostics()).unwrap(),
             before
         );
-        let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&settled)).unwrap();
+        let item = serde_json::to_value(crate::OutcomeItem::from_terminal(&mut settled)).unwrap();
         assert_eq!(item["load_buffering_diagnostics"]["status"], "incomplete");
         assert_eq!(
             item["load_buffering_diagnostics"]["warnings"],
@@ -6137,11 +6200,11 @@ mod diagnostic_transport_tests {
         );
         let limits = ReplayLimits::default().with_input_bytes(u64::try_from(base).unwrap());
         assert_eq!(
-            read_backend_provider_envelope(&oversized, limits),
-            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+            read_backend_provider_envelope(&oversized, limits).unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
                 bound: limits.input_bytes,
                 actual
-            }))
+            })
         );
     }
 
@@ -6178,11 +6241,12 @@ mod diagnostic_transport_tests {
         assert!(read_backend_provider_envelope_with_diagnostics(&input, limits, &context).is_ok());
         let too_small = limits.with_input_bytes(limits.input_bytes - 1);
         assert_eq!(
-            read_backend_provider_envelope_with_diagnostics(&input, too_small, &context),
-            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+            read_backend_provider_envelope_with_diagnostics(&input, too_small, &context)
+                .unwrap_err(),
+            ProofResultRefusal::BoundExceeded(BoundExceeded {
                 bound: too_small.input_bytes,
                 actual: exact
-            }))
+            })
         );
     }
 
@@ -6227,10 +6291,8 @@ mod diagnostic_transport_tests {
             items: &facts,
         };
         assert_eq!(
-            read_backend_provider_envelope(&input, ReplayLimits::default()),
-            Err(ProofResultRefusal::Diagnostics(
-                crate::DiagnosticReadError::ContextRequired
-            ))
+            read_backend_provider_envelope(&input, ReplayLimits::default()).unwrap_err(),
+            ProofResultRefusal::Diagnostics(crate::DiagnosticReadError::ContextRequired)
         );
         assert!(
             read_backend_provider_envelope_with_diagnostics(
@@ -6250,9 +6312,10 @@ mod diagnostic_transport_tests {
                     grant: Some(&grant),
                     items: &reversed
                 }
-            ),
-            Err(ProofResultRefusal::Diagnostics(
-                crate::DiagnosticReadError::UsageDecreased(RequestIndex::new(9))
+            )
+            .unwrap_err(),
+            ProofResultRefusal::Diagnostics(crate::DiagnosticReadError::UsageDecreased(
+                RequestIndex::new(9)
             ))
         );
     }
@@ -6260,13 +6323,13 @@ mod diagnostic_transport_tests {
     #[trace("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81", "FR-226-AC-13")]
     #[test]
     fn outcome_contextual_reader_keeps_empty_incomplete_and_checks_the_actual_grant() {
-        let record = with_stop(DiagnosticStop::Budget(
+        let mut record = with_stop(DiagnosticStop::Budget(
             fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
         ));
         let document = crate::OutcomeDocument::settled(
             crate::Operation::Prove,
             None,
-            vec![crate::OutcomeItem::from_terminal(&record)],
+            vec![crate::OutcomeItem::from_terminal(&mut record)],
         );
         let bytes = document.to_bytes().unwrap();
         let grant = grant();
