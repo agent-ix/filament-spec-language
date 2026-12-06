@@ -1976,6 +1976,81 @@ fn assess_with_input_retained<'a>(
     ),
     RecordingRefusal,
 > {
+    // The general package-only raw API historically has no cancellation token.
+    // Keep that explicit legacy policy while spending its actual original
+    // allowance for new clock arithmetic, as its metadata owner already does.
+    let mut package_clock = |kind, amount| {
+        let input = match package {
+            CheckedPackage::Source(_) => return Ok(()),
+            CheckedPackage::Package(input) => input.as_ref(),
+            CheckedPackage::PackageBorrowed(input) => *input,
+        };
+        let Some((original, _)) = input.reference_budget() else {
+            return Err(RecordingRefusal::fault(
+                "recording-package-original-budget",
+                "package raw clock has its original allowance",
+            ));
+        };
+        let mut budget = original.lock().map_err(|_| {
+            RecordingRefusal::fault(
+                "recording-package-original-budget",
+                "original raw clock allowance is unavailable",
+            )
+        })?;
+        super::recording_input::raw_budget_charge(
+            &mut budget,
+            kind,
+            amount,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "recording-package-clock",
+            },
+        )
+    };
+    let clock = match package {
+        CheckedPackage::Source(_) => None,
+        _ => Some(&mut package_clock as &mut dyn FnMut(_, _) -> _),
+    };
+    assess_with_input_retained_clock(
+        package,
+        selected_protocol,
+        bytes,
+        population,
+        capacities,
+        join_tables,
+        compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        original_indices,
+        clock,
+    )
+}
+
+fn assess_with_input_retained_clock<'a>(
+    package: &CheckedPackage<'a, '_>,
+    selected_protocol: Option<&str>,
+    bytes: &[u8],
+    population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    join_tables: Option<&JoinTables>,
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    original_indices: Option<(&[usize], usize)>,
+    clock_charge: Option<
+        &mut dyn FnMut(
+            filament_contract_model::NativeJoinChargeKind,
+            u128,
+        ) -> Result<(), RecordingRefusal>,
+    >,
+) -> Result<
+    (
+        RecordingAssessment,
+        lifecycle::AdmittedRecording,
+        CheckedProtocol<'a>,
+    ),
+    RecordingRefusal,
+> {
     assess_with_input_retained_by(
         package,
         selected_protocol,
@@ -1996,6 +2071,7 @@ fn assess_with_input_retained<'a>(
                 )
             })
         },
+        clock_charge,
     )
 }
 
@@ -2058,6 +2134,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
             fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
                 .map_err(RecordingRefusal::native_prefix_failure)
         },
+        None,
     )
 }
 
@@ -2080,6 +2157,12 @@ fn assess_with_input_retained_by<'a>(
     definition: &mut dyn FnMut(
         &ObservationEvidence,
     ) -> Result<filament_exact::NodeKey, RecordingRefusal>,
+    clock_charge: Option<
+        &mut dyn FnMut(
+            filament_contract_model::NativeJoinChargeKind,
+            u128,
+        ) -> Result<(), RecordingRefusal>,
+    >,
 ) -> Result<
     (
         RecordingAssessment,
@@ -2146,6 +2229,7 @@ fn assess_with_input_retained_by<'a>(
         original_indices.map(|(indices, _)| indices),
         charge,
         definition,
+        clock_charge,
     )
     .map(|(assessment, admitted)| (assessment, admitted, protocol))
     .map_err(|mut refusal| {
@@ -2175,6 +2259,12 @@ fn assess_admitted_input<'tables>(
     definition: &mut dyn FnMut(
         &ObservationEvidence,
     ) -> Result<filament_exact::NodeKey, RecordingRefusal>,
+    clock_charge: Option<
+        &mut dyn FnMut(
+            filament_contract_model::NativeJoinChargeKind,
+            u128,
+        ) -> Result<(), RecordingRefusal>,
+    >,
 ) -> Result<(RecordingAssessment, lifecycle::AdmittedRecording), RecordingRefusal> {
     document.join_tables = match join_tables {
         Some(tables) => Cow::Borrowed(tables),
@@ -2275,6 +2365,11 @@ fn assess_admitted_input<'tables>(
         &document,
         capacities,
         closure_scope_complete,
+        input_bytes,
+        match clock_charge {
+            Some(original) => original,
+            None => charge,
+        },
     )?;
     add_fanout_control_obligations(protocol, &document, population, &mut obligations)?;
     let decisive = decisive_obligation_before_publication(&obligations);
@@ -3677,14 +3772,19 @@ fn assess_obligations(
     document: &RecordingDocument,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     closure_scope_complete: bool,
+    input_bytes: usize,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
 ) -> Result<(Vec<RecordingObligation>, Option<usize>), RecordingRefusal> {
     let mut obligations = Vec::new();
     let observed_nodes = observation_enabledness_obligations(protocol, document, &mut obligations)?;
     correlation_obligations(protocol, document, &mut obligations)?;
     compiled_edge_obligations(protocol, document, &mut obligations)?;
     control_obligations(package, protocol, document, &mut obligations)?;
-    compensation_window_obligations(protocol, document, &mut obligations)?;
-    await_window_obligations(protocol, document, &mut obligations)?;
+    compensation_window_obligations(protocol, document, &mut obligations, input_bytes, charge)?;
+    await_window_obligations(protocol, document, &mut obligations, input_bytes, charge)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
     requirement_obligations(package, protocol, document, &mut obligations)?;
     channel_premise_obligations(package, protocol, document, capacities, &mut obligations)?;
@@ -4326,32 +4426,36 @@ fn compensation_window_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     obligations: &mut Vec<RecordingObligation>,
+    input_bytes: usize,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
 ) -> Result<(), RecordingRefusal> {
     let closure_closed = document.closure.state == "closed";
     for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
         let effect_name = protocol_node_name(protocol, template.effect().0);
-        let attempts: Vec<_> = document
-            .observations
-            .iter()
-            .enumerate()
-            .filter(|(_, observation)| {
-                observation.kind == ObservationKind::CompensationAttempt
-                    && observation.compensation_definition == Some(template_index)
-                    && observation.node == effect_name
-            })
-            .collect();
-        for (position, observation) in attempts {
-            let reading = observation
-                .clocks
-                .get(template.clock())
-                .and_then(json_integer);
+        let mut attempts = document.observations.iter().enumerate();
+        loop {
+            charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+            let Some((position, observation)) = attempts.next() else {
+                break;
+            };
+            if observation.kind != ObservationKind::CompensationAttempt
+                || observation.compensation_definition != Some(template_index)
+                || observation.node != effect_name
+                || recording_window_replayed(document, position, input_bytes, charge)?
+            {
+                continue;
+            }
+            let reading = recording_clock_within(
+                observation.clocks.get(template.clock()),
+                template.within(),
+                charge,
+            )?;
             let (verdict, cause) = match reading {
-                Some(value)
-                    if value >= template.within().lower && value <= template.within().upper =>
-                {
-                    (RecordingVerdict::Satisfied, None)
-                }
-                Some(_) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+                Some(true) => (RecordingVerdict::Satisfied, None),
+                Some(false) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
                 None if closure_closed => {
                     (RecordingVerdict::Violated, Some(RecordingCause::Missing))
                 }
@@ -4390,6 +4494,11 @@ fn await_window_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     obligations: &mut Vec<RecordingObligation>,
+    input_bytes: usize,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
 ) -> Result<(), RecordingRefusal> {
     let closure_closed = document.closure.state == "closed";
     for await_clause in &protocol.awaits {
@@ -4437,18 +4546,17 @@ fn await_window_obligations(
                 });
             }
             for (position, observation) in observed {
-                let reading = observation
-                    .clocks
-                    .get(await_clause.clock())
-                    .and_then(json_integer);
+                if recording_window_replayed(document, position, input_bytes, charge)? {
+                    continue;
+                }
+                let reading = recording_clock_within(
+                    observation.clocks.get(await_clause.clock()),
+                    await_clause.within(),
+                    charge,
+                )?;
                 let (verdict, cause) = match reading {
-                    Some(value)
-                        if value >= await_clause.within().lower
-                            && value <= await_clause.within().upper =>
-                    {
-                        (RecordingVerdict::Satisfied, None)
-                    }
-                    Some(_) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+                    Some(true) => (RecordingVerdict::Satisfied, None),
+                    Some(false) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
                     None if closure_closed => {
                         (RecordingVerdict::Violated, Some(RecordingCause::Missing))
                     }
@@ -5527,12 +5635,6 @@ fn correlation_matches(
     let send_channel = channel_for_send(protocol, send);
     let receive_channel = channel_for_send(protocol, receive);
     same_message && same_instance && send_channel.is_some() && send_channel == receive_channel
-}
-
-fn json_integer(value: &serde_json::Value) -> Option<u64> {
-    value
-        .as_u64()
-        .or_else(|| value.as_i64().and_then(|number| u64::try_from(number).ok()))
 }
 
 pub(crate) fn recording_value(
@@ -9059,6 +9161,7 @@ pub(super) fn assess_selected_recording_against_decision(
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     expected: &filament_exact::NodeKey,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(RecordingAssessment, bool), RecordingRefusal> {
     let input = if let Some(package) = original.source_package() {
         CheckedPackage::Source(package)
@@ -9070,7 +9173,28 @@ pub(super) fn assess_selected_recording_against_decision(
         }
         CheckedPackage::PackageBorrowed(original)
     };
-    let (assessment, _admitted, protocol) = assess_with_input_retained(
+    // One actual expected-decision comparison owns this replay preparation.
+    let locus = filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(0),
+        form: "recording_replay_deciding_node",
+    };
+    let clock_original = original
+        .reference_budget()
+        .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits));
+    let mut clock_charge = |kind, amount| {
+        let Some(owner) = clock_original.as_ref() else {
+            return Err(RecordingRefusal::fault(
+                "recording-replay-clock-owner",
+                "funded replay clocks retain their original allowance",
+            ));
+        };
+        fsl_replay::admit_recording_read_charge(owner, cancel, kind, amount, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    let clock = original
+        .reference_budget()
+        .map(|_| &mut clock_charge as &mut dyn FnMut(_, _) -> _);
+    let (assessment, _admitted, protocol) = assess_with_input_retained_clock(
         &input,
         Some(selected_protocol),
         bytes,
@@ -9081,6 +9205,7 @@ pub(super) fn assess_selected_recording_against_decision(
         selected_execution_instance,
         selected_workflow_bindings,
         None,
+        clock,
     )?;
     let matches = if let Some((ledger, _)) = original.reference_budget() {
         let mut budget = ledger.lock().map_err(|_| {
@@ -9128,6 +9253,7 @@ pub fn recording_assessment_decision(
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     expected: &filament_exact::NodeKey,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(RecordingAssessment, bool, bool), RecordingRefusal> {
     let (assessment, matches) = assess_selected_recording_against_decision(
         original,
@@ -9139,7 +9265,330 @@ pub fn recording_assessment_decision(
         selected_execution_instance,
         selected_workflow_bindings,
         expected,
+        cancel,
     )?;
     let eligible = assessment.absence_is_eligible();
     Ok((assessment, matches, eligible))
+}
+struct RecordingClockReservation<'a, 'policy> {
+    charge: &'a mut (dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>
+                 + 'policy),
+    failure: Option<RecordingRefusal>,
+}
+impl RecordingClockReservation<'_, '_> {
+    fn pay(
+        &mut self,
+        kind: filament_contract_model::NativeJoinChargeKind,
+        units: u128,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        if self.failure.is_some() {
+            return Err(filament_exact::ReservationDenied);
+        }
+        match (self.charge)(kind, units) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.failure = Some(error);
+                Err(filament_exact::ReservationDenied)
+            }
+        }
+    }
+}
+impl filament_exact::Reservation for RecordingClockReservation<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.pay(
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            bytes as u128,
+        )
+    }
+    fn mechanical_work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        self.pay(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            u128::from(units),
+        )
+    }
+    fn initialize_integer(
+        &mut self,
+        previous_limbs32: usize,
+        initialized_limbs32: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        let before = (previous_limbs32 as u128).div_ceil(2) * 8;
+        let after = (previous_limbs32 as u128 + initialized_limbs32 as u128).div_ceil(2) * 8;
+        self.pay(
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            after - before,
+        )
+    }
+    fn initialize_payload(
+        &mut self,
+        bytes: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        self.pay(
+            filament_contract_model::NativeJoinChargeKind::Storage,
+            bytes as u128,
+        )
+    }
+}
+
+/// The actual u64 endpoint is always inline in Exact's i128 carrier. Admit
+/// the same initialized numeric length before its allocation-free conversion.
+fn recording_clock_endpoint(
+    value: u64,
+    reservation: &mut impl filament_exact::Reservation,
+) -> Result<filament_exact::Integer, filament_exact::IntegerReserveError> {
+    reservation.mechanical_work(1)?;
+    let limbs = (64 - value.leading_zeros()).max(1).div_ceil(32) as usize;
+    reservation.initialize_integer(0, limbs)?;
+    Ok(filament_exact::Integer::from(value))
+}
+
+fn recording_clock_exact<T>(
+    result: Result<T, filament_exact::IntegerReserveError>,
+    reservation: &mut RecordingClockReservation<'_, '_>,
+) -> Result<T, RecordingRefusal> {
+    if let Some(error) = reservation.failure.take() {
+        return Err(error);
+    }
+    result.map_err(|error| match error {
+        filament_exact::IntegerReserveError::Allocation { requested } => {
+            RecordingRefusal::native_prefix_failure(recording_value_allocation(requested))
+        }
+        filament_exact::IntegerReserveError::Denied => RecordingRefusal::fault(
+            "recording-clock-admission",
+            "numeric reservation retains its original denial",
+        ),
+    })
+}
+
+fn recording_clock_funding(
+    request: filament_exact::ValueFundingRequest,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<(), RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    use filament_exact::ValueFundingRequest as R;
+    match request {
+        R::Work { units } => charge(K::Work, u128::from(units)),
+        R::Reserve { bytes } => charge(K::Storage, bytes as u128),
+        R::InitializePayload { initialized_bytes } => charge(K::Storage, initialized_bytes as u128),
+        R::InitializeInteger {
+            previous_limbs32,
+            initialized_limbs32,
+        } => {
+            let before = (previous_limbs32 as u128).div_ceil(2) * 8;
+            let after = (previous_limbs32 as u128 + initialized_limbs32 as u128).div_ceil(2) * 8;
+            charge(K::Storage, after - before)
+        }
+    }
+}
+
+fn recording_clock_funding_error(
+    error: filament_exact::ValueFundingError<RecordingRefusal>,
+) -> RecordingRefusal {
+    match error {
+        filament_exact::ValueFundingError::Policy(error) => error,
+        filament_exact::ValueFundingError::Allocation { requested } => {
+            RecordingRefusal::native_prefix_failure(recording_value_allocation(requested))
+        }
+        filament_exact::ValueFundingError::Capacity { .. } => {
+            RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))
+        }
+    }
+}
+
+/// Read the original exact scalar spelling without changing clock causality.
+/// Source's legacy policy and an actual invocation's original allowance remain
+/// the existing raw owner's callback; this helper creates no budget or context.
+fn recording_clock_within(
+    value: Option<&serde_json::Value>,
+    within: fsl_semantics::check::CheckedDeadline,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<Option<bool>, RecordingRefusal> {
+    use filament_exact::Rational;
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+    let text = match value {
+        serde_json::Value::String(text) => text.as_str(),
+        serde_json::Value::Number(number) => number.as_str(),
+        _ => return Ok(None),
+    };
+    let mut reservation = RecordingClockReservation {
+        charge,
+        failure: None,
+    };
+    let parsed = fsl_foundation::scalar_wire::rational_reserved(text, &mut reservation);
+    let Some(reading) = recording_clock_exact(parsed, &mut reservation)? else {
+        return Ok(None);
+    };
+    let endpoint = recording_clock_endpoint(1, &mut reservation);
+    let one = recording_clock_exact(endpoint, &mut reservation)?;
+    let endpoint = recording_clock_endpoint(within.lower, &mut reservation);
+    let lower = recording_clock_exact(endpoint, &mut reservation)?;
+    let endpoint = recording_clock_endpoint(within.upper, &mut reservation);
+    let upper = recording_clock_exact(endpoint, &mut reservation)?;
+    let lower = Rational::new_reserved(&lower, &one, &mut reservation);
+    let lower = match lower {
+        Ok(value) => value,
+        Err(filament_exact::RationalReserveError::Reserve(error)) => {
+            return recording_clock_exact::<Option<bool>>(Err(error), &mut reservation)
+        }
+        Err(filament_exact::RationalReserveError::ZeroDenominator(_)) => {
+            return Err(RecordingRefusal::fault(
+                "recording-clock-endpoint",
+                "an actual integer endpoint has denominator one",
+            ))
+        }
+    };
+    let upper = Rational::new_reserved(&upper, &one, &mut reservation);
+    let upper = match upper {
+        Ok(value) => value,
+        Err(filament_exact::RationalReserveError::Reserve(error)) => {
+            return recording_clock_exact::<Option<bool>>(Err(error), &mut reservation)
+        }
+        Err(filament_exact::RationalReserveError::ZeroDenominator(_)) => {
+            return Err(RecordingRefusal::fault(
+                "recording-clock-endpoint",
+                "an actual integer endpoint has denominator one",
+            ))
+        }
+    };
+    let mut before = |request| recording_clock_funding(request, reservation.charge);
+    let after_lower = reading
+        .compare_with_funding(&lower, &mut before)
+        .map_err(recording_clock_funding_error)?;
+    let before_upper = reading
+        .compare_with_funding(&upper, &mut before)
+        .map_err(recording_clock_funding_error)?;
+    Ok(Some(!after_lower.is_lt() && !before_upper.is_gt()))
+}
+
+#[cfg(test)]
+mod exact_clock_funding_tests {
+    use super::*;
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use ix_trace_rs::trace;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    #[trace("FR-895-AC-52", "FR-895-AC-58")]
+    fn exact_clock_read_keeps_original_first_work_and_inline_storage_denials() {
+        let value = serde_json::json!("1/2");
+        for (kind, work, storage, amount) in [
+            (NativeJoinChargeKind::Work, 0, 100_000, 1),
+            (NativeJoinChargeKind::Storage, 100_000, 0, 8),
+        ] {
+            let original = (
+                Arc::new(Mutex::new(NativeJoinBudget::new(work, storage))),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            );
+            let cancel = filament_exact::Cancel::new();
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(0),
+                form: "recording-clock-value",
+            };
+            let mut charge = |kind, amount| {
+                fsl_replay::admit_recording_read_charge(&original, &cancel, kind, amount, locus)
+                    .map_err(RecordingRefusal::native_prefix_failure)
+            };
+            let error = recording_clock_within(
+                Some(&value),
+                fsl_semantics::check::CheckedDeadline { lower: 0, upper: 1 },
+                &mut charge,
+            )
+            .unwrap_err();
+            let actual = error.native_prefix().expect("actual original source");
+            let fsl_replay::NativeProtocolPrefixRefusal::Budget {
+                denied,
+                locus: actual_locus,
+                ..
+            } = actual
+            else {
+                panic!("original budget refusal, got {actual:?}");
+            };
+            assert_eq!(denied.kind, kind);
+            assert_eq!(denied.amount, amount);
+            assert_eq!(*actual_locus, Some(locus));
+            assert_eq!(original.0.lock().unwrap().first_unpaid(), Some(*denied));
+            assert!(std::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>()
+                .is_some());
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            let repeated = recording_clock_within(
+                Some(&value),
+                fsl_semantics::check::CheckedDeadline { lower: 0, upper: 1 },
+                &mut charge,
+            )
+            .unwrap_err();
+            assert_eq!(
+                repeated.native_prefix(),
+                Some(actual),
+                "the paid owner keeps its first original denial before later cancellation"
+            );
+        }
+    }
+}
+
+/// One qualified subject has one window; unkeyed events still denote distinct
+/// observations. Ordinary identity admission has already refused contradictions.
+fn recording_window_replayed(
+    document: &RecordingDocument<'_>,
+    position: usize,
+    input_bytes: usize,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<bool, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind::Work;
+    let observation = &document.observations[position];
+    charge(Work, input_bytes as u128 + 1)?;
+    if lifecycle::replay_identity(observation).is_none() {
+        return Ok(false);
+    }
+    let mut earlier = document.observations[..position].iter();
+    loop {
+        charge(Work, 1)?;
+        let Some(previous) = earlier.next() else {
+            break;
+        };
+        if previous.kind != observation.kind
+            || previous.checked_node != observation.checked_node
+            || previous.compensation_definition != observation.compensation_definition
+        {
+            continue;
+        }
+        let lookups = previous.keys.len() as u128
+            + observation.keys.len() as u128
+            + previous.clocks.len() as u128
+            + observation.clocks.len() as u128
+            + 12;
+        let work = (input_bytes as u128 + 1)
+            .checked_mul(lookups)
+            .ok_or_else(|| {
+                RecordingRefusal::native_prefix_failure(
+                    fsl_replay::NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+                    ),
+                )
+            })?;
+        charge(Work, work)?;
+        if lifecycle::replay(previous, observation) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine compiler/package inputs for origin recording lifecycle fixtures.
 
+mod closed_public;
+mod corpus;
 mod lifecycle;
+mod await_window;
+mod clocks;
 mod raw_replay;
 mod transport;
 

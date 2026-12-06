@@ -4426,6 +4426,10 @@ fn run(
     // that settled verdict (FR-226). Other engines keep FR-276's request-trip
     // rule; a genuine verdict-phase cancellation remains authoritative.
     let verdict_cancel = match &report {
+        // The native recording owner already settled its original cancellation,
+        // resource stop or result. Preserve that terminal and its admitted rows;
+        // later cancellation belongs to contextual result acquisition.
+        EngineReport::GlobalConformance(report) if report.recording_owner.is_some() => None,
         EngineReport::Protocol(record, _) => record
             .verdict_cancellation()
             .map_or_else(|| cancel.tripped(), |settled| settled.cause()),
@@ -5492,6 +5496,7 @@ mod tests {
             &engine,
             EngineReport::GlobalConformance(Box::new(
                 crate::protocol_analysis::conformance::ConformanceReport {
+                    recording_owner: None,
                     terminal,
                     output: None,
                     shared_recording_output: Some(shared),

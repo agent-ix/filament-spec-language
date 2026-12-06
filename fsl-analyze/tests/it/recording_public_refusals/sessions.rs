@@ -392,3 +392,55 @@ fn source_and_package_mixed_session_retains_ordinary_numbers_and_protects_origin
         assert_eq!(executions, 1, "{route}");
     });
 }
+
+#[test]
+#[trace("FR-621-AC-34", "FR-621-AC-35", "FR-621-AC-36", "FR-895-AC-58")]
+fn source_and_package_postexecution_read_preserves_actual_requested_and_deadline_sources() {
+    use filament_exact::CancelCause;
+    with_fixture_routes(|route, ws, system, budget, native_cancel, definition| {
+        let recording = authored_checkpoint(
+            system,
+            budget,
+            native_cancel,
+            definition,
+            FinalCheckpoint::Recovered,
+        );
+        let root = crate::recording_root_input::caller_root(
+            system.model(),
+            &crate::fill::key("Cell"),
+            &crate::fill::instance("c"),
+            fsl_replay::ObservationIdentity {
+                authority: "test/read-cancel".into(),
+                identity: "original-root".into(),
+            },
+        );
+        let request = original_request(ws, route, &recording, root);
+        ws.write(
+            "public-refusal-recording.json",
+            &serde_json::to_vec(&recording).unwrap(),
+        );
+        let path = ws.write(
+            "read-cancel-request.json",
+            &serde_json::to_vec(&request).unwrap(),
+        );
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            command::with_analyze_execution(&path, RunLimits::default(), &caller_limits(), &crate::analyze_cli_support::Fr290,
+                Vec::new(), &ProviderOptions::default(), &cancel, |operation| {
+                let (reader, compute) = operation.into_parts();
+                let fresh = compute.execute().expect("one actual native completion before cancellation");
+                let bytes = fresh.value.to_bytes().unwrap();
+                assert_eq!(fresh.value.as_value()["items"][0]["instance_recovery"][0]["outcome"], "recovered", "{route}");
+                cancel.cancel(cause);
+                let stopped = reader.read_recording_result(&bytes, AnalyzeReadLimits{bytes:1,..READ_LIMITS})
+                    .expect_err("actual original cancellation precedes a candidate byte limit");
+                assert!(matches!(&stopped, AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if *actual==cause), "{route}: {stopped:?}");
+                let original = std::error::Error::source(&stopped).expect("original typed lower source");
+                assert!(matches!(original.downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>(), Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if *actual==cause));
+                cancel.cancel(if cause == CancelCause::Requested {CancelCause::Deadline} else {CancelCause::Requested});
+                let again = reader.read_recording_result(&bytes, READ_LIMITS).expect_err("original first cancellation remains authoritative");
+                assert!(matches!(again, AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if actual==cause));
+            }).expect("the original Source/package recording operation exists");
+        }
+    });
+}
