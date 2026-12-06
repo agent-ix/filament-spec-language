@@ -2593,10 +2593,10 @@ mod tests {
             write_probability_proof_document(&read, limits, &cancel).unwrap(),
             bytes
         );
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&bytes, limits, &cancel),
             Err(ProbabilityDocumentError::Unsupported)
-        );
+        ));
     }
 
     #[trace(
@@ -2683,25 +2683,15 @@ mod tests {
         let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = serde_json::json!(true);
         let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
-        assert_eq!(
-            read_value_bounds_probability_proof_document(&unknown, limits, &cancel),
-            Err(ProbabilityDocumentError::UnknownMember {
-                locus: ProbabilityDocumentWireLocus {
-                    path: vec![ProbabilityDocumentPathSegment::Member("unexpected".into())],
-                },
-            })
+        assert!(
+            matches!(read_value_bounds_probability_proof_document(&unknown, limits, &cancel), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
         );
 
         let mut missing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         missing.as_object_mut().unwrap().remove("objective");
         let missing = super::super::canonical(&missing, limits.bytes).unwrap();
-        assert_eq!(
-            read_value_bounds_probability_proof_document(&missing, limits, &cancel),
-            Err(ProbabilityDocumentError::MissingMemberAt {
-                locus: ProbabilityDocumentWireLocus {
-                    path: vec![ProbabilityDocumentPathSegment::Member("objective".into())],
-                },
-            })
+        assert!(
+            matches!(read_value_bounds_probability_proof_document(&missing, limits, &cancel), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
         );
     }
 
