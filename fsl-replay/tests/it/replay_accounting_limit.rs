@@ -461,7 +461,14 @@ fn replay_accounting_entries_replace_only_the_named_counter() {
             210,
             ScalarLimits {
                 result_units: 210,
-                projection_bytes: 210,
+                ..base
+            },
+        ),
+        (
+            "accounting.projection_bytes",
+            211,
+            ScalarLimits {
+                projection_bytes: 211,
                 ..base
             },
         ),
