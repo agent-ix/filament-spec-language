@@ -55,8 +55,14 @@ pub enum StepRecordVerdict {
     Other(OtherBackendResult),
     /// A backend's other terminal result retained through its storage-only
     /// shared handle.
-    SharedOther(Arc<TerminalValue>),
+    SharedOther(SharedOtherBackendResult),
 }
+
+/// An other backend value already checked through its original shared
+/// terminal wrapper. The private field keeps invalid verdicts from bypassing
+/// `StepRecordVerdict::of_backend`'s classification.
+#[derive(Debug)]
+pub struct SharedOtherBackendResult(Arc<TerminalValue>);
 
 impl StepRecordVerdict {
     /// The verdict of the FR-331 result `value` a backend returned for a
@@ -80,7 +86,9 @@ impl StepRecordVerdict {
                 | TerminalValue::Unsupported(_)
                 | TerminalValue::Failed
                 | TerminalValue::SpillStorageFailed(_)
-                | TerminalValue::ToolFailed(_) => Self::SharedOther(original),
+                | TerminalValue::ToolFailed(_) => {
+                    Self::SharedOther(SharedOtherBackendResult(original))
+                }
                 TerminalValue::Shared(_) => {
                     unreachable!("native_value resolves shared wrappers")
                 }
@@ -281,7 +289,7 @@ mod rejection_admission_tests {
         let StepRecordVerdict::SharedOther(retained) = verdict else {
             panic!("the other backend result retains its shared terminal handle")
         };
-        assert!(Arc::ptr_eq(&source, &retained));
+        assert!(Arc::ptr_eq(&source, &retained.0));
 
         let settled = settle_shared_other(retained);
         assert_eq!(settled.basis, SettlementBasis::Unavailable);
@@ -397,8 +405,8 @@ pub fn settle_step_records(
     })
 }
 
-fn settle_shared_other(original: Arc<TerminalValue>) -> StepSimulationSettlement {
-    let value = TerminalValue::Shared(original);
+fn settle_shared_other(original: SharedOtherBackendResult) -> StepSimulationSettlement {
+    let value = TerminalValue::Shared(original.0);
     let (basis, truth) = match value.native_value() {
         TerminalValue::Inconclusive(_) => (SettlementBasis::Unsettled, Truth::Pending),
         TerminalValue::Incomplete(_)
