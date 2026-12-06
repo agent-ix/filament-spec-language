@@ -2982,6 +2982,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// Original identity, work, storage and cancellation refusals.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn write_value_with_budget<S: filament_canonical::Sink + ?Sized>(
         &self,
         value: &Value,
@@ -2999,6 +3000,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// Original work, storage and cancellation refusals.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
     pub fn recording_reference_with_budget(
         &self,
         population: &str,

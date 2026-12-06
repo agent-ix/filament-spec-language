@@ -1775,6 +1775,7 @@ fn verify_native_protocol_owner<M: MemoryModel>(
 /// Admit a pre-prefix native read/retention charge on the genuine original
 /// operation. This does not select an initial state or establish provenance.
 /// The real caller locus is retained unchanged on the first unpaid charge.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn admit_native_protocol_charge<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1792,6 +1793,7 @@ pub fn admit_native_protocol_charge<M: MemoryModel>(
 /// Callers retain responsibility for using actual plain derived output owners.
 /// Numeric values use the original writer's exact integral magnitude bound
 /// through 2^53 inclusive; other numeric representations are unavailable here.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn project_native_protocol_output<
     M: MemoryModel,
     T: filament_canonical::FixedShape + ?Sized,
@@ -1822,6 +1824,7 @@ pub fn project_native_protocol_output<
 
 /// Read an original structural node definition directly from its original text.
 /// No JSON serialization, source compilation or identity authority is introduced.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn read_native_protocol_node_key<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1969,6 +1972,7 @@ pub fn admit_native_protocol_json_ownership<M: MemoryModel>(
 /// by the private original read session/completion owner. The caller retains
 /// that association proof; this function grants no native or codec authority.
 /// No system, initial state, alternate allowance or context is constructed.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn admit_recording_read_charge(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
