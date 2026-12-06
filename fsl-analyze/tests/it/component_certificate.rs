@@ -68,10 +68,8 @@ fn assert_check(actual: &TemporalCertificateCheck, expected: &TemporalCertificat
             TemporalCertificateCheck::Rejected(expected),
         ) => {
             assert_eq!(actual.rule, expected.rule);
-            let (
-                CertificateLocus::ProductState(actual),
-                CertificateLocus::ProductState(expected),
-            ) = (&actual.at, &expected.at)
+            let (CertificateLocus::ProductState(actual), CertificateLocus::ProductState(expected)) =
+                (&actual.at, &expected.at)
             else {
                 panic!("these component fixtures expect product-state loci");
             };
@@ -111,7 +109,9 @@ fn assert_check(actual: &TemporalCertificateCheck, expected: &TemporalCertificat
             assert_eq!(actual_bound, expected_bound);
             assert_eq!(actual_states, expected_states);
         }
-        (actual, expected) => panic!("the typed certificate checks differ: {actual:?} / {expected:?}"),
+        (actual, expected) => {
+            panic!("the typed certificate checks differ: {actual:?} / {expected:?}")
+        }
     }
 }
 
@@ -243,7 +243,7 @@ fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
         &accepts(&world, &wrong),
         &rejected(
             CertificateRule::WitnessFails,
-            &wrong.components[1].states[0]
+            &wrong.components[1].states[0],
         ),
     );
 
@@ -285,7 +285,7 @@ fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
         ),
         &rejected(
             CertificateRule::WitnessFails,
-            &terminal.components[last].states[0]
+            &terminal.components[last].states[0],
         ),
     );
 }
@@ -320,7 +320,7 @@ fn r34_a_weak_fairness_certificate_retargeted_to_the_unfair_claim_is_rejected() 
         &checked,
         &rejected(
             CertificateRule::WitnessFails,
-            &certificate.components[1].states[0]
+            &certificate.components[1].states[0],
         ),
     );
 }
@@ -582,35 +582,29 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     let letters = reaches_two(&world);
     let claim = first_claim(&world);
     let request = config_request(&world, &letters, &claim, UNLIMITED);
-    let settle = |outcome: &ModelCheckOutcome| {
-        let mut output_admission = output_admission();
-        let outcome = match outcome {
-            ModelCheckOutcome::Holds { certificate, stats } => ModelCheckOutcome::Holds {
-                certificate: certificate.clone(),
-                stats: *stats,
-            },
-            _ => panic!("the fixture settles a holding outcome"),
-        };
-        settle_model_check(
-            outcome,
-            &ModelCheckLimits::default(),
-            &request,
-            &mut output_admission,
-            &Cancel::new(),
-            |_, _| panic!("a proof replays nothing"),
-        )
-        .expect("the fixture native construction succeeds")
-    };
-    let proved = settle(&outcome);
+    let mut output_admission = output_admission();
+    let proved = fsl_replay::settle_model_check_with_source(
+        outcome,
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_admission,
+        &Cancel::new(),
+        |_, _output_owner| panic!("a proof replays nothing"),
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
-        proved.value.native_value(),
+        proved.record().value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
     ));
     assert_eq!(
-        (proved.label, proved.basis, proved.execution),
+        (
+            proved.record().label,
+            proved.record().basis,
+            proved.record().execution
+        ),
         (
             ResultLabel::Proved,
             SettlementBasis::ClosedScope,
@@ -619,18 +613,28 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     );
 
     // A rejected component certificate never settles proved.
-    let ModelCheckOutcome::Holds {
-        certificate: ProofCertificate::Component(mut tampered),
-        stats,
-    } = outcome
+    let ModelCheckOutcome::Holds { certificate, stats } = proved
+        .into_source()
+        .expect("the original holding source is retained")
     else {
         unreachable!("matched above");
     };
+    let ProofCertificate::Component(mut tampered) = certificate else {
+        unreachable!("the original source carried a component certificate");
+    };
     tampered.components[1].witness = weak(1);
-    let record = settle(&ModelCheckOutcome::Holds {
-        certificate: ProofCertificate::Component(tampered),
-        stats,
-    });
+    let record = settle_model_check(
+        ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(tampered),
+            stats,
+        },
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_admission,
+        &Cancel::new(),
+        |_, _output_owner| panic!("a proof replays nothing"),
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Inconclusive);
 }
 
@@ -830,7 +834,10 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
     exact.limits.max_states = 5;
     exact.limits.max_transitions = 9;
     exact.max_automaton_states = 2;
-    assert!(matches!(unit(&exact, UNLIMITED, &Cancel::new()), TemporalCertificateCheck::Accepted));
+    assert!(matches!(
+        unit(&exact, UNLIMITED, &Cancel::new()),
+        TemporalCertificateCheck::Accepted
+    ));
     assert!(matches!(
         unit(&ModelCheckLimits::default(), UNLIMITED, &Cancel::new()),
         TemporalCertificateCheck::Accepted
@@ -915,7 +922,7 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
     assert_check(
         &unit(&defaults, UNLIMITED, &cancelled_after(components_start)),
         &TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
+            source: CancelCause::Requested,
         }),
     );
 }
@@ -1180,23 +1187,35 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
     let accepted = |certificate: &ComponentCertificate| {
         with_production_letters(&world, |production| production.check(certificate))
     };
-    assert!(matches!(accepted(&certificate), TemporalCertificateCheck::Accepted));
-    let record = with_production_letters(&world, |production| {
+    assert!(matches!(
+        accepted(&certificate),
+        TemporalCertificateCheck::Accepted
+    ));
+    let settled = with_production_letters(&world, |production| {
         let mut output_admission = output_admission();
-        settle_model_check(
+        fsl_replay::settle_model_check_with_source(
             ModelCheckOutcome::Holds {
-                certificate: ProofCertificate::Component(certificate.clone()),
+                certificate: ProofCertificate::Component(certificate),
                 stats,
             },
             &ModelCheckLimits::default(),
             &production.request(production.letters),
             &mut output_admission,
             &Cancel::new(),
-            |_, _| panic!("a proof replays nothing"),
+            |_, _output_owner| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds")
     });
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(settled.record().label, ResultLabel::Proved);
+    let ModelCheckOutcome::Holds {
+        certificate: ProofCertificate::Component(certificate),
+        ..
+    } = settled
+        .into_source()
+        .expect("the original component proof source is retained")
+    else {
+        panic!("the original holding component proof is restored");
+    };
 
     let mut waiting_unfair = certificate.clone();
     waiting_unfair.components[0].witness = weak(0);
@@ -1204,7 +1223,7 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         &accepted(&waiting_unfair),
         &rejected(
             CertificateRule::WitnessFails,
-            &waiting_unfair.components[0].states[0]
+            &waiting_unfair.components[0].states[0],
         ),
     );
     let mut active_accepting = certificate.clone();
@@ -1213,7 +1232,7 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         &accepted(&active_accepting),
         &rejected(
             CertificateRule::WitnessFails,
-            &active_accepting.components[1].states[0]
+            &active_accepting.components[1].states[0],
         ),
     );
 
