@@ -189,8 +189,39 @@ applies to all proof settlements. Z3 cannot upgrade certification or override
 certificate rejection or native replay mismatch; the full FSpec
 [FR-349](ix://agent-ix/filament-specification/FR-349) table remains authoritative.
 
-Encoding and model decoding SHALL charge their existing FSL work/allocation
-and output limits and honor cancellation before exposing a complete result.
+The originating analysis request's same mutable `OutputAdmission` SHALL pass
+from `analyze_items_with_context` through `settle_items` into an explicit
+mutable-owner argument of `ExternalProvider::settle`, and onward through scalar
+encoding, model decoding and result preparation. The provider handoff SHALL be
+fallible: `ExternalProvider::settle` returns
+`Result<Vec<ProviderAnswer>, OutputAdmissionFailure>`, and `settle_items`
+propagates failure to the existing `AnalyzeRefusal` boundary. Every existing
+provider implementation SHALL migrate to that fallible owning seam; a default
+method, compatibility fallback, cloned/reset counters or fresh provider-local
+owner SHALL NOT replace the original request's remaining funding. This is an
+in-process interface requirement, not a provider wire extension.
+
+Before model parsing or retention, FSL SHALL check the caller's finite model
+byte, integer-digit, node and nesting-depth bounds. A bounded scan SHALL admit
+its work before traversing the corresponding bytes/nodes and SHALL refuse
+before descending beyond its depth ceiling. FSL SHALL precharge the original
+owner for parsing work and each allocation/reservation, integer-limb or payload
+initialization, assignment storage and retained model/result bytes before the
+corresponding operation. Native materialization SHALL use the existing
+`admit_output_materialization`/value-funding path, and canonical output bytes
+SHALL use the same owner's output-byte admission. Parsing an unbounded model
+into an allocated tree or arbitrary-precision integer and charging afterward
+is forbidden. A size/work arithmetic overflow SHALL retain the existing
+typed funding failure, without a narrowed integer, partial assignment or
+fallback budget.
+
+On funding failure, the handoff SHALL preserve the original
+`OutputAdmissionFailure` variant and its `limit`, `consumed` and `requested`
+fields through `AnalyzeRefusal`; it SHALL NOT convert that failure into an
+unanswered item, `Unknown`, solver failure or semantic unsupported. Existing
+model-bound refusals retain their original typed cause and locus. Encoding and
+model decoding SHALL honor cancellation before the corresponding charged
+operation and before exposing a complete result.
 Native replay retains its own meter and case/scalar limits. CG owns solver
 input, time, capture and optional memory limits and child cancellation; the
 provider deadline remains the caller's deadline, not a fresh deadline per
@@ -213,7 +244,7 @@ execution. No non-response proves a claim.
 | FR-1065-AC-6 | Swapping a model, query, result or attempt between items/packages/occurrences, or changing profile, definition, parameter identity or guard binding, fails association before a terminal verdict. A model reproducing holds or failing to reach the selected application settles replay-parity inconclusive, never refuted. | Test |
 | FR-1065-AC-7 | Saved genuine counterexample evidence replays identically with solver launch forbidden and both solver binaries/provider registration absent. A deliberately wrong assignment produces replay mismatch in that same offline control. | Test |
 | FR-1065-AC-8 | Unsat in the initial scalar slice is uncertified, never certified; third-party trust remains trusted. RequireCertified makes either inconclusive. A temporal/refinement certificate shape cannot certify the scalar claim; malformed/rejected evidence retains the existing rejection cause and unchecked proof evidence cannot upgrade trust despite Z3 agreement. | Test |
-| FR-1065-AC-9 | Unknown, provider absent, solver absent, deadline/cancellation, encoding/model/replay exhaustion and CG process stops retain their owning typed non-success and no proved/refuted result. One-below phase limits do not narrow Integer or extend the caller deadline. Z3 absence warns and leaves the primary settlement under FSpec FR-349. | Test |
+| FR-1065-AC-9 | Unknown, provider absent, solver absent, deadline/cancellation, encoding/model/replay exhaustion and CG process stops retain their owning typed non-success and no proved/refuted result. An already-partially-consumed OutputAdmission reaches settle_items and ExternalProvider::settle as the same mutable owner: a request fitting fresh limits but exceeding its actual remainder returns the original OutputAdmissionFailure variant and exact limit/consumed/requested fields through AnalyzeRefusal, including through the CG adapter, without an Unknown answer or partial assignment. Exact pre-allocation model funding succeeds; one-below funding for parsing work, allocation/reservation, integer initialization, assignment/model retention or canonical result bytes fails before the corresponding operation. Oversized/deep/digit-heavy models refuse before unbounded parsing/allocation; an allocate-then-charge implementation fails these controls. One-below phase limits do not narrow Integer, reset counters or extend the caller deadline. Z3 absence warns and leaves the primary settlement under FSpec FR-349. | Test |
 
 ## Dependencies
 
