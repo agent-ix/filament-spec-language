@@ -615,10 +615,23 @@ fn the_candidate_reaches_through_a_disabled_member_and_the_choice_is_determinist
     let first = ample_sets(&holder.system, &por, gate_state, labelled);
     let second = ample_sets(&holder.system, &holder.por(0), gate_state, labelled);
     assert_eq!(first, second);
-    assert_eq!(
-        fixture.run(Some(0), done(), reduced()).expect("checks"),
-        fixture.run(Some(0), done(), reduced()).expect("checks")
-    );
+    let first = fixture.run(Some(0), done(), reduced()).expect("checks");
+    let second = fixture.run(Some(0), done(), reduced()).expect("checks");
+    let (
+        ModelCheckOutcome::Violated {
+            counterexample: first_witness,
+            stats: first_stats,
+        },
+        ModelCheckOutcome::Violated {
+            counterexample: second_witness,
+            stats: second_stats,
+        },
+    ) = (first, second)
+    else {
+        panic!("the deterministic runs both refute the claim");
+    };
+    assert_eq!(first_witness, second_witness);
+    assert_eq!(first_stats, second_stats);
 }
 
 /// FR-156-AC-4's closure through a disabled member, over the `Gate` with an
@@ -1184,7 +1197,11 @@ fn symmetry_and_partial_order_reduce_together_on_canonical_states() {
 // ---------------------------------------------------------------------------
 
 /// FR-127's map over an outcome of `world`'s subject.
-fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckRecord {
+fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRecord {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
@@ -1196,6 +1213,7 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause"),
+        &mut output_owner,
         &Cancel::new(),
         |_| panic!("a reduced outcome settles without a replay"),
     )
@@ -1227,9 +1245,9 @@ fn run_reaches_two(
 fn a_completed_partial_order_proof_settles_as_a_reduced_proof() {
     let world = reaches_two();
     let outcome = run_reaches_two(&world, reduced(), None, ModelCheckLimits::default());
-    let record = settle(&world, &outcome);
-    assert_eq!(
-        record.value,
+    let record = settle(&world, outcome);
+    assert!(matches!(
+        &(record.value),
         TerminalValue::Proved {
             basis: ProofBasis::Reduced {
                 reductions: vec![AppliedReduction::PartialOrder {
@@ -1238,7 +1256,7 @@ fn a_completed_partial_order_proof_settles_as_a_reduced_proof() {
             },
             certification: Certification::Uncertified,
         }
-    );
+    ));
     assert_eq!(record.label, ResultLabel::Proved);
     assert_eq!(record.basis, SettlementBasis::ClosedScope);
     assert_eq!(record.value.category(), Category::Success);
@@ -1260,11 +1278,11 @@ fn a_partial_order_run_to_its_horizon_settles_reduction_horizon() {
             ..
         }
     ));
-    let record = settle(&world, &outcome);
-    assert_eq!(
-        record.value,
+    let record = settle(&world, outcome);
+    assert!(matches!(
+        &(record.value),
         TerminalValue::Inconclusive(InconclusiveCause::ReductionHorizon { max_depth: 2 })
-    );
+    ));
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert_eq!(record.basis, SettlementBasis::Unsettled);
     assert_eq!(
@@ -1282,11 +1300,11 @@ fn a_partial_order_run_to_its_horizon_settles_reduction_horizon() {
         Some(1),
         ModelCheckLimits::default(),
     );
-    let record = settle(&configs, &outcome);
-    assert_eq!(
-        record.value,
+    let record = settle(&configs, outcome);
+    assert!(matches!(
+        &(record.value),
         TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 })
-    );
+    ));
 }
 
 /// FR-160-AC-7: §7.2's TP-4 instance with partial-order reduction and
@@ -1315,15 +1333,15 @@ fn a_partial_order_run_a_limit_stops_settles_as_incomplete() {
             ..
         }
     ));
-    let record = settle(&world, &outcome);
-    assert_eq!(
-        record.value,
+    let record = settle(&world, outcome);
+    assert!(matches!(
+        &(record.value),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 3,
             required: None,
         })
-    );
+    ));
     assert_eq!(
         ModelCheckLimit::MaxStates.setting(),
         "model_check.max_states"
@@ -1395,7 +1413,23 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
             )
             .expect("checks")
     };
-    assert_eq!(constrained(true), constrained(false));
+    let with_partial_order = constrained(true);
+    let without_partial_order = constrained(false);
+    let (
+        ModelCheckOutcome::HoldsReduced {
+            reductions: with_reductions,
+            stats: with_stats,
+        },
+        ModelCheckOutcome::HoldsReduced {
+            reductions: without_reductions,
+            stats: without_stats,
+        },
+    ) = (with_partial_order, without_partial_order)
+    else {
+        panic!("the all-visible constrained runs both complete without a counterexample");
+    };
+    assert_eq!(with_reductions, without_reductions);
+    assert_eq!(with_stats, without_stats);
 }
 
 /// FSpec FR-383's pure-call rule reads the arguments and callee body. `Noop`
