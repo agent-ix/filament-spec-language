@@ -1149,6 +1149,7 @@ const RESULT_PARAMETER: &str = "result";
 /// Refuse a repeated declaration identity at its second authored position,
 /// before reading members that could obscure the collision.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-30", "FR-512-AC-4", "FR-512-AC-7", "FSpec-FR-142-AC-20")]
 fn refuse_repeated_identity(
     package: &str,
     values: &[Value],
@@ -1184,6 +1185,7 @@ fn refuse_repeated_identity(
 /// under distinct identities, naming both, after checking repeated identities.
 /// Runs before any operation is read so the
 /// name refusal precedes every refusal inside the later operation.
+#[implements("FR-512-AC-4", "FR-512-AC-5")]
 fn refuse_repeated_operation_name(
     package: &str,
     operations: &[Value],
@@ -1397,7 +1399,7 @@ fn frame_entries(
         .collect()
 }
 
-#[implements("FR-103-AC-13")]
+#[implements("FR-103-AC-13", "FR-512-AC-7", "FR-512-AC-15")]
 pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
@@ -3525,6 +3527,7 @@ fn meaning_index(document: &Value) -> Result<HashMap<(String, String), String>, 
 /// are emitted in ascending case-name byte order, so the document's
 /// `variants` order changes no record.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-26", "FR-056-AC-30")]
 pub(super) fn read_variant_type(
     package: &str,
     type_value: &Value,
@@ -5107,7 +5110,7 @@ pub fn read_records(
 /// charged all source records, as FR-154 requires. A shared reader refusal
 /// ends intake before those declaration checks, retaining the reader's order.
 #[ix_trace_rs::string_edge]
-#[implements("FR-056-AC-2")]
+#[implements("FR-056-AC-2", "FSpec-FR-142-AC-20")]
 pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,

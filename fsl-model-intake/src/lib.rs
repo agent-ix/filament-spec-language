@@ -438,7 +438,7 @@ fn located_span(
     (artifact, span)
 }
 
-#[implements("FR-056-AC-19")]
+#[implements("FR-056-AC-19", "FR-260-AC-6")]
 fn fcd_refusal(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostic: &agent_ix_semantic_ir::diag::Located,
