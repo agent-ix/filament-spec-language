@@ -122,7 +122,7 @@ impl PlannerValue {
 }
 
 /// A typed cause of a slot outcome or of the item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum PlannerCause {
     /// An `inconclusive` cause, a planner-only one included.
     Inconclusive(InconclusiveCause),
@@ -204,7 +204,7 @@ pub(super) fn label_str(label: ItemLabel) -> &'static str {
 
 /// One slot's outcome, with the source region of the declaration member that
 /// produced the slot.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct SlotOutcome {
     /// The slot index.
     pub slot: usize,
@@ -236,7 +236,7 @@ pub enum ConclusionExtent {
 
 /// FSpec FR-488 "Conclusion record": one source-bound record of a `proved`
 /// guarantee.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Conclusion {
     /// The checked package's identity.
     pub package: String,
@@ -259,7 +259,7 @@ pub struct Conclusion {
 }
 
 /// FSpec FR-492 "Planner result".
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlannerResult {
     /// The item's role and node.
     pub item: (ItemRole, NodeKey),
