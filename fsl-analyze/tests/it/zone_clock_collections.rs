@@ -160,7 +160,7 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
             key: "c".to_owned(),
         };
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
-        assert_eq!(
+        assert!(matches!(
             evaluate_at(
                 &node.clause().evaluator_view(),
                 trace,
@@ -170,20 +170,18 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
             )
             .expect("the evaluator reads the behavior"),
             TemporalOutcome::Holds,
-            "{kind}"
-        );
+        ), "{kind}");
 
         let certificate = proved(claim(
             &world,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
             &Cancel::new(),
         ));
-        assert_eq!(
+        assert!(matches!(
             check(&world, &certificate, CertificateCheckLimits::default())
                 .expect("the independent reader checks the certificate"),
             ZoneCertificateVerdict::Accepted,
-            "{kind}"
-        );
+        ), "{kind}");
     }
 }
 
