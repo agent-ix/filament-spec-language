@@ -298,6 +298,22 @@ mod rejection_admission_tests {
             panic!("the step record preserves the shared terminal wrapper")
         };
         assert!(Arc::ptr_eq(&source, &retained));
+
+        let source = Arc::new(TerminalValue::Inconclusive(
+            InconclusiveCause::UndecidedSuccessor,
+        ));
+        let verdict = StepRecordVerdict::of_backend(TerminalValue::Shared(Arc::clone(&source)))
+            .expect("an inconclusive backend result is applicable to a step record");
+        let StepRecordVerdict::SharedOther(retained) = verdict else {
+            panic!("the inconclusive result retains its shared terminal handle")
+        };
+        let settled = settle_shared_other(retained);
+        assert_eq!(settled.basis, SettlementBasis::Unsettled);
+        assert_eq!(settled.truth, Truth::Pending);
+        let TerminalValue::Shared(retained) = settled.value else {
+            panic!("the step record preserves the inconclusive shared wrapper")
+        };
+        assert!(Arc::ptr_eq(&source, &retained));
     }
 
     #[test]
