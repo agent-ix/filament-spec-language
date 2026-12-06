@@ -209,12 +209,12 @@ impl TerminalValue {
                         form: *form,
                     }
                 }
-                InconclusiveCause::ReplayRefusedBound {
+                InconclusiveCause::ReplayRefusedAtBound {
                     code,
                     cause,
                     setting,
                     exceeded,
-                } => InconclusiveCause::ReplayRefusedBound {
+                } => InconclusiveCause::ReplayRefusedAtBound {
                     code: *code,
                     cause,
                     setting,
