@@ -149,7 +149,7 @@ impl Fixture {
             Some(&request),
             output_owner,
             &Cancel::new(),
-            |_| panic!("a holding certificate never replays a counterexample"),
+            |_, _| panic!("a holding certificate never replays a counterexample"),
         )
         .expect("certificate settles")
     }
@@ -202,16 +202,11 @@ fn assert_state_rejection(
     let result = fixture
         .check(proof, ModelCheckLimits::default())
         .expect("state defect has a certificate verdict");
-    assert_eq!(
-        result,
-        ProductClosureCheck::Rejected(fsl_replay::CertificateRejection {
-            rule,
-            at: CertificateLocus::HyperState(key.clone())
-        })
-    );
     let ProductClosureCheck::Rejected(rejection) = result else {
-        unreachable!()
+        panic!("expected rejected state certificate");
     };
+    assert_eq!(rejection.rule, rule);
+    assert!(matches!(&rejection.at, CertificateLocus::HyperState(actual) if actual == key));
     let wire = serde_json::to_value(&rejection.at).expect("state rejection serializes");
     assert_eq!(wire.as_object().expect("state locus object").len(), 1);
     assert_eq!(
@@ -393,15 +388,14 @@ fn hp1_unsorted_and_duplicate_states_fail_before_recomputation() {
             limits: fsl_eval::simulation::Limits::default().with_max_states(0),
             ..ModelCheckLimits::default()
         };
-        assert_eq!(
-            fixture
-                .check(&malformed, limits)
-                .expect("malformed before budget"),
-            ProductClosureCheck::Rejected(fsl_replay::CertificateRejection {
-                rule: CertificateRule::Malformed,
-                at: CertificateLocus::HyperState(offending)
-            })
-        );
+        let ProductClosureCheck::Rejected(rejection) = fixture
+            .check(&malformed, limits)
+            .expect("malformed before budget")
+        else {
+            panic!("malformed certificate is rejected before budget");
+        };
+        assert_eq!(rejection.rule, CertificateRule::Malformed);
+        assert!(matches!(rejection.at, CertificateLocus::HyperState(key) if key == offending));
     }
 }
 
@@ -420,14 +414,14 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
         ..ModelCheckLimits::default()
     };
     let proof = fixture.proof(limits);
-    assert_eq!(
+    assert!(matches!(
         fixture.check(&proof, limits).expect("own 64 tuples"),
         ProductClosureCheck::Accepted
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         fixture.check(&proof, limits).expect("fresh 64 tuples"),
         ProductClosureCheck::Accepted
-    );
+    ));
     let tight = ModelCheckLimits {
         max_relation_tuples: 63,
         ..limits
@@ -482,9 +476,8 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
         panic!("the 64th tuple must actually be evaluated under allowance 64");
     };
     assert_eq!(last.rule, CertificateRule::ViolatingMember);
-    assert_eq!(
-        last.at,
-        CertificateLocus::HyperTransitionTuple(tuple.first_unpaid.clone())
+    assert!(
+        matches!(last.at, CertificateLocus::HyperTransitionTuple(actual) if actual == tuple.first_unpaid)
     );
     let executions = &closure(&proof)[0].executions;
     assert_eq!(
@@ -516,10 +509,11 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     assert_eq!(record.count, Some(64));
     assert!(record.counterexample.is_none());
     assert!(record.certificates.is_empty());
-    let terminal = fsl_replay::TerminalRecord::of_hyper(
+    let (terminal, _) = fsl_replay::TerminalRecord::of_hyper(
         fsl_foundation::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-1"),
-        record,
+        Box::new(record),
+        &mut output_admission,
     )
     .expect("terminal record");
     let wire = fsl_replay::outcome::OutcomeItem::wire_from_terminal_using(
@@ -596,12 +590,12 @@ fn hp1_aliases_follow_declarations_and_edge_sequences_are_exact_inputs() {
         entries[0].states, entries[1].states,
         "equal keys retain two separate alias entries"
     );
-    assert_eq!(
+    assert!(matches!(
         fixture
             .check(&proof, ModelCheckLimits::default())
             .expect("two independent alias closures"),
         ProductClosureCheck::Accepted
-    );
+    ));
     let mut simultaneous = proof.clone();
     let extra = StateKey::from_canonical_bytes(b"zz".to_vec());
     closure_mut(&mut simultaneous)[0].states.push(extra.clone());
@@ -1112,20 +1106,33 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
         };
         let check = check_model_relation_closure(&request, &proof, &limits, &Cancel::new())
             .expect("the independent checker reconstructs from original inputs");
-        assert_eq!(
-            check,
-            fixture.check(&proof, limits).expect("source adapter")
-        );
+        let adapted = fixture.check(&proof, limits).expect("source adapter");
         if allowance == 64 {
-            assert_eq!(check, ProductClosureCheck::Accepted);
+            assert!(matches!(check, ProductClosureCheck::Accepted));
+            assert!(matches!(adapted, ProductClosureCheck::Accepted));
         } else {
             let ProductClosureCheck::Stopped {
-                tuple: Some(stop), ..
+                cause: IncompleteCause::ResourceExhausted,
+                tuple: Some(stop),
+                ..
             } = check
             else {
                 panic!("expected complete first unpaid tuple, got {check:?}");
             };
+            let ProductClosureCheck::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                tuple: Some(adapted_stop),
+                ..
+            } = adapted
+            else {
+                panic!("source adapter did not report the same typed stop: {adapted:?}");
+            };
             assert_eq!(stop.count, 64);
+            assert_eq!(stop.count, adapted_stop.count);
+            assert_eq!(
+                stop.first_unpaid.transitions,
+                adapted_stop.first_unpaid.transitions
+            );
             assert_eq!(stop.first_unpaid.transitions.len(), 2);
         }
     }
@@ -1133,7 +1140,7 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
     closure_mut(&mut tampered)[0].executions[0]
         .transitions
         .remove(0);
-    assert_eq!(
+    assert!(matches!(
         check_model_relation_closure(
             &request,
             &tampered,
@@ -1141,5 +1148,5 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
             &Cancel::new()
         ),
         Err(fsl_replay::ProductClosureRefusal::Input("execution-edges"))
-    );
+    ));
 }
