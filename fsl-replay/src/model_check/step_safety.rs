@@ -525,7 +525,7 @@ fn decisive_row(
             Ok(RefinementTraceSettlement::Stopped(reached)) => {
                 Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
-            Err(refusal) => Row::refused(&refusal)?,
+            Err(refusal) => Row::refused(refusal)?,
         }));
     }
     if let Some((hypothesis, result)) = hypotheses
