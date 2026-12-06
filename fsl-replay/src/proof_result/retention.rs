@@ -6,7 +6,70 @@ use std::sync::Arc;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
-use super::{IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue, UnavailabilityCause};
+use super::{
+    Certification, CertificationPolicy, IncompleteCause, InconclusiveCause, ProofBasis,
+    TerminalValue, UnavailabilityCause,
+};
+
+/// A checked original proof withheld by the certified-proof requirement.
+/// Cloning shares the existing admitted source, never its native basis.
+#[derive(Clone, Debug)]
+pub struct RetainedUncertifiedProof {
+    original: Arc<TerminalValue>,
+}
+
+impl RetainedUncertifiedProof {
+    /// Validate an already shared proof without admission or allocation.
+    pub(crate) fn new(original: Arc<TerminalValue>) -> Result<Self, Arc<TerminalValue>> {
+        if original.certification().is_some_and(|certification| {
+            CertificationPolicy::RequireCertified.withholds(certification)
+        }) {
+            Ok(Self { original })
+        } else {
+            Err(original)
+        }
+    }
+
+    /// Borrow the original proof basis whose certification was withheld.
+    pub fn basis(&self) -> &ProofBasis {
+        self.original
+            .proof_basis()
+            .expect("the retained source was checked as an uncertified proof")
+    }
+
+    /// The original proof's certification.
+    pub fn certification(&self) -> Certification {
+        self.original
+            .certification()
+            .expect("the retained source was checked as an uncertified proof")
+    }
+
+    /// Share the source with its existing canonical output view.
+    pub(crate) fn source(&self) -> &Arc<TerminalValue> {
+        &self.original
+    }
+
+    /// Retain only a proof already checked by its consuming record policy.
+    pub(super) fn retain_checked(
+        original: TerminalValue,
+        owner: &mut OutputAdmission,
+    ) -> Result<Self, (TerminalValue, OutputAdmissionFailure)> {
+        let source = match original {
+            TerminalValue::Shared(source) => source,
+            original => {
+                if let Err(failure) =
+                    owner.admit_output_materialization(TerminalValue::retention_bytes())
+                {
+                    return Err((original, failure));
+                }
+                Arc::new(original)
+            }
+        };
+        Ok(Self::new(source).unwrap_or_else(|_| {
+            unreachable!("the consuming policy checked the original proof before retention")
+        }))
+    }
+}
 
 impl TerminalValue {
     /// Split native result custody without duplicating any owned payload.
@@ -128,6 +191,9 @@ impl TerminalValue {
             Self::Inconclusive(cause) => Self::Inconclusive(match cause {
                 InconclusiveCause::RetainedRefinementReplayParity(original) => {
                     InconclusiveCause::RetainedRefinementReplayParity(original.clone())
+                }
+                InconclusiveCause::RetainedProofNotCertified(original) => {
+                    InconclusiveCause::RetainedProofNotCertified(original.clone())
                 }
                 InconclusiveCause::CertificateRejected { rule, at } => {
                     InconclusiveCause::CertificateRejected {

@@ -610,7 +610,7 @@ pub struct ItemCause {
     premise: Option<u64>,
     /// A `proof-not-certified` cause's proof basis.
     #[serde(rename = "basis", skip_serializing_if = "Option::is_none")]
-    proof_basis: Option<Box<ProofBasis>>,
+    proof_basis: Option<ProofBasisOutput>,
     /// A `proof-not-certified` cause's certification.
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
@@ -766,11 +766,25 @@ enum VerdictOutput {
     Backend(crate::ReferenceOutput),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 enum ProofBasisOutput {
     Native(Box<ProofBasis>),
+    SharedSource(
+        #[serde(serialize_with = "serialize_shared_proof_basis")] std::sync::Arc<TerminalValue>,
+    ),
     Backend(crate::ReferenceOutput),
+}
+
+/// Reuse the native basis serializer while borrowing its admitted source.
+fn serialize_shared_proof_basis<S: serde::Serializer>(
+    source: &std::sync::Arc<TerminalValue>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    source
+        .proof_basis()
+        .ok_or_else(|| serde::ser::Error::custom("the retained source is not a proof"))?
+        .serialize(serializer)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -1102,8 +1116,12 @@ impl ItemCause {
                 basis,
                 certification,
             }) => {
-                item.proof_basis = basis.clone();
+                item.proof_basis = basis.as_ref().map(|basis| ProofBasisOutput::Native(basis.clone()));
                 item.certification = Some(*certification);
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::RetainedProofNotCertified(proof)) => {
+                item.proof_basis = Some(ProofBasisOutput::SharedSource(std::sync::Arc::clone(proof.source())));
+                item.certification = Some(proof.certification());
             }
             ReportedInconclusiveCause::Cause(
                 InconclusiveCause::BoundReached { depth }
@@ -2038,7 +2056,12 @@ impl OutcomeItem {
                 if result == ItemLabel::Proved {
                     (
                         Some(record.backend_basis().map_or_else(
-                            || ProofBasisOutput::Native(Box::new(basis.clone())),
+                            || match record.storage_value() {
+                                TerminalValue::Shared(source) => {
+                                    ProofBasisOutput::SharedSource(std::sync::Arc::clone(source))
+                                }
+                                _ => ProofBasisOutput::Native(Box::new(basis.clone())),
+                            },
                             |basis| ProofBasisOutput::Backend(basis.clone()),
                         )),
                         Some(*certification),
