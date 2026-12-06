@@ -389,3 +389,401 @@ fn genuine_source_and_package_incremental_retains_original_full_horizon() {
         );
     });
 }
+
+use super::{
+    authored_mixed_checkpoint, with_fixture_routes_for, FixtureModel, MixedCheckpoint, PAY_THREE,
+    PAY_TWO,
+};
+
+fn assess_declared_checkpoint(
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, fsl_eval::simulation::protocol::Sc>,
+    budget: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    recording: &Value,
+) -> Result<
+    std::sync::Arc<RecordingAssessment>,
+    fsl_analyze::protocol_analysis::recording::RecordingRefusal,
+> {
+    let selected = WorkflowInstanceKey::try_new("test/workflow".into(), b"w-1".to_vec()).unwrap();
+    recording_assessment_native(
+        system,
+        &serde_json::to_vec(recording).unwrap(),
+        &fsl_semantics::model::observation::DocumentRef {
+            authority: "test".into(),
+            identity: "recording".into(),
+        },
+        &Default::default(),
+        Some(&selected),
+        None,
+        budget,
+        cancel,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::PreparationOutput(0),
+            form: "recording-definition-fixture",
+        },
+    )
+}
+
+#[test]
+#[trace("FSpec-FR-737-AC-13", "FSpec-FR-737-AC-14", "FR-895-AC-62")]
+fn genuine_source_and_package_shared_labels_keep_each_definition_and_native_mixed_status() {
+    for (source, mode, pending) in [
+        (PAY_TWO, MixedCheckpoint::PartiallyRecovered, false),
+        (PAY_THREE, MixedCheckpoint::PendingPrecedence, true),
+    ] {
+        with_fixture_routes_for(
+            source,
+            "Pay",
+            FixtureModel::Fill,
+            Some(("c", "s")),
+            |route, _, system, budget, cancel, definitions| {
+                let recording =
+                    authored_mixed_checkpoint(system, budget, cancel, definitions, mode);
+                let assessed = assess_declared_checkpoint(system, budget, cancel, &recording)
+                    .unwrap_or_else(|error| panic!("{route}: {error}"));
+                let facts = assessed.native_facts().unwrap();
+                assert!(
+                    facts.evidence_refusal().is_none(),
+                    "{route}: {}",
+                    diagnostic(facts)
+                );
+                assert!(
+                    facts.owner_refusal().is_none(),
+                    "{route}: {}",
+                    diagnostic(facts)
+                );
+                let summary = facts
+                    .instance_recovery()
+                    .unwrap_or_else(|| panic!("{route}: {}", diagnostic(facts)));
+                assert_eq!(summary.len(), 1);
+                assert_eq!(
+                    summary[0].outcome,
+                    if pending {
+                        ConformanceRecoveryOutcome::Pending
+                    } else {
+                        ConformanceRecoveryOutcome::PartiallyRecovered
+                    }
+                );
+                let rows = assessed
+                    .obligations
+                    .iter()
+                    .filter(|row| row.obligation.kind == "compensation")
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    rows.len(),
+                    if pending { 3 } else { 2 },
+                    "same effect and shared labels produce one row per actual definition"
+                );
+                let (red, blue) = if pending { (8, 9) } else { (7, 8) };
+                for (row, attempt, recovery) in [(rows[0], red, 1), (rows[1], blue, 4)] {
+                    assert_eq!(
+                        row.verdict,
+                        fsl_analyze::protocol_analysis::recording::RecordingVerdict::Satisfied
+                    );
+                    assert!(row.cause.is_none());
+                    assert_eq!(row.witness, [0, recovery, attempt]);
+                    let outcomes = row.attempt_outcomes.as_deref().unwrap();
+                    assert_eq!(outcomes.len(), 1);
+                    assert_eq!(outcomes[0].observation, attempt);
+                    assert_eq!(outcomes[0].outcome, "failed");
+                }
+                if pending {
+                    assert_eq!(
+                        rows[2].verdict,
+                        fsl_analyze::protocol_analysis::recording::RecordingVerdict::Violated
+                    );
+                    assert_eq!(
+                        rows[2].cause,
+                        Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
+                    );
+                    assert_eq!(rows[2].witness, [0]);
+                    assert_eq!(rows[2].attempt_outcomes.as_deref(), Some([].as_slice()));
+                }
+            },
+        );
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-737-AC-13", "FR-895-AC-63")]
+fn genuine_source_and_package_foreign_definition_and_shape_errors_refuse_before_rows() {
+    with_fixture_routes(|route, _, system, budget, cancel, definition| {
+        let original = authored_checkpoint(
+            system,
+            budget,
+            cancel,
+            definition,
+            FinalCheckpoint::Recovered,
+        );
+        let declared = original["observations"][3]["evidence"]["definition"].clone();
+        for observation in [3, 4, 5] {
+            for (field, value, suffix, cause, source_error) in [
+                (
+                    "package",
+                    serde_json::json!("foreign-protocol"),
+                    "",
+                    "invalid-value",
+                    None,
+                ),
+                (
+                    "package",
+                    serde_json::json!(false),
+                    "/package",
+                    "invalid-value",
+                    Some(fsl_foundation::node_wire::NodeWireError::Package),
+                ),
+                (
+                    "path",
+                    serde_json::json!(false),
+                    "",
+                    "invalid-value",
+                    Some(fsl_foundation::node_wire::NodeWireError::Shape),
+                ),
+                (
+                    "path",
+                    serde_json::json!([false]),
+                    "/path",
+                    "invalid-value",
+                    Some(fsl_foundation::node_wire::NodeWireError::Path),
+                ),
+                (
+                    "ordinal",
+                    serde_json::json!(-1),
+                    "/ordinal",
+                    "invalid-value",
+                    Some(fsl_foundation::node_wire::NodeWireError::Ordinal),
+                ),
+            ] {
+                let mut recording = original.clone();
+                if observation == 4 {
+                    recording["observations"][observation]["evidence"] =
+                        serde_json::json!({"definition":declared});
+                }
+                recording["observations"][observation]["evidence"]["definition"][field] = value;
+                let error = assess_declared_checkpoint(system, budget, cancel, &recording)
+                    .expect_err("ordinary declaration admission returns no assessment/rows");
+                assert!(!error.is_lifecycle_evidence(), "{route}: {error}");
+                assert_eq!(error.cause(), cause);
+                assert_eq!(
+                    error.pointer(),
+                    Some(
+                        format!("/observations/{observation}/evidence/definition{suffix}").as_str()
+                    )
+                );
+                if let Some(expected) = source_error {
+                    assert!(
+                        matches!(
+                            error.native_prefix(),
+                            Some(fsl_replay::NativeProtocolPrefixRefusal::NodeWire(actual)) if actual == &expected
+                        ),
+                        "the pointer follows the original reader's typed category"
+                    );
+                }
+            }
+        }
+        let mut missing = original.clone();
+        missing["observations"][3]
+            .as_object_mut()
+            .unwrap()
+            .remove("evidence");
+        let error = assess_declared_checkpoint(system, budget, cancel, &missing).unwrap_err();
+        assert!(!error.is_lifecycle_evidence());
+        assert_eq!(error.cause(), "missing-member");
+        assert_eq!(error.pointer(), Some("/observations/3/evidence"));
+        let mut missing = original.clone();
+        missing["observations"][4]["evidence"] = serde_json::json!({});
+        let error = assess_declared_checkpoint(system, budget, cancel, &missing).unwrap_err();
+        assert!(!error.is_lifecycle_evidence());
+        assert_eq!(error.cause(), "missing-member");
+        assert_eq!(error.pointer(), Some("/observations/4/evidence/definition"));
+        let mut extra = original.clone();
+        extra["observations"][4]["evidence"] =
+            serde_json::json!({"definition":declared,"x~/":true});
+        let error = assess_declared_checkpoint(system, budget, cancel, &extra).unwrap_err();
+        assert!(!error.is_lifecycle_evidence());
+        assert_eq!(error.cause(), "invalid-value");
+        assert_eq!(error.pointer(), Some("/observations/4/evidence/x~0~1"));
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-737-AC-13", "FSpec-FR-737-AC-14", "FR-895-AC-62")]
+fn genuine_source_and_package_ambiguous_attempt_requires_definition_and_qualified_replay_once() {
+    with_fixture_routes_for(
+        PAY_TWO,
+        "Pay",
+        FixtureModel::Fill,
+        Some(("c", "s")),
+        |route, _, system, budget, cancel, definitions| {
+            let original = authored_mixed_checkpoint(
+                system,
+                budget,
+                cancel,
+                definitions,
+                MixedCheckpoint::PartiallyRecovered,
+            );
+            let mut missing = original.clone();
+            missing["observations"][7]
+                .as_object_mut()
+                .unwrap()
+                .remove("evidence");
+            let error = assess_declared_checkpoint(system, budget, cancel, &missing).expect_err(
+                "different labels or native binding cannot resolve absent raw definition",
+            );
+            assert!(!error.is_lifecycle_evidence(), "{route}");
+            assert_eq!(error.cause(), "missing-member");
+            assert_eq!(error.pointer(), Some("/observations/7/evidence"));
+            // Replay is inserted adjacent in real local order and binds the SAME physical action.
+            let mut replay = original.clone();
+            let count = replay["observations"].as_array().unwrap().len();
+            let copy = replay["observations"][7].clone();
+            replay["observations"].as_array_mut().unwrap().push(copy);
+            let order = replay["local_order"]["w"].as_array_mut().unwrap();
+            let at = order.iter().position(|value| value == 7).unwrap() + 1;
+            order.insert(at, serde_json::json!(count));
+            let physical = replay["lifecycle"]["bindings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|binding| binding["observation"] == 7)
+                .unwrap()["transition"]
+                .clone();
+            replay["lifecycle"]["bindings"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"observation":count,"transition":physical}));
+            replay["lifecycle"]["horizon"]["observations"] = serde_json::json!(count + 1);
+            let assessed = assess_declared_checkpoint(system, budget, cancel, &replay)
+                .unwrap_or_else(|error| panic!("{route}: {error}"));
+            let facts = assessed.native_facts().unwrap();
+            assert!(
+                facts.instance_recovery().is_some(),
+                "{route}: {}",
+                diagnostic(facts)
+            );
+            let rows = assessed
+                .obligations
+                .iter()
+                .filter(|row| row.obligation.kind == "compensation")
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].witness, [0, 1, 7]);
+            assert_eq!(rows[0].attempt_outcomes.as_deref().unwrap().len(), 1);
+            let mut conflicting = replay;
+            conflicting["observations"][count]["outcome"] = serde_json::json!("successful");
+            let error = assess_declared_checkpoint(system, budget, cancel, &conflicting)
+                .expect_err("same qualified key unequal outcome refuses before rows");
+            assert!(!error.is_lifecycle_evidence());
+            assert_eq!(
+                error.pointer(),
+                Some(format!("/observations/{count}/outcome").as_str())
+            );
+        },
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-737-AC-13", "FR-895-AC-63")]
+fn genuine_source_and_package_valid_raw_definition_wrong_native_template_retains_actual_rows() {
+    with_fixture_routes_for(
+        PAY_TWO,
+        "Pay",
+        FixtureModel::Fill,
+        Some(("c", "s")),
+        |route, _, system, budget, cancel, definitions| {
+            let mut recording = authored_mixed_checkpoint(
+                system,
+                budget,
+                cancel,
+                definitions,
+                MixedCheckpoint::PartiallyRecovered,
+            );
+            // Both definitions apply to Paid. Raw B is legitimate, but its bound action is genuine A.
+            let blue = recording["observations"][8]["evidence"]["definition"].clone();
+            recording["observations"][7]["evidence"]["definition"] = blue;
+            recording["observations"][7]["keys"]["compensation_attempt"] =
+                serde_json::json!("a-A-wrong-template");
+            let assessed = assess_declared_checkpoint(system, budget, cancel, &recording)
+                .unwrap_or_else(|error| panic!("{route}: raw definition must admit: {error}"));
+            let facts = assessed.native_facts().unwrap();
+            let error = facts
+                .evidence_refusal()
+                .unwrap_or_else(|| panic!("{route}: {}", diagnostic(facts)));
+            assert!(error.is_lifecycle_evidence());
+            assert_eq!(error.pointer(), Some("/lifecycle/bindings/5/transition"));
+            assert!(facts.instance_recovery().is_none());
+            let rows = assessed
+                .obligations
+                .iter()
+                .filter(|row| row.obligation.kind == "compensation")
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].witness, [0, 1]);
+            assert!(rows[0].attempt_outcomes.as_deref().unwrap().is_empty());
+            assert_eq!(rows[1].witness, [0, 4, 7, 8]);
+            let attempts = rows[1].attempt_outcomes.as_deref().unwrap();
+            assert_eq!(attempts.len(), 2);
+            assert_eq!(attempts[0].observation, 7);
+            assert_eq!(attempts[1].observation, 8);
+        },
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-737-AC-13", "FR-895-AC-63")]
+fn genuine_source_and_package_unique_applicable_definition_omission_and_wrong_effect() {
+    with_fixture_routes_for(
+        super::PAY_OTHER_EFFECT,
+        "Pay",
+        FixtureModel::Fill,
+        Some(("c", "s")),
+        |route, _, system, budget, cancel, definitions| {
+            assert_eq!(
+                definitions.len(),
+                2,
+                "the original protocol declares TWO definitions for different effects"
+            );
+            let original = authored_checkpoint(
+                system,
+                budget,
+                cancel,
+                definitions.get(&0).unwrap(),
+                FinalCheckpoint::Recovered,
+            );
+            assert!(original["observations"][4].get("evidence").is_none());
+            let legacy = assess_declared_checkpoint(system, budget, cancel, &original)
+                .unwrap_or_else(|error| {
+                    panic!("{route}: sole applicable declaration proves omission: {error}")
+                });
+            assert!(legacy.native_facts().unwrap().instance_recovery().is_some());
+            let mut explicit = original.clone();
+            explicit["observations"][4]["evidence"] = serde_json::json!({"definition":original["observations"][3]["evidence"]["definition"]});
+            let explicit = assess_declared_checkpoint(system, budget, cancel, &explicit).unwrap();
+            assert_eq!(
+                legacy.obligations, explicit.obligations,
+                "admitted omission and actual explicit definition have identical raw results"
+            );
+            let foreign_effect =
+                fsl_foundation::node_wire::node_key_to_json(definitions.get(&1).unwrap())
+                    .expect("the original checked key writer");
+            for observation in [3, 4, 5] {
+                let mut wrong = original.clone();
+                if observation == 4 {
+                    wrong["observations"][observation]["evidence"] =
+                        serde_json::json!({"definition":foreign_effect});
+                } else {
+                    wrong["observations"][observation]["evidence"]["definition"] =
+                        foreign_effect.clone();
+                }
+                let error = assess_declared_checkpoint(system, budget, cancel, &wrong)
+                    .expect_err("same protocol but wrong actual effect refuses before rows");
+                assert!(!error.is_lifecycle_evidence());
+                assert_eq!(error.cause(), "invalid-value");
+                assert_eq!(
+                    error.pointer(),
+                    Some(format!("/observations/{observation}/evidence/definition").as_str())
+                );
+            }
+        },
+    );
+}

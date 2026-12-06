@@ -133,7 +133,7 @@ impl RecordingNativeFacts {
 }
 
 /// Verify the recording facade and native system borrow the exact original declaration owner.
-fn same_original_scope<M: fsl_eval::simulation::protocol::MemoryModel>(
+pub(super) fn same_original_scope<M: fsl_eval::simulation::protocol::MemoryModel>(
     input: &super::CheckedPackage<'_, '_>,
     protocol: &str,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -224,6 +224,7 @@ impl EvidenceIndex {
 pub(super) enum Evidence {
     Activation {
         definition: NodeKey,
+        definition_index: Option<usize>,
         trigger: usize,
         checkpoint: usize,
     },
@@ -269,8 +270,17 @@ fn replay_identity(observation: &Observation) -> Option<(&'static str, &Value)> 
 
 /// Equal complete-key facts alone nominate replay; the native match still proves its action.
 fn replay(left: &Observation, right: &Observation) -> bool {
-    replay_identity(left).is_some_and(|identity| replay_identity(right) == Some(identity))
-        && left == right
+    left.kind == right.kind
+        && left.instance == right.instance
+        && left.compensation_definition == right.compensation_definition
+        && (!matches!(
+            left.kind,
+            ObservationKind::CompensationAttempt
+                | ObservationKind::Activate
+                | ObservationKind::Recovery
+        ) || left.keys.get("registration") == right.keys.get("registration"))
+        && replay_identity(left).is_some_and(|identity| replay_identity(right) == Some(identity))
+        && first_difference(left, right).is_none()
 }
 
 fn atomic_candidate(
@@ -281,7 +291,32 @@ fn atomic_candidate(
     prepared: &PreparedLifecycle,
 ) -> bool {
     if left_kind == right_kind {
-        return false;
+        if left_kind != ObservationKind::Activate {
+            return false;
+        }
+        let (
+            Some(Evidence::Activation {
+                definition_index: Some(a),
+                trigger: ta,
+                checkpoint: ca,
+                ..
+            }),
+            Some(Evidence::Activation {
+                definition_index: Some(b),
+                trigger: tb,
+                checkpoint: cb,
+                ..
+            }),
+        ) = (prepared.evidence.get(&left), prepared.evidence.get(&right))
+        else {
+            return false;
+        };
+        return a != b
+            && ta == tb
+            && ca == cb
+            && prepared.by_observation[left].is_some()
+            && prepared.by_observation[left] == prepared.by_observation[right]
+            && prepared.by_observation[left] == prepared.by_observation[*ta];
     }
     prepared.evidence.iter().any(|(activation, annotation)| {
         let Evidence::Activation { trigger, .. } = annotation else {
@@ -439,6 +474,13 @@ pub(super) fn first_difference(left: &Observation, right: &Observation) -> Optio
         }
         (None, Some(_)) | (Some(_), None) => return Some("occurrence".to_owned()),
         _ => {}
+    }
+    if left.kind == ObservationKind::CompensationAttempt
+        && right.kind == ObservationKind::CompensationAttempt
+        && left.compensation_definition.is_some()
+        && left.compensation_definition == right.compensation_definition
+    {
+        return None;
     }
     if left.evidence != right.evidence {
         match (
@@ -936,6 +978,213 @@ pub(super) fn metadata_reserve<T>(
     Ok(())
 }
 
+/// Raw declaration identity is admitted before any row or native evidence phase.
+pub(super) fn admit_definitions(
+    protocol: &super::CheckedProtocol<'_>,
+    document: &mut super::RecordingDocument<'_>,
+    original_indices: Option<&[usize]>,
+    charge: &mut MetadataCharge<'_>,
+    reader: &mut dyn FnMut(&super::ObservationEvidence) -> Result<NodeKey, RecordingRefusal>,
+) -> Result<(), RecordingRefusal> {
+    let mut observations = document.observations.iter_mut().enumerate();
+    loop {
+        charge(ChargeKind::Work, 1)?;
+        let Some((position, observation)) = observations.next() else {
+            break;
+        };
+        let original = original_indices.map_or(position, |indices| indices[position]);
+        let kind = observation.kind;
+        let fields: &[&str] = match kind {
+            ObservationKind::CompensationAttempt => &["definition"],
+            ObservationKind::Activate => &["definition", "trigger", "checkpoint"],
+            ObservationKind::Recovery => &["definition", "checkpoint"],
+            _ if observation.evidence.is_none() => continue,
+            _ => {
+                let base = metadata_index("/observations", original, charge)?;
+                return Err(ordinary_failure(
+                    "invalid-value",
+                    metadata_member(&base, "evidence", charge)?,
+                    original,
+                ));
+            }
+        };
+        let mut candidates = 0usize;
+        let mut unique = None;
+        let mut templates = protocol.obligations.compensations.iter().enumerate();
+        loop {
+            charge(ChargeKind::Work, 1)?;
+            let Some((index, template)) = templates.next() else {
+                break;
+            };
+            if observation.checked_node == Some(template.effect()) {
+                candidates += 1;
+                unique = Some(index);
+            }
+        }
+        let Some(raw) = observation.evidence.as_ref() else {
+            if kind == ObservationKind::CompensationAttempt && candidates == 1 {
+                observation.compensation_definition = unique;
+                continue;
+            }
+            let base = metadata_index("/observations", original, charge)?;
+            let member = if kind == ObservationKind::CompensationAttempt && candidates == 0 {
+                "node"
+            } else {
+                "evidence"
+            };
+            let cause = if member == "node" {
+                "invalid-value"
+            } else {
+                "missing-member"
+            };
+            return Err(ordinary_failure(
+                cause,
+                metadata_member(&base, member, charge)?,
+                original,
+            ));
+        };
+        let base = metadata_index("/observations", original, charge)?;
+        let evidence_pointer = metadata_member(&base, "evidence", charge)?;
+        let object =
+            metadata_closed(raw, fields, &evidence_pointer, charge).map_err(|mut error| {
+                if error.is_lifecycle_evidence() {
+                    error.kind = super::RefusalKind::Recording;
+                    if error.cause == "unknown-member" {
+                        error.cause = "invalid-value";
+                    }
+                }
+                error.position = Some(original);
+                error
+            })?;
+        if kind != ObservationKind::CompensationAttempt {
+            for member in if kind == ObservationKind::Activate {
+                &["trigger", "checkpoint"][..]
+            } else {
+                &["checkpoint"][..]
+            } {
+                let pointer = metadata_member(&evidence_pointer, member, charge)?;
+                metadata_selector(&object[*member], &pointer, charge).map_err(|mut error| {
+                    if error.is_lifecycle_evidence() {
+                        error.kind = super::RefusalKind::Recording;
+                    }
+                    error.position = Some(original);
+                    error
+                })?;
+            }
+        }
+        let definition_pointer = metadata_member(&evidence_pointer, "definition", charge)?;
+        let key = reader(raw).map_err(|mut error| {
+            error.position = Some(original);
+            error
+        });
+        let key = match key {
+            Ok(key) => key,
+            Err(mut error) => {
+                use fsl_foundation::node_wire::NodeWireError as N;
+                let category = match error.native_prefix() {
+                    Some(NativeProtocolPrefixRefusal::NodeWire(N::Shape)) => Some(None),
+                    Some(NativeProtocolPrefixRefusal::NodeWire(
+                        N::Package | N::Key(filament_exact::InvalidNodeKey::EmptyPackage),
+                    )) => Some(Some("package")),
+                    Some(NativeProtocolPrefixRefusal::NodeWire(
+                        N::Path | N::Key(filament_exact::InvalidNodeKey::EmptyPath),
+                    )) => Some(Some("path")),
+                    Some(NativeProtocolPrefixRefusal::NodeWire(
+                        N::Ordinal | N::Key(filament_exact::InvalidNodeKey::OrdinalOutOfRange),
+                    )) => Some(Some("ordinal")),
+                    _ => None,
+                };
+                if let Some(category) = category {
+                    error.kind = super::RefusalKind::Recording;
+                    error.pointer = Some(match category {
+                        Some(member) => metadata_member(&definition_pointer, member, charge)?,
+                        None => definition_pointer,
+                    });
+                } else {
+                    // This pointer was funded before the original codec could deny.
+                    // Resource/cancel/poison/allocator classification and source stay intact.
+                    error.pointer = Some(definition_pointer);
+                }
+                return Err(error);
+            }
+        };
+        let mut resolved = None;
+        let mut definitions = protocol.order_keys.compensation_subjects().iter();
+        loop {
+            charge(ChargeKind::Work, 1)?;
+            let Some((index, declared)) = definitions.next() else {
+                break;
+            };
+            if same_definition(declared, &key, charge)? {
+                resolved = Some(*index);
+                break;
+            }
+        }
+        let Some(index) = resolved.filter(|index| {
+            protocol
+                .obligations
+                .compensations
+                .get(*index)
+                .is_some_and(|template| observation.checked_node == Some(template.effect()))
+        }) else {
+            return Err(ordinary_failure(
+                "invalid-value",
+                definition_pointer,
+                original,
+            ));
+        };
+        observation.compensation_definition = Some(index);
+    }
+    Ok(())
+}
+
+fn ordinary_failure(cause: &'static str, pointer: String, original: usize) -> RecordingRefusal {
+    RecordingRefusal::new(cause, String::new(), Some(original)).at_recording(pointer)
+}
+
+/// The original Exact owner performs and funds its own structural traversal.
+fn same_definition(
+    left: &NodeKey,
+    right: &NodeKey,
+    charge: &mut MetadataCharge<'_>,
+) -> Result<bool, RecordingRefusal> {
+    left.compare_with_funding(right, &mut |request| match request {
+        filament_exact::ValueFundingRequest::Work { units } => {
+            charge(ChargeKind::Work, u128::from(units))
+        }
+        filament_exact::ValueFundingRequest::Reserve { bytes } => {
+            charge(ChargeKind::Storage, bytes as u128)
+        }
+        filament_exact::ValueFundingRequest::InitializePayload { initialized_bytes } => {
+            charge(ChargeKind::Storage, initialized_bytes as u128)
+        }
+        filament_exact::ValueFundingRequest::InitializeInteger {
+            previous_limbs32,
+            initialized_limbs32,
+        } => {
+            let before = (previous_limbs32 as u128).div_ceil(2) * 8;
+            let after = (previous_limbs32 as u128 + initialized_limbs32 as u128).div_ceil(2) * 8;
+            charge(ChargeKind::Storage, after - before)
+        }
+    })
+    .map(|order| order.is_eq())
+    .map_err(|error| match error {
+        filament_exact::ValueFundingError::Policy(error) => error,
+        filament_exact::ValueFundingError::Allocation { requested } => {
+            RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                ),
+            ))
+        }
+        filament_exact::ValueFundingError::Capacity { .. } => {
+            RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))
+        }
+    })
+}
+
 fn evidence_with(
     observation: &Observation,
     original: usize,
@@ -946,6 +1195,9 @@ fn evidence_with(
         String,
     ) -> Result<NodeKey, RecordingRefusal>,
 ) -> Result<Option<Evidence>, RecordingRefusal> {
+    if observation.kind == ObservationKind::CompensationAttempt {
+        return Ok(None);
+    }
     let pointer = metadata_member(
         &metadata_index("/observations", original, charge)?,
         "evidence",
@@ -987,6 +1239,7 @@ fn evidence_with(
         }
         Evidence::Activation {
             definition: identity,
+            definition_index: observation.compensation_definition,
             trigger,
             checkpoint,
         }
@@ -1384,6 +1637,20 @@ fn summary(outcome: &str) -> Option<fsl_replay::ConformanceRecoveryOutcome> {
     }
 }
 
+fn original_definition<'a, M: MemoryModel>(
+    prefix: &NativeProtocolPrefixView<'_, M>,
+    protocol: &'a super::CheckedProtocol<'_>,
+    index: usize,
+) -> Result<&'a NodeKey, NativeProtocolPrefixRefusal> {
+    let definitions = protocol.order_keys.compensation_subjects();
+    prefix.admit_work(definitions.len() as u128 + 1)?;
+    definitions
+        .get(&index)
+        .ok_or(NativeProtocolPrefixRefusal::Fault(
+            "original checked template slot",
+        ))
+}
+
 /// Private algorithm stage. The eventual private controller supplies only actual
 /// original-node and sealed-record codec operations; no external facts enter.
 #[implements("FSpec-FR-737-AC-11", "FR-895-AC-54")]
@@ -1431,9 +1698,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         let mut belongs = false;
         for index in 0..protocol.obligations.compensations.len() {
             prefix.admit_work(1)?;
-            let definition = protocol.order_keys.compensation(index).map_err(|_| {
-                NativeProtocolPrefixRefusal::Fault("original checked template slot")
-            })?;
+            let definition = original_definition(prefix, protocol, index)?;
             let expected = prefix.node_key_json(&definition)?;
             if prefix.wire_value_matches(evidence.definition(), &expected)? {
                 belongs = true;
@@ -1678,12 +1943,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                 prefix.admit_work(capture.name().len() as u128)?;
                 capture_count += 1;
             }
-            let definition = protocol
-                .order_keys
-                .compensation(current.template_index())
-                .map_err(|_| {
-                    NativeProtocolPrefixRefusal::Fault("original checked template slot")
-                })?;
+            let definition = original_definition(prefix, protocol, current.template_index())?;
             if let Some(actual) = current.template_identity() {
                 let expected = prefix.node_key_json(&definition)?;
                 if !prefix.wire_value_matches(actual, &expected)? {
@@ -1922,6 +2182,8 @@ fn inspect_origin<'p, M: MemoryModel>(
                 }
                 let Some(position) = by_step[step].iter().copied().find(|position| {
                     document.observations[*position].kind == ObservationKind::CompensationAttempt
+                        && document.observations[*position].compensation_definition
+                            == Some(current.template_index())
                 }) else {
                     return Ok(incomplete());
                 };
@@ -2027,8 +2289,9 @@ fn inspect_origin<'p, M: MemoryModel>(
                 continue;
             };
             prefix.admit_work(document.input_bytes as u128 + 1)?;
-            if document.observations[a].keys.get("registration")
-                == document.observations[b].keys.get("registration")
+            if generation.registration.template_index() == other.registration.template_index()
+                && document.observations[a].keys.get("registration")
+                    == document.observations[b].keys.get("registration")
             {
                 return evidence_invalid_at(
                     prefix,
@@ -2240,9 +2503,7 @@ fn node_matches<M: MemoryModel>(
     let transition = prefix
         .transition(step)
         .ok_or(NativeProtocolPrefixRefusal::Fault("node transition"))?;
-    let actual = if let Some(node) = native_control_node(system, prefix, protocol, step)? {
-        Some(node)
-    } else if let Some(key) = transition.registration() {
+    let actual = if let Some(key) = transition.registration() {
         let mut actual = None;
         for registration in snapshots(system, prefix, step, instance)? {
             prefix.admit_work(
@@ -2264,6 +2525,12 @@ fn node_matches<M: MemoryModel>(
                 && registration.template() == key.template
                 && registration.thread() == &key.thread
             {
+                if observation
+                    .compensation_definition
+                    .is_some_and(|index| index != registration.template_index())
+                {
+                    return Ok(false);
+                }
                 actual = protocol
                     .obligations
                     .compensations
@@ -2274,7 +2541,7 @@ fn node_matches<M: MemoryModel>(
         }
         actual
     } else {
-        None
+        native_control_node(system, prefix, protocol, step)?
     };
     if actual != Some(expected) {
         return Ok(false);
@@ -2626,7 +2893,7 @@ use filament_exact::Cancel;
 use fsl_eval::simulation::model::ReferenceBudget;
 use std::sync::Arc;
 
-fn original_definition_text<'a>(
+pub(super) fn original_definition_text<'a>(
     evidence: &super::ObservationEvidence,
     bytes: &'a [u8],
 ) -> Result<&'a str, RecordingRefusal> {

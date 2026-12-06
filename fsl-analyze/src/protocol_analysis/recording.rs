@@ -922,6 +922,8 @@ struct Observation {
     kind: ObservationKind,
     #[serde(skip)]
     checked_node: Option<ProtocolNodeId>,
+    #[serde(skip)]
+    compensation_definition: Option<usize>,
     node: String,
     role: String,
     #[serde(default, deserialize_with = "present_workflow_key")]
@@ -1475,9 +1477,9 @@ pub(crate) fn assess_selected_recording_native<
         locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)?;
-    let (assessment, document, protocol) = assess_with_input_retained(
+    let (assessment, document, protocol) = assess_with_native_definitions(
         input,
-        Some(selected_protocol),
+        selected_protocol,
         bytes,
         population,
         capacities,
@@ -1486,6 +1488,10 @@ pub(crate) fn assess_selected_recording_native<
         selected_execution_instance,
         selected_workflow_bindings,
         original_indices,
+        system,
+        original,
+        cancel,
+        locus,
     )?;
     let mut owner = lifecycle::retain_native(
         input,
@@ -1551,9 +1557,9 @@ pub(crate) fn assess_selected_recording_native_prefixes<
         locus,
     )
     .map_err(RecordingRefusal::native_prefix_failure)?;
-    let (assessment, document, protocol) = assess_with_input_retained(
+    let (assessment, document, protocol) = assess_with_native_definitions(
         input,
-        Some(selected_protocol),
+        selected_protocol,
         bytes,
         population,
         capacities,
@@ -1562,6 +1568,10 @@ pub(crate) fn assess_selected_recording_native_prefixes<
         selected_execution_instance,
         selected_workflow_bindings,
         None,
+        system,
+        original,
+        cancel,
+        locus,
     )?;
     let count = document.observations.len();
     let mut settled = lifecycle::retain_native(
@@ -1626,9 +1636,9 @@ pub(crate) fn assess_selected_recording_native_prefixes<
             let prefix_bytes = recording_prefix_bytes_funded(
                 &settled, admitted, &kept, system, original, cancel, locus,
             )?;
-            let (raw, document, partial_protocol) = assess_with_input_retained(
+            let (raw, document, partial_protocol) = assess_with_native_definitions(
                 input,
-                Some(selected_protocol),
+                selected_protocol,
                 &prefix_bytes,
                 filtered.as_deref(),
                 capacities,
@@ -1637,6 +1647,10 @@ pub(crate) fn assess_selected_recording_native_prefixes<
                 selected_execution_instance,
                 selected_workflow_bindings,
                 Some((&kept, count)),
+                system,
+                original,
+                cancel,
+                locus,
             )?;
             let mut partial = lifecycle::retain_native(
                 input,
@@ -1882,6 +1896,116 @@ fn assess_with_input_retained<'a>(
     ),
     RecordingRefusal,
 > {
+    assess_with_input_retained_by(
+        package,
+        selected_protocol,
+        bytes,
+        population,
+        capacities,
+        join_tables,
+        compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        original_indices,
+        &mut |_, _| Ok(()),
+        &mut |raw| {
+            let text = lifecycle::original_definition_text(raw, bytes)?;
+            fsl_foundation::node_wire::node_key_from_text(text).map_err(|error| {
+                RecordingRefusal::native_prefix_failure(
+                    fsl_replay::NativeProtocolPrefixRefusal::NodeWire(error),
+                )
+            })
+        },
+    )
+}
+
+fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
+    package: &CheckedPackage<'a, '_>,
+    selected_protocol: &str,
+    bytes: &[u8],
+    population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    join_tables: Option<&JoinTables>,
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    original_indices: Option<(&[usize], usize)>,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<
+    (
+        RecordingAssessment,
+        lifecycle::AdmittedRecording,
+        CheckedProtocol<'a>,
+    ),
+    RecordingRefusal,
+> {
+    if !lifecycle::same_original_scope(package, selected_protocol, system) {
+        return Err(RecordingRefusal::fault(
+            "recording-original-native-scope",
+            "original selected declaration",
+        ));
+    }
+    assess_with_input_retained_by(
+        package,
+        Some(selected_protocol),
+        bytes,
+        population,
+        capacities,
+        join_tables,
+        compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        original_indices,
+        &mut |kind, amount| {
+            fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)
+        },
+        &mut |raw| {
+            fsl_replay::admit_native_protocol_charge(
+                system,
+                original,
+                cancel,
+                filament_contract_model::NativeJoinChargeKind::Work,
+                raw.source.len() as u128,
+                locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?;
+            let text = lifecycle::original_definition_text(raw, bytes)?;
+            fsl_replay::read_native_protocol_node_key(system, original, cancel, text, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)
+        },
+    )
+}
+
+fn assess_with_input_retained_by<'a>(
+    package: &CheckedPackage<'a, '_>,
+    selected_protocol: Option<&str>,
+    bytes: &[u8],
+    population: Option<&[ActivatedRolePopulation]>,
+    capacities: &[fsl_eval::model_subject::CapacityBinding],
+    join_tables: Option<&JoinTables>,
+    compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    original_indices: Option<(&[usize], usize)>,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+    definition: &mut dyn FnMut(
+        &ObservationEvidence,
+    ) -> Result<filament_exact::NodeKey, RecordingRefusal>,
+) -> Result<
+    (
+        RecordingAssessment,
+        lifecycle::AdmittedRecording,
+        CheckedProtocol<'a>,
+    ),
+    RecordingRefusal,
+> {
     // Keep canonical duplicate admission ahead of Value-backed evidence fields.
     // This is the supplied byte extent, not a new native authority allowance.
     let extent = u64::try_from(bytes.len()).map_err(|_| {
@@ -1937,6 +2061,9 @@ fn assess_with_input_retained<'a>(
         join_tables,
         compensation_limits,
         bytes.len(),
+        original_indices.map(|(indices, _)| indices),
+        charge,
+        definition,
     )
     .map(|(assessment, admitted)| (assessment, admitted, protocol))
     .map_err(|mut refusal| {
@@ -1956,6 +2083,14 @@ fn assess_admitted_input<'tables>(
     join_tables: Option<&'tables JoinTables>,
     compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
     input_bytes: usize,
+    original_indices: Option<&[usize]>,
+    charge: &mut dyn FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+    definition: &mut dyn FnMut(
+        &ObservationEvidence,
+    ) -> Result<filament_exact::NodeKey, RecordingRefusal>,
 ) -> Result<(RecordingAssessment, lifecycle::AdmittedRecording), RecordingRefusal> {
     document.join_tables = match join_tables {
         Some(tables) => Cow::Borrowed(tables),
@@ -2034,6 +2169,13 @@ fn assess_admitted_input<'tables>(
             }
         }
     }
+    lifecycle::admit_definitions(
+        protocol,
+        &mut document,
+        original_indices,
+        charge,
+        definition,
+    )?;
     validate_local_order(protocol, &document)?;
     validate_correlations(&document)?;
     validate_identities(protocol, &document)?;
@@ -2178,18 +2320,24 @@ fn check_recording_compensation_limits(
         }
     }
 
-    let mut registrations = BTreeMap::<Option<WorkflowInstanceKey>, BTreeSet<String>>::new();
-    let mut attempts = BTreeMap::<(Option<WorkflowInstanceKey>, String), BTreeSet<String>>::new();
+    let mut registrations =
+        BTreeMap::<Option<WorkflowInstanceKey>, BTreeSet<(usize, String)>>::new();
+    let mut attempts =
+        BTreeMap::<(Option<WorkflowInstanceKey>, Option<usize>, String), BTreeSet<String>>::new();
     for observation in &document.observations {
         match observation.kind {
             ObservationKind::Effect => {
                 let Some(registration) = observation.keys.get("registration") else {
                     continue;
                 };
-                registrations
-                    .entry(observation.instance.clone())
-                    .or_default()
-                    .insert(registration.to_string());
+                for (index, template) in protocol.obligations.compensations.iter().enumerate() {
+                    if observation.checked_node == Some(template.effect()) {
+                        registrations
+                            .entry(observation.instance.clone())
+                            .or_default()
+                            .insert((index, registration.to_string()));
+                    }
+                }
             }
             ObservationKind::CompensationAttempt => {
                 let (Some(registration), Some(attempt)) = (
@@ -2199,7 +2347,11 @@ fn check_recording_compensation_limits(
                     continue;
                 };
                 attempts
-                    .entry((observation.instance.clone(), registration.to_string()))
+                    .entry((
+                        observation.instance.clone(),
+                        observation.compensation_definition,
+                        registration.to_string(),
+                    ))
                     .or_default()
                     .insert(attempt.to_string());
             }
@@ -3051,7 +3203,16 @@ fn validate_identities(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument,
 ) -> Result<(), RecordingRefusal> {
-    let mut facts = BTreeMap::<(String, String), &Observation>::new();
+    let mut facts = BTreeMap::<
+        (
+            String,
+            String,
+            Option<WorkflowInstanceKey>,
+            Option<usize>,
+            Option<String>,
+        ),
+        &Observation,
+    >::new();
     let compensation_effect_nodes = protocol
         .obligations
         .compensations
@@ -3178,12 +3339,43 @@ fn validate_identities(
             ObservationKind::Attempt => Some("attempt"),
             ObservationKind::Effect => Some("business_effect"),
             ObservationKind::CompensationAttempt => Some("compensation_attempt"),
+            ObservationKind::Activate => Some("registration-activation"),
+            ObservationKind::Recovery => Some("registration-recovery"),
             _ => None,
         };
         if let Some(key_name) = identity_kind {
-            if let Some(key) = observation.keys.get(key_name) {
+            let raw_key = if matches!(
+                observation.kind,
+                ObservationKind::Activate | ObservationKind::Recovery
+            ) {
+                "registration"
+            } else {
+                key_name
+            };
+            if let Some(key) = observation.keys.get(raw_key) {
                 let identity = key.to_string();
-                let map_key = (key_name.to_owned(), identity);
+                let qualified = matches!(
+                    observation.kind,
+                    ObservationKind::CompensationAttempt
+                        | ObservationKind::Activate
+                        | ObservationKind::Recovery
+                );
+                let map_key = (
+                    key_name.to_owned(),
+                    identity,
+                    qualified.then(|| observation.instance.clone()).flatten(),
+                    qualified
+                        .then_some(observation.compensation_definition)
+                        .flatten(),
+                    qualified
+                        .then(|| {
+                            observation
+                                .keys
+                                .get("registration")
+                                .map(serde_json::Value::to_string)
+                        })
+                        .flatten(),
+                );
                 if let Some(previous) = facts.get(&map_key) {
                     if let Some(member) = lifecycle::first_difference(previous, observation) {
                         return Err(RecordingRefusal::new(
@@ -3899,6 +4091,7 @@ fn compensation_window_obligations(
             .enumerate()
             .filter(|(_, observation)| {
                 observation.kind == ObservationKind::CompensationAttempt
+                    && observation.compensation_definition == Some(template_index)
                     && observation.node == effect_name
             })
             .collect();
@@ -4089,7 +4282,8 @@ fn compensation_registration_obligations(
             if !matches!(
                 observation.kind,
                 ObservationKind::CompensationAttempt | ObservationKind::Recovery
-            ) || observation.node != effect_name
+            ) || observation.compensation_definition != Some(template_index)
+                || observation.node != effect_name
             {
                 continue;
             }
@@ -4110,6 +4304,7 @@ fn compensation_registration_obligations(
         let mut seen_attempts = BTreeSet::new();
         for (position, observation) in document.observations.iter().enumerate() {
             if observation.kind != ObservationKind::CompensationAttempt
+                || observation.compensation_definition != Some(template_index)
                 || observation.node != effect_name
             {
                 continue;
@@ -4200,6 +4395,7 @@ fn compensation_registration_obligations(
                 .enumerate()
                 .filter(|(_, observation)| {
                     observation.kind == ObservationKind::Recovery
+                        && observation.compensation_definition == Some(template_index)
                         && observation.instance == instance
                         && observation.keys.get("registration") == Some(&registration)
                 })
@@ -4276,8 +4472,15 @@ fn compensation_registration_obligations(
             let recovery_pending = recoveries
                 .iter()
                 .any(|(_, recovery)| recovery.outcome.as_deref() == Some("pending"));
-            let missing_recovery =
-                !settled && !attempts.is_empty() && document.closure.state == "closed";
+            let activated = document.observations.iter().any(|observation| {
+                observation.kind == ObservationKind::Activate
+                    && observation.compensation_definition == Some(template_index)
+                    && observation.instance == instance
+                    && observation.keys.get("registration") == Some(&registration)
+            });
+            let missing_recovery = !settled
+                && (!attempts.is_empty() || activated)
+                && document.closure.state == "closed";
             let violation = !violations.is_empty();
             let pending = !violation
                 && (recovery_pending
@@ -4316,7 +4519,7 @@ fn compensation_registration_obligations(
                     Some(RecordingCause::Unexpected)
                 } else if pending {
                     None
-                } else if !settled && document.closure.state == "closed" && !attempts.is_empty() {
+                } else if missing_recovery {
                     Some(RecordingCause::Missing)
                 } else {
                     None

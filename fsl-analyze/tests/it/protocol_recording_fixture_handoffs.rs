@@ -776,6 +776,379 @@ fn authored_checkpoint_with_retry(
             "horizon": {"observations": n, "checkpoint": l}}})
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum MixedCheckpoint {
+    PartiallyRecovered,
+    PendingPrecedence,
+}
+
+pub(super) const PAY_OTHER_EFFECT: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.timed/v1";
+profile pp = "filament.protocol.finite-global/v1";
+model M = "test/fill";
+record Attempt { n: Int[0,0]; }
+record Recovery { bal: Int[0,1]; }
+pre IncPre using v on M::Cell::inc { self.v < 3 }
+post IncPost using v on M::Cell::inc { self.v - pre(self.v) = 1 }
+pre DecPre using v on M::Cell::dec { self.v >= 1 }
+post DecPost using v on M::Cell::dec { pre(self.v) - self.v = 1 }
+protocol Pay using pp over (k: M::Cell) on origin {
+role w on M::Cell;
+compensate Refund for Main::Paid as (fwd: M::Cell)
+by w on M::Cell::dec using t0 clock "c" {
+activate first (f: Boolean) when { f } { }
+within [0,10];
+attempts 2 of Attempt;
+retry (earlier: Attempt, later: Attempt) { true };
+commit never;
+recover (r: Recovery) { r.bal = 0 };
+}
+compensate Refund2 for Main::OtherPaid as (fwd: M::Cell)
+by w on M::Cell::dec using t0 clock "c" {
+activate first (f: Boolean) when { f } { }
+within [0,10];
+attempts 2 of Attempt;
+retry (earlier: Attempt, later: Attempt) { true };
+commit never;
+recover (r: Recovery) { r.bal = 0 };
+}
+run sequence Main {
+attempt C by w on M::Cell::inc contracts [IncPre, IncPost] as (charged: Boolean) { true };
+effect Paid of Main::C as (pd: M::Cell) { true };
+event Fail by w as (failed: Boolean) { true };
+attempt D by w on M::Cell::inc contracts [IncPre, IncPost] as (charged2: Boolean) { true };
+effect OtherPaid of Main::D as (pd2: M::Cell) { true };
+}
+finish Done as (d: Boolean) { d };
+}
+"#;
+
+pub(super) const PAY_TWO: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.timed/v1";
+profile pp = "filament.protocol.finite-global/v1";
+model M = "test/fill";
+record Attempt { n: Int[0,0]; }
+record Recovery { bal: Int[0,1]; }
+pre IncPre using v on M::Cell::inc { self.v < 3 }
+post IncPost using v on M::Cell::inc { self.v - pre(self.v) = 1 }
+pre DecPre using v on M::Cell::dec { self.v >= 1 }
+post DecPost using v on M::Cell::dec { pre(self.v) - self.v = 1 }
+protocol Pay using pp over (k: M::Cell) on origin {
+role w on M::Cell;
+compensate Refund for Main::Paid as (fwd: M::Cell)
+by w on M::Cell::dec using t0 clock "c" {
+activate first (f: Boolean) when { f } { }
+within [0,10];
+attempts 2 of Attempt;
+retry (earlier: Attempt, later: Attempt) { true };
+commit never;
+recover (r: Recovery) { r.bal = 0 };
+}
+compensate Refund2 for Main::Paid as (fwd: M::Cell)
+by w on M::Cell::dec using t0 clock "c" {
+activate first (f: Boolean) when { f } { }
+within [0,10];
+attempts 2 of Attempt;
+retry (earlier: Attempt, later: Attempt) { true };
+commit never;
+recover (r: Recovery) { r.bal = 0 };
+}
+run sequence Main {
+attempt C by w on M::Cell::inc contracts [IncPre, IncPost] as (charged: Boolean) { true };
+effect Paid of Main::C as (pd: M::Cell) { true };
+event Fail by w as (failed: Boolean) { true };
+}
+finish Done as (d: Boolean) { d };
+}
+"#;
+
+pub(super) const PAY_THREE: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.timed/v1";
+profile pp = "filament.protocol.finite-global/v1";
+model M = "test/fill";
+record Attempt { n: Int[0,0]; }
+record Recovery { bal: Int[0,1]; }
+pre IncPre using v on M::Cell::inc { self.v < 3 }
+post IncPost using v on M::Cell::inc { self.v - pre(self.v) = 1 }
+pre DecPre using v on M::Cell::dec { self.v >= 1 }
+post DecPost using v on M::Cell::dec { pre(self.v) - self.v = 1 }
+protocol Pay using pp over (k: M::Cell) on origin {
+role w on M::Cell;
+compensate Refund for Main::Paid as (fwd: M::Cell)
+by w on M::Cell::dec using t0 clock "c" {
+activate first (f: Boolean) when { f } { }
+within [0,10];
+attempts 2 of Attempt;
+retry (earlier: Attempt, later: Attempt) { true };
+commit never;
+recover (r: Recovery) { r.bal = 0 };
+}
+compensate Refund2 for Main::Paid as (fwd: M::Cell)
+by w on M::Cell::dec using t0 clock "c" {
+activate first (f: Boolean) when { f } { }
+within [0,10];
+attempts 2 of Attempt;
+retry (earlier: Attempt, later: Attempt) { true };
+commit never;
+recover (r: Recovery) { r.bal = 0 };
+}
+compensate Refund3 for Main::Paid as (fwd: M::Cell)
+by w on M::Cell::dec using t0 clock "c" {
+activate first (f: Boolean) when { f } { }
+within [0,10];
+attempts 2 of Attempt;
+retry (earlier: Attempt, later: Attempt) { true };
+commit never;
+recover (r: Recovery) { r.bal = 0 };
+}
+run sequence Main {
+attempt C by w on M::Cell::inc contracts [IncPre, IncPost] as (charged: Boolean) { true };
+effect Paid of Main::C as (pd: M::Cell) { true };
+event Fail by w as (failed: Boolean) { true };
+}
+finish Done as (d: Boolean) { d };
+}
+"#;
+
+fn advance_registered(
+    system: &ProtocolSystem<'_, Sc>,
+    state: &ProtocolState<Sc>,
+    instance: u64,
+    template: usize,
+    kind: StepKind,
+    balance: Option<&str>,
+) -> (ProtocolTransition, ProtocolState<Sc>) {
+    let registrations = system
+        .recording_registrations(state, instance)
+        .expect("actual instance")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("actual original registrations");
+    let row = registrations
+        .iter()
+        .find(|row| row.template_index() == template)
+        .expect("the actual originally checked template");
+    advance(system, state, |step| {
+        step.kind() == kind && step.registration().is_some_and(|key| {
+            key.template == row.template() && key.thread == *row.thread() && key.ordinal == row.ordinal()
+        }) && balance.is_none_or(|balance| matches!(step.binder_record(), Some(NativeValue::Composite(record))
+            if matches!(record.slots(), [FieldValue::Present(NativeValue::Integer(actual))] if actual.to_string() == balance)))
+    })
+}
+
+/// Explicit same-label, same-effect definitions over genuine original native actions.
+/// Its final permutation preserves the held mixed-case original observation positions.
+pub(super) fn authored_mixed_checkpoint(
+    system: &ProtocolSystem<'_, Sc>,
+    budget: &ReferenceBudget,
+    cancel: &Cancel,
+    definitions: &std::collections::BTreeMap<usize, NodeKey>,
+    mode: MixedCheckpoint,
+) -> Value {
+    let expected_count = match mode {
+        MixedCheckpoint::PartiallyRecovered => 2,
+        MixedCheckpoint::PendingPrecedence => 3,
+    };
+    assert_eq!(definitions.len(), expected_count);
+    let mut initial = system.initial_iter().enumerate();
+    let (selector, initial_state) = initial.next().expect("the actual initial selector");
+    let mut state = initial_state.expect("actual initial state");
+    assert!(initial.next().is_none(), "one supplied initial snapshot");
+    drop(initial);
+    let mut instances = system.recording_instances(&state);
+    let instance = instances.next().expect("actual origin instance");
+    assert!(instances.next().is_none());
+    drop(instances);
+    let mut prefix = Vec::new();
+    let mut observations = Vec::new();
+    let mut bindings = Vec::new();
+    let (forward, next) = advance(system, &state, |step| step.kind() == StepKind::Attempt);
+    let mut observation =
+        authored_observation("attempt", "Pay::Main::C", json!({"attempt":"charge-1"}));
+    observation["outcome"] = json!("successful");
+    observations.push(observation);
+    bindings.push(json!({"observation":0,"transition":0}));
+    prefix.push(raw_step(system, &forward, &next));
+    state = next;
+    let (paid, next) = advance(system, &state, |step| step.business_effect().is_some());
+    let effect = paid.business_effect().unwrap();
+    let path: Value = serde_json::from_slice(
+        &filament_canonical::to_vec(effect.path(), filament_canonical::Limits::new(8_000_000))
+            .unwrap(),
+    )
+    .unwrap();
+    let mut observation = authored_observation(
+        "effect",
+        "Pay::Main::Paid",
+        json!({"business_effect":"effect-1","attempt":"charge-1","registration":"registration-1"}),
+    );
+    observation["record"] = json!({"reference":{"population":"ix://test/fill/cells","key":"c"}});
+    observation["occurrence"] = json!({"path":path,"ordinal":effect.ordinal()});
+    observations.push(observation);
+    bindings.push(json!({"observation":1,"transition":prefix.len()}));
+    prefix.push(raw_step(system, &paid, &next));
+    state = next;
+    let (fail, next) = advance(system, &state, |step| {
+        step.kind() == StepKind::Event
+            && matches!(step.binder_record(), Some(NativeValue::Boolean(true)))
+    });
+    let mut event = authored_observation("event", "Pay::Main::Fail", json!({}));
+    event["record"] = json!(true);
+    observations.push(event);
+    bindings.push(json!({"observation":2,"transition":prefix.len()}));
+    for _ in 0..expected_count {
+        let at = observations.len();
+        let mut activation = authored_observation(
+            "activate",
+            "Pay::Main::Paid",
+            json!({"registration":"registration-1"}),
+        );
+        activation["evidence"] = json!({"trigger":2,"checkpoint":prefix.len()+1});
+        observations.push(activation);
+        bindings.push(json!({"observation":at,"transition":prefix.len()}));
+    }
+    prefix.push(raw_step(system, &fail, &next));
+    state = next;
+    let mut attempt_positions = Vec::new();
+    let mut recovery_positions = Vec::new();
+    for (template, balance) in [(0, "0"), (1, "1")] {
+        let (attempt, next) =
+            advance_registered(system, &state, instance, template, StepKind::CFail, None);
+        assert_eq!(attempt.compensation_outcome(), Some("failed"));
+        let at = observations.len();
+        attempt_positions.push(at);
+        let mut observation = authored_observation(
+            "compensation-attempt",
+            "Pay::Main::Paid",
+            json!({"compensation_attempt":"a-1","registration":"registration-1"}),
+        );
+        observation["record"] = json!({"n":0});
+        observation["outcome"] = json!("failed");
+        observation["clocks"] = json!({"c":"1"});
+        observations.push(observation);
+        bindings.push(json!({"observation":at,"transition":prefix.len()}));
+        prefix.push(raw_step(system, &attempt, &next));
+        state = next;
+        let (recovery, next) = advance_registered(
+            system,
+            &state,
+            instance,
+            template,
+            StepKind::CEnd,
+            Some(balance),
+        );
+        let at = observations.len();
+        recovery_positions.push(at);
+        let mut observation = authored_observation(
+            "recovery",
+            "Pay::Main::Paid",
+            json!({"registration":"registration-1"}),
+        );
+        observation["record"] = if balance == "0" {
+            json!({"bal":0})
+        } else {
+            json!({"bal":1})
+        };
+        observation["outcome"] = json!(if balance == "0" {
+            "successful"
+        } else {
+            "failed"
+        });
+        observation["clocks"] = json!({"c":"1"});
+        observation["evidence"] = json!({"checkpoint":prefix.len()+1});
+        observations.push(observation);
+        bindings.push(json!({"observation":at,"transition":prefix.len()}));
+        prefix.push(raw_step(system, &recovery, &next));
+        state = next;
+    }
+    let steps = prefix
+        .iter()
+        .enumerate()
+        .map(|(at, step)| {
+            fsl_replay::read_protocol_step(step, &format!("/lifecycle/prefix/{at}")).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let encoded =
+        fsl_replay::with_native_protocol_prefix(system, budget, selector, &steps, cancel, |view| {
+            let rows = system
+                .recording_registrations(view.checkpoint(prefix.len()).unwrap(), instance)
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(rows.len(), expected_count);
+            assert_eq!(
+                rows.iter()
+                    .find(|row| row.template_index() == 0)
+                    .unwrap()
+                    .status(),
+                Status::Recovered
+            );
+            assert_eq!(
+                rows.iter()
+                    .find(|row| row.template_index() == 1)
+                    .unwrap()
+                    .status(),
+                Status::Unrecovered
+            );
+            if expected_count == 3 {
+                let row = rows.iter().find(|row| row.template_index() == 2).unwrap();
+                assert_eq!(row.status(), Status::Activated);
+                assert_eq!(row.live_compensation_threads().count(), 1);
+            }
+            assert_eq!(
+                system.recording_recovery_summary(&state, instance),
+                Some(if expected_count == 2 {
+                    "partially-recovered"
+                } else {
+                    "pending"
+                })
+            );
+            definitions
+                .values()
+                .map(|key| {
+                    view.node_key_json(key)
+                        .expect("funded original definition writer")
+                })
+                .collect::<Vec<_>>()
+        })
+        .expect("every supplied full step is a genuine original bounded successor");
+    for template in 0..expected_count {
+        observations[3 + template]["evidence"]["definition"] = encoded[template].clone();
+    }
+    for template in 0..2 {
+        observations[attempt_positions[template]]["evidence"] =
+            json!({"definition":encoded[template]});
+        observations[recovery_positions[template]]["evidence"]["definition"] =
+            encoded[template].clone();
+    }
+    // Local order follows actual physical actions, with verified same-trigger activation folds.
+    let old_to_original: &[usize] = match mode {
+        MixedCheckpoint::PartiallyRecovered => &[6, 0, 2, 3, 5, 7, 1, 8, 4],
+        MixedCheckpoint::PendingPrecedence => &[7, 0, 2, 3, 5, 6, 8, 1, 9, 4],
+    };
+    let count = observations.len();
+    assert_eq!(count, old_to_original.len());
+    let mut placed = vec![Value::Null; count];
+    for (old, mut observation) in observations.into_iter().enumerate() {
+        if observation["kind"] == "activate" {
+            observation["evidence"]["trigger"] = json!(old_to_original[2]);
+        }
+        placed[old_to_original[old]] = observation;
+    }
+    for binding in &mut bindings {
+        let old = binding["observation"].as_u64().unwrap() as usize;
+        binding["observation"] = json!(old_to_original[old]);
+    }
+    json!({"format":"filament.protocol-recording/1","protocol":"Pay",
+        "identity":{"authority":"test","identity":"recording"},
+        "execution_instance":{"authority":"test/workflow","kind":"workflow-instance","identity":EXECUTION_INSTANCE},
+        "observations":placed,"local_order":{"w":old_to_original},"correlations":[],
+        "closure":{"state":"closed","premises":[{"kind":"execution","node":"Pay::Done"},{"kind":"workflow","node":"Pay::Main::Paid"}]},
+        "lifecycle":{"initial_state":selector,"prefix":prefix,"bindings":bindings,"horizon":{"observations":count,"checkpoint":steps.len()}}})
+}
+
 fn export_checkpoint(
     route: &str,
     ws: &Workspace,

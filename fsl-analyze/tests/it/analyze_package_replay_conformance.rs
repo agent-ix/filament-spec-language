@@ -29,9 +29,34 @@ fn selected_recording_routes(name: &str, protocol: &str, item: Value) -> (Run, R
         .as_array_mut()
         .unwrap()
         .push(json!({"file":"selected-recording.json"}));
+    let (mut members, _) = package_selection(&ws, &request["request"]);
+    if request["request"]["items"][0].get("recording").is_some()
+        && request["request"]["items"][0]["kind"] == "global-conformance"
+    {
+        let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
+            .expect("the original public compiler handoff");
+        let mut documents = crate::litmus::Documents::new();
+        documents.packages = compiled.packages().clone();
+        let subject = documents.subject(compiled.checked(), "Flow", &[]);
+        let system = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation)
+            .expect("the original selected model owner");
+        let root = crate::recording_root_input::caller_root(
+            &system,
+            &crate::litmus::key("Core"),
+            &fsl_eval::model_subject::ModelInstance {
+                population: crate::litmus::key("cores"),
+                key: "core".to_owned(),
+            },
+            fsl_replay::ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "selected-origin-claim".to_owned(),
+            },
+        );
+        request["request"]["items"][0]["assessed_root"] = root.clone();
+        members["items"][0]["assessed_root"] = root;
+    }
     ws.write("analyze.json", request.to_string().as_bytes());
     let source = analyze(&path);
-    let (members, _) = package_selection(&ws, &request["request"]);
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let package = analyze(
