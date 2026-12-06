@@ -1711,10 +1711,24 @@ mod tests {
             identity: identity.clone(),
         });
 
+        let measured = measured_encoded_bytes(&with_observation);
         assert_eq!(
-            measured_encoded_bytes(&with_observation),
+            measured,
             base.saturating_add(authority.len())
                 .saturating_add(identity.len())
+        );
+
+        let bound = u64::try_from(measured - 1).expect("fixture size fits the configured bound");
+        let actual = u128::try_from(measured).expect("fixture size fits the measured count");
+        assert_eq!(
+            ReplayRequest::decode(
+                with_observation,
+                ReplayLimits::default().with_input_bytes(bound)
+            ),
+            Err(ReplayRequestRefusal::BoundExceeded(BoundExceeded {
+                bound,
+                actual,
+            }))
         );
     }
 

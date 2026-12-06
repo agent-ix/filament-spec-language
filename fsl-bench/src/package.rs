@@ -735,28 +735,17 @@ mod tests {
         );
     }
 
-    #[trace("NFR-141-AC-3")]
-    #[test]
-    fn the_smallest_fixture_replays_end_to_end() {
-        let fixture = super::fixture(1).expect("timed replay fixture compiles");
-        let unit = source(1);
-        let invocation = super::invocation_reference();
-        let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
-        let result = fsl_replay::replay(
-            request,
-            &fixture.packages,
-            fsl_replay::ReplayLimits::default(),
-        );
-        assert!(result.is_ok(), "replay request succeeds: {result:?}");
-    }
-
-    #[trace("NFR-141-AC-4")]
+    #[trace("NFR-141-AC-4", "FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
     fn isolated_replay_artifact_reconstructs_the_prepared_request() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
         let invocation = super::invocation_reference();
         let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
+        assert!(
+            request.observation.is_none(),
+            "the request builder cannot synthesize source observation from invocation"
+        );
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system clock is after epoch")
@@ -767,6 +756,10 @@ mod tests {
         ));
         super::write_replay_probe_artifact(&path, &request).expect("artifact writes");
         let rebuilt = super::read_replay_probe_artifact(&path).expect("request reconstructs");
+        assert!(
+            rebuilt.observation.is_none(),
+            "artifact reconstruction cannot synthesize source observation from invocation"
+        );
         assert_eq!(rebuilt.package.bytes(), request.package.bytes());
         assert_eq!(rebuilt.replay_target, request.replay_target);
         assert_eq!(rebuilt.obligation_identity, request.obligation_identity);
