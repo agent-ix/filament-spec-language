@@ -484,7 +484,8 @@ pub use model_check::replay::{
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
-    settle_model_check_with_source, ModelCheckOutcomeView, SettledModelCheck,
+    settle_model_check_with_source, settle_protocol_check_with_source, ModelCheckOutcomeView,
+    SettledModelCheck,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
