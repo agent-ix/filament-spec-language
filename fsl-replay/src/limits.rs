@@ -1107,15 +1107,15 @@ mod tests {
     #[trace("FR-506-AC-7", "FR-506-AC-8", "TC-1301")]
     #[test]
     fn the_sequence_maximum_reaches_intake_through_every_entry_point() {
-        use fsl_semantics::model::intake::ModelPackageDocument;
         let package = |maximum: u64| {
-            serde_json::json!({
-                "types": [{"fields": [{"multiplicity": {
-                    "lower": 0, "upper": maximum, "ordered": false, "unique": true,
-                }}]}],
-            })
-            .to_string()
-            .into_bytes()
+            let mut document: serde_json::Value = serde_json::from_slice(include_bytes!(
+                "../../tests/fixtures/spine-model.semantic-ir.json"
+            ))
+            .expect("the model fixture is JSON");
+            document["types"][0]["fields"][0]["multiplicity"] = serde_json::json!({
+                "lower": 0, "upper": maximum, "ordered": false, "unique": true,
+            });
+            serde_json::to_vec(&document).expect("the model fixture encodes")
         };
         let by_builder = fsl_foundation::IntakeLimits::default().with_sequence_maximum(3);
         let by_operand = CallerLimits::from_operands(["model.sequence_maximum=3"])

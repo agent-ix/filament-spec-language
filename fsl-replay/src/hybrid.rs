@@ -1376,6 +1376,8 @@ mod tests {
         assert_eq!(
             item(&sound),
             json!({
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 0, "settled_by": "result"},
                 "request_index": 0,
                 "result": "proved",
                 "cause": null,
@@ -1435,6 +1437,8 @@ mod tests {
         assert_eq!(
             item(&unsound[0]),
             json!({
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 0, "settled_by": "result"},
                 "request_index": 0,
                 "result": "inconclusive",
                 "cause": {"kind": "solver-inconclusive"},
@@ -1457,6 +1461,8 @@ mod tests {
         assert_eq!(
             item(&timed),
             json!({
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 0, "settled_by": "result"},
                 "request_index": 0,
                 "result": "incomplete",
                 "cause": {"kind": "timed-out"},
@@ -1483,6 +1489,8 @@ mod tests {
         assert_eq!(
             item(&stepped),
             json!({
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 0, "settled_by": "result"},
                 "request_index": 0,
                 "result": "incomplete",
                 "cause": {

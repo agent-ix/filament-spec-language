@@ -1337,7 +1337,7 @@ mod tp4 {
         let warning_schema = validator("#/$defs/Warning");
         let cause_schema = validator("#/$defs/InconclusiveCause");
 
-        for (row, (primary, run, expected)) in table.into_iter().enumerate() {
+        for (row, (primary, run, mut expected)) in table.into_iter().enumerate() {
             let settled = primary
                 .clone()
                 .with_cross_check(run)
@@ -1350,6 +1350,19 @@ mod tp4 {
             );
             let item = serde_json::to_value(OutcomeItem::from_terminal(&settled))
                 .expect("the item serializes");
+            let expected_warnings = expected
+                .as_object_mut()
+                .expect("the expected item is an object")
+                .remove("warnings");
+            assert_eq!(
+                item["accounting"].get("warnings"),
+                expected_warnings.as_ref(),
+                "row {row}"
+            );
+            assert!(
+                item.get("warnings").is_none(),
+                "warnings belong to accounting"
+            );
             let members: serde_json::Map<String, Json> = [
                 "result",
                 "basis",
@@ -1368,13 +1381,16 @@ mod tp4 {
                 serde_json::from_value::<CrossCheck>(check.clone()).expect("cross_check reads")
             });
             assert_eq!(read_check.as_ref(), settled.cross_check(), "row {row}");
-            let read_warnings = item.get("warnings").map_or_else(Vec::new, |warnings| {
-                for warning in warnings.as_array().expect("warnings is an array") {
-                    assert!(warning_schema.is_valid(warning), "row {row}: {warning}");
-                }
-                serde_json::from_value::<Vec<RecordedWarning>>(warnings.clone())
-                    .expect("warnings read")
-            });
+            let read_warnings =
+                item["accounting"]
+                    .get("warnings")
+                    .map_or_else(Vec::new, |warnings| {
+                        for warning in warnings.as_array().expect("warnings is an array") {
+                            assert!(warning_schema.is_valid(warning), "row {row}: {warning}");
+                        }
+                        serde_json::from_value::<Vec<RecordedWarning>>(warnings.clone())
+                            .expect("warnings read")
+                    });
             assert_eq!(
                 read_warnings,
                 Vec::from_iter(settled.cross_check_warning()),
@@ -1507,9 +1523,10 @@ mod tp4 {
             }),
         );
         assert_eq!(
-            members(&unchecked, &["result", "certification", "warnings"]),
+            members(&unchecked, &["result", "certification", "accounting"]),
             json!({"result": "proved", "certification": "certified",
-                "warnings": [{"code": "cross-check-absent", "tool": "z3"}]})
+                "accounting": {"request_index": 0, "settled_by": "result",
+                    "warnings": [{"code": "cross-check-absent", "tool": "z3"}]}})
         );
         assert!(unchecked.get("cross_check").is_none());
 

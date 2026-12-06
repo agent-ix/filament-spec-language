@@ -520,16 +520,8 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
 fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_locus() {
     let package = bounded_counter_package();
     let mut holds_request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 0]);
-    holds_request
-        .packages
-        .insert(
-            fixture::base::PACKAGE.to_owned(),
-            fsl_semantics::model::intake::ModelPackageDocument::from_value(
-                serde_json::from_slice(&package).expect("package JSON"),
-            ),
-            package.len() as u64,
-        )
-        .unwrap();
+    holds_request.packages = fsl_model_intake::package_input([package.as_slice()])
+        .expect("the replacement bounded model admits");
     let holds = report(holds_request);
     assert_eq!(
         holds.disposition.exit_code(),
@@ -543,16 +535,8 @@ fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_l
     assert_eq!(holds["disposition"]["truth"], true);
 
     let mut request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 2]);
-    request
-        .packages
-        .insert(
-            fixture::base::PACKAGE.to_owned(),
-            fsl_semantics::model::intake::ModelPackageDocument::from_value(
-                serde_json::from_slice(&package).expect("package JSON"),
-            ),
-            package.len() as u64,
-        )
-        .unwrap();
+    request.packages = fsl_model_intake::package_input([package.as_slice()])
+        .expect("the replacement bounded model admits");
     let source = match &request.source {
         ClauseRunSource::Program { bytes, .. } => {
             std::str::from_utf8(bytes).expect("the test unit is UTF-8")
