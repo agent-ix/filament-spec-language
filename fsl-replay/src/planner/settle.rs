@@ -57,7 +57,7 @@ impl Default for Budget {
 /// Why a settlement could not run. These are caller defects, not requests
 /// the planner refuses: a request from [`super::read_settlement_request`]
 /// against the same declaration never hits [`Self::Mismatch`].
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum SettleRefusal {
     /// The original admitted operation stopped or denied cumulative native work.
     #[error(transparent)]
