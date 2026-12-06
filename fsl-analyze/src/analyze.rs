@@ -2029,6 +2029,16 @@ impl AnalyzeRefusal {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
                     .with_diagnostics(native.diagnostics().to_vec())
             }
+            Self::TaskProofRetention { failure, .. } => {
+                let (code, cause) = fsl_replay::output_admission_catalog(failure);
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
+            }
             Self::EffectDecision(refusal) => {
                 OutcomeDocument::new(operation, None, Category::Refusal)
                     .with_diagnostics(vec![refusal.diagnostic()])
