@@ -239,6 +239,7 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
         let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
             panic!("expected a refutation, got {outcome:?}");
         };
+        let counterexample = counterexample.as_ref().clone();
         let record = world.settle_clause(0, reaches_two(), outcome, &mut output_owner);
         assert!(matches!(
             record.value.native_value(),
@@ -249,11 +250,8 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
             record.basis,
             fsl_replay::SettlementBasis::DecisiveCounterexample
         );
-        assert_eq!(
-            record.counterexample.as_ref(),
-            Some(counterexample.as_ref())
-        );
-        counterexample.as_ref().clone()
+        assert_eq!(record.counterexample.as_ref(), Some(&counterexample));
+        counterexample
     };
     let plain = counterexample(Reductions::default());
     let reduced = counterexample(Reductions {
