@@ -33,6 +33,12 @@ fn assert_projection_counterexample_fields(
     assert_eq!(actual.key, expected.key);
     assert_eq!(actual.role, expected.role);
     assert_eq!(actual.decision, expected.decision);
+    let control = projection_record_control(expected);
+    assert_projection_record_fields(&actual.separating_witness, &control, owner);
+    assert_projection_record_fields(&expected.separating_witness, &control, owner);
+}
+
+fn projection_record_control(expected: &ProjectionCounterexample) -> fsl_replay::RefinementWitness {
     let (deciding, position) = match &expected.decision {
         ProjectionDecision::Choice {
             choice,
@@ -59,16 +65,22 @@ fn assert_projection_counterexample_fields(
         .expect("the fixture root is complete");
     let control = fsl_replay::RefinementWitness::new(&root, deciding, position)
         .expect("the native decision names its witness");
-    for record in [&actual.separating_witness, &expected.separating_witness] {
-        assert!(record.quantifier.is_none());
-        assert!(record.deciding_comparison.is_none());
-        assert!(record.operands.is_none());
-        assert!(record.decision_path.is_none());
-        assert!(record.index.is_none());
-        assert!(control
-            .is(record, owner)
-            .expect("the supplied output owner funds every native witness component"));
-    }
+    control
+}
+
+fn assert_projection_record_fields(
+    record: &fsl_replay::SeparatingWitnessRecord,
+    control: &fsl_replay::RefinementWitness,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert!(record.quantifier.is_none());
+    assert!(record.deciding_comparison.is_none());
+    assert!(record.operands.is_none());
+    assert!(record.decision_path.is_none());
+    assert!(record.index.is_none());
+    assert!(control
+        .is(record, owner)
+        .expect("the supplied owner funds native witness comparison"));
 }
 
 fn assert_projection_result_fields(
@@ -928,10 +940,8 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
         replay_projection_counterexample(&structure, &found, 64),
         Ok(())
     );
-    let source = ReplaySource::ProtocolAnalysis(Box::new(ProtocolAnalysisEvidence {
-        counterexample: fsl_replay::protocol_analysis::ProtocolAnalysisCounterexample::Projection(
-            Box::new(found),
-        ),
+    let source = ReplaySource::ProtocolAnalysis(std::sync::Arc::new(ProtocolAnalysisEvidence {
+        counterexample: found,
     }));
     let replayed =
         replay_protocol_analysis(&package, &clause(&package), &source, RunBudget::default())
@@ -959,10 +969,8 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
         replay_projection_counterexample(&structure, &early, 64),
         Err(WalkDisagreement::ActionMismatch)
     );
-    let source = ReplaySource::ProtocolAnalysis(Box::new(ProtocolAnalysisEvidence {
-        counterexample: fsl_replay::protocol_analysis::ProtocolAnalysisCounterexample::Projection(
-            Box::new(early),
-        ),
+    let source = ReplaySource::ProtocolAnalysis(std::sync::Arc::new(ProtocolAnalysisEvidence {
+        counterexample: early,
     }));
     let replayed =
         replay_protocol_analysis(&package, &clause(&package), &source, RunBudget::default())
@@ -1792,13 +1800,22 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
             &mut output_admission,
         )
         .expect("the explicit analysis request admits its output");
-        let artifact = std::sync::Arc::clone(records[0].protocol_analysis.as_ref().unwrap());
+        let artifact = records[0].protocol_analysis.as_ref().unwrap();
         let ProtocolAnalysisArtifact::Projection(result) = artifact.as_ref() else {
             panic!("a projection result");
         };
         let AnalysisOutcome::Refuted(native) = &result.outcome else {
             panic!("a real projection refutation: {:?}", result.outcome);
         };
+        let native_key = native.key.clone();
+        let native_role = native.role.clone();
+        let native_decision = native.decision.clone();
+        let witness_control = projection_record_control(native);
+        assert_projection_record_fields(
+            &native.separating_witness,
+            &witness_control,
+            &mut output_admission,
+        );
         let record: serde_json::Value =
             serde_json::from_slice(&artifact.record().unwrap().to_bytes().unwrap()).unwrap();
         assert!(record.get("counterexample").is_none());
@@ -1810,7 +1827,14 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         let ProtocolAnalysisCounterexample::Projection(typed_found) = typed.as_ref() else {
             panic!("the native projection variant is retained");
         };
-        assert_projection_counterexample_fields(typed_found, native, &mut output_admission);
+        assert_eq!(typed_found.key, native_key);
+        assert_eq!(typed_found.role, native_role);
+        assert_eq!(typed_found.decision, native_decision);
+        assert_projection_record_fields(
+            &typed_found.separating_witness,
+            &witness_control,
+            &mut output_admission,
+        );
         assert_eq!(found[0].request_index, RequestIndex::new(0));
         assert_eq!(
             found[0].backend.as_str(),
@@ -1824,11 +1848,11 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
             body["key"],
             crate::protocol_realizability::counterexample_key(&record["analysis"]["key"])
         );
-        assert_eq!(body["role"], json!(native.role));
+        assert_eq!(body["role"], json!(native_role));
         assert_eq!(body["separating_witness"], record["witness"]);
         let decision = &body["decision"];
         assert_eq!(decision["kind"], kind);
-        match &native.decision {
+        match &native_decision {
             ProjectionDecision::Choice {
                 point: _,
                 choice,
