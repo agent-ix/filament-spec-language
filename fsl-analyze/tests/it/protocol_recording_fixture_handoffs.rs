@@ -804,6 +804,15 @@ fn export_checkpoint(
         .push(json!({"file": "recording.json", "identity": {"authority": "test", "identity": "recording"}}));
     request["request"]["items"][0]["recording"] =
         json!({"authority": "test", "identity": "recording"});
+    request["request"]["items"][0]["assessed_root"] = crate::recording_root_input::caller_root(
+        system.model(),
+        &crate::fill::key("Cell"),
+        &crate::fill::instance("c"),
+        fsl_replay::ObservationIdentity {
+            authority: "test/recording-claim".into(),
+            identity: "pay-recovery".into(),
+        },
+    );
     for name in ["model.json", "snapshot-0.json"] {
         std::fs::copy(ws.path(name), destination.join(name))
             .expect("retain actual model/snapshot input");
