@@ -9,12 +9,14 @@ use super::obligation_order::{Occurrence, PublicationKey, Subject};
 use super::recording_input::{
     Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol,
 };
+use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use crate::analyze::document::{ActivatedRoleMember, ActivatedRolePopulation};
 use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
+use fsl_foundation::WorkflowInstanceKey;
 use fsl_semantics::check::ProtocolNodeId;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
@@ -60,7 +62,7 @@ pub struct RecordingObligationId {
     pub node: Option<String>,
     /// The protocol instance when the obligation is instance-scoped.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub instance: Option<String>,
+    pub instance: Option<WorkflowInstanceKey>,
     /// The replicated role member when this is a fan-out control obligation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role_instance: Option<RecordingRoleInstance>,
@@ -150,8 +152,12 @@ pub struct RecordingPremise {
     /// The premise kind, such as `execution` or `branch`.
     pub kind: RecordingPremiseKind,
     /// The protocol instance key, absent when the protocol has no `on each`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub instance: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present_workflow_key",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub instance: Option<WorkflowInstanceKey>,
     /// The checked protocol node that closes this premise.
     pub node: String,
     /// The replicated role member, present on a fan-out branch premise.
@@ -279,7 +285,7 @@ pub enum RecordingFact {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RecordingEffectOccurrence {
     /// The protocol instance that established this effect.
-    pub instance: String,
+    pub instance: WorkflowInstanceKey,
     /// The qualified effect node.
     pub node: String,
     /// The thread path at the effect occurrence.
@@ -298,6 +304,7 @@ pub struct RecordingRefusal {
     kind: RefusalKind,
     header_admitted: bool,
     limit: Option<(fsl_replay::ModelCheckLimit, u64)>,
+    pointer: Option<String>,
 }
 
 /// Who a [`RecordingRefusal`] blames.
@@ -305,6 +312,8 @@ pub struct RecordingRefusal {
 enum RefusalKind {
     /// The recording: `invalid_runtime_input`.
     Recording,
+    /// The separately selected invocation: `invalid-request` disposition.
+    Selection,
     /// A bound of the assessment: `stage_limit_exceeded`.
     Limit,
     /// The evaluator, which broke an invariant: `runtime_invariant`.
@@ -324,6 +333,7 @@ impl RecordingRefusal {
             kind: RefusalKind::Recording,
             header_admitted: false,
             limit: None,
+            pointer: None,
         }
     }
 
@@ -337,6 +347,7 @@ impl RecordingRefusal {
             kind: RefusalKind::Limit,
             header_admitted: false,
             limit: None,
+            pointer: None,
         }
     }
 
@@ -351,6 +362,7 @@ impl RecordingRefusal {
             kind: RefusalKind::Limit,
             header_admitted: true,
             limit: Some((limit, value)),
+            pointer: None,
         }
     }
 
@@ -364,6 +376,7 @@ impl RecordingRefusal {
             kind: RefusalKind::Fault,
             header_admitted: false,
             limit: None,
+            pointer: None,
         }
     }
 
@@ -377,6 +390,27 @@ impl RecordingRefusal {
         self.kind == RefusalKind::Fault
     }
 
+    /// Whether a separately selected invocation member caused the refusal.
+    pub fn is_selection(&self) -> bool {
+        self.kind == RefusalKind::Selection
+    }
+
+    /// The RFC6901 member pointer relative to the recording or selected item.
+    pub fn pointer(&self) -> Option<&str> {
+        self.pointer.as_deref()
+    }
+
+    fn at_recording(mut self, pointer: impl Into<String>) -> Self {
+        self.pointer = Some(pointer.into());
+        self
+    }
+
+    fn at_selection(mut self, pointer: impl Into<String>) -> Self {
+        self.kind = RefusalKind::Selection;
+        self.pointer = Some(pointer.into());
+        self
+    }
+
     /// Whether the typed recording header and selected protocol were admitted
     /// before correspondence or assessment refused the item.
     pub(crate) fn header_admitted(&self) -> bool {
@@ -388,7 +422,9 @@ impl RecordingRefusal {
     /// an evaluator fault.
     pub fn code(&self) -> CatalogCode {
         match self.kind {
-            RefusalKind::Recording => CatalogCode::new("invalid_runtime_input", self.cause),
+            RefusalKind::Recording | RefusalKind::Selection => {
+                CatalogCode::new("invalid_runtime_input", self.cause)
+            }
             RefusalKind::Limit => CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
             RefusalKind::Fault => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
@@ -473,6 +509,8 @@ impl ObservationKind {
 struct RecordingDocument {
     format: String,
     protocol: String,
+    #[serde(default, deserialize_with = "present_workflow_key")]
+    execution_instance: Option<WorkflowInstanceKey>,
     observations: Vec<Observation>,
     local_order: BTreeMap<String, Vec<usize>>,
     correlations: Vec<Correlation>,
@@ -489,8 +527,8 @@ struct Observation {
     kind: ObservationKind,
     node: String,
     role: String,
-    #[serde(default)]
-    instance: Option<String>,
+    #[serde(default, deserialize_with = "present_workflow_key")]
+    instance: Option<WorkflowInstanceKey>,
     #[serde(default)]
     role_instance: Option<RecordingRoleInstance>,
     #[serde(default)]
@@ -527,6 +565,12 @@ struct ClosureDocument {
     premises: Vec<RecordingPremise>,
 }
 
+fn present_workflow_key<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<WorkflowInstanceKey>, D::Error> {
+    WorkflowInstanceKey::deserialize(decoder).map(Some)
+}
+
 /// Assess a deployed protocol recording against the protocol in `package`.
 ///
 /// The decoder refuses malformed recordings and correspondence defects. A
@@ -541,8 +585,16 @@ struct ClosureDocument {
 pub fn assess_recording(
     package: &fsl_package::CheckedPackage,
     bytes: &[u8],
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    assess_recording_with_population(package, bytes, None)
+    assess_recording_with_population(
+        package,
+        bytes,
+        None,
+        selected_execution_instance,
+        selected_workflow_bindings,
+    )
 }
 
 /// Assess a recording incrementally (FR-895 "Incremental assessment"): feed
@@ -560,11 +612,13 @@ pub fn assess_recording(
 pub fn assess_recording_incrementally(
     package: &fsl_package::CheckedPackage,
     bytes: &[u8],
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let source = CheckedPackage::Source(package);
     let tables = join_tables_of(&source, None, bytes)?;
     let compensation_limits = crate::analyze::request::RecordingCompensationLimits::default();
-    assess_prefixes(bytes, |prefix| {
+    assess_prefixes(bytes, |prefix, original_indices, original_count| {
         assess_with_input(
             &source,
             None,
@@ -573,6 +627,9 @@ pub fn assess_recording_incrementally(
             &[],
             tables.as_ref(),
             &compensation_limits,
+            selected_execution_instance,
+            selected_workflow_bindings,
+            Some((original_indices, original_count)),
         )
     })
 }
@@ -587,19 +644,21 @@ pub(super) fn assess_selected_prefixes(
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let tables = join_tables_of(input, Some(selected_protocol), bytes)?;
-    assess_prefixes(bytes, |prefix| {
-        let begun: BTreeSet<&str> = prefix["observations"]
+    assess_prefixes(bytes, |prefix, original_indices, original_count| {
+        let begun: BTreeSet<WorkflowInstanceKey> = prefix["observations"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|observation| observation["instance"].as_str())
+            .filter_map(|observation| WorkflowInstanceKey::read(&observation["instance"]).ok())
             .collect();
         let population = population.map(|groups| {
             groups
                 .iter()
-                .filter(|group| population_instance(group).is_none_or(|name| begun.contains(name)))
+                .filter(|group| population_instance(group).is_none_or(|key| begun.contains(&key)))
                 .cloned()
                 .collect::<Vec<_>>()
         });
@@ -611,6 +670,9 @@ pub(super) fn assess_selected_prefixes(
             capacities,
             tables.as_ref(),
             compensation_limits,
+            selected_execution_instance,
+            selected_workflow_bindings,
+            Some((original_indices, original_count)),
         )
     })
 }
@@ -674,8 +736,16 @@ fn causal_prefix_order(whole: &serde_json::Value) -> Vec<usize> {
 /// recording `bytes`, by `assess` over the prefix's own document.
 fn assess_prefixes(
     bytes: &[u8],
-    assess: impl Fn(&serde_json::Value) -> Result<RecordingAssessment, RecordingRefusal>,
+    assess: impl Fn(
+        &serde_json::Value,
+        &[usize],
+        usize,
+    ) -> Result<RecordingAssessment, RecordingRefusal>,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
+    serde_json::from_slice::<RecordingDocument>(bytes).map_err(|error| PrefixRefusal {
+        prefix: 0,
+        refusal: RecordingRefusal::new("invalid-value", error.to_string(), None),
+    })?;
     let whole: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| PrefixRefusal {
             prefix: 0,
@@ -686,12 +756,15 @@ fn assess_prefixes(
             ),
         })?;
     let order = causal_prefix_order(&whole);
+    if order.is_empty() {
+        assess(&whole, &[], 0).map_err(|refusal| PrefixRefusal { prefix: 0, refusal })?;
+    }
     let mut assessments = Vec::with_capacity(order.len());
     for prefix in 1..=order.len() {
         let mut document = whole.clone();
+        let mut kept: Vec<usize> = order[..prefix].to_vec();
+        kept.sort_unstable();
         if prefix < order.len() {
-            let mut kept: Vec<usize> = order[..prefix].to_vec();
-            kept.sort_unstable();
             let renumbered = |index: &serde_json::Value| {
                 index
                     .as_u64()
@@ -732,9 +805,162 @@ fn assess_prefixes(
             );
             document["closure"] = serde_json::json!({"state": "open", "premises": []});
         }
-        assessments.push(assess(&document).map_err(|refusal| PrefixRefusal { prefix, refusal })?);
+        assessments.push(
+            assess(&document, &kept, order.len())
+                .map_err(|refusal| PrefixRefusal { prefix, refusal })?,
+        );
     }
     Ok(assessments)
+}
+
+fn admit_workflow_identity(
+    protocol: &CheckedProtocol<'_>,
+    document: &mut RecordingDocument,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    original_indices: Option<(&[usize], usize)>,
+) -> Result<(), RecordingRefusal> {
+    if !protocol.on_each {
+        if selected_workflow_bindings.is_some() {
+            return Err(RecordingRefusal::new(
+                "invalid-value",
+                "origin recording cannot select workflow_bindings",
+                None,
+            )
+            .at_selection("/workflow_bindings"));
+        }
+        let selected = selected_execution_instance.ok_or_else(|| {
+            RecordingRefusal::new(
+                "missing-member",
+                "origin recording requires selected execution_instance",
+                None,
+            )
+            .at_selection("/execution_instance")
+        })?;
+        if document.execution_instance.as_ref() != Some(selected) {
+            return Err(RecordingRefusal::new(
+                if document.execution_instance.is_none() {
+                    "missing-member"
+                } else {
+                    "invalid-value"
+                },
+                "origin recording execution_instance must equal the selection",
+                None,
+            )
+            .at_recording("/execution_instance"));
+        }
+        for (position, observation) in document.observations.iter_mut().enumerate() {
+            if observation
+                .instance
+                .as_ref()
+                .is_some_and(|key| key != selected)
+            {
+                return Err(RecordingRefusal::new(
+                    "invalid-value",
+                    "origin observation instance differs from execution_instance",
+                    Some(position),
+                )
+                .at_recording(format!("/observations/{position}/instance")));
+            }
+            observation.instance = Some(selected.clone());
+        }
+        if let Some(position) = document
+            .closure
+            .premises
+            .iter()
+            .position(|premise| premise.instance.is_some())
+        {
+            return Err(RecordingRefusal::new(
+                "invalid-value",
+                "origin closure premises must omit instance",
+                None,
+            )
+            .at_recording(format!("/closure/premises/{position}/instance")));
+        }
+        return Ok(());
+    }
+    if selected_execution_instance.is_some() {
+        return Err(RecordingRefusal::new(
+            "invalid-value",
+            "on-each recording must omit origin execution_instance",
+            None,
+        )
+        .at_selection("/execution_instance"));
+    }
+    if document.execution_instance.is_some() {
+        return Err(RecordingRefusal::new(
+            "invalid-value",
+            "on-each recording must omit origin execution_instance",
+            None,
+        )
+        .at_recording("/execution_instance"));
+    }
+    for (position, observation) in document.observations.iter().enumerate() {
+        if observation.instance.is_none() {
+            return Err(RecordingRefusal::new(
+                "missing-member",
+                "on-each observation requires instance",
+                Some(position),
+            )
+            .at_recording(format!("/observations/{position}/instance")));
+        }
+    }
+    let Some(bindings) = selected_workflow_bindings else {
+        return Ok(());
+    };
+    let count = original_indices.map_or(document.observations.len(), |(_, count)| count);
+    let mut selected_observations = BTreeMap::new();
+    for (entry, binding) in bindings.entries().iter().enumerate() {
+        if binding.observation() >= count {
+            return Err(RecordingRefusal::new(
+                "invalid-value",
+                "workflow binding observation is outside the original recording",
+                None,
+            )
+            .at_selection(format!("/workflow_bindings/entries/{entry}/observation")));
+        }
+        if selected_observations
+            .insert(binding.observation(), (entry, binding))
+            .is_some()
+        {
+            return Err(RecordingRefusal::new(
+                "invalid-value",
+                "workflow binding repeats an original observation",
+                None,
+            )
+            .at_selection(format!("/workflow_bindings/entries/{entry}/observation")));
+        }
+    }
+    if selected_observations.len() != count {
+        return Err(RecordingRefusal::new(
+            "missing-member",
+            "workflow bindings require one entry per original observation",
+            None,
+        )
+        .at_selection("/workflow_bindings/entries"));
+    }
+    for (position, observation) in document.observations.iter().enumerate() {
+        let original = original_indices.map_or(position, |(indices, _)| indices[position]);
+        let (entry, binding) = selected_observations.get(&original).ok_or_else(|| {
+            RecordingRefusal::new(
+                "missing-member",
+                "workflow binding is absent for this observation",
+                Some(position),
+            )
+            .at_selection("/workflow_bindings/entries")
+        })?;
+        if binding.instance().authority() != bindings.authority().as_str()
+            || observation.instance.as_ref() != Some(binding.instance())
+        {
+            return Err(RecordingRefusal::new(
+                "invalid-value",
+                "workflow binding and observation must match the selected authority and exact key",
+                Some(position),
+            )
+            .at_selection(format!("/workflow_bindings/entries/{entry}/instance")));
+        }
+    }
+    Ok(())
 }
 
 /// Assess a recording with its optional activated role population.
@@ -742,6 +968,8 @@ pub fn assess_recording_with_population(
     package: &fsl_package::CheckedPackage,
     bytes: &[u8],
     population: Option<&[ActivatedRolePopulation]>,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     let compensation_limits = crate::analyze::request::RecordingCompensationLimits::default();
     assess_with_input(
@@ -752,6 +980,9 @@ pub fn assess_recording_with_population(
         &[],
         None,
         &compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        None,
     )
 }
 
@@ -763,6 +994,8 @@ pub(super) fn assess_selected_recording(
     population: Option<&[ActivatedRolePopulation]>,
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     assess_with_input(
         input,
@@ -772,6 +1005,9 @@ pub(super) fn assess_selected_recording(
         capacities,
         None,
         compensation_limits,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        None,
     )
 }
 
@@ -831,8 +1067,11 @@ fn assess_with_input(
     capacities: &[fsl_eval::model_subject::CapacityBinding],
     join_tables: Option<&JoinTables>,
     compensation_limits: &crate::analyze::request::RecordingCompensationLimits,
+    selected_execution_instance: Option<&WorkflowInstanceKey>,
+    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    original_indices: Option<(&[usize], usize)>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    let document: RecordingDocument = serde_json::from_slice(bytes)
+    let mut document: RecordingDocument = serde_json::from_slice(bytes)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
     if document.format != FORMAT {
         return Err(RecordingRefusal::new(
@@ -863,6 +1102,13 @@ fn assess_with_input(
             None,
         )
     })?;
+    admit_workflow_identity(
+        &protocol,
+        &mut document,
+        selected_execution_instance,
+        selected_workflow_bindings,
+        original_indices,
+    )?;
     assess_admitted_input(
         package,
         &protocol,
@@ -1009,6 +1255,8 @@ fn assess_admitted_input(
         .all(|entry| entry.verdict == RecordingVerdict::Satisfied);
     let (label, basis, cause, complete) = if any_violated {
         ("refuted", "decisive-counterexample", None, false)
+    } else if protocol.on_each {
+        ("inconclusive", "unsettled", Some("incomplete-input"), false)
     } else if all_satisfied && document.closure.state == "closed" && closure_scope_complete {
         ("proved", "closed-scope", None, true)
     } else {
@@ -1093,7 +1341,9 @@ fn check_recording_compensation_limits(
             .obligations
             .compensations
             .iter()
-            .filter(|template| protocol_node_name(protocol, template.effect.0) == observation.node)
+            .filter(|template| {
+                protocol_node_name(protocol, template.effect().0) == observation.node
+            })
             .count();
         if definitions > 0 {
             check(
@@ -1105,8 +1355,8 @@ fn check_recording_compensation_limits(
         }
     }
 
-    let mut registrations = BTreeMap::<Option<String>, BTreeSet<String>>::new();
-    let mut attempts = BTreeMap::<(Option<String>, String), BTreeSet<String>>::new();
+    let mut registrations = BTreeMap::<Option<WorkflowInstanceKey>, BTreeSet<String>>::new();
+    let mut attempts = BTreeMap::<(Option<WorkflowInstanceKey>, String), BTreeSet<String>>::new();
     for observation in &document.observations {
         match observation.kind {
             ObservationKind::Effect => {
@@ -1176,10 +1426,10 @@ fn check_recording_compensation_limits(
 pub(super) fn sort_for_publication(obligations: &mut [RecordingObligation]) {
     obligations.sort_by(|left, right| {
         left.publication_key.compare(
-            left.obligation.instance.as_deref(),
+            left.obligation.instance.as_ref(),
             left.obligation.role_instance.as_ref(),
             &right.publication_key,
-            right.obligation.instance.as_deref(),
+            right.obligation.instance.as_ref(),
             right.obligation.role_instance.as_ref(),
         )
     });
@@ -1192,8 +1442,11 @@ fn recording_member(member: &ActivatedRoleMember) -> RecordingRoleInstance {
     }
 }
 
-fn population_instance(group: &ActivatedRolePopulation) -> Option<&str> {
-    group.instance.as_ref().and_then(serde_json::Value::as_str)
+fn population_instance(group: &ActivatedRolePopulation) -> Option<WorkflowInstanceKey> {
+    group
+        .instance
+        .as_ref()
+        .and_then(|value| WorkflowInstanceKey::read(value).ok())
 }
 
 fn validate_population(
@@ -1231,7 +1484,7 @@ fn validate_population(
             || group
                 .instance
                 .as_ref()
-                .is_some_and(|instance| instance.as_str().is_none_or(str::is_empty))
+                .is_some_and(|instance| WorkflowInstanceKey::read(instance).is_err())
             || group
                 .members
                 .iter()
@@ -1305,11 +1558,11 @@ fn validate_population(
     }
     for group in population {
         if let Some(instance) = population_instance(group) {
-            if !recorded_instances.contains(instance) {
+            if !recorded_instances.contains(&instance) {
                 return Err(RecordingRefusal::new(
                     "invalid-value",
                     format!(
-                        "activated population for role `{}` names unrecorded instance `{instance}`",
+                        "activated population for role `{}` names unrecorded instance {instance:?}",
                         group.role
                     ),
                     None,
@@ -1317,25 +1570,21 @@ fn validate_population(
             }
         }
     }
-    let instance_groups: BTreeSet<Option<&str>> = if on_each {
-        recorded_instances
-            .iter()
-            .map(|instance| Some(instance.as_str()))
-            .collect()
+    let instance_groups: BTreeSet<Option<&WorkflowInstanceKey>> = if on_each {
+        recorded_instances.iter().map(Some).collect()
     } else {
         BTreeSet::from([None])
     };
     for instance in instance_groups {
         for role in &required_roles {
-            if !population
-                .iter()
-                .any(|group| group.role.as_str() == *role && population_instance(group) == instance)
-            {
+            if !population.iter().any(|group| {
+                group.role.as_str() == *role && population_instance(group).as_ref() == instance
+            }) {
                 let detail = instance.map_or_else(
                     || format!("activated population has no entry for fan-out role `{role}`"),
                     |instance| {
                         format!(
-                            "activated population has no entry for fan-out role `{role}` in instance `{instance}`"
+                            "activated population has no entry for fan-out role `{role}` in instance {instance:?}"
                         )
                     },
                 );
@@ -1368,7 +1617,8 @@ fn validate_observed_population_members(
         }
         let listed = population.iter().any(|group| {
             group.role == observation.role
-                && population_instance(group) == observation.instance.as_deref()
+                && (!protocol.on_each
+                    || population_instance(group).as_ref() == observation.instance.as_ref())
                 && group.members.iter().any(|candidate| {
                     candidate.authority == member.authority && candidate.identity == member.identity
                 })
@@ -1486,7 +1736,7 @@ fn validate_closure_premises(
                 .observations
                 .iter()
                 .filter(|observation| {
-                    observation.instance == *instance
+                    (!on_each || observation.instance == *instance)
                         && fanout_roles.contains(observation.role.as_str())
                         && observation.node.starts_with(&format!("{node}::"))
                 })
@@ -1503,7 +1753,8 @@ fn validate_closure_premises(
                 if let Some(population) = population {
                     for role in &fanout_roles {
                         for entry in population.iter().filter(|entry| {
-                            entry.role == *role && population_instance(entry) == instance.as_deref()
+                            entry.role == *role
+                                && population_instance(entry).as_ref() == instance.as_ref()
                         }) {
                             role_instances.extend(entry.members.iter().map(recording_member));
                         }
@@ -1543,7 +1794,7 @@ fn validate_closure_premises(
         }
         let Some(template) =
             protocol.obligations.compensations.iter().find(|template| {
-                protocol_node_name(protocol, template.effect.0) == observation.node
+                protocol_node_name(protocol, template.effect().0) == observation.node
             })
         else {
             continue;
@@ -1943,11 +2194,13 @@ fn validate_identities(
         .obligations
         .compensations
         .iter()
-        .map(|template| protocol_node_name(protocol, template.effect.0))
+        .map(|template| protocol_node_name(protocol, template.effect().0))
         .collect::<BTreeSet<_>>();
-    let mut registration_effects = BTreeMap::<(Option<String>, String), serde_json::Value>::new();
-    let mut messages = BTreeMap::<String, (Option<String>, Option<serde_json::Value>)>::new();
-    let mut deliveries = BTreeMap::<String, (String, Option<String>)>::new();
+    let mut registration_effects =
+        BTreeMap::<(Option<WorkflowInstanceKey>, String), serde_json::Value>::new();
+    let mut messages =
+        BTreeMap::<String, (Option<WorkflowInstanceKey>, Option<serde_json::Value>)>::new();
+    let mut deliveries = BTreeMap::<String, (String, Option<WorkflowInstanceKey>)>::new();
     for (position, observation) in document.observations.iter().enumerate() {
         match observation.kind {
             ObservationKind::Send | ObservationKind::Receive => {
@@ -2281,13 +2534,13 @@ fn compiled_edge_obligations(
         let target_name = protocol_node_name(protocol, edge.to.node.0);
         let instances = recording_instances(document);
         for instance in instances {
-            let instance_filter = instance.as_deref();
+            let instance_filter = instance.as_ref();
             let sources = document
                 .observations
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| {
-                    entry.node == source_name && entry.instance.as_deref() == instance_filter
+                    entry.node == source_name && entry.instance.as_ref() == instance_filter
                 })
                 .collect::<Vec<_>>();
             let targets = document
@@ -2295,7 +2548,7 @@ fn compiled_edge_obligations(
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| {
-                    entry.node == target_name && entry.instance.as_deref() == instance_filter
+                    entry.node == target_name && entry.instance.as_ref() == instance_filter
                 })
                 .collect::<Vec<_>>();
             let pairs = match edge.kind {
@@ -2307,8 +2560,8 @@ fn compiled_edge_obligations(
                         let receive = document.observations.get(pair.receive)?;
                         (send.node == source_name
                             && receive.node == target_name
-                            && send.instance.as_deref() == instance_filter
-                            && receive.instance.as_deref() == instance_filter)
+                            && send.instance.as_ref() == instance_filter
+                            && receive.instance.as_ref() == instance_filter)
                             .then_some((pair.send, pair.receive))
                     })
                     .collect::<Vec<_>>(),
@@ -2332,9 +2585,9 @@ fn compiled_edge_obligations(
             };
             if pairs.is_empty() {
                 let source_enabled =
-                    control_path_enabled(protocol, document, &source_name, instance.as_deref());
+                    control_path_enabled(protocol, document, &source_name, instance.as_ref());
                 let target_enabled =
-                    control_path_enabled(protocol, document, &target_name, instance.as_deref());
+                    control_path_enabled(protocol, document, &target_name, instance.as_ref());
                 if source_enabled == Some(false) || target_enabled == Some(false) {
                     continue;
                 }
@@ -2434,7 +2687,7 @@ fn control_obligations(
         let closure_closed = document.closure.state == "closed";
         for instance in recording_instances(document) {
             let path_enabled =
-                control_path_enabled(protocol, document, &qualified, instance.as_deref());
+                control_path_enabled(protocol, document, &qualified, instance.as_ref());
             if path_enabled == Some(false) {
                 continue;
             }
@@ -2489,7 +2742,7 @@ fn control_obligations(
                             protocol,
                             document,
                             &case.guard,
-                            observation.instance.as_deref(),
+                            observation.instance.as_ref(),
                             &observation.role,
                             observation.role_instance.as_ref(),
                             *position,
@@ -2563,7 +2816,7 @@ fn control_obligations(
                                     protocol,
                                     document,
                                     &body.body,
-                                    instance.as_deref(),
+                                    instance.as_ref(),
                                     &observation.role,
                                     observation.role_instance.as_ref(),
                                     position,
@@ -2608,7 +2861,7 @@ fn control_obligations(
                                 document,
                                 &qualified,
                                 branch,
-                                instance.as_deref(),
+                                instance.as_ref(),
                             )
                         })
                         .collect::<Vec<_>>();
@@ -2668,7 +2921,7 @@ fn control_obligations(
                                         document,
                                         &qualified,
                                         &branch_qualified,
-                                        instance.as_deref(),
+                                        instance.as_ref(),
                                     )
                                     .map(Value::Boolean)
                                 })
@@ -2786,7 +3039,7 @@ fn compensation_window_obligations(
 ) -> Result<(), RecordingRefusal> {
     let closure_closed = document.closure.state == "closed";
     for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
-        let effect_name = protocol_node_name(protocol, template.effect.0);
+        let effect_name = protocol_node_name(protocol, template.effect().0);
         let attempts: Vec<_> = document
             .observations
             .iter()
@@ -2799,10 +3052,12 @@ fn compensation_window_obligations(
         for (position, observation) in attempts {
             let reading = observation
                 .clocks
-                .get(&template.clock)
+                .get(template.clock())
                 .and_then(json_integer);
             let (verdict, cause) = match reading {
-                Some(value) if value >= template.within.lower && value <= template.within.upper => {
+                Some(value)
+                    if value >= template.within().lower && value <= template.within().upper =>
+                {
                     (RecordingVerdict::Satisfied, None)
                 }
                 Some(_) => (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
@@ -2814,7 +3069,7 @@ fn compensation_window_obligations(
             obligations.push(RecordingObligation {
                 publication_key: PublicationKey::new(
                     Subject::Window {
-                        node: protocol.order_keys.subject(template.effect)?,
+                        node: protocol.order_keys.subject(template.effect())?,
                         declaring: protocol.order_keys.compensation(template_index)?,
                     },
                     Occurrence::Observed(position),
@@ -2847,9 +3102,9 @@ fn await_window_obligations(
 ) -> Result<(), RecordingRefusal> {
     let closure_closed = document.closure.state == "closed";
     for await_clause in &protocol.awaits {
-        let node = protocol_node_name(protocol, await_clause.node.0);
+        let node = protocol_node_name(protocol, await_clause.node().0);
         for instance in recording_instances(document) {
-            let path_enabled = control_path_enabled(protocol, document, &node, instance.as_deref());
+            let path_enabled = control_path_enabled(protocol, document, &node, instance.as_ref());
             if path_enabled == Some(false) {
                 continue;
             }
@@ -2866,8 +3121,8 @@ fn await_window_obligations(
                 obligations.push(RecordingObligation {
                     publication_key: PublicationKey::new(
                         Subject::Window {
-                            node: protocol.order_keys.subject(await_clause.node)?,
-                            declaring: protocol.order_keys.subject(await_clause.node)?.anchor,
+                            node: protocol.order_keys.subject(await_clause.node())?,
+                            declaring: protocol.order_keys.subject(await_clause.node())?.anchor,
                         },
                         Occurrence::NoObservation,
                     ),
@@ -2893,12 +3148,12 @@ fn await_window_obligations(
             for (position, observation) in observed {
                 let reading = observation
                     .clocks
-                    .get(&await_clause.clock)
+                    .get(await_clause.clock())
                     .and_then(json_integer);
                 let (verdict, cause) = match reading {
                     Some(value)
-                        if value >= await_clause.within.lower
-                            && value <= await_clause.within.upper =>
+                        if value >= await_clause.within().lower
+                            && value <= await_clause.within().upper =>
                     {
                         (RecordingVerdict::Satisfied, None)
                     }
@@ -2911,8 +3166,8 @@ fn await_window_obligations(
                 obligations.push(RecordingObligation {
                     publication_key: PublicationKey::new(
                         Subject::Window {
-                            node: protocol.order_keys.subject(await_clause.node)?,
-                            declaring: protocol.order_keys.subject(await_clause.node)?.anchor,
+                            node: protocol.order_keys.subject(await_clause.node())?,
+                            declaring: protocol.order_keys.subject(await_clause.node())?.anchor,
                         },
                         Occurrence::Observed(position),
                     ),
@@ -2948,10 +3203,15 @@ fn compensation_registration_obligations(
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
     for (template_index, template) in protocol.obligations.compensations.iter().enumerate() {
-        let effect_name = protocol_node_name(protocol, template.effect.0);
+        let effect_name = protocol_node_name(protocol, template.effect().0);
         let mut registrations = BTreeMap::<
-            (Option<String>, String),
-            (serde_json::Value, Option<String>, Vec<usize>, usize),
+            (Option<WorkflowInstanceKey>, String),
+            (
+                serde_json::Value,
+                Option<WorkflowInstanceKey>,
+                Vec<usize>,
+                usize,
+            ),
         >::new();
         for (position, observation) in document.observations.iter().enumerate() {
             if observation.kind != ObservationKind::Effect || observation.node != effect_name {
@@ -3051,9 +3311,12 @@ fn compensation_registration_obligations(
                         .map(ToString::to_string)
                 })
                 .collect::<BTreeSet<_>>();
-            let within_limit = u64::try_from(distinct_attempts.len())
-                .is_ok_and(|count| count <= template.maximum_attempts);
-            let commit_position = match template.commit {
+            let within_limit = u64::try_from(distinct_attempts.len()).is_ok_and(|count| {
+                template
+                    .maximum_attempts(&protocol.obligations)
+                    .is_some_and(|maximum| count <= maximum)
+            });
+            let commit_position = match template.commit() {
                 fsl_semantics::check::CheckedCommit::Never => None,
                 fsl_semantics::check::CheckedCommit::Node(node) => {
                     let commit_name = protocol_node_name(protocol, node.0);
@@ -3143,7 +3406,7 @@ fn compensation_registration_obligations(
                     awaiting.push("compensation-effect".to_owned());
                 }
                 if matches!(
-                    template.commit,
+                    template.commit(),
                     fsl_semantics::check::CheckedCommit::Node(_)
                 ) && commit_position.is_none()
                 {
@@ -3170,7 +3433,7 @@ fn compensation_registration_obligations(
             obligations.push(RecordingObligation {
                 publication_key: PublicationKey::new(
                     Subject::Compensation {
-                        effect: protocol.order_keys.subject(template.effect)?,
+                        effect: protocol.order_keys.subject(template.effect())?,
                         template: protocol.order_keys.compensation(template_index)?,
                     },
                     Occurrence::Observed(registration_position),
@@ -3602,7 +3865,7 @@ fn constraint_obligations(
     for body in &protocol.slots.bodies {
         let node = protocol_node_name(protocol, body.node.0);
         for instance in &instances {
-            let path_enabled = control_path_enabled(protocol, document, &node, instance.as_deref());
+            let path_enabled = control_path_enabled(protocol, document, &node, instance.as_ref());
             if path_enabled == Some(false) {
                 continue;
             }
@@ -3647,7 +3910,7 @@ fn constraint_obligations(
                     protocol,
                     document,
                     &body.body,
-                    observation.instance.as_deref(),
+                    observation.instance.as_ref(),
                     &observation.role,
                     observation.role_instance.as_ref(),
                     position,
@@ -3770,7 +4033,9 @@ fn add_fanout_control_obligations(
                 let mut members = BTreeSet::new();
                 if let Some(population) = population {
                     for group in population.iter().filter(|group| {
-                        group.role == *role && population_instance(group) == instance.as_deref()
+                        group.role == *role
+                            && (!on_each
+                                || population_instance(group).as_ref() == instance.as_ref())
                     }) {
                         members.extend(group.members.iter().map(recording_member));
                     }
@@ -3834,14 +4099,16 @@ fn add_fanout_control_obligations(
     Ok(())
 }
 
-fn recording_instances(document: &RecordingDocument) -> BTreeSet<Option<String>> {
+fn recording_instances(document: &RecordingDocument) -> BTreeSet<Option<WorkflowInstanceKey>> {
     let mut instances = document
         .observations
         .iter()
         .map(|observation| observation.instance.clone())
         .collect::<BTreeSet<_>>();
     if instances.is_empty() {
-        instances.insert(None);
+        if let Some(instance) = &document.execution_instance {
+            instances.insert(Some(instance.clone()));
+        }
     }
     instances
 }
@@ -3907,11 +4174,7 @@ fn causal_topological_order(
     let sort_key = |position: usize| {
         let observation = &document.observations[position];
         (
-            observation
-                .instance
-                .as_deref()
-                .unwrap_or_default()
-                .to_owned(),
+            observation.instance.clone(),
             observation.role.clone(),
             observation.node.clone(),
             format!("{:?}", observation.keys),
@@ -4089,7 +4352,7 @@ fn evaluate_body_value<'a>(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     body: impl Into<Body<'a>>,
-    instance: Option<&str>,
+    instance: Option<&WorkflowInstanceKey>,
     role: &str,
     role_instance: Option<&RecordingRoleInstance>,
     before: usize,
@@ -4149,7 +4412,7 @@ fn evaluate_body_value_with_meter<'a>(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     body: impl Into<Body<'a>>,
-    instance: Option<&str>,
+    instance: Option<&WorkflowInstanceKey>,
     role: &str,
     role_instance: Option<&RecordingRoleInstance>,
     before: usize,
@@ -4190,7 +4453,7 @@ fn evaluate_body_value_with_meter<'a>(
             .filter(|position| {
                 let observation = &document.observations[*position];
                 observation.node == node_name
-                    && observation.instance.as_deref() == instance
+                    && observation.instance.as_ref() == instance
                     && binder_role.is_none_or(|owner| observation.role == owner.name)
                     && (!binder_is_replicated
                         || observation.role_instance.as_ref() == binder_role_instance)
@@ -4340,7 +4603,7 @@ fn recording_predicate(
             &protocol,
             &document,
             body,
-            observation.instance.as_deref(),
+            observation.instance.as_ref(),
             &observation.role,
             observation.role_instance.as_ref(),
             position,
@@ -4358,7 +4621,7 @@ fn evaluate_body<'a>(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     body: impl Into<Body<'a>>,
-    instance: Option<&str>,
+    instance: Option<&WorkflowInstanceKey>,
     role: &str,
     role_instance: Option<&RecordingRoleInstance>,
     before: usize,
@@ -4383,7 +4646,7 @@ fn branch_completion(
     document: &RecordingDocument,
     parallel_node: &str,
     branch_node: &str,
-    instance: Option<&str>,
+    instance: Option<&WorkflowInstanceKey>,
 ) -> Option<bool> {
     let premise_instance = protocol.on_each.then_some(instance).flatten();
     let fanout_roles = protocol
@@ -4404,7 +4667,7 @@ fn branch_completion(
     if fanout_roles.is_empty() {
         return Some(document.closure.premises.iter().any(|premise| {
             premise.kind == RecordingPremiseKind::Branch
-                && premise.instance.as_deref() == premise_instance
+                && premise.instance.as_ref() == premise_instance
                 && premise.node == branch_node
                 && premise.role_instance.is_none()
         }));
@@ -4412,7 +4675,7 @@ fn branch_completion(
 
     let mut members = BTreeSet::new();
     for observation in document.observations.iter().filter(|observation| {
-        observation.instance.as_deref() == instance
+        observation.instance.as_ref() == instance
             && fanout_roles.contains(observation.role.as_str())
             && observation.node.starts_with(&format!("{parallel_node}::"))
     }) {
@@ -4428,7 +4691,7 @@ fn branch_completion(
     Some(members.iter().all(|role_instance| {
         document.closure.premises.iter().any(|premise| {
             premise.kind == RecordingPremiseKind::Branch
-                && premise.instance.as_deref() == premise_instance
+                && premise.instance.as_ref() == premise_instance
                 && premise.node == branch_node
                 && premise.role_instance.as_ref() == Some(role_instance)
         })
@@ -5263,7 +5526,7 @@ fn repeat_control_verdict(
     document: &RecordingDocument,
     control: &fsl_semantics::check::CheckedControl,
     maximum: Option<u64>,
-    instance: &Option<String>,
+    instance: &Option<WorkflowInstanceKey>,
 ) -> (RecordingVerdict, Option<RecordingCause>, Vec<usize>) {
     let pending = || (RecordingVerdict::Pending, None, Vec::new());
     let Some(body_id) = control.children.first() else {
@@ -5634,7 +5897,7 @@ fn control_path_enabled(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     node_name: &str,
-    instance: Option<&str>,
+    instance: Option<&WorkflowInstanceKey>,
 ) -> Option<bool> {
     let target =
         protocol.controls.controls.iter().find(|control| {
@@ -5661,7 +5924,7 @@ fn control_path_enabled(
             .iter()
             .filter(|observation| {
                 observation.kind == ObservationKind::Case
-                    && observation.instance.as_deref() == instance
+                    && observation.instance.as_ref() == instance
                     && observation.node.starts_with(&format!("{choice_name}::"))
             })
             .collect::<Vec<_>>();
@@ -5802,6 +6065,42 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    #[trace("FSpec-FR-520-AC-22", "FSpec-FR-287-AC-1", "FSpec-FR-287-AC-6")]
+    fn workflow_key_members_are_closed_nonnull_and_duplicate_rejecting() {
+        let key = serde_json::json!({
+            "authority":"recording-test", "kind":"workflow-instance", "identity":[0,255,128]
+        });
+        let document = serde_json::json!({
+            "format":FORMAT, "protocol":"P", "execution_instance":key,
+            "observations":[{"kind":"event", "node":"P::Ready", "role":"r", "instance":key}],
+            "local_order":{"r":[0]}, "correlations":[], "closure":{"state":"open", "premises":[]}
+        });
+        let admitted: RecordingDocument = serde_json::from_value(document.clone()).unwrap();
+        assert_eq!(
+            admitted.execution_instance.as_ref().unwrap().identity(),
+            &[0, 255, 128]
+        );
+        for bad in [
+            serde_json::Value::Null,
+            serde_json::json!("w-1"),
+            serde_json::json!({"authority":"recording-test", "kind":"workflow-instance", "identity":[]}),
+            serde_json::json!({"authority":"recording-test", "kind":"workflow-instance", "identity":[0], "ordinal":0}),
+        ] {
+            let mut header = document.clone();
+            header["execution_instance"] = bad.clone();
+            assert!(serde_json::from_value::<RecordingDocument>(header).is_err());
+            let mut observation = document.clone();
+            observation["observations"][0]["instance"] = bad;
+            assert!(serde_json::from_value::<RecordingDocument>(observation).is_err());
+        }
+        let duplicate = document.to_string().replace(
+            "\"identity\":[0,255,128]",
+            "\"identity\":[0,255,128],\"identity\":[1]",
+        );
+        assert!(serde_json::from_str::<RecordingDocument>(&duplicate).is_err());
+    }
+
     /// FR-896-AC-6: a refusal of the prefix of `k` observations stops the
     /// incremental assessment and is reported with that `k`.
     #[trace("TC-2531", "FR-896-AC-6")]
@@ -5809,14 +6108,18 @@ mod tests {
     fn a_refused_prefix_is_reported_with_its_index() {
         let recording = serde_json::json!({
             "format": "filament.protocol-recording/1", "protocol": "P",
-            "observations": [{"node": "a"}, {"node": "b"}, {"node": "c"}],
+            "observations": [
+                {"kind":"event", "node": "a", "role":"r"},
+                {"kind":"event", "node": "b", "role":"r"},
+                {"kind":"event", "node": "c", "role":"r"}
+            ],
             "local_order": {}, "correlations": [],
             "closure": {"state": "closed", "premises": []}
         })
         .to_string();
         for refused_at in 1..=3 {
             let seen = std::cell::Cell::new(0);
-            let refusal = assess_prefixes(recording.as_bytes(), |prefix| {
+            let refusal = assess_prefixes(recording.as_bytes(), |prefix, _, _| {
                 seen.set(prefix["observations"].as_array().map_or(0, Vec::len));
                 if seen.get() == refused_at {
                     Err(RecordingRefusal::new("invalid-value", "refused", None))
@@ -6212,6 +6515,7 @@ mod walk_tests {
             on_each: false,
             obligations: Obligations {
                 compensations: Vec::new(),
+                package: None,
             },
             controls: CheckedControlTree { controls },
             roles: Vec::new(),

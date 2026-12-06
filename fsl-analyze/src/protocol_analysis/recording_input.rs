@@ -66,6 +66,10 @@ pub(super) enum Ordering<'a> {
         binder: check::CheckedBinder,
         key: Body<'a>,
     },
+    PackageFifo {
+        binder: fsl_package::CheckedNodeId,
+        key: ProtocolSlot,
+    },
 }
 
 pub(super) struct Channel<'a> {
@@ -82,7 +86,99 @@ pub(super) struct Role {
 }
 
 pub(super) struct Obligations<'a> {
-    pub compensations: Vec<&'a check::CheckedCompensation>,
+    pub compensations: Vec<Compensation<'a>>,
+    pub package: Option<Box<PackageProtocolProgram<'a>>>,
+}
+
+pub(super) enum Compensation<'a> {
+    Source(&'a check::CheckedCompensation),
+    Package {
+        index: usize,
+        effect: ProtocolNodeId,
+        commit: check::CheckedCommit,
+        clock: &'a str,
+        within: check::CheckedDeadline,
+    },
+}
+
+impl Compensation<'_> {
+    pub fn name<'view>(
+        &'view self,
+        obligations: &'view Obligations<'_>,
+    ) -> Result<&'view str, RecordingRefusal> {
+        match self {
+            Self::Source(value) => Ok(&value.name),
+            Self::Package { index, .. } => obligations
+                .package
+                .as_ref()
+                .and_then(|program| program.recording_template_name(*index))
+                .ok_or_else(missing_key),
+        }
+    }
+
+    pub fn effect(&self) -> ProtocolNodeId {
+        match self {
+            Self::Source(value) => value.effect,
+            Self::Package { effect, .. } => *effect,
+        }
+    }
+    pub fn clock(&self) -> &str {
+        match self {
+            Self::Source(value) => &value.clock,
+            Self::Package { clock, .. } => clock,
+        }
+    }
+    pub fn within(&self) -> check::CheckedDeadline {
+        match self {
+            Self::Source(value) => value.within,
+            Self::Package { within, .. } => *within,
+        }
+    }
+    pub fn commit(&self) -> check::CheckedCommit {
+        match self {
+            Self::Source(value) => value.commit.clone(),
+            Self::Package { commit, .. } => commit.clone(),
+        }
+    }
+    pub fn maximum_attempts(&self, obligations: &Obligations<'_>) -> Option<u64> {
+        match self {
+            Self::Source(value) => Some(value.maximum_attempts),
+            Self::Package { index, .. } => obligations
+                .package
+                .as_ref()?
+                .recording_template_attempts(*index),
+        }
+    }
+}
+
+pub(super) enum Await<'a> {
+    Source(&'a check::CheckedAwait),
+    Package {
+        node: ProtocolNodeId,
+        clock: &'a str,
+        within: check::CheckedDeadline,
+    },
+}
+
+impl Await<'_> {
+    pub fn node(&self) -> ProtocolNodeId {
+        match self {
+            Self::Source(value) => value.node,
+            Self::Package { node, .. } => *node,
+        }
+    }
+    pub fn clock(&self) -> &str {
+        match self {
+            Self::Source(value) => &value.clock,
+            Self::Package { clock, .. } => clock,
+        }
+    }
+    pub fn within(&self) -> check::CheckedDeadline {
+        match self {
+            Self::Source(value) => value.within,
+            Self::Package { within, .. } => *within,
+        }
+    }
 }
 
 /// Checked identities retained before local facade handles are assigned.
@@ -288,7 +384,7 @@ pub(super) struct Protocol<'a> {
     pub slots: Slots<'a>,
     pub channels: Vec<Channel<'a>>,
     pub requirements: Vec<&'a check::CheckedRequirement>,
-    pub awaits: Vec<&'a check::CheckedAwait>,
+    pub awaits: Vec<Await<'a>>,
     pub parallels: Vec<&'a check::CheckedParallel>,
 }
 
@@ -306,7 +402,13 @@ impl<'a> Protocol<'a> {
                 check::CheckedActivation::OnEach { .. }
             ),
             obligations: Obligations {
-                compensations: source.obligations.compensations.iter().collect(),
+                compensations: source
+                    .obligations
+                    .compensations
+                    .iter()
+                    .map(Compensation::Source)
+                    .collect(),
+                package: None,
             },
             controls: source.controls.clone(),
             roles: source
@@ -369,7 +471,7 @@ impl<'a> Protocol<'a> {
                 })
                 .collect(),
             requirements: source.requirements.iter().collect(),
-            awaits: source.awaits.iter().collect(),
+            awaits: source.awaits.iter().map(Await::Source).collect(),
             parallels: source.parallels.iter().collect(),
         })
     }
@@ -775,9 +877,6 @@ impl<'a> Protocol<'a> {
                 order_keys,
                 name: name.to_owned(),
                 on_each: false,
-                obligations: Obligations {
-                    compensations: Vec::new(),
-                },
                 controls: CheckedControlTree { controls },
                 roles: program
                     .roles
@@ -809,6 +908,10 @@ impl<'a> Protocol<'a> {
                 requirements: Vec::new(),
                 awaits: Vec::new(),
                 parallels: Vec::new(),
+                obligations: Obligations {
+                    compensations: Vec::new(),
+                    package: Some(Box::new(program)),
+                },
             }))
         })();
         protocol.transpose()

@@ -4471,6 +4471,17 @@ impl<'a> WorkInputs<'_, 'a> {
             {
                 match item.options.recording.as_ref() {
                     Some(recording_identity) => {
+                        let subject = match item.form.as_ref() {
+                            Some(ItemForm::Temporal(form)) => match crate::protocol_analysis::conformance::recording_subject(
+                                &self.input.input(), &self.binding, &self.limits, form,
+                            ) {
+                                Ok(subject) => subject,
+                                Err(refusal) => return crate::protocol_analysis::conformance::recording_subject_refusal(
+                                    item.request_index, refusal,
+                                ),
+                            },
+                            _ => None,
+                        };
                         let recording = self
                             .binding
                             .snapshots
@@ -4481,6 +4492,9 @@ impl<'a> WorkInputs<'_, 'a> {
                             crate::protocol_analysis::conformance::PackageRecordingRequest {
                                 input: self.input.input(),
                                 selected_protocol: protocol,
+                                subject,
+                                selected_execution_instance: item.options.execution_instance.clone(),
+                                selected_workflow_bindings: item.options.workflow_bindings.clone(),
                                 recording_identity: Some(recording_identity.clone()),
                                 recording,
                                 population: item.options.population.clone(),

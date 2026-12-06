@@ -614,6 +614,25 @@ fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect>
     check_required(members, &shape)?;
     // Step 5.
     check_defined(members, &shape)?;
+    if members.get("kind").and_then(Value::as_str) == Some("global-conformance") {
+        crate::outcome::read_recording_result_entry(entry).map_err(|error| match error {
+            crate::outcome::OutcomeReadError::Recording { cause, pointer, .. } => Defect::new(
+                pointer,
+                match cause {
+                    crate::outcome::RecordingResultCause::MissingMember => {
+                        EntryCause::MissingMember
+                    }
+                    crate::outcome::RecordingResultCause::UnknownMember => {
+                        EntryCause::UnknownMember
+                    }
+                    crate::outcome::RecordingResultCause::InvalidValue => EntryCause::InvalidValue,
+                },
+            ),
+            // This value-only reader constructs only the Recording variant; byte,
+            // schema and accounting errors belong to the enclosing document reader.
+            _ => unreachable!("recording subtree reader returned a document-level error"),
+        })?;
+    }
     // Step 6.
     let certification = if result == ResultValue::Proved {
         Some(read_certification(members, origin)?)
@@ -684,6 +703,9 @@ fn check_defined(members: &Map<String, Value>, shape: &Shape) -> Result<(), Defe
                 && !shape.required.contains(name)
                 && !shape.optional.contains(name)
                 && !shape.one_of.contains(name)
+                && !(members.get("kind").and_then(Value::as_str) == Some("global-conformance")
+                    && crate::outcome::is_recording_result_entry(members)
+                    && crate::outcome::is_recording_result_member(name))
         })
         .collect();
     // Exactly one of a group: the later one in member-name order is the

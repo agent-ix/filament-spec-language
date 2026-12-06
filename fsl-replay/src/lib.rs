@@ -595,6 +595,8 @@ pub use outcome::{
     OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument,
     OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeReadError,
     OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
+    read_recording_result_entry, ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome,
+    RecordingResultCause,
     ProtocolConformanceOutput, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
     ReadCounterexample, ResultLimit, ResultValue, SampledSpelling,
     TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,

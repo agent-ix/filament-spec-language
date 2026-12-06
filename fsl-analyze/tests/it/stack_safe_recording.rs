@@ -26,6 +26,11 @@ use crate::stack_safe_support::{deep_package, on_small_stack};
 
 const DEPTH: usize = 5_000;
 
+fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
+    fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
+        .unwrap()
+}
+
 /// A protocol `Deep` whose run nests `DEPTH` sequences `s0 .. s{DEPTH-1}`
 /// around the event `Ready`, and the qualified name of that event.
 fn deep_protocol() -> (String, String) {
@@ -56,10 +61,10 @@ fn deep_protocol() -> (String, String) {
 fn stack_safe_recording_deep() {
     let (source, node) = deep_protocol();
     let run = json!({
-        "format": "filament.protocol-recording/1",
+        "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
         "protocol": "Deep",
         "observations": [
-            {"kind": "event", "node": node, "role": "w", "instance": "w-1",
+            {"kind": "event", "node": node, "role": "w", "instance": workflow_key(),
              "keys": {}, "record": true}
         ],
         "local_order": {"w": [0]},
@@ -70,7 +75,8 @@ fn stack_safe_recording_deep() {
     .into_bytes();
     let assessed = on_small_stack(move || {
         let package = deep_package(crate::litmus::PROTOCOL_PROFILE, source, DEPTH);
-        assess_recording(&package, &run).expect("the deep recording is readable")
+        assess_recording(&package, &run, Some(&workflow_key()), None)
+            .expect("the deep recording is readable")
     });
     assert!(
         assessed.obligations.iter().any(|entry| {
