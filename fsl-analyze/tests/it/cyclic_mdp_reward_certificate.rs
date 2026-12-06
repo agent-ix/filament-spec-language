@@ -26,6 +26,16 @@ pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Mode
         initial:serde_json::json!({"phase":{"integer":initial.to_string()}}),
     }
 }
+
+fn assert_cancelled<T: std::fmt::Debug>(
+    result: Result<T, ProbabilityDocumentError>,
+    expected: CancelCause,
+) {
+    let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
+        panic!("expected cancellation {expected:?}, got {result:?}");
+    };
+    assert_eq!(actual, expected);
+}
 #[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45", "FSpec-FR-412-AC-45")]
 #[test]
 fn native_mixed_infinity_exact_minimum_is_certified() {
@@ -117,18 +127,14 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "{phase:?}");
-            assert_eq!(
-                stopped,
-                Err(ProbabilityDocumentError::Cancelled(cause)),
-                "{phase:?}"
-            );
+            assert_cancelled(stopped, cause);
         }
     }
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    assert_eq!(
+    assert_cancelled(
         subject.check_document(claims, &item, &bytes, limits(), &cancel),
-        Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
+        CancelCause::Requested,
     );
     for which in 0..7 {
         let mut bound = limits();
