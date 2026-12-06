@@ -150,10 +150,10 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
     let letters = model
         .clause_letters(&case.checked.graph().temporal_clauses()[0])
         .expect("the clause has letters");
-    assert_eq!(
+    assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate),
         fsl_replay::TemporalCertificateCheck::Accepted,
-    );
+    ));
     let value = case.record("Charge", &letters, &outcome).value;
     assert!(
         matches!(
@@ -193,10 +193,10 @@ fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null(
     let check = |certificate: &fsl_replay::ClosureCertificate| {
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate)
     };
-    assert_eq!(
+    assert!(matches!(
         check(&certificate),
         fsl_replay::TemporalCertificateCheck::Accepted
-    );
+    ));
     let mut live_value = None;
     let mut removed = Vec::new();
     for (index, state) in certificate.states.iter().enumerate() {
@@ -312,10 +312,10 @@ fn fr_338_ac_27_valid_capture_vectors_allow_unreached_superset_states() {
     let letters = model
         .clause_letters(&case.checked.graph().temporal_clauses()[0])
         .expect("letters");
-    assert_eq!(
+    assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, &certificate),
         fsl_replay::TemporalCertificateCheck::Accepted
-    );
+    ));
 }
 
 /// The pre-capture TP-1 state spelling is a golden byte contract. The
