@@ -2299,7 +2299,7 @@ impl TerminalRecord {
     /// use fsl_foundation::BackendId;
     /// use fsl_replay::{ReplayResult, RequestIndex, TerminalRecord};
     ///
-    /// # let replay: &ReplayResult = unimplemented!();
+    /// # let replay: ReplayResult = unimplemented!();
     /// let _ = TerminalRecord::new(
     ///     RequestIndex::new(0),
     ///     BackendId::new("backend"),
