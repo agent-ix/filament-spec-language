@@ -204,6 +204,7 @@ struct DeclaringCase {
 }
 
 impl ProtocolOrderKeys {
+    #[implements("FSpec-FR-737-AC-13", "FR-895-AC-62")]
     pub fn compensation_subjects(&self) -> &BTreeMap<usize, NodeKey> {
         &self.compensations
     }

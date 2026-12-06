@@ -269,6 +269,7 @@ fn replay_identity(observation: &Observation) -> Option<(&'static str, &Value)> 
 }
 
 /// Equal complete-key facts alone nominate replay; the native match still proves its action.
+#[implements("FSpec-FR-737-AC-14")]
 fn replay(left: &Observation, right: &Observation) -> bool {
     left.kind == right.kind
         && left.instance == right.instance
@@ -283,6 +284,7 @@ fn replay(left: &Observation, right: &Observation) -> bool {
         && first_difference(left, right).is_none()
 }
 
+#[implements("FSpec-FR-737-AC-7")]
 fn atomic_candidate(
     left: usize,
     right: usize,
@@ -429,6 +431,7 @@ pub(super) fn preserve_causality(
 }
 
 /// First unequal admitted binding member in FR-737's declared diagnostic order.
+#[implements("FSpec-FR-737-AC-14")]
 pub(super) fn first_difference(left: &Observation, right: &Observation) -> Option<String> {
     for (name, differs) in [
         ("kind", left.kind != right.kind),
@@ -979,6 +982,12 @@ pub(super) fn metadata_reserve<T>(
 }
 
 /// Raw declaration identity is admitted before any row or native evidence phase.
+#[implements(
+    "FSpec-FR-737-AC-13",
+    "FSpec-FR-737-AC-14",
+    "FR-895-AC-62",
+    "FR-895-AC-63"
+)]
 pub(super) fn admit_definitions(
     protocol: &super::CheckedProtocol<'_>,
     document: &mut super::RecordingDocument<'_>,
@@ -1637,6 +1646,7 @@ fn summary(outcome: &str) -> Option<fsl_replay::ConformanceRecoveryOutcome> {
     }
 }
 
+#[implements("FSpec-FR-737-AC-11")]
 fn original_definition<'a, M: MemoryModel>(
     prefix: &NativeProtocolPrefixView<'_, M>,
     protocol: &'a super::CheckedProtocol<'_>,
@@ -2487,6 +2497,7 @@ fn native_control_node<M: MemoryModel>(
         ))
 }
 
+#[implements("FR-895-AC-63")]
 fn node_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &NativeProtocolPrefixView<'_, M>,

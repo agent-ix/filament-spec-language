@@ -1919,6 +1919,7 @@ fn assess_with_input_retained<'a>(
     )
 }
 
+#[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
 fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: &str,
@@ -1980,6 +1981,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
     )
 }
 
+#[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
 fn assess_with_input_retained_by<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
@@ -2074,6 +2076,7 @@ fn assess_with_input_retained_by<'a>(
 
 #[implements("FR-990-AC-12")]
 #[implements("FR-895-AC-58")]
+#[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
 fn assess_admitted_input<'tables>(
     package: &CheckedPackage<'_, '_>,
     protocol: &CheckedProtocol<'_>,
@@ -2261,6 +2264,7 @@ fn assess_admitted_input<'tables>(
 /// scope exceeds one of its request limits.
 #[implements("FR-059-AC-11")]
 #[implements("FR-636-AC-12")]
+#[implements("FSpec-FR-737-AC-14")]
 fn check_recording_compensation_limits(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument,
@@ -3199,6 +3203,7 @@ fn validate_correlations(document: &RecordingDocument) -> Result<(), RecordingRe
 
 #[implements("FR-895-AC-47")]
 #[implements("FR-895-AC-53")]
+#[implements("FSpec-FR-737-AC-14", "FR-895-AC-62")]
 fn validate_identities(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument,
@@ -4077,6 +4082,7 @@ fn control_obligations(
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-13")]
 #[implements("FR-895-AC-52")]
+#[implements("FR-895-AC-62")]
 fn compensation_window_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -4243,6 +4249,7 @@ fn await_window_obligations(
 #[implements("FSpec-FR-059-AC-10")]
 #[implements("FR-895-AC-51")]
 #[implements("FR-990-AC-17")]
+#[implements("FR-895-AC-62")]
 fn compensation_registration_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
