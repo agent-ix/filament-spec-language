@@ -28,6 +28,7 @@ use crate::witness::{CanonicalAssignment, ReplaySource};
 use filament_exact::{Identifier, Origin, Role, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::source::{Source, SourceLabel};
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};
@@ -79,6 +80,8 @@ pub struct PluginReplayContext {
     source_invocation: crate::InvocationDocumentRef,
     /// The invocation identity independently selected by the replay product.
     invocation: crate::InvocationDocumentRef,
+    /// The independently selected observation used to root function parameter paths.
+    observation: ObservationIdentity,
 }
 
 /// The reference a replay request names `source` by: its two FR-001 labels
@@ -104,6 +107,7 @@ impl PluginReplayContext {
         limits: CallerLimits,
         source_invocation: crate::InvocationDocumentRef,
         invocation: crate::InvocationDocumentRef,
+        observation: ObservationIdentity,
     ) -> Self {
         let graph = checked.package().graph();
         let functions = (0..)
@@ -178,6 +182,7 @@ impl PluginReplayContext {
             accounting_limits: limits.accounting.0,
             source_invocation,
             invocation,
+            observation,
         }
     }
 
@@ -301,6 +306,7 @@ impl PluginReplayContext {
             ),
             source: ReplaySource::Input(assignments),
             invocation: Some(self.invocation.clone()),
+            observation: Some(self.observation.clone()),
             source_invocation: Some(self.source_invocation.clone()),
             obligation_identity: obligation.clone(),
             backend: plugin.as_str().to_owned(),

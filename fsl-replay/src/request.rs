@@ -26,6 +26,7 @@ use crate::target::{
 use crate::witness::ReplaySource;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use filament_semantic_value::value_path::InvocationDocumentRef;
+use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::BackendId;
 use fsl_foundation::Code;
 use fsl_foundation::{AccountingSetting, Setting, SettingName};
@@ -483,6 +484,7 @@ pub struct ReplayRequest {
     source: ReplaySource,
     source_invocation: Option<InvocationDocumentRef>,
     invocation: Option<InvocationDocumentRef>,
+    observation: Option<ObservationIdentity>,
     /// The `validated-witness` certificate supplied with a hybrid replay.
     hybrid_certificate: Option<serde_json::Value>,
     profile_selections: Vec<ProfileSelection>,
@@ -647,6 +649,10 @@ impl ReplayRequest {
     pub fn invocation(&self) -> Option<&InvocationDocumentRef> {
         self.invocation.as_ref()
     }
+    /// The independently selected observation identity for function parameter paths (FSpec FR-207).
+    pub fn observation(&self) -> Option<&ObservationIdentity> {
+        self.observation.as_ref()
+    }
     /// The source-keyed byte provision. The only way to reach a
     /// recompilation input's bytes (FR-071-AC-2).
     pub fn byte_provision(&self) -> &ByteProvision {
@@ -703,6 +709,8 @@ pub struct ReplayRequestWire {
     /// (FSpec FR-323). It is required for every function target, including
     /// ClaimFree, and forbidden for other target kinds.
     pub invocation: Option<InvocationDocumentRef>,
+    /// The caller-selected observation identity for a function replay target (FSpec FR-207).
+    pub observation: Option<ObservationIdentity>,
     /// The independently selected invocation identity carried by a
     /// Witness/Input source; it must equal `invocation`. ClaimFree has no
     /// source invocation member.
@@ -870,12 +878,25 @@ pub enum ReplayRequestRefusal {
         /// The request member refusal category.
         cause: InvocationIdentityCause,
     },
+    /// A function request must carry an observation identity selected by its
+    /// source metadata; this wire source currently exposes no such metadata.
+    /// Other target kinds cannot carry one (FSpec FR-207).
+    #[error(
+        "invalid_runtime_input/{cause_name} at {pointer}: function observation cannot be bound to source metadata",
+        cause_name = .cause.as_str()
+    )]
+    ObservationIdentity {
+        /// The exact member whose presence or value is refused.
+        pointer: &'static str,
+        /// The request member refusal category.
+        cause: InvocationIdentityCause,
+    },
     /// The encoded request exceeds the configured reader bound.
     #[error(transparent)]
     BoundExceeded(#[from] BoundExceeded),
 }
 
-/// Why a function invocation identity member is refused.
+/// Why a function invocation or observation identity member is refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InvocationIdentityCause {
     /// A required invocation reference is absent.
@@ -884,6 +905,8 @@ pub enum InvocationIdentityCause {
     Invalid,
     /// A non-function target carries an invocation reference.
     Unknown,
+    /// The source does not expose an independently selected observation.
+    SourceUnavailable,
 }
 
 impl InvocationIdentityCause {
@@ -893,6 +916,7 @@ impl InvocationIdentityCause {
             Self::Missing => "missing-member",
             Self::Invalid => "invalid-value",
             Self::Unknown => "unknown-member",
+            Self::SourceUnavailable => "invalid-value",
         }
     }
 }
@@ -1012,7 +1036,9 @@ impl ReplayRequestRefusal {
             | Self::UnexpectedCertificate
             | Self::InvalidCertificateType
             | Self::UnexpectedModelGraphTarget { .. } => Code::InvalidRuntimeInput,
-            Self::InvocationIdentity { .. } => Code::InvalidRuntimeInput,
+            Self::InvocationIdentity { .. } | Self::ObservationIdentity { .. } => {
+                Code::InvalidRuntimeInput
+            }
             Self::BoundExceeded(_) => Code::StageLimitExceeded,
         }
     }
@@ -1033,6 +1059,7 @@ impl ReplayRequestRefusal {
             Self::InvalidCertificateType => Some("invalid-value"),
             Self::IncompleteByteProvision { .. } => Some("missing-selection"),
             Self::InvocationIdentity { cause, .. } => Some(cause.as_str()),
+            Self::ObservationIdentity { cause, .. } => Some(cause.as_str()),
             _ => None,
         }
     }
@@ -1057,6 +1084,7 @@ impl ReplayRequestRefusal {
                 Some(member.map_or("/replay", TargetMember::pointer))
             }
             Self::InvocationIdentity { pointer, .. } => Some(pointer),
+            Self::ObservationIdentity { pointer, .. } => Some(pointer),
             _ => None,
         }
     }
@@ -1127,6 +1155,10 @@ fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
         add(reference.identity.len());
         add(reference.revision_namespace.len());
         add(reference.revision.len());
+    }
+    if let Some(observation) = &wire.observation {
+        add(observation.authority.len());
+        add(observation.identity.len());
     }
     add(wire.source.measured_bytes());
     if let Some(environment) = &wire.object_environment {
@@ -1234,6 +1266,7 @@ impl ReplayRequest {
         let (replay_target, over) = if model_subject_target.is_some() {
             if wire.replay_target != RequestTargetWire::default()
                 || wire.invocation.is_some()
+                || wire.observation.is_some()
                 || wire.source_invocation.is_some()
                 || !matches!(&wire.source, ReplaySource::ModelTrace)
             {
@@ -1284,6 +1317,25 @@ impl ReplayRequest {
         let function_target = replay_target
             .as_ref()
             .is_some_and(|target| target.member() == TargetMember::Function);
+        if function_target {
+            let Some(observation) = wire.observation.as_ref() else {
+                return Err(ReplayRequestRefusal::ObservationIdentity {
+                    pointer: "/replay/observation",
+                    cause: InvocationIdentityCause::Missing,
+                });
+            };
+            if observation.authority.is_empty() || observation.identity.is_empty() {
+                return Err(ReplayRequestRefusal::ObservationIdentity {
+                    pointer: "/replay/observation",
+                    cause: InvocationIdentityCause::Invalid,
+                });
+            }
+        } else if wire.observation.is_some() {
+            return Err(ReplayRequestRefusal::ObservationIdentity {
+                pointer: "/replay/observation",
+                cause: InvocationIdentityCause::Unknown,
+            });
+        }
         let source_selects_invocation = matches!(
             &wire.source,
             ReplaySource::Witness(_) | ReplaySource::Input(_)
@@ -1433,6 +1485,7 @@ impl ReplayRequest {
             source: wire.source,
             source_invocation: wire.source_invocation,
             invocation: wire.invocation,
+            observation: wire.observation,
             hybrid_certificate: wire.certificate,
             profile_selections: wire.profile_selections,
             obligation_identity: wire.obligation_identity.clone(),
@@ -1485,6 +1538,7 @@ impl ReplayRequest {
             replay_target,
             source: self.source.clone(),
             invocation: self.invocation.clone(),
+            observation: self.observation.clone(),
             source_invocation: self.source_invocation.clone(),
             certificate: self.hybrid_certificate.clone(),
             obligation_identity: self.obligation_identity.clone(),
@@ -1624,6 +1678,10 @@ mod tests {
                 value: crate::witness::WitnessValue::Integer(42),
             }]),
             invocation: Some(crate::test_invocation_ref()),
+            observation: Some(ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "request-test-observation".to_owned(),
+            }),
             source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
             backend: "kani-backend-1".to_owned(),
@@ -1636,6 +1694,40 @@ mod tests {
             byte_provision: vec![("registry".to_owned(), "pkg-a".to_owned(), source_bytes)],
             documents: vec![],
         }
+    }
+
+    #[trace("FR-071-AC-7")]
+    #[test]
+    fn measured_request_size_counts_both_observation_labels() {
+        let mut without_observation = wire(1);
+        without_observation.observation = None;
+        let base = measured_encoded_bytes(&without_observation);
+
+        let authority = "observation-authority".to_owned();
+        let identity = "observation-identity".to_owned();
+        let mut with_observation = without_observation;
+        with_observation.observation = Some(ObservationIdentity {
+            authority: authority.clone(),
+            identity: identity.clone(),
+        });
+
+        let measured = measured_encoded_bytes(&with_observation);
+        assert_eq!(
+            measured,
+            base.saturating_add(authority.len())
+                .saturating_add(identity.len())
+        );
+
+        let bound = u64::try_from(measured - 1).expect("fixture size fits the configured bound");
+        let actual = u128::try_from(measured).expect("fixture size fits the measured count");
+        let Err(ReplayRequestRefusal::BoundExceeded(refusal)) = ReplayRequest::decode(
+            with_observation,
+            ReplayLimits::default().with_input_bytes(bound),
+        ) else {
+            panic!("both observation labels put the request over its input-byte bound");
+        };
+        assert_eq!(refusal.bound, bound);
+        assert_eq!(refusal.actual, actual);
     }
 
     #[trace("FR-071-AC-33", "FSpec-FR-323-AC-50")]

@@ -786,6 +786,10 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .is_some()
             .then(|| invocation.cloned())
             .flatten(),
+        // The source wire arm carries no independently selected observation.
+        // Leave this absent so decode refuses function replay before evaluation;
+        // invocation identity cannot stand in for observation identity.
+        observation: None,
         source_invocation: shape
             .members
             .function
@@ -850,6 +854,7 @@ pub(super) fn request_and_envelope_model_subject<
         replay_target: RequestTargetWire::default(),
         source: ReplaySource::ModelTrace,
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: identity.clone(),
         backend: backend.to_owned(),
@@ -1001,6 +1006,8 @@ pub(crate) fn replay_protocol_over(
             .is_some()
             .then(|| inputs.invocation.cloned())
             .flatten(),
+        // FR-197's source arm has no observation metadata to bind here.
+        observation: None,
         source_invocation: members
             .function
             .is_some()
@@ -2096,7 +2103,14 @@ mod tests {
     /// Read the actual package produced at Source replay's emission seam. An
     /// untimed replay outcome alone cannot detect a substituted clock authority.
     #[trace("TC-2958", "FR-517-AC-33")]
-    #[trace("TC-185", "FR-071-AC-33", "FSpec-FR-323-AC-50", "FSpec-FR-207-AC-13")]
+    #[trace(
+        "TC-185",
+        "FR-071-AC-33",
+        "FSpec-FR-323-AC-50",
+        "FSpec-FR-207-AC-13",
+        "FSpec-FR-323-AC-51",
+        "FSpec-FR-207-AC-14"
+    )]
     #[test]
     fn replay_wire_preserves_invocation_and_supplied_await_clock_authority() {
         use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
@@ -2237,6 +2251,10 @@ protocol Flow using p over (input: M::Widget) on origin {
         .expect("the Source replay request emits its actual package");
         assert_eq!(wire.invocation.as_ref(), Some(&invocation));
         assert_eq!(wire.source_invocation.as_ref(), Some(&invocation));
+        assert!(
+            wire.observation.is_none(),
+            "analyze cannot derive source observation from the invocation reference"
+        );
         let bytes = wire.package.bytes();
         let admitted = fsl_package::admit_checked_package(
             bytes,

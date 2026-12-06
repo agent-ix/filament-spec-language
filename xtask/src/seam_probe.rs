@@ -175,6 +175,7 @@ pub struct SeamLocation {
 /// category (see the note above `checked_in_locations`'s
 /// `ProtocolClauseSnapshot::catalog_code` entry) -- `CheckCause::code` is
 /// what actually closes it.
+#[implements("FR-063-AC-6")]
 pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
     [
         SeamLocation {
@@ -237,7 +238,7 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
         },
         SeamLocation {
             file: "fsl-replay/src/execute.rs".to_owned(),
-            item: "replay_with_cancel_temporal_selections_and_counter".to_owned(),
+            item: "replay_function".to_owned(),
         },
         // FR-100: `fsl_replay::spine::run`'s own seam over
         // `FamilyOutcome`, mirroring `execute::replay`'s above.

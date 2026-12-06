@@ -1716,6 +1716,7 @@ fn tc_907_the_composite_entry_refuses_a_non_function_target() {
             .try_into()
             .expect("the fixture replay target is external");
         wire.invocation = None;
+        wire.observation = None;
         wire.source_invocation = None;
         let (left, right) = (unit.q(1, &[2]), unit.q(1, &[3]));
         let report = replay_composite_parity_with_input(

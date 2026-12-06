@@ -10,6 +10,7 @@
 //! [`crate::spine`] (FR-060 T12-A).
 
 use filament_exact::Cancel;
+use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_semantics::library::LibraryName;
@@ -303,6 +304,7 @@ pub fn run_with_replay_context(
     limits: CallerLimits,
     source_invocation: crate::InvocationDocumentRef,
     invocation: crate::InvocationDocumentRef,
+    observation: ObservationIdentity,
     call: &Call,
     objects: &ObjectEnvironment,
     cancel: &Cancel,
@@ -319,6 +321,7 @@ pub fn run_with_replay_context(
         limits,
         source_invocation,
         invocation,
+        observation,
         call,
         objects,
         cancel,
@@ -341,6 +344,7 @@ fn run_with_replay_context_using_allocator(
     limits: CallerLimits,
     source_invocation: crate::InvocationDocumentRef,
     invocation: crate::InvocationDocumentRef,
+    observation: ObservationIdentity,
     call: &Call,
     objects: &ObjectEnvironment,
     cancel: &Cancel,
@@ -374,6 +378,7 @@ fn run_with_replay_context_using_allocator(
                 limits,
                 source_invocation,
                 invocation,
+                observation,
             );
             Ok((members, context, package_id))
         },
@@ -446,6 +451,10 @@ mod tests {
             limits,
             crate::test_invocation_ref(),
             crate::test_invocation_ref(),
+            ObservationIdentity {
+                authority: "fixture".to_owned(),
+                identity: "selected-observation".to_owned(),
+            },
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
@@ -512,6 +521,10 @@ mod tests {
             limits,
             crate::test_invocation_ref(),
             crate::test_invocation_ref(),
+            ObservationIdentity {
+                authority: "fixture".to_owned(),
+                identity: "selected-observation".to_owned(),
+            },
         );
         let package_id = PackageId::from_checked_package(checked.package());
         let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
@@ -678,6 +691,10 @@ mod tests {
             CallerLimits::default(),
             crate::test_invocation_ref(),
             crate::test_invocation_ref(),
+            ObservationIdentity {
+                authority: "fixture".to_owned(),
+                identity: "selected-observation".to_owned(),
+            },
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
@@ -856,6 +873,10 @@ mod tests {
             CallerLimits::default(),
             crate::test_invocation_ref(),
             crate::test_invocation_ref(),
+            ObservationIdentity {
+                authority: "fixture".to_owned(),
+                identity: "selected-observation".to_owned(),
+            },
         );
         let theirs = oracle
             .request(member.occurrence(), &bounds, &plugin(), input(parameter, x))

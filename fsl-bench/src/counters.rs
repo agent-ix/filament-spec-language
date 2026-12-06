@@ -127,7 +127,7 @@ pub fn fingerprint(world: &World, atom_evaluations: u64) -> Result<Counters, Axi
     };
     let mut seen = BTreeSet::new();
     let mut pending = VecDeque::new();
-    for state in system.initial() {
+    for state in system.try_initial().map_err(fail)? {
         visit(&system, state, &mut seen, &mut pending, &mut counters)?;
     }
     while let Some(state) = pending.pop_front() {

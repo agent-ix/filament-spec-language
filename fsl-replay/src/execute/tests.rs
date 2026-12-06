@@ -20,7 +20,9 @@ use crate::request::StateEnvironment;
 use crate::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
 use crate::spine::{compose, ComposedUnit, SpineLimits, SpineStage};
-use crate::witness::{CanonicalAssignment, Witness, WitnessValue};
+use crate::witness::{
+    CanonicalAssignment, Witness, WitnessBinding, WitnessValue, WitnessValueType,
+};
 
 fn replay(wire: ReplayRequestWire, limits: ReplayLimits) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
@@ -536,6 +538,10 @@ fn request(
         ),
         source,
         invocation: Some(crate::test_invocation_ref()),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "execute-test-observation".to_owned(),
+        }),
         source_invocation,
         obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
@@ -833,7 +839,7 @@ fn static_subject_is_stable_across_replay_runtime_variants() {
     for wire in [first, make_wire(3, 5, 4, "backend-b")] {
         let before = static_subject_after_recompile(wire.clone());
         assert_eq!(initial, before);
-        replay(wire.clone(), ReplayLimits::default()).expect("runtime variant replays");
+        assert_public_replay_refuses_before_parse(|| replay(wire.clone(), ReplayLimits::default()));
         let after = static_subject_after_recompile(wire);
         assert_eq!(initial, after);
         assert!(initial.differences(&after).is_empty());
@@ -870,43 +876,119 @@ fn small(x: i64) -> ReplayRequestWire {
     )
 }
 
-/// FR-207-AC-13: the executor's parameter path uses the product-selected
-/// invocation reference, not a function or object-environment identity.
-#[trace("FSpec-TC-429", "FSpec-FR-207-AC-13", "FR-071-AC-33")]
-#[test]
-fn function_replay_parameter_path_uses_the_selected_invocation_document() {
-    let wire = small(7);
-    let expected = wire.invocation.clone().expect("function invocation ref");
-    let result = replay(wire, ReplayLimits::default()).expect("function replay succeeds");
-    let paths = result.function_parameter_paths();
-    assert_eq!(paths.len(), 1);
-    assert_eq!(
-        paths[0].observation,
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: expected.authority.clone(),
-            identity: expected.identity.clone(),
-        }
-    );
-    assert_eq!(
-        paths[0].subject,
-        ValuePathSubject::Invocation {
-            invocation: InvocationIdentity::Document(expected),
-            binding: InvocationBinding::Parameter("x".to_owned()),
-        }
-    );
-    assert!(paths[0].steps.is_empty());
+fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -> ReplayRefusal {
+    let refusal = replay(wire, ReplayLimits::default())
+        .expect_err("the source does not select an observation identity");
+    assert!(matches!(
+        &refusal,
+        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+        })
+    ));
+    assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
+    assert_eq!(refusal.cause(), Some("invalid-value"));
+    assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+    refusal
 }
 
-fn assert_public_replay_uses_noop_counter(
+fn recompile_wire(wire: ReplayRequestWire) -> Result<(), ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    let replay_limits = ReplayLimits::default();
+    let request =
+        crate::ReplayRequest::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+    let caller = super::request_limits(
+        request.stage_limits(),
+        request.accounting_limits(),
+        replay_limits,
+    )?;
+    super::recompile(&request, &packages, &caller).map(|_| ())
+}
+
+/// Exercise function semantics below the public source-authentication gate.
+/// The public refusal and zero-parse controls remain separate tests.
+fn replay_function_control(
+    wire: ReplayRequestWire,
+    replay_limits: ReplayLimits,
+) -> Result<ReplayResult, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let (function, owner) = super::declared_function_target(&request, ReplayEntry::Replay)?;
+    let caller = super::request_limits(
+        request.stage_limits(),
+        request.accounting_limits(),
+        replay_limits,
+    )?;
+    let compiled = super::recompile(&request, &packages, &caller)?;
+    super::replay_function(
+        &request,
+        &compiled,
+        &caller,
+        function,
+        owner,
+        &filament_exact::Cancel::new(),
+    )
+}
+
+/// A lower-level control for function selection and argument joining. It
+/// deliberately stops before evaluation: FR-197 supplies no source-selected
+/// observation for the public replay boundary to authenticate.
+struct FunctionControl {
+    request: ReplayRequest,
+    compiled: super::Recompiled,
+    claim: super::FunctionClaim,
+    selected: super::Selected,
+}
+
+fn function_control(wire: ReplayRequestWire) -> Result<FunctionControl, ReplayRefusal> {
+    let packages = crate::package_input_for_wire(&wire);
+    let replay_limits = ReplayLimits::default();
+    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let target = request
+        .replay_target()
+        .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
+    let (name, owner) = super::declared_function_target(&request, ReplayEntry::Replay)?;
+    let caller = super::request_limits(
+        request.stage_limits(),
+        request.accounting_limits(),
+        replay_limits,
+    )?;
+    let compiled = super::recompile(&request, &packages, &caller)?;
+    let declaring = compiled.declaring(owner)?;
+    let claim = super::function_claim(declaring, name, target)?;
+    let selected = super::select(declaring, name, claim.kind())?;
+    Ok(FunctionControl {
+        request,
+        compiled,
+        claim,
+        selected,
+    })
+}
+
+fn joined_arguments(control: &FunctionControl) -> Result<Vec<WitnessValue>, ReplayRefusal> {
+    super::arguments(
+        &control.selected,
+        control.request.source(),
+        control.request.obligation_identity().clone(),
+        control.claim.unread_roots(),
+    )
+}
+
+fn assert_public_replay_refuses_before_parse(
     replay: impl FnOnce() -> Result<ReplayResult, ReplayRefusal>,
 ) {
     reset_noop_parse_calls();
-    let result = replay();
-    assert!(result.is_ok(), "public replay succeeds: {result:?}");
-    assert!(
-        noop_parse_call_count() > 0,
-        "public replay records parser-boundary calls through NoopParseCallCounter"
-    );
+    let refusal = replay().expect_err("the public entry point must fail closed");
+    assert!(matches!(
+        &refusal,
+        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+        })
+    ));
+    assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
+    assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+    assert_eq!(noop_parse_call_count(), 0, "refusal precedes parsing");
 }
 
 #[trace("NFR-141-AC-22")]
@@ -914,16 +996,16 @@ fn assert_public_replay_uses_noop_counter(
 fn public_non_counter_replay_entries_use_the_zero_sized_noop_counter() {
     let wire = small(1);
     let limits = ReplayLimits::default();
-    assert_public_replay_uses_noop_counter(|| replay(wire.clone(), limits));
-    assert_public_replay_uses_noop_counter(|| {
+    assert_public_replay_refuses_before_parse(|| replay(wire.clone(), limits));
+    assert_public_replay_refuses_before_parse(|| {
         replay_with_temporal_selections(wire.clone(), &[], limits)
     });
-    assert_public_replay_uses_noop_counter(|| {
+    assert_public_replay_refuses_before_parse(|| {
         replay_with_cancel(wire.clone(), limits, &filament_exact::Cancel::new())
     });
-    assert_public_replay_uses_noop_counter(|| {
+    assert_public_replay_refuses_before_parse(|| {
         replay_with_cancel_and_temporal_selections(
-            wire,
+            wire.clone(),
             &[],
             limits,
             &filament_exact::Cancel::new(),
@@ -931,12 +1013,11 @@ fn public_non_counter_replay_entries_use_the_zero_sized_noop_counter() {
     });
 }
 
-/// FR-640-AC-11 / FR-862-AC-2: a nullary entry replay with no input
-/// assignments is a claim-free plain call. Its result supplies the verdict,
-/// so `true` settles `reproduced-without-witness` as `success`.
-#[trace("TC-2213", "FR-640-AC-11", "TC-2443", "FR-862-AC-2")]
+/// A claim-free function target has no source-selected observation and is
+/// refused before the plain call can run.
+#[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
 #[test]
-fn a_claim_free_nullary_entry_reproduces_its_value() {
+fn a_claim_free_nullary_function_refuses_without_source_observation() {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function entry using v(): Boolean pure {{ true }}\n"
@@ -951,24 +1032,14 @@ fn a_claim_free_nullary_entry_reproduces_its_value() {
         name(&["entry"]),
         ReplaySource::ClaimFree,
     );
-    let ReplayResult::Input(result) =
-        replay(wire, ReplayLimits::default()).expect("the plain entry call replays")
-    else {
-        panic!("a claim-free plain call settles on the Input arm");
-    };
-    assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
-    );
-    assert_eq!(result.category(), Category::Success);
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
-    assert!(result.disagreement().is_none());
+    function_replay_refuses_without_source_observation(wire);
 }
 
-/// An empty stored Input is still a counterexample source, not a plain call.
-#[trace("TC-2213", "FR-640-AC-11", "TC-2443", "FR-862-AC-2")]
+/// An empty Input remains a function replay source, so the missing
+/// source-selected observation refuses before it can be treated as a call.
+#[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
 #[test]
-fn an_empty_input_counterexample_keeps_its_violation_claim() {
+fn an_empty_input_counterexample_refuses_without_source_observation() {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function entry using v(): Boolean pure {{ true }}\n"
@@ -983,17 +1054,7 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
         name(&["entry"]),
         ReplaySource::Input(Vec::new()),
     );
-    let ReplayResult::Input(result) =
-        replay(wire, ReplayLimits::default()).expect("the empty counterexample replays")
-    else {
-        panic!("an Input source settles on the Input arm");
-    };
-    assert_eq!(result.settlement(), InputSettlement::Inconclusive);
-    assert_eq!(result.category(), Category::Success);
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
-    assert!(
-        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
-    );
+    function_replay_refuses_without_source_observation(wire);
 }
 
 /// A request replaying `p(x)` against the proved unit: `p`'s own body calls
@@ -1012,27 +1073,12 @@ fn p(x: i64) -> ReplayRequestWire {
     )
 }
 
-/// FR-098-AC-1, FR-098-AC-2: an `Input` counterexample `x = 7` recompiles
-/// from the byte provision alone, joins `x` by
-/// its parameter node id, and `small(7)` is `false`: the replay agrees
-/// with the refuted property and settles `reproduced-without-witness`,
-/// with the call's charges.
-#[trace("TC-444", "FR-098-AC-1", "FR-098-AC-2")]
+/// An Input counterexample still refuses when its source supplies no
+/// independently selected observation identity; no parameter join occurs.
+#[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14", "FR-071-AC-33")]
 #[test]
-fn tc_444_an_input_counterexample_replays_and_agrees() {
-    let ReplayResult::Input(result) =
-        replay(small(7), ReplayLimits::default()).expect("the replay runs")
-    else {
-        panic!("an Input-sourced request settles on the Input arm");
-    };
-    assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
-    );
-    assert_eq!(result.category(), Category::Violation);
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
-    assert!(result.disagreement().is_none());
-    assert!(result.charges().work_units > 0);
+fn tc_444_an_input_counterexample_refuses_without_source_observation() {
+    function_replay_refuses_without_source_observation(small(7));
 }
 
 /// FR-098-AC-21 (TC-444 step 9): `small`'s request with its replay target
@@ -1061,6 +1107,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
             .try_into()
             .expect("the fixture replay target is external");
         wire.invocation = None;
+        wire.observation = None;
         wire.source_invocation = None;
         let refusal = replay(wire.clone(), ReplayLimits::default()).unwrap_err();
         let ReplayRefusal::WrongReplayTarget {
@@ -1094,6 +1141,7 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
             .try_into()
             .expect("the fixture replay target is external");
         uncompilable.invocation = None;
+        uncompilable.observation = None;
         uncompilable.source_invocation = None;
         let refusal = replay(uncompilable, ReplayLimits::default()).unwrap_err();
         assert!(
@@ -1116,13 +1164,18 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
     }
 }
 
+#[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
+#[test]
+fn function_replay_refuses_when_source_has_no_selected_observation() {
+    function_replay_refuses_without_source_observation(small(7));
+}
+
 /// FR-278-AC-3 (TC-759 step 3): the source provision of the `EmittedUnit`
-/// names every source the package was compiled from, and `replay`,
-/// given that provision as its byte provision, recompiles the package to the
-/// same package.
+/// names every source the package was compiled from, and the request's byte
+/// provision recompiles to the same package.
 #[trace("TC-759", "FR-278-AC-3")]
 #[test]
-fn tc_759_the_emitted_provision_replays_to_the_same_package() {
+fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
     let source = proved();
     let limits = SpineLimits::default();
     let cancel = filament_exact::Cancel::new();
@@ -1184,19 +1237,13 @@ fn tc_759_the_emitted_provision_replays_to_the_same_package() {
         input(parameter(&compiled, "small", 0), 7),
     );
     wire.byte_provision = provision;
-    assert!(
-        matches!(
-            replay(wire, ReplayLimits::default()),
-            Ok(ReplayResult::Input(_))
-        ),
-        "the provision recompiles the package the request names"
-    );
+    recompile_wire(wire.clone()).expect("the provision recompiles the package the request names");
+    function_replay_refuses_without_source_observation(wire);
 }
 
-/// FR-098-AC-2: a backend witness binds `x` by its parameter node id and
-/// settles `reproduced-with-evaluated-witness` with its FR-351 record; a
-/// transcript with no entry for `x`, or with an entry naming no parameter,
-/// refuses with the decode's cause and the request's obligation identity.
+/// FR-098's witness decoder joins transcript entries by parameter node id.
+/// The public function replay still refuses before decoding because the
+/// source does not select an observation.
 #[trace("TC-444", "FR-098-AC-2")]
 #[test]
 fn tc_444_a_witness_decodes_by_parameter_node_id() {
@@ -1206,145 +1253,102 @@ fn tc_444_a_witness_decodes_by_parameter_node_id() {
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
     let x = parameter(&compiled, "small", 0);
-    let witness = |values: String| {
+    let witness = |values: String| Witness::parse(format!("<<<assertion|h|c|{values}>>>")).unwrap();
+    let binding = [WitnessBinding {
+        parameter: x.clone(),
+        value_type: WitnessValueType::I128,
+    }];
+    let well_formed = witness(format!("{}=8", crate::pn(&x)));
+    assert_eq!(
+        well_formed.decode(&binding).unwrap(),
+        vec![WitnessValue::Integer(8)]
+    );
+
+    let missing = witness(String::new());
+    assert!(
+        matches!(
+            missing.decode(&binding),
+            Err(DecodeRefusal::Missing(ref missing)) if *missing == x
+        ),
+        "expected a missing entry"
+    );
+    let unbound = witness("x=8".to_owned());
+    assert!(
+        matches!(
+            unbound.decode(&binding),
+            Err(DecodeRefusal::Unbound(name)) if name == "x"
+        ),
+        "expected an unbound entry"
+    );
+
+    let function_request = |witness| {
         request(
             source.as_bytes(),
             &compiled,
             name(&["small"]),
-            ReplaySource::Witness(Witness::parse(format!("<<<assertion|h|c|{values}>>>")).unwrap()),
+            ReplaySource::Witness(witness),
         )
     };
-    let ReplayResult::Witness(result) = replay(
-        witness(format!("{}=8", crate::pn(&x))),
-        ReplayLimits::default(),
-    )
-    .unwrap() else {
-        panic!("a Witness-sourced request settles on the Witness arm");
-    };
-    assert_eq!(
-        result.settlement(),
-        WitnessSettlement::ReproducedWithEvaluatedWitness
-    );
-    // FR-098-AC-2 (ADR-031 SW-7): a function call's result has no
-    // decisive occurrence, so the agreement carries no record.
-    assert!(result.record().is_none());
-
-    let refused = replay(witness(String::new()), ReplayLimits::default()).unwrap_err();
-    assert!(
-        matches!(
-            refused,
-            ReplayRefusal::Witness { refusal: DecodeRefusal::Missing(ref missing), .. } if *missing == x
-        ),
-        "expected a missing entry, got {refused:?}"
-    );
-    let refused = replay(witness("x=8".to_owned()), ReplayLimits::default()).unwrap_err();
-    assert!(
-        matches!(
-            &refused,
-            ReplayRefusal::Witness { refusal: DecodeRefusal::Unbound(name), .. } if name == "x"
-        ),
-        "expected an unbound entry, got {refused:?}"
-    );
-
-    // The decode refusal names the obligation the request replays, so a
-    // batch of replays reports which one failed.
-    let mut wire = witness(String::new());
-    wire.obligation_identity = crate::ObligationIdentity::new(crate::fixture_node(7), None, 0);
-    let refused = replay(wire, ReplayLimits::default()).unwrap_err();
-    let ReplayRefusal::Witness { obligation, .. } = &refused else {
-        panic!("expected a witness refusal, got {refused:?}");
-    };
-    assert_eq!(
-        *obligation,
-        crate::ObligationIdentity::new(crate::fixture_node(7), None, 0)
-    );
-    assert!(refused.to_string().contains(&obligation.to_string()));
+    function_replay_refuses_without_source_observation(function_request(well_formed));
+    function_replay_refuses_without_source_observation(function_request(missing));
 }
 
-/// FR-098-AC-5: a replay that disagrees -- `small(3)` holds -- settles
-/// `inconclusive` with both verdicts as its typed cause; one whose S6a
-/// outcome completes no value (no accounting budget: `incomplete`) does
-/// too. Neither is repaired into agreement.
-#[trace("TC-444", "FR-098-AC-5")]
+/// Different hypothetical outcomes and accounting limits cannot bypass the
+/// missing source-observation refusal.
+#[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14", "FR-071-AC-33")]
 #[test]
-fn tc_444_a_disagreement_settles_inconclusive() {
-    let ReplayResult::Input(holds) = replay(small(3), ReplayLimits::default()).unwrap() else {
-        panic!("Input arm");
-    };
-    assert_eq!(holds.settlement(), InputSettlement::Inconclusive);
-    assert!(
-        matches!(holds.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
-    );
-    assert_eq!(holds.value(), Some(EvaluatedValue::Boolean(true)));
-
+fn tc_444_disagreement_inputs_refuse_without_source_observation() {
+    function_replay_refuses_without_source_observation(small(3));
     let mut starved = small(7);
     starved.accounting_limits = ScalarLimits {
         work_units: 0,
         ..UNLIMITED
     };
-    let ReplayResult::Input(incomplete) = replay(starved, ReplayLimits::default()).unwrap() else {
-        panic!("Input arm");
-    };
-    assert_eq!(incomplete.settlement(), InputSettlement::Inconclusive);
-    assert_eq!(
-        incomplete
-            .disagreement()
-            .map(crate::DisagreementCause::replayed),
-        Some(Some(Verdict::from_category(Category::Incomplete)))
-    );
-    assert_eq!(incomplete.value(), None);
+    function_replay_refuses_without_source_observation(starved);
 }
 
-/// QSL-22 Layer 3 exemplar: `p(x) { f(x) > 3 }` replays through a
-/// nested call to `f(x) { x + 1 }`, a distinct declared function, and
-/// agrees: `p(1)` is `f(1) > 3` = `2 > 3` = `false`, which agrees with the
-/// counterexample's assumed violation. This is FR-098-AC-1's own agreement
-/// case, over a predicate whose body is a `call` node rather than a direct
-/// operator application -- the shape S4's emitter must write as a checked
-/// `expression`/`call` node for codegen's FR-021 oracle generator to read
-/// (`filament-contract-codegen/src/exact_function.rs`), confirmed structurally
-/// by `fsl-package/src/emit/tests.rs`'s own `f`-calls-`g` round trip through
-/// a real `filament.checked-package/v2` emit/decode (FR-065-AC-3, TC-163).
-#[trace("TC-444", "FR-098-AC-1", "FR-098-AC-2")]
+/// The nested-call request still joins its parameter by node id, but public
+/// function replay refuses before evaluating it without source-observation
+/// metadata.
+#[trace("TC-444", "FR-098-AC-2")]
 #[test]
-fn tc_444_a_nested_function_call_replays_and_agrees() {
-    let ReplayResult::Input(result) =
-        replay(p(1), ReplayLimits::default()).expect("the replay runs")
-    else {
-        panic!("an Input-sourced request settles on the Input arm");
-    };
+fn tc_444_nested_function_request_joins_input_then_refuses() {
+    let control = function_control(p(1)).expect("function source and target select");
     assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
+        joined_arguments(&control).expect("parameter node id joins"),
+        vec![WitnessValue::Integer(1)]
     );
-    assert_eq!(result.category(), Category::Violation);
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
-    assert!(result.disagreement().is_none());
+    assert_public_replay_refuses_before_parse(|| replay(p(1), ReplayLimits::default()));
 }
 
-/// `p(5)` is `f(5) > 3` = `6 > 3` = `true`, which disagrees with
-/// the counterexample's assumed violation and settles `inconclusive` --
-/// the nested call's own agreement and disagreement cases both replay
-/// correctly through the same `fsl_replay::replay` entry `tc_444_a_
-/// disagreement_settles_inconclusive` exercises for a direct operator body.
+/// The result-settlement helper retains disagreement semantics; public
+/// function replay refuses before evaluating `p(5)`.
 #[trace("TC-444", "FR-098-AC-5")]
 #[test]
-fn tc_444_a_nested_function_call_disagreement_settles_inconclusive() {
-    let ReplayResult::Input(result) =
-        replay(p(5), ReplayLimits::default()).expect("the replay runs")
-    else {
-        panic!("an Input-sourced request settles on the Input arm");
+fn tc_444_disagreement_settlement_is_retained_below_the_replay_gate() {
+    let request = ReplayRequest::decode(p(5), ReplayLimits::default())
+        .expect("well-formed request decodes before the execution gate");
+    let result = super::settle(
+        &request,
+        Category::Success,
+        Some(EvaluatedValue::Boolean(true)),
+        Vec::new(),
+        UNLIMITED,
+        false,
+    );
+    let ReplayResult::Input(result) = result else {
+        panic!("an Input source retains the Input result arm");
     };
     assert_eq!(result.settlement(), InputSettlement::Inconclusive);
     assert!(
         matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
     );
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
+    function_replay_refuses_without_source_observation(p(5));
 }
 
-/// FR-098-AC-1, FR-098-AC-4: a domain package reaches I1 only from the byte
-/// provision, by what it declares. With it the unit that selects
-/// it replays; without it the recompile refuses at I1 (`missing_import`).
+/// FR-098-AC-4: the recompile reads a domain package only from the byte
+/// provision; this control stops before function evaluation.
 #[trace("TC-444", "FR-098-AC-1", "FR-098-AC-4")]
 #[test]
 fn tc_444_a_domain_package_comes_from_the_byte_provision() {
@@ -1373,15 +1377,10 @@ fn tc_444_a_domain_package_comes_from_the_byte_provision() {
 
     let mut with_package = wire();
     with_package.documents.push(document);
-    let ReplayResult::Input(result) = replay(with_package, ReplayLimits::default()).unwrap() else {
-        panic!("Input arm");
-    };
-    assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
-    );
+    recompile_wire(with_package.clone()).expect("the supplied package reaches I1");
+    function_replay_refuses_without_source_observation(with_package);
 
-    let refused = replay(wire(), ReplayLimits::default()).unwrap_err();
+    let refused = recompile_wire(wire()).unwrap_err();
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a recompile refusal, got {refused:?}");
     };
@@ -1406,7 +1405,10 @@ fn tc_444_a_selection_naming_no_function_refuses() {
         let mut wire = small(7);
         wire.replay_target =
             crate::RequestTargetWire::function(selection.clone(), crate::target::test_key());
-        let refused = replay(wire, ReplayLimits::default()).unwrap_err();
+        let refused = match function_control(wire) {
+            Err(refused) => refused,
+            Ok(_) => panic!("expected an unknown function for {selection}"),
+        };
         let ReplayRefusal::UnknownFunction {
             selection: named,
             package,
@@ -1420,14 +1422,12 @@ fn tc_444_a_selection_naming_no_function_refuses() {
     }
 }
 
-/// TC-166 step 2: a package declaring `small` and `Small`, whose names
-/// differ only by case and whose bodies disagree at `x = 7`. Each request
-/// selects one by its exact `QualifiedName` and replays that function's own
-/// body: `small(7)` is `false`, `Small(7)` is `true`. A display-name match
-/// that folded case would replay the same body for both.
+/// TC-166 step 2: a package declaring `small` and `Small` selects each exact
+/// declaration by its qualified name. This is a selection control only;
+/// the public function replay refuses before evaluation.
 #[trace("TC-166", "FR-062-AC-10", "FR-065-AC-6")]
 #[test]
-fn tc_166_case_variant_functions_each_replay_their_own_body() {
+fn tc_166_case_variant_function_names_select_distinct_declarations() {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n\
@@ -1437,23 +1437,19 @@ fn tc_166_case_variant_functions_each_replay_their_own_body() {
         &source,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
-    for (function, holds) in [("small", false), ("Small", true)] {
+    for function in ["small", "Small"] {
         let wire = request(
             source.as_bytes(),
             &compiled,
             name(&[function]),
             input(parameter(&compiled, function, 0), 7),
         );
-        let ReplayResult::Input(result) =
-            replay(wire, ReplayLimits::default()).expect("the replay runs")
-        else {
-            panic!("an Input-sourced request settles on the Input arm");
-        };
+        let control = function_control(wire.clone()).expect("exact function name selects");
         assert_eq!(
-            result.value(),
-            Some(EvaluatedValue::Boolean(holds)),
-            "{function}(7) replays its own body"
+            control.selected.name,
+            fsl_eval::value::QualifiedName::unqualified(function).unwrap()
         );
+        function_replay_refuses_without_source_observation(wire);
     }
 }
 
@@ -1471,16 +1467,16 @@ fn tc_444_an_arity_mismatch_refuses() {
     let x = parameter(&compiled, "small", 0);
     let b = parameter(&compiled, "flag", 0);
     let with = |assignments: Vec<CanonicalAssignment>| {
-        replay(
-            request(
-                source.as_bytes(),
-                &compiled,
-                name(&["small"]),
-                ReplaySource::Input(assignments),
-            ),
-            ReplayLimits::default(),
-        )
-        .unwrap_err()
+        let wire = request(
+            source.as_bytes(),
+            &compiled,
+            name(&["small"]),
+            ReplaySource::Input(assignments),
+        );
+        function_replay_refuses_without_source_observation(wire.clone());
+        let control =
+            function_control(wire).expect("function and claim resolve before argument joining");
+        joined_arguments(&control).unwrap_err()
     };
 
     let unbound = with(vec![]);
@@ -1532,16 +1528,15 @@ fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
     let with = |function: &str, value: WitnessValue| {
-        replay(
-            request(
-                source.as_bytes(),
-                &compiled,
-                name(&[function]),
-                typed_input(parameter(&compiled, function, 0), value),
-            ),
-            ReplayLimits::default(),
-        )
-        .unwrap_err()
+        let wire = request(
+            source.as_bytes(),
+            &compiled,
+            name(&[function]),
+            typed_input(parameter(&compiled, function, 0), value),
+        );
+        function_replay_refuses_without_source_observation(wire.clone());
+        replay_function_control(wire, ReplayLimits::default())
+            .expect_err("argument kind or S6a domain admission must refuse before evaluation")
     };
     for refused in [
         with("maybe", WitnessValue::Integer(1)),
@@ -1557,13 +1552,11 @@ fn tc_444_a_type_or_domain_mismatch_refuses_as_wrong_value_kind() {
     }
 }
 
-/// FR-098-AC-2: a Boolean parameter takes a witness entry `0` as `false`
-/// and `1` as `true`, and an `Input` assignment's typed Boolean: `flag`
-/// with `false` agrees with the refuted property, and with `true` does
-/// not.
+/// FR-098-AC-2: Boolean witness entries and typed Input assignments decode
+/// to the same parameter value; public function replay refuses before call.
 #[trace("TC-444", "FR-098-AC-2")]
 #[test]
-fn tc_444_a_boolean_parameter_replays() {
+fn tc_444_a_boolean_parameter_decodes_from_witness_and_input() {
     let source = proved();
     let compiled = spine(
         &source,
@@ -1571,11 +1564,11 @@ fn tc_444_a_boolean_parameter_replays() {
     );
     let b = parameter(&compiled, "flag", 0);
     let flag = |source_of: ReplaySource| {
-        replay(
-            request(source.as_bytes(), &compiled, name(&["flag"]), source_of),
-            ReplayLimits::default(),
-        )
-        .unwrap()
+        let wire = request(source.as_bytes(), &compiled, name(&["flag"]), source_of);
+        let control = function_control(wire.clone()).expect("flag function selects");
+        let values = joined_arguments(&control).expect("flag argument decodes");
+        function_replay_refuses_without_source_observation(wire);
+        values
     };
     let witness = |bit: u8| {
         ReplaySource::Witness(
@@ -1583,33 +1576,20 @@ fn tc_444_a_boolean_parameter_replays() {
         )
     };
 
-    let ReplayResult::Witness(off) = flag(witness(0)) else {
-        panic!("Witness arm");
-    };
+    assert_eq!(flag(witness(0)), vec![WitnessValue::Boolean(false)]);
+    assert_eq!(flag(witness(1)), vec![WitnessValue::Boolean(true)]);
     assert_eq!(
-        off.settlement(),
-        WitnessSettlement::ReproducedWithEvaluatedWitness
+        flag(typed_input(b.clone(), WitnessValue::Boolean(false))),
+        vec![WitnessValue::Boolean(false)]
     );
-    let ReplayResult::Witness(on) = flag(witness(1)) else {
-        panic!("Witness arm");
-    };
-    assert_eq!(on.settlement(), WitnessSettlement::Inconclusive);
-
-    let ReplayResult::Input(off) = flag(typed_input(b.clone(), WitnessValue::Boolean(false)))
-    else {
-        panic!("Input arm");
-    };
-    assert_eq!(off.settlement(), InputSettlement::ReproducedWithoutWitness);
-    let ReplayResult::Input(on) = flag(typed_input(b, WitnessValue::Boolean(true))) else {
-        panic!("Input arm");
-    };
-    assert_eq!(on.settlement(), InputSettlement::Inconclusive);
-    assert_eq!(on.value(), Some(EvaluatedValue::Boolean(true)));
+    assert_eq!(
+        flag(typed_input(b, WitnessValue::Boolean(true))),
+        vec![WitnessValue::Boolean(true)]
+    );
 }
 
-/// FR-098-AC-2: arguments take the function's declared parameter order,
-/// not the order the assignments arrive in: `lt` with `b = 3` given before
-/// `a = 5` is `5 < 3`, `false`, and agrees.
+/// FR-098-AC-2: argument values are ordered by the function's declared
+/// parameter nodes, not the order in which Input assignments arrive.
 #[trace("TC-444", "FR-098-AC-2")]
 #[test]
 fn tc_444_arguments_follow_declared_parameter_order() {
@@ -1618,32 +1598,27 @@ fn tc_444_arguments_follow_declared_parameter_order() {
         &source,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
-    let ReplayResult::Input(result) = replay(
-        request(
-            source.as_bytes(),
-            &compiled,
-            name(&["lt"]),
-            ReplaySource::Input(vec![
-                CanonicalAssignment {
-                    parameter: parameter(&compiled, "lt", 1),
-                    value: WitnessValue::Integer(3),
-                },
-                CanonicalAssignment {
-                    parameter: parameter(&compiled, "lt", 0),
-                    value: WitnessValue::Integer(5),
-                },
-            ]),
-        ),
-        ReplayLimits::default(),
-    )
-    .unwrap() else {
-        panic!("Input arm");
-    };
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
-    assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
+    let wire = request(
+        source.as_bytes(),
+        &compiled,
+        name(&["lt"]),
+        ReplaySource::Input(vec![
+            CanonicalAssignment {
+                parameter: parameter(&compiled, "lt", 1),
+                value: WitnessValue::Integer(3),
+            },
+            CanonicalAssignment {
+                parameter: parameter(&compiled, "lt", 0),
+                value: WitnessValue::Integer(5),
+            },
+        ]),
     );
+    let control = function_control(wire.clone()).expect("function and parameters select");
+    assert_eq!(
+        joined_arguments(&control).expect("parameters join by node id"),
+        vec![WitnessValue::Integer(5), WitnessValue::Integer(3)]
+    );
+    function_replay_refuses_without_source_observation(wire);
 }
 
 /// FR-098-AC-4: an `s1.input_bytes` entry above `replay.input_bytes`
@@ -1658,7 +1633,7 @@ fn tc_444_stage_limits_bound_the_recompile() {
     above
         .stage_limits
         .insert("s1.input_bytes".to_owned(), reader + 1);
-    let refused = replay(above, ReplayLimits::default()).unwrap_err();
+    let refused = recompile_wire(above).unwrap_err();
     assert!(
         matches!(
             refused,
@@ -1677,7 +1652,7 @@ fn tc_444_stage_limits_bound_the_recompile() {
 
     let mut tight = small(7);
     tight.stage_limits.insert("s1.input_bytes".to_owned(), 16);
-    let refused = replay(tight, ReplayLimits::default()).unwrap_err();
+    let refused = recompile_wire(tight).unwrap_err();
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a recompile refusal, got {refused:?}");
     };
@@ -1686,7 +1661,7 @@ fn tc_444_stage_limits_bound_the_recompile() {
 
     let mut no_work = small(7);
     no_work.stage_limits.insert("s3.work_units".to_owned(), 0);
-    let refused = replay(no_work, ReplayLimits::default()).unwrap_err();
+    let refused = recompile_wire(no_work).unwrap_err();
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a recompile refusal, got {refused:?}");
     };
@@ -1712,7 +1687,7 @@ fn tc_444_a_blank_label_refuses_at_the_source_stage() {
         package["lock"]["sources"][0]["authority"] = serde_json::json!("   ")
     });
     blank.byte_provision[0].0 = "   ".to_owned();
-    let refused = replay(blank, ReplayLimits::default()).unwrap_err();
+    let refused = recompile_wire(blank).unwrap_err();
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a recompile refusal, got {refused:?}");
     };
@@ -1733,10 +1708,11 @@ fn tc_444_a_blank_label_refuses_at_the_source_stage() {
     assert_eq!(diagnostic.region, None);
 }
 
-/// FR-098-AC-1: a package reference may name multiple source units for replay.
+/// FR-098-AC-1: a package reference may name multiple source units for
+/// recompile; evaluation remains behind the source-observation gate.
 #[trace("TC-444", "FR-098-AC-1")]
 #[test]
-fn tc_444_the_package_reference_replays_multiple_sources() {
+fn tc_444_the_package_reference_recompiles_multiple_sources() {
     let other = format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}function other using v(): Boolean pure {{ true }}\n"
     );
@@ -1750,13 +1726,13 @@ fn tc_444_the_package_reference_replays_multiple_sources() {
     });
     two.byte_provision
         .push((AUTHORITY.to_owned(), "test:other".to_owned(), other));
-    replay(two, ReplayLimits::default()).expect("both referenced sources recompile together");
+    recompile_wire(two.clone()).expect("both referenced sources recompile together");
+    function_replay_refuses_without_source_observation(two);
 }
 
-/// FR-098-AC-4: a selected function whose declared result is not
-/// `Boolean` states no property, so its replay refuses from the
-/// declaration alone -- even with no accounting budget, where a call would
-/// have stopped `incomplete`.
+/// FR-098-AC-4: selection still identifies a non-predicate function before
+/// evaluation. Public replay separately refuses because no source-selected
+/// observation is available.
 #[trace("TC-444", "FR-098-AC-4")]
 #[test]
 fn tc_444_a_non_predicate_refuses() {
@@ -1775,7 +1751,10 @@ fn tc_444_a_non_predicate_refuses() {
         work_units: 0,
         ..UNLIMITED
     };
-    let refused = replay(starved, ReplayLimits::default()).unwrap_err();
+    let refused = match function_control(starved) {
+        Err(refused) => refused,
+        Ok(_) => panic!("an integer-returning function is not a predicate"),
+    };
     assert!(
         matches!(
             &refused,
@@ -1784,6 +1763,17 @@ fn tc_444_a_non_predicate_refuses() {
         ),
         "{refused:?}"
     );
+    let mut public_request = request(
+        source.as_bytes(),
+        &compiled,
+        name(&["id"]),
+        input(parameter(&compiled, "id", 0), 4),
+    );
+    public_request.accounting_limits = ScalarLimits {
+        work_units: 0,
+        ..UNLIMITED
+    };
+    function_replay_refuses_without_source_observation(public_request);
 }
 
 /// TC-444 step 7's library `test/units` version `2`.
@@ -1894,24 +1884,14 @@ impl Importing {
 }
 
 /// FR-098-AC-6 (TC-444 step 7): a proved package importing `test/units`
-/// replays from the byte provision alone, the `dependencies` entry saying
-/// which source is `test/units`; `q(3)` is `false` and agrees.
+/// recompiles from the byte provision and its ordered dependency entry.
 #[trace("TC-444", "FR-098-AC-6")]
 #[test]
-fn tc_444_a_package_with_a_dependency_replays() {
+fn tc_444_a_package_with_a_dependency_recompiles() {
     let importing = Importing::new();
-    let ReplayResult::Input(result) = replay(
-        importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]),
-        ReplayLimits::default(),
-    )
-    .expect("the replay runs") else {
-        panic!("Input arm");
-    };
-    assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
-    );
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
+    let wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
+    recompile_wire(wire.clone()).expect("dependency source reaches the recompiled package");
+    function_replay_refuses_without_source_observation(wire);
 }
 
 /// The request must carry C's source even though A's lock selects only B.
@@ -1975,23 +1955,14 @@ fn transitive_only_library_source_reaches_replay() {
         .byte_provision
         .iter()
         .any(|(_, identity, _)| identity == "test:c"));
-    let ReplayResult::Input(result) =
-        replay(wire, ReplayLimits::default()).expect("transitive C reaches the executor")
-    else {
-        panic!("Input arm");
-    };
-    assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
-    );
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
+    recompile_wire(wire.clone()).expect("transitive C reaches the recompiled package");
+    function_replay_refuses_without_source_observation(wire);
 }
 
 /// FR-121-AC-4 (TC-516): `call_site` compiles TC-444 step 7's importing
 /// unit against a dependency input supplying `test/units`, and a request
-/// carrying that dependency, keyed only by `call_site`'s own parameter
-/// pair, replays and agrees. Without the dependency input the
-/// same unit refuses `Import`.
+/// carrying that dependency, keyed only by `call_site`'s own parameter pair,
+/// recompiles. Without the dependency input the same unit refuses `Import`.
 #[trace("TC-516", "FR-121-AC-4")]
 #[test]
 fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
@@ -2022,16 +1993,8 @@ fn call_site_with_a_dependency_input_keys_a_request_replay_accepts() {
 
     let mut wire = importing.request(vec![importing.units_entry()], &[importing.units.as_bytes()]);
     wire.source = input(node.clone(), 3);
-    let ReplayResult::Input(result) =
-        replay(wire, ReplayLimits::default()).expect("the replay runs")
-    else {
-        panic!("Input arm");
-    };
-    assert_eq!(
-        result.settlement(),
-        InputSettlement::ReproducedWithoutWitness
-    );
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
+    recompile_wire(wire.clone()).expect("call_site parameter key reaches the recompiled request");
+    function_replay_refuses_without_source_observation(wire);
 
     let refusal = locate(&crate::DependencyInput::default())
         .expect_err("no library is supplied as test/units");
@@ -2147,7 +2110,10 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     let mut wire = small(7);
     wire.replay_target =
         crate::RequestTargetWire::function(name(&["large"]), crate::target::test_key());
-    let replayed = replay(wire, ReplayLimits::default()).expect_err("large is not declared");
+    let replayed = match function_control(wire) {
+        Err(refused) => refused,
+        Ok(_) => panic!("large is not declared"),
+    };
     assert_eq!(refusal.code(), Code::MissingDeclaration);
     assert_eq!(refusal.code(), replayed.code());
 
@@ -2167,15 +2133,12 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
         matches!(*refusal, crate::CallSiteRefusal::Compile { .. }),
         "{refusal:?}"
     );
-    let replayed = replay(
-        request(
-            broken.as_bytes(),
-            &compiled,
-            name(&["small"]),
-            input(parameter(&compiled, "small", 0), 7),
-        ),
-        ReplayLimits::default(),
-    )
+    let replayed = recompile_wire(request(
+        broken.as_bytes(),
+        &compiled,
+        name(&["small"]),
+        input(parameter(&compiled, "small", 0), 7),
+    ))
     .expect_err("the unit does not parse");
     assert!(
         matches!(
@@ -2204,8 +2167,8 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
         matches!(*refusal, crate::CallSiteRefusal::Import { .. }),
         "{refusal:?}"
     );
-    let replayed = replay(importing.request(Vec::new(), &[]), ReplayLimits::default())
-        .expect_err("test/units is absent");
+    let replayed =
+        recompile_wire(importing.request(Vec::new(), &[])).expect_err("test/units is absent");
     assert_eq!(refusal.code(), Code::MissingImport);
     assert_eq!(refusal.code(), replayed.code());
 
@@ -2222,11 +2185,8 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     );
     let mut shared = importing.units_entry();
     shared.sources = vec![source_ref(IDENTITY)];
-    let replayed = replay(
-        importing.request(vec![shared], &[units_bytes]),
-        ReplayLimits::default(),
-    )
-    .expect_err("a shared owner");
+    let replayed = recompile_wire(importing.request(vec![shared], &[units_bytes]))
+        .expect_err("a shared owner");
     assert!(
         matches!(replayed, ReplayRefusal::DependencyInput(_)),
         "{replayed:?}"
@@ -2247,11 +2207,8 @@ fn call_site_refusal_codes_are_the_replay_refusal_codes() {
     );
     let mut broken_units = importing.units_entry();
     broken_units.sources = vec![source_ref(UNITS_IDENTITY)];
-    let replayed = replay(
-        importing.request(vec![broken_units], &[unparsed]),
-        ReplayLimits::default(),
-    )
-    .expect_err("test/units does not parse");
+    let replayed = recompile_wire(importing.request(vec![broken_units], &[unparsed]))
+        .expect_err("test/units does not parse");
     assert!(
         matches!(replayed, ReplayRefusal::Recompile { .. }),
         "{replayed:?}"
@@ -2272,11 +2229,8 @@ fn tc_444_dependency_entries_refuse_by_the_d4_rules() {
     let provision: &[&[u8]] = &[units_bytes, extra_bytes.as_bytes()];
 
     // An extra entry no import reaches: refused after the recompile.
-    let refused = replay(
-        importing.request(vec![units.clone(), extra.clone()], provision),
-        ReplayLimits::default(),
-    )
-    .expect_err("test/zzz is not selected");
+    let refused = recompile_wire(importing.request(vec![units.clone(), extra.clone()], provision))
+        .expect_err("test/zzz is not selected");
     assert_eq!(refused.code(), Code::InvalidPackage);
     assert_eq!(refused.pointer().as_deref(), Some("/dependencies"));
     assert!(
@@ -2295,11 +2249,8 @@ fn tc_444_dependency_entries_refuse_by_the_d4_rules() {
         (vec![extra.clone(), units.clone()], 1),
         (vec![units.clone(), units.clone()], 1),
     ] {
-        let refused = replay(
-            importing.request(entries, provision),
-            ReplayLimits::default(),
-        )
-        .expect_err("out of order");
+        let refused =
+            recompile_wire(importing.request(entries, provision)).expect_err("out of order");
         assert!(
             matches!(
                 &refused,
@@ -2315,11 +2266,8 @@ fn tc_444_dependency_entries_refuse_by_the_d4_rules() {
     // An entry whose source has test/units's authority and identity.
     let mut same_owner = extra.clone();
     same_owner.sources = vec![source_ref(UNITS_IDENTITY)];
-    let refused = replay(
-        importing.request(vec![units.clone(), same_owner], provision),
-        ReplayLimits::default(),
-    )
-    .expect_err("one owner per compile");
+    let refused = recompile_wire(importing.request(vec![units.clone(), same_owner], provision))
+        .expect_err("one owner per compile");
     assert_eq!(refused.code(), Code::InvalidPackage);
     assert!(
         matches!(
@@ -2335,11 +2283,8 @@ fn tc_444_dependency_entries_refuse_by_the_d4_rules() {
     // refused as the dependency input (rule 3), not as the recompile.
     let mut unit_owner = units.clone();
     unit_owner.sources = vec![source_ref(IDENTITY)];
-    let refused = replay(
-        importing.request(vec![unit_owner], provision),
-        ReplayLimits::default(),
-    )
-    .expect_err("the unit's owner is not a library's");
+    let refused = recompile_wire(importing.request(vec![unit_owner], provision))
+        .expect_err("the unit's owner is not a library's");
     assert_eq!(refused.code(), Code::InvalidPackage);
     assert!(matches!(
         &refused,
@@ -2350,8 +2295,8 @@ fn tc_444_dependency_entries_refuse_by_the_d4_rules() {
     ));
 
     // The entry removed: the import has no supplied library.
-    let refused = replay(importing.request(Vec::new(), &[]), ReplayLimits::default())
-        .expect_err("test/units is not supplied");
+    let refused =
+        recompile_wire(importing.request(Vec::new(), &[])).expect_err("test/units is not supplied");
     let ReplayRefusal::Recompile { refusal, .. } = &refused else {
         panic!("expected a recompile refusal, got {refused:?}");
     };
@@ -2999,6 +2944,7 @@ fn tc_904_the_value_entry_refuses_a_non_function_target() {
             .try_into()
             .expect("the fixture replay target is external");
         wire.invocation = None;
+        wire.observation = None;
         wire.source_invocation = None;
         let report = replay_generated(wire, integer(4), ReplayLimits::default());
         let ValueParityResult::Refused(refusal) = report.result() else {
@@ -3239,22 +3185,20 @@ fn tc_904_a_boolean_function_has_no_value_parity_replay() {
     );
 }
 
-/// FR-357-AC-6: predicate replay of a non-`Boolean` function still refuses
-/// `NotAPredicate`, and a Boolean predicate replays as before.
+/// FR-357-AC-6: selection still rejects a non-`Boolean` predicate, while the
+/// public function entry refuses both declarations at the observation gate.
 #[trace("TC-904", "FR-357-AC-6")]
 #[test]
 fn tc_904_predicate_replay_still_refuses_a_non_boolean_function() {
-    let refused = replay(parity("inc", 3), crate::ReplayLimits::default()).unwrap_err();
+    let refused = match function_control(parity("inc", 3)) {
+        Err(refused) => refused,
+        Ok(_) => panic!("inc is not a predicate"),
+    };
     assert!(
         matches!(&refused, ReplayRefusal::NotAPredicate { selection, .. } if selection == &name(&["inc"])),
         "{refused:?}"
     );
-    let ReplayResult::Input(result) =
-        replay(parity("small", 7), crate::ReplayLimits::default()).expect("the replay runs")
-    else {
-        panic!("an Input-sourced request settles on the Input arm");
-    };
-    assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
+    function_replay_refuses_without_source_observation(parity("small", 7));
 }
 
 /// Starved limits: the function arm's conversion stops at a pre-call limit.
@@ -3523,6 +3467,7 @@ mod operator_arm {
                 .try_into()
                 .expect("the fixture replay target is external");
             wire.invocation = None;
+            wire.observation = None;
             wire.source_invocation = None;
             let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
             let OperatorParityResult::Refused(refusal) = report.result() else {
@@ -4320,13 +4265,12 @@ fn wide_source(parameter: &str, body: &str) -> String {
     )
 }
 
-/// FR-098-AC-11 (TC-913 steps 1 to 4): a proved package whose range is
-/// beyond `i64` recompiles from its byte provision to the request's
-/// package, and an `Input` assignment at the range's edge settles
-/// `reproduced-without-witness` with the call's result `false`.
+/// FR-098-AC-11 (TC-913 steps 1 to 4): wide `i128` input values remain
+/// intact when joined to their parameter nodes; public replay refuses before
+/// range admission or evaluation because the source has no observation.
 #[trace("TC-913", "FR-098-AC-11")]
 #[test]
-fn tc_913_a_wide_integer_input_replays_to_its_package() {
+fn tc_913_wide_integer_inputs_join_without_narrowing() {
     let cases: [(&str, &str, i128); 4] = [
         (
             "Int[0, 18446744073709551615]",
@@ -4364,23 +4308,14 @@ fn tc_913_a_wide_integer_input_replays_to_its_package() {
                 WitnessValue::Integer(value),
             ),
         );
-        let ReplayResult::Input(result) =
-            replay(wire, ReplayLimits::default()).unwrap_or_else(|refusal| {
-                panic!("{declared}: {refusal:?}");
-            })
-        else {
-            panic!("{declared}: an Input-sourced request settles on the Input arm");
-        };
+        let control = function_control(wire.clone())
+            .unwrap_or_else(|refusal| panic!("{declared}: {refusal:?}"));
         assert_eq!(
-            result.settlement(),
-            InputSettlement::ReproducedWithoutWitness,
+            joined_arguments(&control).unwrap_or_else(|refusal| panic!("{declared}: {refusal:?}")),
+            vec![WitnessValue::Integer(value)],
             "{declared}"
         );
-        assert_eq!(
-            result.value(),
-            Some(EvaluatedValue::Boolean(false)),
-            "{declared}"
-        );
+        function_replay_refuses_without_source_observation(wire);
     }
 }
 

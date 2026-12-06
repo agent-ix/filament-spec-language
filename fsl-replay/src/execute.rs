@@ -1959,6 +1959,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
 
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7")]
+#[implements("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1976,6 +1977,20 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     }
     if matches!(request.source(), ReplaySource::ModelTrace) {
         return Err(ReplayRefusal::WrongModelGraphEntry);
+    }
+    if request
+        .replay_target()
+        .is_some_and(|target| target.member() == TargetMember::Function)
+    {
+        // FR-197's Witness/Input arms do not select an observation identity.
+        // A caller-supplied observation cannot authenticate itself, so refuse
+        // before recompilation or function evaluation.
+        return Err(ReplayRefusal::Request(
+            ReplayRequestRefusal::ObservationIdentity {
+                pointer: "/replay/observation",
+                cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+            },
+        ));
     }
     let function = match request.source() {
         ReplaySource::ObservedTemporal(_) => None,
@@ -2012,6 +2027,20 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
             "non-temporal-source-has-function-target",
         ))
     })?;
+    replay_function(&request, &compiled, &caller, function, owner, cancel)
+}
+
+/// Evaluate and settle an already recompiled function claim under its caller's limits.
+#[deny(clippy::wildcard_enum_match_arm)]
+#[implements("FR-063-AC-7", "FR-098-AC-18", "FR-098-AC-22", "FR-098-AC-27")]
+fn replay_function(
+    request: &ReplayRequest,
+    compiled: &Recompiled,
+    caller: &CallerLimits,
+    function: &QualifiedName,
+    owner: Option<&LibraryName>,
+    cancel: &Cancel,
+) -> Result<ReplayResult, ReplayRefusal> {
     // FR-098, FR-121: the function is looked up in the owner's package when
     // the target names one, and in the unit's own only otherwise.
     let declaring = compiled.declaring(owner)?;
@@ -3731,12 +3760,15 @@ fn function_parameter_paths(
     let Some(invocation) = request.invocation() else {
         return Vec::new();
     };
+    let Some(observation) = request.observation() else {
+        return Vec::new();
+    };
     parameter_names
         .iter()
         .map(|parameter| RuntimeValuePath {
             observation: filament_semantic_value::value_path::ObservationIdentity {
-                authority: invocation.authority.clone(),
-                identity: invocation.identity.clone(),
+                authority: observation.authority.clone(),
+                identity: observation.identity.clone(),
             },
             subject: ValuePathSubject::Invocation {
                 invocation: InvocationIdentity::Document(invocation.clone()),
