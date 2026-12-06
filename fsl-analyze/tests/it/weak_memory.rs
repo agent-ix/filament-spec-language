@@ -1480,13 +1480,13 @@ fn a_store_buffer_bound_cuts_stores_and_settles_memory_bound_reached() {
     );
     assert!(*states >= 1);
     let record = two.settle(&tso, &bounded, true, Some(1));
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        &record.value,
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
-            bound: *bound,
-            states: *states,
-        })
-    );
+            bound: actual_bound,
+            states: actual_states,
+        }) if *actual_bound == *bound && *actual_states == *states
+    ));
     assert!(matches!(
         two.check(&tso, ModelCheckItem::DeadlockFreedom, None),
         ModelCheckOutcome::Holds { .. }
@@ -2189,14 +2189,14 @@ fn assert_candidate_stop(
     };
     assert_eq!(*limit, reached);
     assert_eq!(stats.product_states, 0);
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        &record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxCandidates,
-            value: bound,
+            value: actual_value,
             required: None,
-        })
-    );
+        }) if *actual_value == bound
+    ));
     assert_eq!(record.limit_reached, Some(reached));
     assert_eq!(reached.limit.setting(), "expansion.max_candidates");
 }
@@ -2823,14 +2823,13 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
         value,
     };
     let cut = two.settle(&tso, &holds, true, Some(1));
-    assert_eq!(
-        cut.value,
+    assert!(matches!(
+        &cut.value,
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
-            bound: bound(1),
-            states,
-        }),
-        "{cut:?}"
-    );
+            bound: actual_bound,
+            states: actual_states,
+        }) if *actual_bound == bound(1) && *actual_states == states
+    ), "{cut:?}");
     assert_eq!(
         cut.memory_bound,
         Some(StatedMemoryBound {
@@ -3037,13 +3036,13 @@ fn ra_message_bound_is_a_request_member_and_settles_memory_bound_reached() {
     );
     assert!(*states >= 1);
     let record = sb.settle_with_messages(&ra, &outcome, false, None, Some(1));
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        &record.value,
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
-            bound: *bound,
-            states: *states,
-        })
-    );
+            bound: actual_bound,
+            states: actual_states,
+        }) if *actual_bound == *bound && *actual_states == *states
+    ));
     assert_eq!(
         record.memory_bound,
         Some(StatedMemoryBound {
