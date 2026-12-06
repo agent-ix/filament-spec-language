@@ -25,7 +25,10 @@
 use filament_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{InvalidNodeKey, NodeKey, OriginalDeclarationKey};
+use ix_trace_rs::implements;
 use serde::Serialize;
+
+mod preparation;
 
 use crate::model::normalize::ModelRefusal;
 use crate::model::refusal::ModelRefusalCause;
@@ -103,47 +106,46 @@ impl<'a> ModelNodeIdentity<'a> {
         work: &mut impl FnMut(u64) -> Result<(), E>,
         reserve: &mut impl FnMut(usize) -> Result<(), E>,
     ) -> Result<NodeKey, filament_exact::NodeKeyConstructionError<E>> {
-        use filament_exact::{NodeKeyConstructionError as Failure, PathSegment};
-        fn text<E>(
-            value: &str,
-            work: &mut impl FnMut(u64) -> Result<(), E>,
-            reserve: &mut impl FnMut(usize) -> Result<(), E>,
-        ) -> Result<String, Failure<E>> {
-            let units = u64::try_from(value.len()).map_err(|_| {
-                Failure::Construction(InvalidNodeKey::Allocation {
-                    requested: usize::MAX,
-                })
-            })?;
-            work(units).map_err(Failure::Policy)?;
-            reserve(value.len()).map_err(Failure::Policy)?;
-            let mut output = String::new();
-            output.try_reserve_exact(value.len()).map_err(|_| {
-                Failure::Construction(InvalidNodeKey::Allocation {
-                    requested: value.len(),
-                })
-            })?;
-            output.push_str(value);
-            Ok(output)
-        }
-        work(1).map_err(Failure::Policy)?;
-        let package = text(self.node.package(), work, reserve)?;
-        let requested = self
-            .node
-            .path()
-            .len()
-            .checked_mul(std::mem::size_of::<PathSegment>())
-            .ok_or(Failure::Construction(InvalidNodeKey::Allocation {
-                requested: usize::MAX,
-            }))?;
-        reserve(requested).map_err(Failure::Policy)?;
-        let mut path = Vec::new();
-        path.try_reserve_exact(self.node.path().len())
-            .map_err(|_| Failure::Construction(InvalidNodeKey::Allocation { requested }))?;
+        self.construct_using(&mut preparation::Original { work, reserve })
+    }
+
+    /// Construct the original model node under its caller's preparation owner.
+    ///
+    /// # Errors
+    /// The caller retains its original denial, native construction failure or overflow.
+    #[implements("FR-226-AC-13")]
+    pub fn try_to_node_key_prepared_with<B, E>(
+        self,
+        budget: &mut B,
+        native: &mut impl FnMut(
+            filament_exact::NodeKeyConstructionError<filament_exact::ReservationDenied>,
+        ) -> E,
+        overflow: &mut impl FnMut() -> E,
+    ) -> Result<NodeKey, E>
+    where
+        B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
+    {
+        self.construct_using(&mut preparation::Caller {
+            budget,
+            native,
+            overflow,
+        })
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn construct_using<P: preparation::Provision>(
+        self,
+        provision: &mut P,
+    ) -> Result<NodeKey, P::Error> {
+        provision.work(1)?;
+        let package = provision.text(self.node.package())?;
+        let mut path = provision.path(self.node.path().len())?;
         for segment in self.node.path() {
-            work(1).map_err(Failure::Policy)?;
-            path.push(PathSegment::Text(text(segment, work, reserve)?));
+            provision.work(1)?;
+            let text = provision.text(segment)?;
+            provision.push_path(&mut path, filament_exact::PathSegment::Text(text))?;
         }
-        NodeKey::try_new_with(package, path, 0, reserve)
+        provision.finish(package, path, 0)
     }
 
     pub(crate) fn to_node_key(self) -> Result<NodeKey, InvalidNodeKey> {
