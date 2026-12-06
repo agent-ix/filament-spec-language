@@ -37,7 +37,7 @@ use crate::proof_result::{
 use crate::result::DisagreementCause;
 
 /// How the replay of a state-graph outcome's evidence settled (FR-170).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum GraphReplaySettlement {
     /// `reproduced-with-evaluated-witness`: the evidence re-executed and
     /// every predicate it claims evaluated as claimed.
@@ -50,7 +50,7 @@ pub enum GraphReplaySettlement {
 
 /// The result of replaying a state-graph outcome's evidence: the settlement
 /// it was settled to.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct GraphReplayResult {
     /// The settlement.
     pub settlement: GraphReplaySettlement,
@@ -82,7 +82,7 @@ pub struct StateGraphMethod {
 }
 
 /// One state-graph item instance's terminal record (FR-169 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StateGraphRecord {
     /// The terminal value.
     pub value: TerminalValue,

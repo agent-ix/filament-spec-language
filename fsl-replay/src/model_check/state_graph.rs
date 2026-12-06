@@ -436,7 +436,7 @@ impl GraphUndefined {
 
 /// FR-168's decision for one state-graph item instance, or its item-level
 /// `NoInstance` marker when FR-125 derives no instances.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum StateGraphOutcome {
     /// A witness for every initial state, in initial-state order, on a run
     /// that completed with no open node.
@@ -534,7 +534,7 @@ pub enum StateGraphOutcome {
 
 /// The result for one state-graph item instance, or the item-level
 /// `NoInstance` marker when the item has no instances.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StateGraphInstanceOutcome {
     /// The object the instance binds the claim's `over` parameter to; `None`
     /// for a claim with no `over`.

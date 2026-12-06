@@ -64,7 +64,7 @@ pub struct UsedLimit {
 }
 
 /// One hyper item's terminal record (FR-182 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct HyperRecord {
     /// The product certificates accepted for a certified proof.
     pub certificates: Vec<crate::ProductClosureCertificate>,
@@ -108,7 +108,7 @@ pub fn settle_hyper_form(form: &HyperForm) -> Option<TerminalValue> {
 }
 
 /// Why a hyper outcome settles no record.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum HyperSettleRefusal {
     /// The original native initial domain failed physically.
     #[error("{0:?}")]
