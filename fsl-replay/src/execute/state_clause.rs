@@ -664,7 +664,7 @@ pub(crate) fn settle_separation(
     }
 }
 
-fn clone_witness_with_funding(
+pub(crate) fn clone_witness_with_funding(
     record: &SeparatingWitnessRecord,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparatingWitnessRecord, ReplayRefusal> {

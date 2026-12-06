@@ -192,7 +192,8 @@ pub use value_parity::{replay_value_parity, ValueParityReport, ValueParityResult
 
 mod state_clause;
 pub(crate) use state_clause::{
-    prepare_state_clause, separation_refusal, separating_records_equal_with_funding,
+    clone_witness_with_funding, prepare_state_clause, separation_refusal,
+    separating_records_equal_with_funding,
 };
 pub use state_clause::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
 #[cfg(test)]
