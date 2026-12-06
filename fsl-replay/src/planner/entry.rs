@@ -152,6 +152,7 @@ impl ResultEntry {
     /// `uncertified` (FSpec FR-492). A `trusted` or `uncertified` entry is
     /// unchanged.
     #[must_use]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub fn read_from_bytes(mut self) -> Self {
         if self.certification == Some(Certification::Certified) {
             self.certification = Some(Certification::Uncertified);
