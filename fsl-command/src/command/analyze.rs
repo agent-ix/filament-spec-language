@@ -315,6 +315,9 @@ pub struct PreparedAnalyze {
 
 /// The owned inputs of one analyze run (FR-620 "Library surface").
 pub struct AnalyzeInput {
+    /// The public request's starting-registry selection; absent preserves
+    /// the entry caller's provider options.
+    pub engine_set: Option<EngineSet>,
     /// The program source.
     pub source: FormalSource,
     /// The caller-selected identity for function-target replay, when the
@@ -399,6 +402,7 @@ enum Readout<'d> {
 /// A `package` request (FR-850): the package the strict reader admitted
 /// from the request's bytes, with the request's other members.
 struct PackageSelection {
+    engine_set: Option<EngineSet>,
     admitted: AdmittedHandoff,
     members: Box<RunMembers>,
     memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
@@ -491,6 +495,7 @@ fn run_package(
 
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-964-AC-5")]
 fn run_package_with<R>(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -500,8 +505,11 @@ fn run_package_with<R>(
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
+    let effective_options = request_provider_options(selection.engine_set, options);
+    let options = &effective_options;
     let engines = engines_with(providers, options)?;
     let PackageSelection {
+        engine_set: _,
         admitted,
         members,
         memory,
@@ -600,6 +608,10 @@ fn run_package_with<R>(
                 documents: &documents,
                 limits,
                 certification: certification_override,
+                effective_certification: certification_from_profile_selections(
+                    certification_override,
+                    &admitted.lock().profile_selections,
+                ),
                 selections: items.as_deref().unwrap_or_default(),
                 subject: &meaning_subject,
                 invocation: meaning_invocation.as_ref(),
@@ -1061,6 +1073,7 @@ mod package_intake_tests {
 /// the libraries and domain packages compilation reads.
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
+#[implements("FR-964-AC-5", "FR-964-AC-6")]
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
@@ -1086,6 +1099,13 @@ fn read<'d>(
             cause => cause,
         })?;
     validate_items(request.items.as_deref())?;
+    if family != super::request_shape::Family::Analyze && request.engine_set.is_some() {
+        return Err(invalid(
+            "engine_set",
+            "engine_set is an analyze-only request member",
+        ));
+    }
+    let engine_set = read_engine_set(request.engine_set.take())?;
     let certification = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
         let (admitted, mut intake) =
@@ -1093,6 +1113,7 @@ fn read<'d>(
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
+            engine_set,
             admitted,
             members,
             memory,
@@ -1145,6 +1166,7 @@ fn read<'d>(
     };
     Ok(Readout::Source(
         Box::new(AnalyzeInput {
+            engine_set,
             source,
             compile,
             documents,
@@ -1338,6 +1360,7 @@ pub(super) fn admit_generate_inputs(
         }
         Readout::Package(selection) => {
             let PackageSelection {
+                engine_set: _,
                 admitted,
                 members,
                 memory,
@@ -1912,6 +1935,84 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
     Ok(engines)
 }
 
+#[implements("FR-964-AC-6")]
+fn read_engine_set(member: Option<serde_json::Value>) -> Result<Option<EngineSet>> {
+    member
+        .map(|value| {
+            if !value.is_string() {
+                return Err(invalid(
+                    "engine_set",
+                    "engine_set must be `linked` or `empty`",
+                ));
+            }
+            serde_json::from_value(value)
+                .map_err(|_| invalid("engine_set", "engine_set must be `linked` or `empty`"))
+        })
+        .transpose()
+}
+
+#[implements("FR-964-AC-5")]
+fn request_provider_options(
+    selection: Option<EngineSet>,
+    options: &ProviderOptions,
+) -> ProviderOptions {
+    ProviderOptions {
+        engine_set: selection.unwrap_or(options.engine_set),
+        ..*options
+    }
+}
+
+#[cfg(test)]
+mod engine_selection_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-964-AC-5", "FSpec-FR-520-AC-21")]
+    fn the_request_selector_preserves_provider_limits_and_absent_caller_selection() {
+        for starting in [EngineSet::Empty, EngineSet::Linked] {
+            let mut options = ProviderOptions {
+                engine_set: starting,
+                ..ProviderOptions::default()
+            };
+            options.provider_limits.deadline_ms = 250;
+            assert_eq!(request_provider_options(None, &options), options);
+            for selected in [EngineSet::Empty, EngineSet::Linked] {
+                let effective = request_provider_options(Some(selected), &options);
+                assert_eq!(effective.engine_set, selected);
+                assert_eq!(effective.provider_limits, options.provider_limits);
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-964-AC-6", "FSpec-FR-520-AC-21")]
+    fn only_the_two_engine_set_spellings_are_admitted() {
+        assert_eq!(read_engine_set(None).unwrap(), None);
+        assert_eq!(
+            read_engine_set(Some(serde_json::json!("empty"))).unwrap(),
+            Some(EngineSet::Empty)
+        );
+        assert_eq!(
+            read_engine_set(Some(serde_json::json!("linked"))).unwrap(),
+            Some(EngineSet::Linked)
+        );
+        for value in [
+            serde_json::Value::Null,
+            serde_json::json!(true),
+            serde_json::json!({}),
+            serde_json::json!({"empty":null}),
+            serde_json::json!({"linked":null}),
+            serde_json::json!("other"),
+        ] {
+            let Err(RunCause::AnalyzeRequest { member, .. }) = read_engine_set(Some(value)) else {
+                panic!("invalid selector must refuse")
+            };
+            assert_eq!(member, "engine_set");
+        }
+    }
+}
+
 #[implements("FR-621-AC-31")]
 #[implements("FR-620-AC-18")]
 #[allow(
@@ -1947,6 +2048,7 @@ fn run_input(
     reason = "The existing source-intake arguments plus a scoped visitor retain the original stack-owned native context."
 )]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-964-AC-5")]
 fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1960,8 +2062,11 @@ fn run_input_with<R>(
 ) -> Result<R> {
     // The registry is fixed before the program is read, so a provider that
     // cannot register refuses the request before any stage runs.
+    let effective_options = request_provider_options(input.engine_set, options);
+    let options = &effective_options;
     let engines = engines_with(providers, options)?;
     let AnalyzeInput {
+        engine_set: _,
         source,
         compile,
         documents,
@@ -3457,7 +3562,7 @@ mod diagnostic_grant_intake_tests {
                 "integer_bits": count, "decimal_digits": count, "scale_expansion": count,
                 "text_input_bytes": count, "text_scalars": count, "normalized_scalars": count,
                 "unit_edges": count, "value_occurrences": count, "work_units": count,
-                "result_units": count
+                "result_units": count, "projection_bytes": count
             },
             "expansion_limits": {"max_candidates": count}
         })
@@ -3622,8 +3727,7 @@ fn package_loop_proofs_unreadable(
             .iter()
             .filter(|control| control.operation == ControlOperation::Repeat)
         {
-            let Some(CheckedTerm::Aggregate { members, .. }) =
-                member(&control.node.body, "proof")
+            let Some(CheckedTerm::Aggregate { members, .. }) = member(&control.node.body, "proof")
             else {
                 continue;
             };

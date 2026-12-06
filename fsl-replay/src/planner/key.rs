@@ -264,6 +264,10 @@ pub struct TemporalKey {
 /// The slot key of a request-item-backed slot.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ItemKey {
+    /// The checked owning component package, on a component-guarantee slot.
+    pub component_package: Option<String>,
+    /// Authorized peer slot indices, separate from the closed temporal subject.
+    pub assumptions: Vec<u64>,
     /// The claim: its node and occurrence.
     pub claim: OccurrenceKey,
     /// The FR-290 kind.
@@ -338,6 +342,7 @@ impl SlotKey {
     /// [`KeyWireError`] when a member cannot be written.
     ///
     /// [`read_premise_item`]: super::read_premise_item
+    #[implements("FSpec-FR-492-AC-18")]
     pub fn to_wire(&self) -> Result<Value, KeyWireError> {
         match self {
             Self::Item(key) => key.to_wire(),
@@ -353,8 +358,13 @@ impl ItemKey {
     /// # Errors
     ///
     /// [`KeyWireError`] when a member cannot be written.
+    #[implements("FSpec-FR-492-AC-18")]
     pub fn to_wire(&self) -> Result<Value, KeyWireError> {
         let mut item = Map::new();
+        if let Some(package) = &self.component_package {
+            item.insert("component_package".to_owned(), json!(package));
+            item.insert("assumptions".to_owned(), json!(self.assumptions));
+        }
         item.insert("kind".to_owned(), json!(self.kind.as_str()));
         item.insert(
             "claim".to_owned(),
@@ -486,6 +496,7 @@ fn read_operation(value: &Value, pointer: &str) -> Result<OperationRef, Fault> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-492-AC-18")]
 fn read_temporal(value: &Value, pointer: &str) -> Result<TemporalKey, Fault> {
     let members = object(value, pointer)?;
     // Every other temporal member (limits, horizon, sampling) is not a
@@ -495,7 +506,12 @@ fn read_temporal(value: &Value, pointer: &str) -> Result<TemporalKey, Fault> {
     }
     let subject_pointer = child(pointer, "subject");
     let subject = require(members, "subject", pointer)?;
-    object(subject, &subject_pointer)?;
+    let subject_members = object(subject, &subject_pointer)?;
+    for name in ["assumptions", "component_package"] {
+        if subject_members.contains_key(name) {
+            return Err(Fault::unknown(child(&subject_pointer, name)));
+        }
+    }
     let kind_pointer = child(pointer, "item_kind");
     let item_kind = string(require(members, "item_kind", pointer)?, &kind_pointer)?;
     let item_kind =
@@ -578,6 +594,7 @@ fn read_premises(value: &Value, pointer: &str) -> Result<Vec<PremiseKey>, Fault>
 /// Read the slot-key members of a request item `item`, relative to
 /// `pointer`. Members that are not slot-key members are skipped.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-492-AC-18")]
 pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<ItemKey, Fault> {
     let kind_pointer = child(pointer, "kind");
     let kind = require(item, "kind", pointer)?;
@@ -633,6 +650,32 @@ pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<
         (_, Some(_)) => return Err(Fault::invalid(premises_pointer)),
     };
     Ok(ItemKey {
+        component_package: match item.get("component_package") {
+            Some(value) => Some(string(value, &child(pointer, "component_package"))?.to_owned()),
+            None => None,
+        },
+        assumptions: match item
+            .get("assumptions")
+            .filter(|_| kind != ClaimKind::Composition)
+        {
+            Some(value) => {
+                let here = child(pointer, "assumptions");
+                let indices = array(value, &here)?
+                    .iter()
+                    .map(|value| count(value, &here))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if !item.contains_key("component_package")
+                    || !indices.windows(2).all(|pair| pair[0] < pair[1])
+                {
+                    return Err(Fault::invalid(here));
+                }
+                indices
+            }
+            None if item.contains_key("component_package") => {
+                return Err(Fault::missing(child(pointer, "assumptions")));
+            }
+            None => Vec::new(),
+        },
         claim: OccurrenceKey::new(node, origin),
         kind,
         temporal,

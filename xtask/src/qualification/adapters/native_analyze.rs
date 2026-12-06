@@ -25,19 +25,7 @@ pub(super) fn execute(
         ));
     }
     let directory = super::listed_request_directory(inputs, file, bytes, &[])?;
-    let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
-        .map_err(|error| Failure::decode("/limits", error.to_string()))?;
-    let mut limits = CommandLimits::analyze();
-    for (setting, bound) in parsed {
-        // As with other subjects, a setting for a stage this operation does
-        // not run does not select that stage.
-        if matches!(setting, fsl_foundation::SettingName::Stage(stage) if !limits.exposes(stage)) {
-            continue;
-        }
-        limits
-            .set(setting, bound)
-            .map_err(|error| Failure::decode("/limits", error.to_string()))?;
-    }
+    let limits = command_limits(operands)?;
     let cancel = fsl_replay::Cancel::new();
     let analysis =
         analysis.ok_or_else(|| Failure::decode("", "analysis host was not preflighted"))?;
@@ -70,4 +58,22 @@ pub(super) fn execute(
         bytes: Some(bytes),
         partition,
     })
+}
+
+#[implements("FR-350-AC-70")]
+pub(super) fn command_limits(operands: &[String]) -> Result<CommandLimits, Failure> {
+    let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
+        .map_err(|error| Failure::decode("/limits", error.to_string()))?;
+    let mut limits = CommandLimits::analyze();
+    for (setting, bound) in parsed {
+        // As with other subjects, a setting for a stage this operation does
+        // not run does not select that stage.
+        if matches!(setting, fsl_foundation::SettingName::Stage(stage) if !limits.exposes(stage)) {
+            continue;
+        }
+        limits
+            .set(setting, bound)
+            .map_err(|error| Failure::decode("/limits", error.to_string()))?;
+    }
+    Ok(limits)
 }

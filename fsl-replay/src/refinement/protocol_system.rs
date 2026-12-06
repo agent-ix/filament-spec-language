@@ -157,6 +157,33 @@ type ExpandedAndClassified = (
 );
 
 impl<'a> AbstractProtocolSystem<'a> {
+    /// Open a genuine admitted-package protocol while its subject remains live.
+    #[implements("FR-630-AC-13")]
+    pub(super) fn new_package(
+        model: ModelSystem<'a>,
+        subject: &'a ProtocolSubject<'a>,
+    ) -> Result<Self, ProtocolRefusal> {
+        let bound = fsl_eval::simulation::protocol::live_instance_bound(None);
+        let inner = match SubjectMemory::of(&subject.memory, None, None) {
+            SubjectMemory::Sc => ProtocolSystemKind::Sc(
+                ProtocolSystem::new_package(model, subject, Sc)?.with_max_live_instances(bound),
+            ),
+            SubjectMemory::Tso(memory) => ProtocolSystemKind::Tso(
+                ProtocolSystem::new_package(model, subject, memory)?.with_max_live_instances(bound),
+            ),
+            SubjectMemory::Ra(memory) => ProtocolSystemKind::Ra(
+                ProtocolSystem::new_package(model, subject, memory)?.with_max_live_instances(bound),
+            ),
+        };
+        Ok(Self {
+            inner,
+            required_temporal_fairness: Vec::new(),
+            replay_transitions: ReplayTransitions::default(),
+            protocol: subject.protocol.clone(),
+            memory: subject.memory.clone(),
+        })
+    }
+
     /// Open the selected protocol system using the model and bindings already
     /// admitted for the refinement's abstract subject.
     pub fn new(
@@ -351,22 +378,16 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// The checked binder names of a step node, in the same order as its
     /// emitted record. Scalar binders use a one-field observation record.
     pub fn binder_names(&self, transition: &ProtocolTransition) -> Option<Vec<String>> {
-        let path = transition.node()?;
-        let control = self
-            .protocol()
-            .controls
-            .controls
-            .iter()
-            .find(|control| control.path.join("/") == path)?;
-        Some(
-            self.protocol()
-                .slots
-                .binders
-                .iter()
-                .filter(|binder| binder.node == Some(control.node))
-                .map(|binder| binder.name.clone())
-                .collect(),
-        )
+        match &self.inner {
+            ProtocolSystemKind::Sc(system) => system.transition_binder_names(transition),
+            ProtocolSystemKind::Tso(system) => system.transition_binder_names(transition),
+            ProtocolSystemKind::Ra(system) => system.transition_binder_names(transition),
+        }
+    }
+
+    #[implements("FR-630-AC-13")]
+    pub fn protocol_name(&self) -> &str {
+        &self.protocol
     }
 
     /// The declared types of the binders of the step node a row spells
@@ -375,24 +396,11 @@ impl<'a> AbstractProtocolSystem<'a> {
     /// when it has a `/`, else the node's own name, which must name exactly
     /// one control; otherwise no types are returned.
     pub fn node_binder_types(&self, node: &str) -> Vec<filament_exact::ValueType> {
-        let protocol = self.protocol();
-        let mut named = protocol.controls.controls.iter().filter(|control| {
-            if node.contains('/') {
-                control.path.join("/") == node
-            } else {
-                control.path.last().is_some_and(|last| last == node)
-            }
-        });
-        let (Some(control), None) = (named.next(), named.next()) else {
-            return Vec::new();
-        };
-        protocol
-            .slots
-            .binders
-            .iter()
-            .filter(|binder| binder.node == Some(control.node))
-            .map(|binder| binder.value_type.clone())
-            .collect()
+        match &self.inner {
+            ProtocolSystemKind::Sc(system) => system.protocol_node_binder_types(node),
+            ProtocolSystemKind::Tso(system) => system.protocol_node_binder_types(node),
+            ProtocolSystemKind::Ra(system) => system.protocol_node_binder_types(node),
+        }
     }
 
     /// The fairness set of the protocol with the authored operation rows

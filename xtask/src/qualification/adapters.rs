@@ -20,18 +20,24 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
+mod composition_analysis;
 mod decided_contracts;
 mod export;
 mod library_subjects;
+mod linked_protocol;
 mod native_analyze;
 mod native_monitor;
 mod native_run;
 mod parse_cst;
+mod planner_settlement;
 mod protocol_analysis;
+mod protocol_refinement;
 mod qualify_corpus;
 mod read_result;
 mod refinement_gate;
 mod replay;
+#[cfg(all(test, feature = "test-support"))]
+mod residual_tests;
 mod runtime_authority;
 mod runtime_authority_observation;
 mod runtime_i11;

@@ -108,7 +108,6 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
             backend: ExecutionBackendChoice::Interpreter,
         };
         let cancel = filament_exact::Cancel::new();
-        let mut meter = Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone());
         let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
             filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             cancel.clone(),
@@ -119,7 +118,7 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
             &request,
             &SuppliedBackends::default(),
             &limits,
-            &mut meter,
+            &mut filament_exact::Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
             &mut run,
             &cancel,
         )?;
@@ -218,7 +217,7 @@ pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), C
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(SCALAR_UNLIMITED),
+        &mut filament_exact::Meter::new(SCALAR_UNLIMITED),
         &mut run,
         &filament_exact::Cancel::new(),
     ) {
@@ -867,7 +866,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
             &request,
             &SuppliedBackends::default(),
             &limits,
-            &mut Meter::new(SCALAR_UNLIMITED),
+            &mut filament_exact::Meter::new(SCALAR_UNLIMITED),
             &mut supplied_run,
             &filament_exact::Cancel::new(),
         )
@@ -935,7 +934,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
+        &mut filament_exact::Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
         &mut supplied_run,
         &cancel,
     );
@@ -973,7 +972,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &request,
         &SuppliedBackends::default(),
         &limits,
-        &mut Meter::new(SCALAR_UNLIMITED),
+        &mut filament_exact::Meter::new(SCALAR_UNLIMITED),
         &mut supplied_run,
         &filament_exact::Cancel::new(),
     );

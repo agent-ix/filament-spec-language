@@ -811,10 +811,8 @@ fn check_protocol_any_step(
             };
         }
     }
-    let internal: std::collections::BTreeSet<&str> = super::read::abstract_internal(refinement)
-        .iter()
-        .map(|class| class.spelling())
-        .collect();
+    let internal: std::collections::BTreeSet<&str> =
+        super::read::abstract_internal_names(refinement).collect();
     for before in &pre.abstract_protocol_states {
         let expansion = match protocol.successors(before) {
             Ok(expansion) => expansion,
@@ -970,7 +968,7 @@ fn check_protocol_node_step(
             abstract_successors: count,
         };
     };
-    if target_protocol.rsplit("::").next() != Some(protocol.protocol().name.as_str()) {
+    if target_protocol.rsplit("::").next() != Some(protocol.protocol_name()) {
         return StepResult {
             verdict: fault("a-node-row-names-the-selected-protocol"),
             abstract_successors: count,
@@ -1318,10 +1316,8 @@ fn protocol_closure_traces(
     transition_limit: u64,
     retained: Option<&Budget>,
 ) -> Result<(Vec<fsl_replay::ProtocolPathRef>, u64), Box<StepVerdict>> {
-    let internal: std::collections::BTreeSet<&str> = super::read::abstract_internal(refinement)
-        .iter()
-        .map(|class| class.spelling())
-        .collect();
+    let internal: std::collections::BTreeSet<&str> =
+        super::read::abstract_internal_names(refinement).collect();
     let mut expanded = 0_u64;
     let mut paths = Vec::new();
     let mut expansions = std::collections::BTreeMap::<
@@ -1504,7 +1500,7 @@ pub(crate) fn protocol_class(
     system: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
 ) -> Option<String> {
-    let protocol = &system.protocol().name;
+    let protocol = system.protocol_name();
     let member = transition
         .node()
         .and_then(|node| node.rsplit('/').next())
@@ -2073,10 +2069,7 @@ pub fn check_protocol_state_relations(
     use fsl_eval::simulation::model::TerminalClass;
     use std::collections::{BTreeMap, BTreeSet};
 
-    let internal: BTreeSet<&str> = super::read::abstract_internal(refinement)
-        .iter()
-        .map(|class| class.spelling())
-        .collect();
+    let internal: BTreeSet<&str> = super::read::abstract_internal_names(refinement).collect();
     let mut concrete_stable = true;
     let mut concrete_visible = BTreeSet::<Vec<u8>>::new();
     for edge in edges {

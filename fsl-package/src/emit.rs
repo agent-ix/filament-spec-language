@@ -9503,6 +9503,7 @@ pub(crate) fn emitted_document_nodes(
     "NFR-141-AC-29"
 )]
 #[implements("FR-530-AC-11")]
+#[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -9600,7 +9601,11 @@ fn emit_package_nodes(
         .filter(|(position, _)| !dropped.contains(position))
         .map(|(_, candidate)| candidate)
         .collect();
-    if kept.is_empty() && graph.refinements().is_empty() && graph.task_sets().claims().is_empty() {
+    if kept.is_empty()
+        && graph.refinements().is_empty()
+        && graph.inductions().is_empty()
+        && graph.task_sets().claims().is_empty()
+    {
         return Err(EmitRefusal::NothingToEmit { omitted });
     }
     let order = graph_order(&kept);
@@ -9627,6 +9632,7 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
+    induction::append(ids, graph, &emitted_keys, &mut nodes, &mut source_map, &mut sources)?;
     let clock_union_reset_projection =
         project_clock_union_resets(graph, &mut nodes, &source_map, &order, &mut use_budget)?;
     for node in &mut nodes {
@@ -15045,6 +15051,7 @@ fn own_evidence(lock: &CheckedPackageLockV2) -> CheckedPackageEvidence {
     evidence
 }
 
+mod induction;
 mod model_correspondence;
 mod model_relation_requirements;
 mod probabilistic;

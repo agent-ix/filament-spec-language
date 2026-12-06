@@ -5,6 +5,7 @@ use filament_contract_model::{
     NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
 };
 use fsl_semantics::check::CompositionRule;
+use ix_trace_rs::implements;
 
 use super::{ItemRole, PackageComposition, PackageCompositionRefusal, PlannerDeclaration};
 
@@ -51,6 +52,21 @@ fn charge(
 }
 
 impl PlannerDeclaration {
+    /// Derive the actual admitted composition selected by its structural node,
+    /// using the invocation's original cumulative native ledger throughout.
+    ///
+    /// # Errors
+    /// The original bounded owner resolution or declaration refusal.
+    #[implements("FSpec-FR-492-AC-18", "FSpec-FR-492-AC-19")]
+    pub fn from_admitted_node(
+        owner: &fsl_package::BarePackage<'_>,
+        node: &filament_exact::NodeKey,
+        budget: &mut NativeJoinBudget,
+    ) -> Result<Self, AdmittedDeclarationRefusal> {
+        let composition = PackageComposition::from_node(owner, node, budget)?;
+        Self::from_admitted(composition, budget)
+    }
+
     /// Move authenticated package composition facts into their planner declaration.
     ///
     /// Like the source factory, this refuses a non-`assume-guarantee` rule
@@ -119,6 +135,8 @@ impl PlannerDeclaration {
             slots.push(slot.derived);
         }
         Ok(Self {
+            original_requests: Default::default(),
+            public_original_requests: Default::default(),
             role: ItemRole::Composition,
             node: composition.node,
             package: composition.package,

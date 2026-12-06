@@ -143,11 +143,7 @@ pub trait NativeAnalysis {
     /// preflight. Mixed or ordinary outcomes return `Some(false)`; unavailable
     /// owner classification returns `None`, never permission.
     #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
-    fn classify_expected(
-        &self,
-        subject: &Subject,
-        expected: &Expected,
-    ) -> Option<bool>;
+    fn classify_expected(&self, subject: &Subject, expected: &Expected) -> Option<bool>;
 
     /// Analyze one staged request through the host's public operation.
     ///
@@ -161,6 +157,32 @@ pub trait NativeAnalysis {
         caller: &fsl_command::command::CommandLimits,
         cancel: &fsl_replay::Cancel,
     ) -> std::result::Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>;
+
+    /// Settle a full planner request while the host's original analyze operation lives.
+    /// The host supplies its own production negotiation and provider policy.
+    ///
+    /// # Errors
+    /// The default has no admitted authority and refuses. A supporting host
+    /// forwards original command and planner refusals without replacing owners.
+    fn settle_composition(
+        &self,
+        _path: &Path,
+        _limits: fsl_command::command::RunLimits,
+        _caller: &fsl_command::command::CommandLimits,
+        _cancel: &fsl_replay::Cancel,
+        _request_index: u64,
+        _settlement: &[u8],
+        _read_limits: &fsl_replay::planner::ReadLimits,
+        _budget: fsl_replay::planner::Budget,
+    ) -> std::result::Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>>
+    {
+        Err(Box::new(fsl_command::command::RunError {
+            cause: fsl_command::command::RunCause::AnalyzeComposition(Box::new(
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetUnavailable,
+            )),
+            sources: fsl_command::Sources::default(),
+        }))
+    }
 
     /// Execute one staged specialized request through Driver's provider-aware
     /// public run operation, retaining the original result, sources and error.

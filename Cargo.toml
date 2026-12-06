@@ -5,7 +5,7 @@ resolver = "2"
 exclude = ["fuzz"]
 
 [workspace.dependencies]
-filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "fdfce70e653a0e67854371e80bba31b3f10a9e08" }
+filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "0b4e4dcdbbfef1caeb818a009999177fe3206fac" }
 # `default-features = false`: the encoder builds `no_std` + `alloc`, so the
 # layer-SV leaf `filament-semantic-value` can mint the compound-unit id
 # through it; a crate that writes through `io::Write` turns on `std`.
@@ -31,7 +31,7 @@ filament-eval-corpus = { git = "https://github.com/agent-ix/filament-eval", rev 
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
 quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab09aa6de2c0a54d645bf7478099", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "d874926674db6c13b3e5308d99370fde529f1b3b" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "024c17ff0d378991522af5ad6e6f9397c2a2b50c" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "17112cc3ad4c0439ced424cf7378d55d57e8e14e" }
 # filament-core-data, one rev for both crates. `fsl-semantics`' intake reads the
