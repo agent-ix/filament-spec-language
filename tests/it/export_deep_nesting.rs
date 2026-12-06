@@ -559,7 +559,7 @@ read_control!(
     "FR-255-AC-51: the deep past operators' read-storage bound is exact."
 );
 read_control!(the_deep_temporal_conjunction_read_storage_bound_is_exact, TEMPORAL_FORMULAS, temporal_conjunction_tail, "T", TLA, 0,
-    "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,466,322 bytes; its negation and atom exports needed 24.99 M and 27.33 M when measured on dafa04a269): N admits, N-1 refuses.");
+    "FR-255-AC-51: the read-storage bound of `deep_temporal_formulas` is the need of its conjunction export (62,467,914 bytes); N admits, N-1 refuses.");
 
 /// The work-unit bound of each case is tight: one unit less refuses the
 /// export naming `i2.work_units`. No FR-255 acceptance criterion states a
