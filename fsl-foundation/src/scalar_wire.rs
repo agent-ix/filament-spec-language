@@ -123,3 +123,83 @@ pub fn unit<S: Sink + ?Sized>(
     }
     writer.end_array()
 }
+
+/// Exact FR-207 index spelling: safe JSON integers, otherwise canonical decimal strings.
+pub mod runtime_index {
+    use alloc::string::ToString;
+    use core::fmt;
+    use ix_trace_rs::implements;
+    use serde::{Deserializer, Serializer};
+    const MAX_SAFE: u64 = 9_007_199_254_740_991;
+    #[implements("FSpec-FR-331-AC-87")]
+    /// Write the exact index using the declared scalar spelling.
+    pub fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        if *value <= MAX_SAFE {
+            serializer.serialize_u64(*value)
+        } else {
+            serializer.serialize_str(&value.to_string())
+        }
+    }
+    #[implements("FSpec-FR-331-AC-87")]
+    /// Read only the canonical index spelling.
+    pub fn deserialize<'de, D: Deserializer<'de>>(decoder: D) -> Result<u64, D::Error> {
+        struct Index;
+        impl<'de> serde::de::Visitor<'de> for Index {
+            type Value = u64;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a safe integer or canonical high u64 string")
+            }
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<u64, E> {
+                if value <= MAX_SAFE {
+                    Ok(value)
+                } else {
+                    Err(E::custom("unsafe numeric index"))
+                }
+            }
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<u64, E> {
+                let value = text.parse::<u64>().map_err(E::custom)?;
+                if value > MAX_SAFE && value.to_string() == text {
+                    Ok(value)
+                } else {
+                    Err(E::custom("noncanonical index string"))
+                }
+            }
+        }
+        decoder.deserialize_any(Index)
+    }
+}
+
+/// Native-size counterpart of the shared safe-number/high-string index codec.
+pub mod runtime_usize {
+    use serde::{Deserializer, Serializer};
+    /// Write the exact index using the declared scalar spelling.
+    pub fn serialize<S: Serializer>(value: &usize, serializer: S) -> Result<S::Ok, S::Error> {
+        let value = u64::try_from(*value).map_err(serde::ser::Error::custom)?;
+        super::runtime_index::serialize(&value, serializer)
+    }
+    /// Read only the canonical index spelling.
+    pub fn deserialize<'de, D: Deserializer<'de>>(decoder: D) -> Result<usize, D::Error> {
+        usize::try_from(super::runtime_index::deserialize(decoder)?)
+            .map_err(serde::de::Error::custom)
+    }
+}
+/// Ordered semantic-location indices use the same exact scalar codec.
+pub mod runtime_usize_list {
+    use alloc::vec::Vec;
+    use serde::ser::SerializeSeq;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    #[derive(Serialize, Deserialize)]
+    struct Index(#[serde(with = "super::runtime_usize")] usize);
+    /// Write the exact index using the declared scalar spelling.
+    pub fn serialize<S: Serializer>(values: &[usize], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut list = serializer.serialize_seq(Some(values.len()))?;
+        for &value in values {
+            list.serialize_element(&Index(value))?;
+        }
+        list.end()
+    }
+    /// Read only the canonical index spelling.
+    pub fn deserialize<'de, D: Deserializer<'de>>(decoder: D) -> Result<Vec<usize>, D::Error> {
+        Vec::<Index>::deserialize(decoder).map(|values| values.into_iter().map(|v| v.0).collect())
+    }
+}

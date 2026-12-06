@@ -13,21 +13,25 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_canonical::{Document, Encode, Limits, Node, NodeRef, Sink, Writer};
-use filament_exact::{Origin, Role, Value};
+#[cfg(test)]
+use filament_exact::Origin;
+use filament_exact::Value;
 use filament_semantic_value::declaration::EnvironmentFailure;
-use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Declaration, OperationClauseKind,
-};
+use filament_semantic_value::location::ExpressionLocation as Location;
+#[cfg(test)]
 use filament_semantic_value::provenance::OccurrenceKey;
+#[cfg(test)]
 use filament_semantic_value::value_path::{
     InvocationBinding, InvocationDocumentRef, InvocationIdentity, ObservationIdentity,
     RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
 use fsl_foundation::diagnostic::catalog_category;
+use fsl_foundation::expression_location_wire::ExpressionLocationWire;
+use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWire};
 use fsl_foundation::witness::SeparationStep;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedHybridModel;
-use ix_trace_rs::{implements, string_edge};
+use ix_trace_rs::string_edge;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
@@ -40,15 +44,19 @@ use crate::identity::TracePosition;
 use filament_semantic_value::catalog::Category;
 
 mod replay;
+#[cfg(test)]
 mod value;
-use value::{
-    decode_element, encode_element, encoded_element_len, reference_of,
-    validate_boolean_element_shape, validate_element_shape, Keys,
+use fsl_foundation::value_wire::{
+    decode_element, encode_element, validate_boolean_element_shape, validate_element_shape,
+    ValueWireContext,
 };
 
 /// Why a [`DisagreementCause`] did not encode or read.
 #[derive(Debug, thiserror::Error)]
 pub enum CauseCodecError {
+    /// Original error from the shared typed-value/path owner.
+    #[error(transparent)]
+    ValueWire(#[from] fsl_foundation::value_wire::ValueWireError),
     /// The document is not a cause this reader admits: malformed JSON, an
     /// unknown or missing member, an unknown tag, or a `null` member.
     #[error("the cause document does not read: {0}")]
@@ -175,7 +183,7 @@ impl DisagreementCause {
         };
         let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
         let wire = serde_json::from_slice::<CauseWire<ElementSlot>>(&bytes)?;
-        let keys = Keys::new(package);
+        let keys = ValueWireContext::new(package.graph().scope().types());
         let mut elements = splice
             .elements
             .into_inner()
@@ -251,14 +259,17 @@ fn take(elements: &mut Elements, slot: ElementSlot) -> Result<DecidingElement, C
 /// A deciding element read from its document node: a JSON string is a
 /// protocol element's canonical string (ADR-036 PA-24), every other form a
 /// kernel value.
-fn read_deciding(node: NodeRef<'_>, keys: Keys<'_>) -> Result<DecidingElement, CauseCodecError> {
+fn read_deciding(
+    node: NodeRef<'_>,
+    keys: ValueWireContext<'_>,
+) -> Result<DecidingElement, CauseCodecError> {
     match node.node() {
         Node::String(text) => {
             crate::protocol_analysis::read_node_text(text)
                 .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
             Ok(DecidingElement::Protocol(text.to_owned()))
         }
-        _ => decode_element(node, keys).map(DecidingElement::Value),
+        _ => Ok(DecidingElement::Value(decode_element(node, keys)?)),
     }
 }
 
@@ -359,7 +370,7 @@ impl CauseWire<Box<RawValue>> {
 impl CauseWire<ElementSlot> {
     fn read(
         self,
-        keys: Keys<'_>,
+        keys: ValueWireContext<'_>,
         elements: &mut Elements,
         hybrid_model: Option<&CheckedHybridModel>,
     ) -> Result<DisagreementCause, CauseCodecError> {
@@ -547,7 +558,7 @@ pub(crate) struct RecordWire<E> {
         skip_serializing_if = "Option::is_none"
     )]
     index: Option<u64>,
-    value_path: PathWire,
+    value_path: RuntimeValuePathWire,
     #[serde(
         default,
         deserialize_with = "present",
@@ -620,7 +631,7 @@ impl RecordWire<Box<RawValue>> {
                 .map(|path| path.iter().map(OccurrenceWire::of).collect()),
             deciding_element,
             index: record.index,
-            value_path: PathWire::of(&record.value_path)?,
+            value_path: RuntimeValuePathWire::of(&record.value_path)?,
             trace_position: record
                 .trace_position
                 .as_ref()
@@ -699,7 +710,7 @@ impl RecordWire<Box<RawValue>> {
         package: &CheckedPackage,
         element: NodeRef<'_>,
     ) -> Result<SeparatingWitnessRecord, CauseCodecError> {
-        let keys = Keys::new(package);
+        let keys = ValueWireContext::new(package.graph().scope().types());
         let deciding_comparison = self
             .deciding_comparison
             .clone()
@@ -765,7 +776,11 @@ pub(crate) fn encode_state_value(value: &Value) -> Option<String> {
 pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option<Value> {
     let document = filament_canonical::read(text.as_bytes(), u64::MAX).ok()?;
     validate_element_shape(document.root()).ok()?;
-    decode_element(document.root(), Keys::new(package)).ok()
+    decode_element(
+        document.root(),
+        ValueWireContext::new(package.graph().scope().types()),
+    )
+    .ok()
 }
 
 /// FSpec FR-352's `witness` on a protocol-analysis record: FR-351's protocol
@@ -777,7 +792,7 @@ pub(crate) fn decode_state_value(package: &CheckedPackage, text: &str) -> Option
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProtocolWitnessWire {
     deciding_element: String,
-    value_path: PathWire,
+    value_path: RuntimeValuePathWire,
     trace_position: String,
 }
 
@@ -799,7 +814,7 @@ impl ProtocolWitnessWire {
             .ok_or(CauseCodecError::Shape("trace_position"))?;
         let wire = Self {
             deciding_element: node.clone(),
-            value_path: PathWire::of(&record.value_path)?,
+            value_path: RuntimeValuePathWire::of(&record.value_path)?,
             trace_position: position.as_str().to_owned(),
         };
         wire.validate()?;
@@ -812,9 +827,7 @@ impl ProtocolWitnessWire {
     pub(crate) fn validate(&self) -> Result<(), CauseCodecError> {
         crate::protocol_analysis::read_node_text(&self.deciding_element)
             .map_err(|_| CauseCodecError::Shape("deciding_element"))?;
-        if !matches!(self.value_path.root.subject, SubjectWire::Object { .. })
-            || !self.value_path.steps.is_empty()
-        {
+        if !self.value_path.is_object_root_without_steps() {
             return Err(CauseCodecError::Shape("value_path"));
         }
         self.value_path
@@ -849,7 +862,7 @@ fn canonical_decimal(text: &str) -> Option<u64> {
 impl RecordWire<ElementSlot> {
     fn read(
         mut self,
-        keys: Keys<'_>,
+        keys: ValueWireContext<'_>,
         elements: &mut Elements,
     ) -> Result<SeparatingWitnessRecord, CauseCodecError> {
         let deciding_element = take(elements, self.deciding_element)?;
@@ -937,7 +950,7 @@ impl RecordWire<ElementSlot> {
 
 fn decode_operands(
     values: Vec<Box<RawValue>>,
-    keys: Keys<'_>,
+    keys: ValueWireContext<'_>,
 ) -> Result<[Value; 2], CauseCodecError> {
     let [left, right] = values.as_slice() else {
         return Err(CauseCodecError::Shape("operands"));
@@ -961,7 +974,7 @@ pub(crate) struct DecisiveWire {
     element: Box<RawValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     index: Option<u64>,
-    value_path: PathWire,
+    value_path: RuntimeValuePathWire,
     #[serde(skip_serializing_if = "Option::is_none")]
     aggregate: Option<OccurrenceWire>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -974,7 +987,7 @@ impl DecisiveWire {
             quantifier: decisive.quantifier.as_ref().map(OccurrenceWire::of),
             element: encode_element(&decisive.element)?,
             index: decisive.index,
-            value_path: PathWire::of(&decisive.value_path)?,
+            value_path: RuntimeValuePathWire::of(&decisive.value_path)?,
             aggregate: decisive.aggregate.as_ref().map(OccurrenceWire::of),
             position: decisive.position,
         })
@@ -982,440 +995,6 @@ impl DecisiveWire {
 }
 
 /// An occurrence key: `node_id`, `role`, `ordinal` (FSpec FR-322).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OccurrenceWire {
-    node_id: String,
-    role: String,
-    ordinal: u64,
-}
-
-impl OccurrenceWire {
-    fn of(occurrence: &OccurrenceKey) -> Self {
-        Self {
-            node_id: crate::id_text::node_text(occurrence.node()).unwrap_or_default(),
-            role: occurrence.origin().role().as_str().to_owned(),
-            ordinal: occurrence.origin().ordinal(),
-        }
-    }
-
-    fn read(self) -> Result<OccurrenceKey, CauseCodecError> {
-        Ok(OccurrenceKey::new(
-            spelled(crate::id_text::node_from_text, &self.node_id, "node_id")?,
-            Origin::new(Role::new(self.role), self.ordinal),
-        ))
-    }
-}
-
-/// FSpec FR-207's `runtime_value` wire form.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PathWire {
-    kind: PathKind,
-    root: RootWire,
-    steps: Vec<StepWire>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum PathKind {
-    RuntimeValue,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RootWire {
-    observation: ObservationWire,
-    subject: SubjectWire,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ObservationWire {
-    authority: String,
-    identity: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct InvocationDocumentWire {
-    authority: String,
-    identity: String,
-    revision_namespace: String,
-    revision: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-enum InvocationWire {
-    Snapshot(ObservationWire),
-    Function(InvocationDocumentWire),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "tag", rename_all = "snake_case", deny_unknown_fields)]
-enum SubjectWire {
-    Object {
-        universe: String,
-        #[serde(rename = "type")]
-        object_type: String,
-        object_identity: String,
-    },
-    Invocation {
-        invocation: InvocationWire,
-        binding: InvocationBindingWire,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        parameter: Option<String>,
-    },
-    Population {
-        universe: String,
-    },
-    Built {
-        occurrence: OccurrenceWire,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum InvocationBindingWire {
-    Parameter,
-    Result,
-    Receiver,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "tag", rename_all = "snake_case", deny_unknown_fields)]
-enum StepWire {
-    Field { name: String },
-    OptionValue,
-    Member { name: String },
-    Index { index: u64 },
-    MapKey { key: Box<RawValue> },
-    Reference { object: ObjectWire },
-}
-
-/// A declared object identity in a `reference` step.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ObjectWire {
-    universe: String,
-    #[serde(rename = "type")]
-    object_type: String,
-    object_identity: String,
-}
-
-impl PathWire {
-    /// Bytes of owned wire structure allocated by `of`, before string payloads.
-    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub(super) fn materialized_structure_bytes(
-        path: &RuntimeValuePath,
-    ) -> Result<usize, CauseCodecError> {
-        std::mem::size_of::<Self>()
-            .checked_add(
-                path.steps
-                    .len()
-                    .checked_mul(std::mem::size_of::<StepWire>())
-                    .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?,
-            )
-            .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
-    }
-
-    /// Count the canonical MapKey payloads before `of` allocates their RawValue storage.
-    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub(super) fn map_key_wire_bytes(path: &RuntimeValuePath) -> Result<usize, CauseCodecError> {
-        path.steps.iter().try_fold(0_usize, |total, step| {
-            let ValuePathStep::MapKey(key) = step else {
-                return Ok(total);
-            };
-            total
-                .checked_add(encoded_element_len(key)?)
-                .ok_or(CauseCodecError::PathAdmissionSizeOverflow)
-        })
-    }
-
-    /// Count the canonical JSON bytes without retaining a serialized buffer.
-    pub(super) fn serialized_len(&self) -> Result<usize, CauseCodecError> {
-        struct Counter(usize);
-
-        impl std::io::Write for Counter {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0 = self
-                    .0
-                    .checked_add(bytes.len())
-                    .ok_or_else(|| std::io::Error::other("path output size overflow"))?;
-                Ok(bytes.len())
-            }
-
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-
-        let mut counter = Counter(0);
-        serde_json::to_writer(&mut counter, self)?;
-        Ok(counter.0)
-    }
-
-    /// Validate the path's package-independent identifiers at strict read.
-    fn validate_shape(&self) -> Result<(), CauseCodecError> {
-        match &self.root.subject {
-            SubjectWire::Object {
-                universe,
-                object_type,
-                object_identity,
-            } => {
-                spelled(crate::id_text::universe_from_text, universe, "universe")?;
-                spelled(crate::id_text::effective_from_text, object_type, "type")?;
-                filament_exact::ObjectId::new(object_identity.clone())
-                    .map_err(|_| CauseCodecError::Empty("object_identity"))?;
-            }
-            SubjectWire::Invocation {
-                invocation,
-                binding,
-                parameter,
-            } => {
-                match invocation {
-                    InvocationWire::Snapshot(invocation) => {
-                        if invocation.authority.is_empty() {
-                            return Err(CauseCodecError::Empty("authority"));
-                        }
-                        if invocation.identity.is_empty() {
-                            return Err(CauseCodecError::Empty("identity"));
-                        }
-                    }
-                    InvocationWire::Function(invocation) => {
-                        if invocation.authority.is_empty() {
-                            return Err(CauseCodecError::Empty("authority"));
-                        }
-                        if invocation.identity.is_empty() {
-                            return Err(CauseCodecError::Empty("identity"));
-                        }
-                        if invocation.revision_namespace.is_empty() {
-                            return Err(CauseCodecError::Empty("revision_namespace"));
-                        }
-                        if invocation.revision.is_empty() {
-                            return Err(CauseCodecError::Empty("revision"));
-                        }
-                    }
-                }
-                match (binding, parameter) {
-                    (InvocationBindingWire::Parameter, Some(parameter))
-                        if !parameter.is_empty() => {}
-                    (InvocationBindingWire::Result | InvocationBindingWire::Receiver, None) => {}
-                    (InvocationBindingWire::Parameter, Some(_)) => {
-                        return Err(CauseCodecError::Empty("parameter"));
-                    }
-                    _ => return Err(CauseCodecError::Shape("invocation_binding")),
-                }
-            }
-            SubjectWire::Population { universe } => {
-                spelled(crate::id_text::universe_from_text, universe, "universe")?;
-            }
-            SubjectWire::Built { occurrence } => {
-                occurrence.clone().read()?;
-            }
-        }
-        for step in &self.steps {
-            match step {
-                StepWire::Reference { object } => {
-                    spelled(
-                        crate::id_text::universe_from_text,
-                        &object.universe,
-                        "universe",
-                    )?;
-                    spelled(
-                        crate::id_text::effective_from_text,
-                        &object.object_type,
-                        "type",
-                    )?;
-                    filament_exact::ObjectId::new(object.object_identity.clone())
-                        .map_err(|_| CauseCodecError::Empty("object_identity"))?;
-                }
-                StepWire::MapKey { key } => {
-                    let document = filament_canonical::read(key.get().as_bytes(), u64::MAX)?;
-                    validate_element_shape(document.root())?;
-                }
-                StepWire::Field { .. }
-                | StepWire::OptionValue
-                | StepWire::Member { .. }
-                | StepWire::Index { .. } => {}
-            }
-        }
-        Ok(())
-    }
-
-    #[implements("FSpec-FR-207-AC-13")]
-    pub(super) fn of(path: &RuntimeValuePath) -> Result<Self, CauseCodecError> {
-        let observation = &path.observation;
-        Ok(Self {
-            kind: PathKind::RuntimeValue,
-            root: RootWire {
-                observation: ObservationWire {
-                    authority: observation.authority.clone(),
-                    identity: observation.identity.clone(),
-                },
-                subject: match &path.subject {
-                    ValuePathSubject::Object(object) => SubjectWire::Object {
-                        universe: crate::id_text::universe_text(object.universe())
-                            .ok_or(CauseCodecError::Shape("universe"))?,
-                        object_type: crate::id_text::effective_text(object.object_type())
-                            .ok_or(CauseCodecError::Shape("type"))?,
-                        object_identity: object.object().as_str().to_owned(),
-                    },
-                    ValuePathSubject::Invocation {
-                        invocation,
-                        binding,
-                    } => {
-                        let (binding, parameter) = match binding {
-                            InvocationBinding::Parameter(parameter) => {
-                                (InvocationBindingWire::Parameter, Some(parameter.clone()))
-                            }
-                            InvocationBinding::Result => (InvocationBindingWire::Result, None),
-                            InvocationBinding::Receiver => (InvocationBindingWire::Receiver, None),
-                        };
-                        let invocation = match invocation {
-                            InvocationIdentity::Observation(invocation) => {
-                                InvocationWire::Snapshot(ObservationWire {
-                                    authority: invocation.authority.clone(),
-                                    identity: invocation.identity.clone(),
-                                })
-                            }
-                            InvocationIdentity::Document(invocation) => {
-                                InvocationWire::Function(InvocationDocumentWire {
-                                    authority: invocation.authority.clone(),
-                                    identity: invocation.identity.clone(),
-                                    revision_namespace: invocation.revision_namespace.clone(),
-                                    revision: invocation.revision.clone(),
-                                })
-                            }
-                        };
-                        SubjectWire::Invocation {
-                            invocation,
-                            binding,
-                            parameter,
-                        }
-                    }
-                    ValuePathSubject::Population(universe) => SubjectWire::Population {
-                        universe: crate::id_text::universe_text(universe)
-                            .ok_or(CauseCodecError::Shape("universe"))?,
-                    },
-                    ValuePathSubject::Built(occurrence) => SubjectWire::Built {
-                        occurrence: OccurrenceWire::of(occurrence),
-                    },
-                },
-            },
-            steps: path
-                .steps
-                .iter()
-                .map(|step| {
-                    Ok(match step {
-                        ValuePathStep::Field(name) => StepWire::Field { name: name.clone() },
-                        ValuePathStep::OptionValue => StepWire::OptionValue,
-                        ValuePathStep::Member(name) => StepWire::Member { name: name.clone() },
-                        ValuePathStep::Index(index) => StepWire::Index { index: *index },
-                        ValuePathStep::MapKey(key) => StepWire::MapKey {
-                            key: encode_element(key)?,
-                        },
-                        ValuePathStep::Reference(object) => StepWire::Reference {
-                            object: ObjectWire {
-                                universe: crate::id_text::universe_text(object.universe())
-                                    .ok_or(CauseCodecError::Shape("universe"))?,
-                                object_type: crate::id_text::effective_text(object.object_type())
-                                    .ok_or(CauseCodecError::Shape("type"))?,
-                                object_identity: object.object().as_str().to_owned(),
-                            },
-                        },
-                    })
-                })
-                .collect::<Result<_, CauseCodecError>>()?,
-        })
-    }
-
-    #[implements("FSpec-FR-207-AC-13")]
-    fn read(self, keys: Keys<'_>) -> Result<RuntimeValuePath, CauseCodecError> {
-        let PathKind::RuntimeValue = self.kind;
-        let observation = self.root.observation;
-        Ok(RuntimeValuePath {
-            observation: ObservationIdentity {
-                authority: observation.authority,
-                identity: observation.identity,
-            },
-            subject: match self.root.subject {
-                SubjectWire::Object {
-                    universe,
-                    object_type,
-                    object_identity,
-                } => ValuePathSubject::Object(reference_of(
-                    keys,
-                    &universe,
-                    &object_type,
-                    object_identity,
-                )?),
-                SubjectWire::Invocation {
-                    invocation,
-                    binding,
-                    parameter,
-                } => {
-                    let binding = match (binding, parameter) {
-                        (InvocationBindingWire::Parameter, Some(parameter)) => {
-                            InvocationBinding::Parameter(parameter)
-                        }
-                        (InvocationBindingWire::Result, None) => InvocationBinding::Result,
-                        (InvocationBindingWire::Receiver, None) => InvocationBinding::Receiver,
-                        _ => return Err(CauseCodecError::Shape("invocation_binding")),
-                    };
-                    match invocation {
-                        InvocationWire::Snapshot(invocation) => ValuePathSubject::Invocation {
-                            invocation: InvocationIdentity::Observation(ObservationIdentity {
-                                authority: invocation.authority,
-                                identity: invocation.identity,
-                            }),
-                            binding,
-                        },
-                        InvocationWire::Function(invocation) => ValuePathSubject::Invocation {
-                            invocation: InvocationIdentity::Document(InvocationDocumentRef {
-                                authority: invocation.authority,
-                                identity: invocation.identity,
-                                revision_namespace: invocation.revision_namespace,
-                                revision: invocation.revision,
-                            }),
-                            binding,
-                        },
-                    }
-                }
-                SubjectWire::Population { universe } => ValuePathSubject::Population(spelled(
-                    crate::id_text::universe_from_text,
-                    &universe,
-                    "universe",
-                )?),
-                SubjectWire::Built { occurrence } => ValuePathSubject::Built(occurrence.read()?),
-            },
-            steps: self
-                .steps
-                .into_iter()
-                .map(|step| {
-                    Ok(match step {
-                        StepWire::Field { name } => ValuePathStep::Field(name),
-                        StepWire::OptionValue => ValuePathStep::OptionValue,
-                        StepWire::Member { name } => ValuePathStep::Member(name),
-                        StepWire::Index { index } => ValuePathStep::Index(index),
-                        StepWire::MapKey { key } => {
-                            let document =
-                                filament_canonical::read(key.get().as_bytes(), u64::MAX)?;
-                            ValuePathStep::MapKey(decode_element(document.root(), keys)?)
-                        }
-                        StepWire::Reference { object } => ValuePathStep::Reference(reference_of(
-                            keys,
-                            &object.universe,
-                            &object.object_type,
-                            object.object_identity,
-                        )?),
-                    })
-                })
-                .collect::<Result<_, CauseCodecError>>()?,
-        })
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "failure", rename_all = "kebab-case", deny_unknown_fields)]
@@ -1439,7 +1018,7 @@ enum StepName {
 enum ReasonWire {
     Unmet,
     UndefinedEvaluation {
-        expression: LocationWire,
+        expression: ExpressionLocationWire,
         cause: String,
     },
     Refused {
@@ -1464,7 +1043,7 @@ impl FailureWire {
                     SeparationReason::Unmet => ReasonWire::Unmet,
                     SeparationReason::UndefinedEvaluation { expression, cause } => {
                         ReasonWire::UndefinedEvaluation {
-                            expression: LocationWire::of(expression),
+                            expression: ExpressionLocationWire::of(expression),
                             cause: cause.clone(),
                         }
                     }
@@ -1543,143 +1122,8 @@ fn is_spelling(text: &str) -> bool {
         })
 }
 
-/// An expression location: its declaration and child-index path.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LocationWire {
-    declaration: DeclarationWire,
-    path: Vec<usize>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-enum DeclarationWire {
-    Body {
-        function: String,
-        index: usize,
-    },
-    Measure {
-        function: String,
-        index: usize,
-    },
-    Expression,
-    TypeDeclaration {
-        name: String,
-    },
-    StateClause {
-        clause: String,
-        index: usize,
-    },
-    ProtocolAttempt {
-        protocol: usize,
-        attempt: usize,
-    },
-    ModelOperationClause {
-        operation: String,
-        clause: OperationClauseWire,
-        position: usize,
-    },
-}
-
-/// Which list of a model operation a clause belongs to, as it is spelled on
-/// the wire.
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum OperationClauseWire {
-    Requires,
-    Ensures,
-}
-
-impl From<OperationClauseKind> for OperationClauseWire {
-    fn from(kind: OperationClauseKind) -> Self {
-        match kind {
-            OperationClauseKind::Requires => Self::Requires,
-            OperationClauseKind::Ensures => Self::Ensures,
-        }
-    }
-}
-
-impl From<OperationClauseWire> for OperationClauseKind {
-    fn from(kind: OperationClauseWire) -> Self {
-        match kind {
-            OperationClauseWire::Requires => Self::Requires,
-            OperationClauseWire::Ensures => Self::Ensures,
-        }
-    }
-}
-
-impl LocationWire {
-    fn of(location: &Location) -> Self {
-        Self {
-            declaration: match &location.origin {
-                Declaration::Body { function, index } => DeclarationWire::Body {
-                    function: function.clone(),
-                    index: *index,
-                },
-                Declaration::Measure { function, index } => DeclarationWire::Measure {
-                    function: function.clone(),
-                    index: *index,
-                },
-                Declaration::Expression => DeclarationWire::Expression,
-                Declaration::TypeDeclaration { name } => {
-                    DeclarationWire::TypeDeclaration { name: name.clone() }
-                }
-                Declaration::StateClause { clause, index } => DeclarationWire::StateClause {
-                    clause: clause.clone(),
-                    index: *index,
-                },
-                Declaration::ProtocolAttempt { protocol, attempt } => {
-                    DeclarationWire::ProtocolAttempt {
-                        protocol: *protocol,
-                        attempt: *attempt,
-                    }
-                }
-                Declaration::ModelOperationClause {
-                    operation,
-                    kind,
-                    position,
-                } => DeclarationWire::ModelOperationClause {
-                    operation: operation.clone(),
-                    clause: (*kind).into(),
-                    position: *position,
-                },
-            },
-            path: location.path(),
-        }
-    }
-
-    fn read(self) -> Location {
-        Location::at(
-            match self.declaration {
-                DeclarationWire::Body { function, index } => Declaration::Body { function, index },
-                DeclarationWire::Measure { function, index } => {
-                    Declaration::Measure { function, index }
-                }
-                DeclarationWire::Expression => Declaration::Expression,
-                DeclarationWire::TypeDeclaration { name } => Declaration::TypeDeclaration { name },
-                DeclarationWire::StateClause { clause, index } => {
-                    Declaration::StateClause { clause, index }
-                }
-                DeclarationWire::ProtocolAttempt { protocol, attempt } => {
-                    Declaration::ProtocolAttempt { protocol, attempt }
-                }
-                DeclarationWire::ModelOperationClause {
-                    operation,
-                    clause,
-                    position,
-                } => Declaration::ModelOperationClause {
-                    operation,
-                    kind: clause.into(),
-                    position,
-                },
-            },
-            &self.path,
-        )
-    }
-}
-
 pub(super) fn expression_location_json(location: &Location) -> serde_json::Value {
-    serde_json::to_value(LocationWire::of(location))
+    serde_json::to_value(ExpressionLocationWire::of(location))
         .expect("expression location wire form is serializable")
 }
 
@@ -1725,8 +1169,9 @@ mod tc235_path_tests {
         let receiver = path(InvocationBinding::Receiver);
         let parameter = path(InvocationBinding::Parameter("flags".to_owned()));
         assert!(InvocationBinding::Parameter("flags".to_owned()) < InvocationBinding::Receiver);
-        let encode =
-            |path: &RuntimeValuePath| serde_json::to_value(PathWire::of(path).unwrap()).unwrap();
+        let encode = |path: &RuntimeValuePath| {
+            serde_json::to_value(RuntimeValuePathWire::of(path).unwrap()).unwrap()
+        };
         let receiver_json = encode(&receiver);
         let parameter_json = encode(&parameter);
         assert_ne!(receiver_json, parameter_json);
@@ -1744,7 +1189,7 @@ mod tc235_path_tests {
             assert_eq!(json["steps"].as_array().unwrap().len(), 1);
             assert_eq!(json["steps"][0]["tag"], "field");
             assert_eq!(json["steps"][0]["name"], "placed");
-            let wire: PathWire = serde_json::from_value(json.clone()).unwrap();
+            let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
             wire.validate_shape().unwrap();
         }
         assert_ne!(receiver_json, parameter_json);
@@ -1763,7 +1208,7 @@ mod tc235_path_tests {
         for (path, expected_binding) in
             [(&receiver_json, "receiver"), (&parameter_json, "parameter")]
         {
-            let wire: PathWire = serde_json::from_value(path.clone()).unwrap();
+            let wire: RuntimeValuePathWire = serde_json::from_value(path.clone()).unwrap();
             assert_eq!(serde_json::to_value(wire).unwrap(), *path);
             assert_eq!(path["root"]["subject"]["binding"], expected_binding);
         }
@@ -1772,14 +1217,14 @@ mod tc235_path_tests {
             .as_object_mut()
             .unwrap()
             .remove("parameter");
-        let wire: PathWire = serde_json::from_value(missing_parameter).unwrap();
+        let wire: RuntimeValuePathWire = serde_json::from_value(missing_parameter).unwrap();
         assert!(matches!(
             wire.validate_shape(),
             Err(CauseCodecError::Shape("invocation_binding"))
         ));
         let mut unknown_binding = receiver_json;
         unknown_binding["root"]["subject"]["binding"] = serde_json::json!("context");
-        assert!(serde_json::from_value::<PathWire>(unknown_binding).is_err());
+        assert!(serde_json::from_value::<RuntimeValuePathWire>(unknown_binding).is_err());
     }
 
     #[trace("FSpec-TC-429", "FSpec-FR-207-AC-13", "FSpec-FR-323-AC-50")]
@@ -1803,8 +1248,8 @@ mod tc235_path_tests {
         };
         let first = path("a1");
         let second = path("b2");
-        let json = serde_json::to_value(PathWire::of(&first).unwrap()).unwrap();
-        let second_json = serde_json::to_value(PathWire::of(&second).unwrap()).unwrap();
+        let json = serde_json::to_value(RuntimeValuePathWire::of(&first).unwrap()).unwrap();
+        let second_json = serde_json::to_value(RuntimeValuePathWire::of(&second).unwrap()).unwrap();
         assert_ne!(json, second_json);
         assert_eq!(json["root"]["subject"]["tag"], "invocation");
         assert_eq!(json["root"]["subject"]["invocation"]["authority"], "test");
@@ -1823,7 +1268,7 @@ mod tc235_path_tests {
             json["steps"],
             serde_json::json!([{"tag": "index", "index": 2}])
         );
-        let wire: PathWire = serde_json::from_value(json.clone()).unwrap();
+        let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
         wire.validate_shape().unwrap();
         assert_eq!(serde_json::to_value(wire).unwrap(), json);
     }
@@ -1842,7 +1287,7 @@ mod tc235_path_tests {
             )),
             steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
         };
-        let encoded = serde_json::to_value(PathWire::of(&path).unwrap()).unwrap();
+        let encoded = serde_json::to_value(RuntimeValuePathWire::of(&path).unwrap()).unwrap();
         let equivalent = RuntimeValuePath {
             observation: path.observation.clone(),
             subject: path.subject.clone(),
@@ -1863,8 +1308,8 @@ mod tc235_path_tests {
             .unwrap()
         );
         assert_eq!(
-            serde_json::to_vec(&PathWire::of(&path).unwrap()).unwrap(),
-            serde_json::to_vec(&PathWire::of(&equivalent).unwrap()).unwrap(),
+            serde_json::to_vec(&RuntimeValuePathWire::of(&path).unwrap()).unwrap(),
+            serde_json::to_vec(&RuntimeValuePathWire::of(&equivalent).unwrap()).unwrap(),
             "typed equality and the established path wire have identical identity semantics"
         );
         let different_key = RuntimeValuePath {
@@ -1931,7 +1376,7 @@ mod tc235_path_tests {
                 ValuePathStep::Reference(object("root")),
             ],
         };
-        let json = serde_json::to_value(PathWire::of(&path).unwrap()).unwrap();
+        let json = serde_json::to_value(RuntimeValuePathWire::of(&path).unwrap()).unwrap();
         assert_eq!(
             json["steps"][1],
             serde_json::json!({
@@ -1943,11 +1388,11 @@ mod tc235_path_tests {
                 },
             })
         );
-        let wire: PathWire = serde_json::from_value(json.clone()).unwrap();
+        let wire: RuntimeValuePathWire = serde_json::from_value(json.clone()).unwrap();
         wire.validate_shape().unwrap();
         let mut malformed = json;
         malformed["steps"][1]["object"]["universe"] = serde_json::json!("not hex");
-        let wire: PathWire = serde_json::from_value(malformed).unwrap();
+        let wire: RuntimeValuePathWire = serde_json::from_value(malformed).unwrap();
         assert!(wire.validate_shape().is_err());
     }
 }
