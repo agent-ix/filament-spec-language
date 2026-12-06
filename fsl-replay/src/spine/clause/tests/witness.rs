@@ -31,6 +31,126 @@ use fsl_eval::value::ClauseEvaluation;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm, Operator};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
+fn records_equal(
+    actual: Option<&SeparatingWitnessRecord>,
+    expected: Option<&SeparatingWitnessRecord>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> bool {
+    match (actual, expected) {
+        (None, None) => true,
+        (Some(actual), Some(expected)) => {
+            crate::execute::separating_records_equal_with_funding(actual, expected, owner)
+                .expect("the fixture comparison stays within its supplied output owner")
+        }
+        _ => false,
+    }
+}
+
+fn assert_derived_fields(
+    actual: Option<&Derived>,
+    expected: Option<&Derived>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (None, None) => {}
+        (Some(actual), Some(expected)) => {
+            assert_eq!(actual.basis, expected.basis);
+            assert!(records_equal(
+                actual.record.as_ref(),
+                expected.record.as_ref(),
+                owner
+            ));
+        }
+        (actual, expected) => panic!("derived presence differs: {actual:?}, {expected:?}"),
+    }
+}
+
+fn disagreements_equal(
+    actual: Option<&DisagreementCause>,
+    expected: Option<&DisagreementCause>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> bool {
+    match (actual, expected) {
+        (None, None) => true,
+        (
+            Some(DisagreementCause::Verdicts {
+                proved: ap,
+                replayed: ar,
+            }),
+            Some(DisagreementCause::Verdicts {
+                proved: ep,
+                replayed: er,
+            }),
+        )
+        | (
+            Some(DisagreementCause::NoValue {
+                proved: ap,
+                replayed: ar,
+            }),
+            Some(DisagreementCause::NoValue {
+                proved: ep,
+                replayed: er,
+            }),
+        ) => (ap, ar) == (ep, er),
+        (
+            Some(DisagreementCause::Witness {
+                proved: ap,
+                replayed: ar,
+                given: ag,
+                derived: ad,
+                failure: af,
+            }),
+            Some(DisagreementCause::Witness {
+                proved: ep,
+                replayed: er,
+                given: eg,
+                derived: ed,
+                failure: ef,
+            }),
+        ) => {
+            (ap, ar, af) == (ep, er, ef)
+                && records_equal(ag.as_deref(), eg.as_deref(), owner)
+                && records_equal(ad.as_deref(), ed.as_deref(), owner)
+        }
+        (
+            Some(DisagreementCause::HybridTrace(actual)),
+            Some(DisagreementCause::HybridTrace(expected)),
+        ) => actual == expected,
+        _ => false,
+    }
+}
+
+fn assert_witness_check(
+    actual: Option<&crate::WitnessCheck>,
+    expected: Option<&crate::WitnessCheck>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    match (actual, expected) {
+        (None, None) => {}
+        (
+            Some(crate::WitnessCheck::Agrees(actual)),
+            Some(crate::WitnessCheck::Agrees(expected)),
+        ) => assert!(records_equal(actual.as_deref(), expected.as_deref(), owner)),
+        (
+            Some(crate::WitnessCheck::Disagrees {
+                given: ag,
+                derived: ad,
+                failure: af,
+            }),
+            Some(crate::WitnessCheck::Disagrees {
+                given: eg,
+                derived: ed,
+                failure: ef,
+            }),
+        ) => {
+            assert_eq!(af, ef);
+            assert!(records_equal(ag.as_deref(), eg.as_deref(), owner));
+            assert!(records_equal(ad.as_deref(), ed.as_deref(), owner));
+        }
+        (actual, expected) => panic!("witness check variants differ: {actual:?}, {expected:?}"),
+    }
+}
+
 fn replay_state_clause(
     wire: crate::ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
@@ -1362,6 +1482,12 @@ fn native_result_two_reader_refuses_witness_basis_and_version_edits() {
 #[trace("TC-742", "FR-267-AC-9")]
 #[test]
 fn native_result_two_reader_keeps_deciding_element_beyond_128_levels() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let report = run("AllBelow", Snapshot::High, "mid");
     let bytes = crate::spine::write_clause_run_result(&report).unwrap();
@@ -1370,10 +1496,11 @@ fn native_result_two_reader_keeps_deciding_element_beyond_128_levels() {
     else {
         panic!("clause")
     };
-    assert_eq!(
-        original.witness(&unit.compiled.package).unwrap(),
-        report.witness
-    );
+    assert!(records_equal(
+        (original.witness(&unit.compiled.package).unwrap()).as_ref(),
+        (report.witness).as_ref(),
+        &mut comparison_owner
+    ));
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let mut element = json!({"kind":"boolean", "value":true});
     let mut ty = json!({"kind":"boolean"});
@@ -1477,7 +1604,10 @@ fn native_result_two_retains_refused_outcome_members() {
     };
     assert_eq!((code, cause), ("integer_out_of_domain", "outside-domain"));
     assert_eq!(
-        fields.unwrap().get("expected").map(String::as_str),
+        fields
+            .unwrap()
+            .get("expected")
+            .and_then(serde_json::Value::as_str),
         Some("Int[0, 9]")
     );
     assert_eq!(locus.unwrap().span.end.byte, 2);
@@ -1804,13 +1934,21 @@ fn closed() -> Option<Derived> {
 #[trace("TC-740", "FR-265-AC-1")]
 #[test]
 fn tc_740_a_refuted_forall_derives_its_record_and_visits_nothing_after_the_stop() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
-    assert_eq!(
-        derive(&unit, "AllBelow", Snapshot::High, "mid"),
-        decisive(
+    assert_derived_fields(
+        (derive(&unit, "AllBelow", Snapshot::High, "mid")).as_ref(),
+        (decisive(
             SettlementBasis::DecisiveCounterexample,
-            all_below_record(&unit)
-        )
+            all_below_record(&unit),
+        ))
+        .as_ref(),
+        &mut comparison_owner,
     );
     let (_, _, meter) = evaluate(&unit, "AllBelow", Snapshot::High, "mid", 1_000_000);
     let visits = meter
@@ -1819,7 +1957,11 @@ fn tc_740_a_refuted_forall_derives_its_record_and_visits_nothing_after_the_stop(
         .filter(|charge| charge.point == ChargePoint::CollectionVisit)
         .count();
     assert_eq!(visits, 2, "elements 0 and 1 are visited, element 2 is not");
-    assert_eq!(derive(&unit, "AllBelow", Snapshot::Low, "child"), closed());
+    assert_derived_fields(
+        (derive(&unit, "AllBelow", Snapshot::Low, "child")).as_ref(),
+        (closed()).as_ref(),
+        &mut comparison_owner,
+    );
 }
 
 /// TC-740 step 2 (FR-265-AC-2): `exists` satisfied and `not forall` true
@@ -1829,10 +1971,16 @@ fn tc_740_a_refuted_forall_derives_its_record_and_visits_nothing_after_the_stop(
 #[trace("TC-740", "FR-265-AC-2")]
 #[test]
 fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
-    assert_eq!(
-        derive(&unit, "SomeAtLeast", Snapshot::High, "mid"),
-        decisive(
+    assert_derived_fields(
+        (derive(&unit, "SomeAtLeast", Snapshot::High, "mid")).as_ref(),
+        (decisive(
             SettlementBasis::DecisiveWitness,
             built_record(
                 &unit,
@@ -1841,13 +1989,15 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
                 &[0, 0],
                 integer(600),
                 1,
-                Snapshot::High
-            )
-        )
+                Snapshot::High,
+            ),
+        ))
+        .as_ref(),
+        &mut comparison_owner,
     );
-    assert_eq!(
-        derive(&unit, "NotAllBelow", Snapshot::High, "mid"),
-        decisive(
+    assert_derived_fields(
+        (derive(&unit, "NotAllBelow", Snapshot::High, "mid")).as_ref(),
+        (decisive(
             SettlementBasis::DecisiveWitness,
             built_record(
                 &unit,
@@ -1856,13 +2006,16 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
                 &[0, 0, 0],
                 integer(600),
                 1,
-                Snapshot::High
-            )
-        )
+                Snapshot::High,
+            ),
+        ))
+        .as_ref(),
+        &mut comparison_owner,
     );
-    assert_eq!(
-        derive(&unit, "SomeAtLeast", Snapshot::Low, "child"),
-        closed()
+    assert_derived_fields(
+        (derive(&unit, "SomeAtLeast", Snapshot::Low, "child")).as_ref(),
+        (closed()).as_ref(),
+        &mut comparison_owner,
     );
     let (_, evaluation, _) = evaluate(&unit, "EqualsAll", Snapshot::High, "mid", 1_000_000);
     let forall = unit
@@ -1907,6 +2060,12 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
 /// which record no decision; the decision path ends there with
 /// `closed-scope`.
 fn a_float_ordering_ends_the_path(clause: &str, truth: bool) {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let (_, evaluation, _) = evaluate(&unit, clause, Snapshot::High, "mid", 1_000_000);
     let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
@@ -1953,10 +2112,10 @@ fn a_float_ordering_ends_the_path(clause: &str, truth: bool) {
             }
         }
     }
-    assert_eq!(
-        derive(&unit, clause, Snapshot::High, "mid"),
-        closed(),
-        "{clause}"
+    assert_derived_fields(
+        (derive(&unit, clause, Snapshot::High, "mid")).as_ref(),
+        (closed()).as_ref(),
+        &mut comparison_owner,
     );
 }
 
@@ -2001,6 +2160,12 @@ fn tc_740_a_float_ordering_as_an_implies_consequent_ends_the_path_at_closed_scop
 #[trace("TC-740", "FR-265-AC-3")]
 #[test]
 fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let Some(Derived {
         basis: SettlementBasis::DecisiveCounterexample,
@@ -2010,25 +2175,29 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
         panic!("GuardedAll over high with a parent is decisive");
     };
     let (observations, _, _) = evaluate(&unit, "GuardedAll", Snapshot::High, "mid", 1_000_000);
-    assert_eq!(
-        guarded,
-        built_record(
-            &unit,
-            "GuardedAll",
-            &[1],
-            &[1, 0, 0],
-            Value::Reference(observations.self_object.clone()),
-            1,
-            Snapshot::High
-        )
+    assert!(records_equal(
+        Some(&(guarded)),
+        Some(
+            &(built_record(
+                &unit,
+                "GuardedAll",
+                &[1],
+                &[1, 0, 0],
+                Value::Reference(observations.self_object.clone()),
+                1,
+                Snapshot::High
+            ))
+        ),
+        &mut comparison_owner
+    ));
+    assert_derived_fields(
+        (derive(&unit, "GuardedAll", Snapshot::High, "root")).as_ref(),
+        (closed()).as_ref(),
+        &mut comparison_owner,
     );
-    assert_eq!(
-        derive(&unit, "GuardedAll", Snapshot::High, "root"),
-        closed()
-    );
-    assert_eq!(
-        derive(&unit, "LetAll", Snapshot::High, "mid"),
-        decisive(
+    assert_derived_fields(
+        (derive(&unit, "LetAll", Snapshot::High, "mid")).as_ref(),
+        (decisive(
             SettlementBasis::DecisiveCounterexample,
             built_record(
                 &unit,
@@ -2037,9 +2206,11 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
                 &[1, 0, 0],
                 integer(600),
                 1,
-                Snapshot::High
-            )
-        )
+                Snapshot::High,
+            ),
+        ))
+        .as_ref(),
+        &mut comparison_owner,
     );
     let Some(Derived {
         basis: SettlementBasis::DecisiveCounterexample,
@@ -2068,10 +2239,16 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
 #[trace("TC-740", "FR-265-AC-4")]
 #[test]
 fn tc_740_a_nested_forall_records_the_outer_occurrence() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
-    assert_eq!(
-        derive(&unit, "NestedAll", Snapshot::High, "mid"),
-        decisive(
+    assert_derived_fields(
+        (derive(&unit, "NestedAll", Snapshot::High, "mid")).as_ref(),
+        (decisive(
             SettlementBasis::DecisiveCounterexample,
             built_record(
                 &unit,
@@ -2080,9 +2257,11 @@ fn tc_740_a_nested_forall_records_the_outer_occurrence() {
                 &[0, 0],
                 integer(0),
                 0,
-                Snapshot::High
-            )
-        )
+                Snapshot::High,
+            ),
+        ))
+        .as_ref(),
+        &mut comparison_owner,
     );
 }
 
@@ -2092,10 +2271,16 @@ fn tc_740_a_nested_forall_records_the_outer_occurrence() {
 #[trace("TC-740", "FR-265-AC-5")]
 #[test]
 fn tc_740_computed_domains_record_the_source_position() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
-    assert_eq!(
-        derive(&unit, "FilteredAll", Snapshot::High, "mid"),
-        decisive(
+    assert_derived_fields(
+        (derive(&unit, "FilteredAll", Snapshot::High, "mid")).as_ref(),
+        (decisive(
             SettlementBasis::DecisiveCounterexample,
             built_record(
                 &unit,
@@ -2104,13 +2289,15 @@ fn tc_740_computed_domains_record_the_source_position() {
                 &[0, 0, 0],
                 integer(600),
                 2,
-                Snapshot::High
-            )
-        )
+                Snapshot::High,
+            ),
+        ))
+        .as_ref(),
+        &mut comparison_owner,
     );
-    assert_eq!(
-        derive(&unit, "MappedAll", Snapshot::High, "mid"),
-        decisive(
+    assert_derived_fields(
+        (derive(&unit, "MappedAll", Snapshot::High, "mid")).as_ref(),
+        (decisive(
             SettlementBasis::DecisiveCounterexample,
             built_record(
                 &unit,
@@ -2119,9 +2306,11 @@ fn tc_740_computed_domains_record_the_source_position() {
                 &[0, 0, 0],
                 integer(601),
                 1,
-                Snapshot::High
-            )
-        )
+                Snapshot::High,
+            ),
+        ))
+        .as_ref(),
+        &mut comparison_owner,
     );
 }
 
@@ -2130,6 +2319,12 @@ fn tc_740_computed_domains_record_the_source_position() {
 #[trace("TC-740", "FR-265-AC-6")]
 #[test]
 fn tc_740_no_boolean_derives_no_basis() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let (_, evaluation, _) = evaluate(&unit, "AllBelow", Snapshot::High, "mid", 0);
     assert!(matches!(
@@ -2142,13 +2337,17 @@ fn tc_740_no_boolean_derives_no_basis() {
         .graph()
         .state_clause("AllBelow")
         .unwrap();
-    assert_eq!(
-        derive_separating_witness(unit.compiled.package.graph(), declaration, &evaluation).unwrap(),
-        None
+    assert_derived_fields(
+        (derive_separating_witness(unit.compiled.package.graph(), declaration, &evaluation)
+            .unwrap())
+        .as_ref(),
+        (None).as_ref(),
+        &mut comparison_owner,
     );
-    assert_eq!(
-        derive(&unit, "NoneSelected", Snapshot::Low, "child"),
-        closed()
+    assert_derived_fields(
+        (derive(&unit, "NoneSelected", Snapshot::Low, "child")).as_ref(),
+        (closed()).as_ref(),
+        &mut comparison_owner,
     );
 }
 
@@ -2157,6 +2356,12 @@ fn tc_740_no_boolean_derives_no_basis() {
 #[trace("TC-741", "FR-266-AC-1")]
 #[test]
 fn tc_741_clause_reports_carry_the_derived_basis_and_witness() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let refuted = run("AllBelow", Snapshot::High, "mid");
     assert_eq!(
@@ -2166,14 +2371,18 @@ fn tc_741_clause_reports_carry_the_derived_basis_and_witness() {
     assert_eq!(refuted.disposition.truth(), Some(false));
     assert_eq!(refuted.disposition.category().exit_code(), 10);
     assert_eq!(refuted.basis, SettlementBasis::DecisiveCounterexample);
-    assert_eq!(refuted.witness, Some(all_below_record(&unit)));
+    assert!(records_equal(
+        (refuted.witness).as_ref(),
+        (Some(all_below_record(&unit))).as_ref(),
+        &mut comparison_owner
+    ));
 
     let satisfied = run("SomeAtLeast", Snapshot::High, "mid");
     assert_eq!(satisfied.disposition.category().exit_code(), 0);
     assert_eq!(satisfied.basis, SettlementBasis::DecisiveWitness);
-    assert_eq!(
-        satisfied.witness,
-        Some(built_record(
+    assert!(records_equal(
+        (satisfied.witness).as_ref(),
+        (Some(built_record(
             &unit,
             "SomeAtLeast",
             &[],
@@ -2181,8 +2390,10 @@ fn tc_741_clause_reports_carry_the_derived_basis_and_witness() {
             integer(600),
             1,
             Snapshot::High
-        ))
-    );
+        )))
+        .as_ref(),
+        &mut comparison_owner
+    ));
 
     let holds = run("AllBelow", Snapshot::Low, "child");
     assert_eq!(
@@ -2190,20 +2401,22 @@ fn tc_741_clause_reports_carry_the_derived_basis_and_witness() {
         filament_semantic_value::catalog::Category::Success
     );
     assert_eq!(holds.basis, SettlementBasis::ClosedScope);
-    assert_eq!(holds.witness, None);
+    assert!(records_equal(
+        (holds.witness).as_ref(),
+        (None).as_ref(),
+        &mut comparison_owner
+    ));
 
     let again = run("AllBelow", Snapshot::High, "mid");
+    assert_eq!(again.basis, refuted.basis);
+    assert!(records_equal(
+        again.witness.as_ref(),
+        refuted.witness.as_ref(),
+        &mut comparison_owner
+    ));
     assert_eq!(
-        (
-            again.basis,
-            &again.witness,
-            again.disposition.category().exit_code()
-        ),
-        (
-            refuted.basis,
-            &refuted.witness,
-            refuted.disposition.category().exit_code()
-        )
+        again.disposition.category().exit_code(),
+        refuted.disposition.category().exit_code()
     );
 }
 
@@ -2250,6 +2463,12 @@ fn basis_of(request: ClauseRunRequest) -> (SettlementBasis, bool) {
 #[trace("TC-741", "FR-266-AC-2")]
 #[test]
 fn tc_741_corpus_and_function_reports_carry_their_basis() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let healthy = || vec![object("root", 1, None), object("child", 2, Some("root"))];
     let decisive_witness = (SettlementBasis::DecisiveWitness, true);
     let decisive_counterexample = (SettlementBasis::DecisiveCounterexample, true);
@@ -2325,7 +2544,11 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
         "the absent-parent implication must complete true"
     );
     assert_eq!(absent_parent_report.basis, SettlementBasis::ClosedScope);
-    assert_eq!(absent_parent_report.witness, None);
+    assert!(records_equal(
+        (absent_parent_report.witness).as_ref(),
+        (None).as_ref(),
+        &mut comparison_owner
+    ));
     let assert_version_unchanged_record =
         |report: crate::spine::ClauseRunReport, basis, truth, post_version, pre_version| {
             assert_eq!(report.basis, basis);
@@ -2427,6 +2650,12 @@ fn tc_741_corpus_and_function_reports_carry_their_basis() {
 #[trace("TC-741", "FR-266-AC-2")]
 #[test]
 fn parent_implication_witness_is_independent_of_the_fixture_runner() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -2483,7 +2712,11 @@ fn parent_implication_witness_is_independent_of_the_fixture_runner() {
         absent.disposition
     );
     assert_eq!(absent.basis, SettlementBasis::ClosedScope);
-    assert_eq!(absent.witness, None);
+    assert!(records_equal(
+        (absent.witness).as_ref(),
+        (None).as_ref(),
+        &mut comparison_owner
+    ));
 
     let violation = run(
         "present-parent-violation",
@@ -2507,6 +2740,12 @@ fn parent_implication_witness_is_independent_of_the_fixture_runner() {
 #[trace("TC-741", "FR-266-AC-3")]
 #[test]
 fn tc_741_frame_and_internal_failure_reports_carry_their_basis() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let input = super::frame::frame_input(
         config_version_request,
         "attemptUpdate",
@@ -2520,7 +2759,11 @@ fn tc_741_frame_and_internal_failure_reports_carry_their_basis() {
     };
     assert_eq!(witness.cause, "unauthorized-change");
     assert_eq!(report.basis, SettlementBasis::ClosedScope);
-    assert_eq!(report.witness, None);
+    assert!(records_equal(
+        (report.witness).as_ref(),
+        (None).as_ref(),
+        &mut comparison_owner
+    ));
     assert_eq!(
         super::super::undecided_basis(&ClauseDisposition::EvaluateFault(
             filament_semantic_value::catalog::InternalFault::new(
@@ -2617,6 +2860,12 @@ fn replay_with(
 #[trace("TC-3121", "FR-269-AC-6", "FR-269-AC-9")]
 #[test]
 fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = tc_3121_unit();
     let (wire, envelope) = replay_case(
         &unit,
@@ -2634,14 +2883,22 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     };
     let record = derive();
     let repeated = derive();
-    assert_eq!(record, repeated);
+    assert!(records_equal(
+        Some(&(record)),
+        Some(&(repeated)),
+        &mut comparison_owner
+    ));
 
     let report = tc_3121_run("MatchesParent", Snapshot::High, "mid");
     let native_record = report
         .witness
         .as_ref()
         .expect("the clause run carries its decisive comparison");
-    assert_eq!(&record, native_record);
+    assert!(records_equal(
+        Some(&(&record)),
+        Some(&(native_record)),
+        &mut comparison_owner
+    ));
     let native_bytes = crate::spine::write_clause_run_result(&report).unwrap();
     let native: serde_json::Value = serde_json::from_slice(&native_bytes).unwrap();
     let encoded = |record: &SeparatingWitnessRecord| {
@@ -2674,11 +2931,11 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     .expect("the public AllBelow derivation completes")
     .expect("AllBelow has a decisive quantifier record");
     let all_report = tc_3121_run("AllBelow", Snapshot::High, "mid");
-    assert_eq!(
+    assert!(records_equal(
         all_report.witness.as_ref(),
         Some(&all_record),
-        "the public entry returns FR-265-AC-1's quantifier record"
-    );
+        &mut comparison_owner
+    ));
     let (all_replay_wire, all_replay_envelope) = replay_case(
         &unit,
         "AllBelow",
@@ -2693,7 +2950,11 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         crate::ReplayLimits::default(),
     )
     .unwrap();
-    assert_eq!(witness_arm(&all_replay).record(), Some(&all_record));
+    assert!(records_equal(
+        witness_arm(&all_replay).record(),
+        Some(&all_record),
+        &mut comparison_owner
+    ));
 
     let version_unit = tc_3121_version_unit();
     let (version_wire, version_envelope, _) = version_advances_replay_case(
@@ -2719,7 +2980,11 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     };
     let version_record = version_derive();
     let version_repeat = version_derive();
-    assert_eq!(version_record, version_repeat);
+    assert!(records_equal(
+        Some(&(version_record)),
+        Some(&(version_repeat)),
+        &mut comparison_owner
+    ));
     // FR-266-AC-2: the first `=`'s operands, `child`'s converted post-call
     // 4 then its pre-call 2 plus one, under the `and` and the first
     // `implies`.
@@ -2749,7 +3014,11 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         ])
     );
     let version_report = version_advances_clause_report(0, Some(2), 0, Some(4), "child", true);
-    assert_eq!(version_report.witness.as_ref(), Some(&version_record));
+    assert!(records_equal(
+        version_report.witness.as_ref(),
+        Some(&version_record),
+        &mut comparison_owner
+    ));
     let version_bytes = crate::spine::write_clause_run_result(&version_report).unwrap();
     let version_native: serde_json::Value = serde_json::from_slice(&version_bytes).unwrap();
     let version_native_witness = filament_canonical::to_vec(
@@ -2764,7 +3033,11 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         crate::ReplayLimits::default(),
     )
     .unwrap();
-    assert_eq!(witness_arm(&version_replay).record(), Some(&version_record));
+    assert!(records_equal(
+        witness_arm(&version_replay).record(),
+        Some(&version_record),
+        &mut comparison_owner
+    ));
     // FR-269-AC-9: the no-record envelope settles the agreement.
     assert_eq!(
         witness_arm(&version_replay).settlement(),
@@ -2792,14 +3065,22 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     )
     .expect("the public entry ignores the payload witness")
     .expect("MatchesParent has a decisive comparison");
-    assert_eq!(derived_from_different, record);
+    assert!(records_equal(
+        Some(&(derived_from_different)),
+        Some(&(record)),
+        &mut comparison_owner
+    ));
 
     let replay =
         replay_state_clause(wire.clone(), &envelope, crate::ReplayLimits::default()).unwrap();
     let replay_record = witness_arm(&replay)
         .record()
         .expect("the absent comparison record settles with the derived record");
-    assert_eq!(replay_record, &record);
+    assert!(records_equal(
+        Some(&(replay_record)),
+        Some(&(&record)),
+        &mut comparison_owner
+    ));
     assert_eq!(encoded(replay_record), native_witness);
 
     let (input_wire, input_envelope) = replay_case(
@@ -2811,12 +3092,9 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         input_source(),
     );
     let input_envelope = input_envelope.expect("the input envelope reconstructs");
-    let ReplayResult::Input(input) =
-        replay_state_clause(input_wire, &input_envelope, crate::ReplayLimits::default())
-            .unwrap()
-            .result()
-            .clone()
-    else {
+    let input_replay =
+        replay_state_clause(input_wire, &input_envelope, crate::ReplayLimits::default()).unwrap();
+    let ReplayResult::Input(input) = input_replay.result() else {
         panic!("the input arm stays an input result");
     };
     assert_eq!(
@@ -2824,17 +3102,25 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         InputSettlement::ReproducedWithoutWitness
     );
 
-    assert_eq!(
-        settle_separation(unmet(SeparationStep::Element), None, &record),
-        Some(crate::WitnessCheck::Disagrees {
+    assert_witness_check(
+        (settle_separation(
+            unmet(SeparationStep::Element),
+            None,
+            &record,
+            &mut comparison_owner,
+        )
+        .expect("separation has funded output"))
+        .as_ref(),
+        (Some(crate::WitnessCheck::Disagrees {
             given: None,
             derived: Some(Box::new(record)),
             failure: WitnessFailure::Separation {
                 step: SeparationStep::Element,
                 reason: SeparationReason::Unmet,
             },
-        }),
-        "failed separation preserves an absent given record"
+        }))
+        .as_ref(),
+        &mut comparison_owner,
     );
 }
 
@@ -2843,6 +3129,12 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
 #[trace("TC-3121", "FR-269-AC-9")]
 #[test]
 fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = tc_3121_unit();
     let (wire, envelope) = replay_case(
         &unit,
@@ -2867,13 +3159,16 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
     else {
         panic!("the absent quantifier record remains a one-sided mismatch");
     };
-    assert_eq!(
-        derived.as_ref(),
-        &derive(&unit, "AllBelow", Snapshot::High, "mid")
-            .expect("AllBelow derives a quantifier record")
-            .record
-            .expect("the AllBelow record is decisive")
-    );
+    assert!(records_equal(
+        Some(&(derived.as_ref())),
+        Some(
+            &(&derive(&unit, "AllBelow", Snapshot::High, "mid")
+                .expect("AllBelow derives a quantifier record")
+                .record
+                .expect("the AllBelow record is decisive"))
+        ),
+        &mut comparison_owner
+    ));
 
     let mut different = derive(&unit, "MatchesParent", Snapshot::High, "mid")
         .expect("MatchesParent derives a comparison")
@@ -2931,6 +3226,12 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
 #[trace("TC-3121", "FR-269-AC-9")]
 #[test]
 fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = tc_3121_unit();
     let (base_wire, envelope) = replay_case(
         &unit,
@@ -2975,13 +3276,14 @@ fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
         .expect("the one-unit-short replay settles");
     let arm = witness_arm(&one_short);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
-    assert_eq!(
+    assert!(disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::NoValue {
             proved: Verdict::from_category(Category::Violation),
             replayed: Verdict::from_category(Category::Violation),
-        })
-    );
+        }),
+        &mut comparison_owner
+    ));
     assert!(arm.record().is_none());
     assert!(is_reproduced(high));
 }
@@ -3290,6 +3592,12 @@ fn witness_arm(result: &StateClauseReplayResult) -> &crate::WitnessArmResult {
 #[trace("TC-743", "FR-268-AC-1")]
 #[test]
 fn tc_743_a_matching_record_that_separates_reproduces() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_replay_unit(&["AllBelow", "NestedAll", "FilteredAll"]);
     let record = all_below_record(&unit);
     let result = replay_with(&unit, "AllBelow", Some(record.clone()), witness_source()).unwrap();
@@ -3298,13 +3606,14 @@ fn tc_743_a_matching_record_that_separates_reproduces() {
         arm.settlement(),
         WitnessSettlement::ReproducedWithEvaluatedWitness
     );
-    assert_eq!(arm.record(), Some(&record));
+    assert!(records_equal(
+        arm.record(),
+        Some(&record),
+        &mut comparison_owner
+    ));
 
-    let ReplayResult::Input(input) = replay_with(&unit, "AllBelow", Some(record), input_source())
-        .unwrap()
-        .result()
-        .clone()
-    else {
+    let input_replay = replay_with(&unit, "AllBelow", Some(record), input_source()).unwrap();
+    let ReplayResult::Input(input) = input_replay.result() else {
         panic!("an Input-sourced envelope settles on the Input arm");
     };
     assert_eq!(
@@ -3345,7 +3654,11 @@ fn tc_743_a_matching_record_that_separates_reproduces() {
             WitnessSettlement::ReproducedWithEvaluatedWitness,
             "{clause}"
         );
-        assert_eq!(arm.record(), Some(&record), "{clause}");
+        assert!(records_equal(
+            arm.record(),
+            Some(&record),
+            &mut comparison_owner
+        ));
     }
 }
 
@@ -3369,6 +3682,12 @@ fn after_stop_record(unit: &Unit) -> SeparatingWitnessRecord {
 #[trace("TC-743", "FR-268-AC-2")]
 #[test]
 fn tc_743_a_differing_or_missing_record_settles_inconclusive() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_replay_unit(&["AllBelow", "GuardedAll"]);
     let derived = all_below_record(&unit);
     let other_quantifier = SeparatingWitnessRecord {
@@ -3387,8 +3706,16 @@ fn tc_743_a_differing_or_missing_record_settles_inconclusive() {
         else {
             panic!("expected a Witness cause, got {:?}", arm.disagreement());
         };
-        assert_eq!(held.as_deref(), given.as_ref());
-        assert_eq!(re_derived.as_deref(), Some(&derived));
+        assert!(records_equal(
+            held.as_deref(),
+            given.as_ref(),
+            &mut comparison_owner
+        ));
+        assert!(records_equal(
+            re_derived.as_deref(),
+            Some(&derived),
+            &mut comparison_owner
+        ));
     }
 }
 
@@ -3400,6 +3727,12 @@ fn check(
     record: &SeparatingWitnessRecord,
     work_units: u64,
 ) -> SeparationOutcome {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let (observations, _, _) = evaluate(unit, clause, Snapshot::High, "mid", 1_000_000);
     let mut meter = Meter::new(default_accounting(work_units));
     separate(
@@ -3409,6 +3742,7 @@ fn check(
         record,
         std::slice::from_ref(&unit.compiled.source),
         &mut meter,
+        &mut comparison_owner,
     )
     .expect("the check settles")
 }
@@ -3588,7 +3922,6 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
         evaluation,
         unit.compiled.package.graph(),
         std::slice::from_ref(&unit.compiled.source),
-        &mut meter,
     )
     .expect("the mapping settles");
     let Some(SeparationReason::UndefinedEvaluation { expression, cause }) = reason else {
@@ -3603,6 +3936,12 @@ fn tc_744_an_undefined_step_maps_to_undefined_evaluation() {
 #[trace("TC-743", "FR-268-AC-4")]
 #[test]
 fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_replay_unit(&["AllBelow"]);
     let mut oversized = all_below_record(&unit);
     oversized.value_path.steps.insert(
@@ -3624,7 +3963,39 @@ fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
     let record = all_below_record(&unit);
     let first = replay_with(&unit, "AllBelow", Some(record.clone()), witness_source()).unwrap();
     let second = replay_with(&unit, "AllBelow", Some(record), witness_source()).unwrap();
-    assert_eq!(first, second);
+    assert_eq!(first.source(), second.source());
+    assert_eq!(first.package_name(), second.package_name());
+    assert_eq!(first.clause(), second.clause());
+    assert_eq!(first.clause_node(), second.clause_node());
+    assert_eq!(first.occurrence_key(), second.occurrence_key());
+    assert_eq!(first.observation(), second.observation());
+    assert_eq!(first.documents(), second.documents());
+    assert!(first.range_violations().is_empty());
+    assert!(second.range_violations().is_empty());
+    let (ReplayResult::Witness(first), ReplayResult::Witness(second)) =
+        (first.result(), second.result())
+    else {
+        panic!("both replays retain their witness arm");
+    };
+    assert_eq!(first.settlement(), second.settlement());
+    assert_eq!(first.category(), second.category());
+    assert_eq!(first.value(), second.value());
+    assert_eq!(first.resolved_regions(), second.resolved_regions());
+    assert_eq!(first.charges(), second.charges());
+    assert_eq!(first.limit(), second.limit());
+    assert_eq!(first.pre_call_limit(), second.pre_call_limit());
+    assert!(first.function_parameter_paths().is_empty());
+    assert!(second.function_parameter_paths().is_empty());
+    assert!(records_equal(
+        first.record(),
+        second.record(),
+        &mut comparison_owner
+    ));
+    assert!(disagreements_equal(
+        first.disagreement(),
+        second.disagreement(),
+        &mut comparison_owner
+    ));
 }
 
 /// TC-744 step 1 (FR-269-AC-1): the after-stop and no-record replays hold
@@ -3633,13 +4004,19 @@ fn tc_743_an_oversized_record_refuses_and_replay_is_deterministic() {
 #[trace("TC-744", "FR-269-AC-1")]
 #[test]
 fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_replay_unit(&["AllBelow"]);
     let violation = Verdict::from_category(Category::Violation);
     let derived = all_below_record(&unit);
     for given in [Some(after_stop_record(&unit)), None] {
         let result = replay_with(&unit, "AllBelow", given.clone(), witness_source()).unwrap();
         let arm = witness_arm(&result);
-        assert_eq!(
+        assert!(disagreements_equal(
             arm.disagreement(),
             Some(&DisagreementCause::Witness {
                 proved: violation,
@@ -3647,9 +4024,10 @@ fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
                 given: given.map(Box::new),
                 derived: Some(Box::new(derived.clone())),
                 failure: WitnessFailure::Mismatch,
-            })
-        );
-        assert_eq!(arm.record(), None);
+            }),
+            &mut comparison_owner
+        ));
+        assert!(records_equal(arm.record(), None, &mut comparison_owner));
     }
 }
 
@@ -3659,6 +4037,12 @@ fn tc_744_a_mismatch_holds_both_records_and_no_result_record() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_replay_unit(&["AllBelow"]);
     let result = replay_with(
         &unit,
@@ -3667,12 +4051,13 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
         witness_source(),
     )
     .unwrap();
-    let cause = witness_arm(&result).disagreement().unwrap().clone();
+    let cause = witness_arm(&result).disagreement().unwrap();
     let text = cause.to_json(None).expect("the cause encodes");
-    assert_eq!(
-        DisagreementCause::from_json(&text, &unit.compiled.package, None).unwrap(),
-        cause
-    );
+    assert!(disagreements_equal(
+        Some(&(DisagreementCause::from_json(&text, &unit.compiled.package, None).unwrap())),
+        Some(&(cause)),
+        &mut comparison_owner
+    ));
 
     let mut document: serde_json::Value = serde_json::from_str(&text).unwrap();
     document["failure"] = json!({"failure": "approximate"});
@@ -3702,14 +4087,14 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
         given,
         failure,
         ..
-    } = cause.clone()
+    } = &cause
     else {
         panic!("a Witness cause");
     };
     let other = DisagreementCause::Witness {
-        proved,
-        replayed,
-        given,
+        proved: *proved,
+        replayed: *replayed,
+        given: Some(Box::new(after_stop_record(&unit))),
         derived: Some(Box::new(built_record(
             &unit,
             "AllBelow",
@@ -3719,9 +4104,13 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
             0,
             Snapshot::High,
         ))),
-        failure,
+        failure: failure.clone(),
     };
-    assert_ne!(cause, other);
+    assert!(!disagreements_equal(
+        Some(&(cause)),
+        Some(&(other)),
+        &mut comparison_owner
+    ));
 }
 
 /// TC-744 step 2 (FR-269-AC-2): a matching record whose separation check
@@ -3731,26 +4120,57 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
 #[trace("TC-744", "FR-269-AC-2")]
 #[test]
 fn tc_744_a_failed_separation_check_disagrees_naming_its_step() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let record = all_below_record(&unit);
-    assert_eq!(
-        settle_separation(unmet(SeparationStep::Body), Some(&record), &record),
-        Some(crate::WitnessCheck::Disagrees {
+    assert_witness_check(
+        (settle_separation(
+            unmet(SeparationStep::Body),
+            Some(&record),
+            &record,
+            &mut comparison_owner,
+        )
+        .expect("separation has funded output"))
+        .as_ref(),
+        (Some(crate::WitnessCheck::Disagrees {
             given: Some(Box::new(record.clone())),
             derived: Some(Box::new(record.clone())),
             failure: WitnessFailure::Separation {
                 step: SeparationStep::Body,
                 reason: SeparationReason::Unmet,
             },
-        })
+        }))
+        .as_ref(),
+        &mut comparison_owner,
     );
-    assert_eq!(
-        settle_separation(SeparationOutcome::Holds, Some(&record), &record),
-        Some(crate::WitnessCheck::Agrees(Some(Box::new(record.clone()))))
+    assert_witness_check(
+        (settle_separation(
+            SeparationOutcome::Holds,
+            Some(&record),
+            &record,
+            &mut comparison_owner,
+        )
+        .expect("separation has funded output"))
+        .as_ref(),
+        (Some(crate::WitnessCheck::Agrees(Some(Box::new(record.clone()))))).as_ref(),
+        &mut comparison_owner,
     );
-    assert_eq!(
-        settle_separation(SeparationOutcome::Exhausted, Some(&record), &record),
-        None
+    assert_witness_check(
+        (settle_separation(
+            SeparationOutcome::Exhausted,
+            Some(&record),
+            &record,
+            &mut comparison_owner,
+        )
+        .expect("separation has funded output"))
+        .as_ref(),
+        (None).as_ref(),
+        &mut comparison_owner,
     );
 }
 
@@ -3892,6 +4312,12 @@ fn a_100000_deep_deciding_element_round_trips_on_a_small_stack() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_every_deciding_element_kind_round_trips() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     use filament_exact::{
         CardinalityBound, CollectionKind, CollectionType, Decimal, FieldValue, IeeeValue,
         IntegerInterval, ObjectId, ObjectReference, OptionValue, Quantity, Rational, UnitId,
@@ -4029,7 +4455,11 @@ fn tc_744_every_deciding_element_kind_round_trips() {
             .unwrap_or_else(|error| panic!("{kind}: {error}"));
         let read = DisagreementCause::from_json(&text, package, None)
             .unwrap_or_else(|error| panic!("{kind}: {error}"));
-        assert_eq!(read, cause, "{kind}");
+        assert!(disagreements_equal(
+            Some(&(read)),
+            Some(&(cause)),
+            &mut comparison_owner
+        ));
         assert_eq!(read.to_json(None).unwrap(), text, "{kind}");
     }
 
@@ -4165,6 +4595,12 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_a_declared_unit_quantity_round_trips() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let (package, metre) = metre_package();
     let magnitude = filament_exact::Rational::new(
@@ -4178,7 +4614,11 @@ fn tc_744_a_declared_unit_quantity_round_trips() {
     );
     let text = cause.to_json(None).unwrap();
     let read = DisagreementCause::from_json(&text, &package, None).unwrap();
-    assert_eq!(read, cause);
+    assert!(disagreements_equal(
+        Some(&(read)),
+        Some(&(cause)),
+        &mut comparison_owner
+    ));
     assert_eq!(read.to_json(None).unwrap(), text);
     assert!(matches!(
         DisagreementCause::from_json(&text, &unit.compiled.package, None),
@@ -4192,6 +4632,12 @@ fn tc_744_a_declared_unit_quantity_round_trips() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_member_option_value_and_field_steps_round_trip() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let package = &unit.compiled.package;
     let violation = Verdict::from_category(Category::Violation);
@@ -4220,23 +4666,27 @@ fn tc_744_member_option_value_and_field_steps_round_trip() {
             {"tag": "index", "index": 1},
         ])
     );
-    assert_eq!(
-        DisagreementCause::from_json(&text, package, None).unwrap(),
-        cause
-    );
+    assert!(disagreements_equal(
+        Some(&(DisagreementCause::from_json(&text, package, None).unwrap())),
+        Some(&(cause)),
+        &mut comparison_owner
+    ));
 
     let mut renamed = record;
     renamed.value_path.steps[2] = ValuePathStep::Member("items".to_owned());
-    assert_ne!(
-        cause,
-        DisagreementCause::Witness {
-            proved: violation,
-            replayed: violation,
-            given: Some(Box::new(renamed)),
-            derived: None,
-            failure: WitnessFailure::Mismatch,
-        }
-    );
+    assert!(!disagreements_equal(
+        Some(&(cause)),
+        Some(
+            &(DisagreementCause::Witness {
+                proved: violation,
+                replayed: violation,
+                given: Some(Box::new(renamed)),
+                derived: None,
+                failure: WitnessFailure::Mismatch,
+            })
+        ),
+        &mut comparison_owner
+    ));
 }
 
 /// TC-744 step 3 (FR-269-AC-3, FSpec FR-352-AC-7): a refused separation
@@ -4245,6 +4695,12 @@ fn tc_744_member_option_value_and_field_steps_round_trip() {
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_a_refusal_reads_only_catalog_spellings() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = witness_unit();
     let package = &unit.compiled.package;
     let violation = Verdict::from_category(Category::Violation);
@@ -4263,10 +4719,11 @@ fn tc_744_a_refusal_reads_only_catalog_spellings() {
         },
     };
     let text = cause.to_json(None).unwrap();
-    assert_eq!(
-        DisagreementCause::from_json(&text, package, None).unwrap(),
-        cause
-    );
+    assert!(disagreements_equal(
+        Some(&(DisagreementCause::from_json(&text, package, None).unwrap())),
+        Some(&(cause)),
+        &mut comparison_owner
+    ));
     for (member, value) in [
         ("code", json!("")),
         ("code", json!("made_up_code")),
@@ -4346,6 +4803,12 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
 #[trace("FR-574-AC-2", "FR-574-AC-6", "TC-1414")]
 #[test]
 fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_and_index() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     use crate::result::CauseCodecError;
     let unit = codec_unit();
     let package = &unit.compiled.package;
@@ -4362,7 +4825,11 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
     let text = cause(state.clone()).to_json(None).unwrap();
     let read = DisagreementCause::from_json(&text, package, None).unwrap();
     assert_eq!(read.to_json(None).unwrap(), text);
-    assert_eq!(read, cause(state.clone()));
+    assert!(disagreements_equal(
+        Some(&(read)),
+        Some(&(cause(state.clone()))),
+        &mut comparison_owner
+    ));
 
     let node = crate::protocol_analysis::node_text(&filament_contract_model::CheckedNodeId {
         package: "pkg".into(),
@@ -4385,7 +4852,11 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
     assert!(given.get("quantifier").is_none() && given.get("index").is_none());
     assert_eq!(given["deciding_element"], node);
     let read = DisagreementCause::from_json(&text, package, None).unwrap();
-    assert_eq!(read, cause(protocol.clone()));
+    assert!(disagreements_equal(
+        Some(&(read)),
+        Some(&(cause(protocol.clone()))),
+        &mut comparison_owner
+    ));
     assert_eq!(read.to_json(None).unwrap(), text);
 
     // The writer refuses what the reader would refuse, with the cause.
@@ -4511,29 +4982,47 @@ fn tc_1040_the_elements_of_a_built_list_are_read_at_their_index() {
         vec![member("parent")],
     );
     let reads: Vec<_> = evaluation.reads().iter().map(|r| r.path.clone()).collect();
-    assert_eq!(
-        reads,
-        vec![
-            parent.clone(),
-            parent,
-            path(
-                ValuePathSubject::Built(list.clone()),
-                vec![
-                    ValuePathStep::Index(0),
-                    ValuePathStep::Reference(root.self_object.clone()),
-                    member("versionNumber"),
-                ],
-            ),
-            path(
-                ValuePathSubject::Built(list),
-                vec![
-                    ValuePathStep::Index(1),
-                    ValuePathStep::Reference(mid.self_object.clone()),
-                    member("versionNumber"),
-                ],
-            ),
-        ]
+    let expected_reads = vec![
+        parent.clone(),
+        parent,
+        path(
+            ValuePathSubject::Built(list.clone()),
+            vec![
+                ValuePathStep::Index(0),
+                ValuePathStep::Reference(root.self_object.clone()),
+                member("versionNumber"),
+            ],
+        ),
+        path(
+            ValuePathSubject::Built(list),
+            vec![
+                ValuePathStep::Index(1),
+                ValuePathStep::Reference(mid.self_object.clone()),
+                member("versionNumber"),
+            ],
+        ),
+    ];
+    assert_eq!(reads.len(), expected_reads.len());
+    let mut path_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
     );
+    for (actual, expected) in reads.iter().zip(&expected_reads) {
+        match (actual, expected) {
+            (None, None) => {}
+            (Some(actual), Some(expected)) => assert!(
+                fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                    actual,
+                    expected,
+                    &mut path_owner
+                )
+                .expect("fixture paths compare within their owner")
+            ),
+            (actual, expected) => panic!("path presence differs: {actual:?}, {expected:?}"),
+        }
+    }
 }
 
 /// TC-2981 (FR-265-AC-11, AC-12): a separating path that ends at an authored
@@ -4547,6 +5036,12 @@ fn tc_1040_the_elements_of_a_built_list_are_read_at_their_index() {
 #[trace("FSpec-TC-2014", "FSpec-FR-351-AC-9")]
 #[test]
 fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let unit = comparison_witness_unit();
     let Some(Derived {
         basis: SettlementBasis::DecisiveCounterexample,
@@ -4614,6 +5109,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &record,
             &[],
             &mut meter,
+            &mut comparison_owner
         )
         .unwrap(),
         SeparationOutcome::Holds
@@ -4628,6 +5124,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &missing_path,
             &[],
             &mut meter,
+            &mut comparison_owner
         )
         .unwrap(),
         SeparationOutcome::Failed(SeparationStep::Quantifier, SeparationReason::Unmet)
@@ -4643,6 +5140,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &outside_comparison,
             &[],
             &mut meter,
+            &mut comparison_owner
         )
         .unwrap(),
         SeparationOutcome::Failed(SeparationStep::Quantifier, SeparationReason::Unmet)
@@ -4657,6 +5155,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &wrong_operands,
             &[],
             &mut meter,
+            &mut comparison_owner
         )
         .unwrap(),
         SeparationOutcome::Failed(SeparationStep::Element, SeparationReason::Unmet)
@@ -4671,6 +5170,7 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
             &wrong_result,
             &[],
             &mut meter,
+            &mut comparison_owner
         )
         .unwrap(),
         SeparationOutcome::Failed(SeparationStep::Body, SeparationReason::Unmet)
@@ -4722,10 +5222,11 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
     else {
         panic!("the report reads as a clause result");
     };
-    assert_eq!(
-        read.witness(&unit.compiled.package).unwrap(),
-        report.witness
-    );
+    assert!(records_equal(
+        (read.witness(&unit.compiled.package).unwrap()).as_ref(),
+        (report.witness).as_ref(),
+        &mut comparison_owner
+    ));
     let replay = replay_with(
         &unit,
         "MatchesParent",
@@ -4738,7 +5239,11 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         arm.settlement(),
         WitnessSettlement::ReproducedWithEvaluatedWitness
     );
-    assert_eq!(arm.record(), Some(&record));
+    assert!(records_equal(
+        arm.record(),
+        Some(&record),
+        &mut comparison_owner
+    ));
     assert!(
         matches!(derive(&unit, "AtLeastParent", Snapshot::High, "mid"), Some(Derived {
             basis: SettlementBasis::DecisiveWitness,
@@ -4747,9 +5252,10 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         "AtLeastParent over high ends at its `>=` and is a decisive witness"
     );
     // With no parent the walk ends at `present(self.parent)`, a call.
-    assert_eq!(
-        derive(&unit, "MatchesParent", Snapshot::High, "root"),
-        closed()
+    assert_derived_fields(
+        (derive(&unit, "MatchesParent", Snapshot::High, "root")).as_ref(),
+        (closed()).as_ref(),
+        &mut comparison_owner,
     );
     // FR-265-AC-3: `OrAll` ends at `self.versionNumber = 0`.
     assert!(
