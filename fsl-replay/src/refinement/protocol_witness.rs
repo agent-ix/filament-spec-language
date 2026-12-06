@@ -9,6 +9,7 @@
 
 use filament_contract_model::CheckedNodeId;
 use fsl_foundation::budget::OutputAdmission;
+use ix_trace_rs::implements;
 
 use crate::protocol_analysis::{AssessedRoot, MissingMember};
 use crate::result::{CauseCodecError, ProtocolWitnessWire, SeparatingWitnessRecord};
