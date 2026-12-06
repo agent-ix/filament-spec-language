@@ -786,6 +786,30 @@ pub(crate) fn system<'w>(world: &'w World, keys: &[&str]) -> ModelSystem<'w> {
     ModelSystem::new(world.subject(keys, UNLIMITED).simulation).expect("admits")
 }
 
+fn assert_sample_trace_fields(
+    system: &ModelSystem<'_>,
+    actual: &fsl_eval::simulation::Trace<
+        filament_semantic_value::model_transition::ModelTransition,
+        fsl_eval::simulation::model::ModelFinding,
+    >,
+    expected: &fsl_eval::simulation::Trace<
+        filament_semantic_value::model_transition::ModelTransition,
+        fsl_eval::simulation::model::ModelFinding,
+    >,
+) {
+    assert_eq!(actual.initial, expected.initial);
+    assert_eq!(actual.steps, expected.steps);
+    assert_eq!(actual.provenance, expected.provenance);
+    assert_eq!(actual.findings.len(), expected.findings.len());
+    for (actual, expected) in actual.findings.iter().zip(&expected.findings) {
+        assert_eq!(actual.state, expected.state);
+        assert_eq!(actual.depth, expected.depth);
+        assert!(system
+            .findings_equal(&actual.findings, &expected.findings)
+            .expect("the original model request funds complete typed finding comparison"));
+    }
+}
+
 /// Canonical expansion reuse preserves every draw, ordinal, state key,
 /// finding position and provenance of the public model sampler.
 #[trace("FR-166-AC-1", "FR-166-AC-3", "FR-166-AC-4")]
@@ -831,8 +855,7 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
             |_, _| false,
         )
         .expect("keyed walk");
-        assert_eq!(keyed.steps, ordinary.steps);
-        assert_eq!(keyed.provenance, ordinary.provenance);
+        assert_sample_trace_fields(&system, &keyed, &ordinary);
         assert_eq!(keyed.steps.len(), 12);
         assert_eq!(
             keyed.provenance.as_ref().expect("provenance").stopped,
@@ -892,8 +915,7 @@ fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
         .expect("ordinary walk");
         let keyed = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
             .expect("keyed walk");
-        assert_eq!(keyed.steps, ordinary.steps);
-        assert_eq!(keyed.provenance, ordinary.provenance);
+        assert_sample_trace_fields(&system, &keyed, &ordinary);
         assert_eq!(keyed.steps.len(), 12);
         cancel.cancel(CancelCause::Requested);
         let stopped = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
@@ -3584,13 +3606,8 @@ fn settle_undefined(
     keys: &[&str],
     claim: &str,
     over: &ModelInstance,
+    graph_output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> SettledStateGraphRun {
-    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut graph_output_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
     let claim = world.claim(claim);
     let mut request = world.request(
         keys,
@@ -3600,7 +3617,7 @@ fn settle_undefined(
     request.deadlock_freedom = true;
     check_and_settle_state_graph(
         request,
-        &mut graph_output_owner,
+        graph_output_owner,
         &Cancel::new(),
         |instance, replay_owner| {
             let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
@@ -3638,10 +3655,15 @@ fn an_undefined_operation_guard_is_reported_at_its_contract_site() {
          {{ c.versionNumber = 2 }}\n"
     );
     let world = config_replayable_kernel_world(guard, &claims, &["a"], &[vec![0]]);
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
     let over = bound_to(&world, &["a"], "a");
     let mut evidence = Vec::new();
     for claim in ["ReachesTwo", "CanReachTwo", "ReachesThree"] {
-        let settled = settle_undefined(&world, &["a"], claim, &over);
+        let settled = settle_undefined(&world, &["a"], claim, &over, &mut graph_output_owner);
         let result = &settled.run;
         let StateGraphOutcome::Undefined { stem, undefined } = &result.items[0][0].outcome else {
             panic!("{claim}: {:?}", result.items[0][0].outcome);
@@ -3858,7 +3880,7 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
     // With no refused declaration the undefined one refutes, and replays.
     let decided = world_of(format!("{DONE_FALSE}{UNDEFINED}"));
     let over = bound_to(&decided, &["c"], "c");
-    let settled = settle_undefined(&decided, &["c"], "AtThree", &over);
+    let settled = settle_undefined(&decided, &["c"], "AtThree", &over, &mut graph_output_owner);
     let StateGraphOutcome::Undefined { undefined, .. } = &settled.run.items[0][0].outcome else {
         panic!("undefined: {:?}", settled.run.items[0][0].outcome);
     };
@@ -4170,7 +4192,7 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
         "",
     );
     let over = bound_to(&world, &["v"], "v");
-    let settled = settle_undefined(&world, &["v"], "Never", &over);
+    let settled = settle_undefined(&world, &["v"], "Never", &over, &mut graph_output_owner);
     let StateGraphOutcome::Undefined { stem, undefined } = &settled.run.items[0][0].outcome else {
         panic!(
             "both terminal predicates are undefined: {:?}",
@@ -4478,11 +4500,16 @@ fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
 #[trace("FSpec-FR-393")]
 #[test]
 fn graph_evidence_states_match_the_provider_schema() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
     let guard = "pre Guard using v on Config::ConfigVersion::attemptUpdate { \
         quotient(2 - self.versionNumber) >= 1 }\n";
     let world = config_replayable_kernel_world(guard, REACHES_TWO, &["a"], &[vec![0]]);
     let over = bound_to(&world, &["a"], "a");
-    let settled = settle_undefined(&world, &["a"], "ReachesTwo", &over);
+    let settled = settle_undefined(&world, &["a"], "ReachesTwo", &over, &mut graph_output_owner);
     let StateGraphOutcome::Undefined { stem, undefined } = &settled.run.items[0][0].outcome else {
         panic!("an undefined evaluation");
     };
