@@ -5999,13 +5999,16 @@ fn settle(
             }
         }
         EngineReport::StateGraph(mut graph) => {
-            let (terminal_record, native_record) = match TerminalRecord::of_state_graph(
+            let terminal_record = match TerminalRecord::of_state_graph(
                 index,
                 backend,
                 graph.record,
                 output_admission,
             ) {
-                Ok(values) => values,
+                Ok((terminal_record, original)) => {
+                    graph.record = original;
+                    terminal_record
+                }
                 Err((original, failure)) => {
                     graph.record = original;
                     return Err(AnalyzeRefusal::GraphValueRetention {
@@ -6014,11 +6017,9 @@ fn settle(
                     });
                 }
             };
-            graph.record = native_record;
-            let settlement = terminal(terminal_record);
             AnalyzeRecord {
                 state_graph: Some(graph),
-                ..AnalyzeRecord::of(index, settlement)
+                ..AnalyzeRecord::of(index, terminal(terminal_record))
             }
         }
         EngineReport::Zone(mut zone, zone_over, output) => {
