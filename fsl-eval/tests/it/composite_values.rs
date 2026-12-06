@@ -7,6 +7,10 @@
 //! R03's library-import row runs through FR-307 library resolution. R04, a
 //! layer-1 parse refusal, is in `fsl-cst/tests/it/complete_cst.rs`.
 
+#[macro_use]
+#[path = "support/cause_assertions.rs"]
+mod cause_assertions;
+
 use std::cell::Cell;
 
 use filament_exact::EffectiveId;
@@ -959,7 +963,7 @@ mod checked {
         .unwrap();
         let parameters = [("a", composite("A")), ("b", composite("B"))];
         let equal = |left, right| binary(BinaryOperator::Equal, left, right);
-        assert_eq!(
+        assert_cause_eq!(
             cause(check(
                 &package,
                 &parameters,
@@ -1007,7 +1011,7 @@ mod checked {
             vec![function("id", &[("r", composite("P::R"))], literal(1))],
         )
         .unwrap();
-        assert_eq!(
+        assert_cause_eq!(
             cause(check(
                 &p,
                 &[("a", composite("P::R")), ("b", composite("Q::R"))],
@@ -1208,7 +1212,7 @@ mod checked {
             crate::support::type_form::named_type_form("Node"),
             literal(1),
         );
-        assert_eq!(
+        assert_cause_eq!(
             cause(check(&package, &[], &conversion, CheckMode::Kernel)),
             mismatch()
         );
@@ -1234,10 +1238,10 @@ mod checked {
             Ok(_) => panic!("a refusal, not an admitted package"),
         };
         let unguarded = only(body(Expression::value(b())));
-        assert_eq!(unguarded, CheckCause::Unproved(Obligation::Presence));
+        assert_cause_eq!(unguarded, CheckCause::Unproved(Obligation::Presence));
         assert_eq!(unguarded.code().as_str(), "undefined_expression");
         assert_eq!(unguarded.cause(), Some("unproved-presence"));
-        assert_eq!(
+        assert_cause_eq!(
             only(body(binary(BinaryOperator::Add, b(), literal(1)))),
             CheckCause::OperandTypeMismatch {
                 operator: BinaryOperator::Add,
