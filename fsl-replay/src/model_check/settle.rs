@@ -382,6 +382,25 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
     }
 }
 
+/// A model record could not be split into its terminal and native views.
+#[derive(Debug)]
+pub enum ModelCheckTerminalRetentionError<T: SubjectTransition> {
+    /// The original record's refuted result has no reproduced counterexample.
+    Terminal {
+        /// The unchanged record that failed validation.
+        original: ModelCheckRecord<T>,
+        /// The typed terminal-record refusal.
+        refusal: TerminalRecordRefusal,
+    },
+    /// The request owner refused the value's shared-storage materialization.
+    OutputAdmission {
+        /// The original record restored with its original value.
+        original: ModelCheckRecord<T>,
+        /// The original typed output-admission failure.
+        failure: OutputAdmissionFailure,
+    },
+}
+
 /// A qualified-core certificate checker of an EN-1 proof (FR-282).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CertificateChecker {
@@ -442,6 +461,108 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             terminal = terminal.with_load_buffering_diagnostics(stream);
         }
         terminal
+    }
+
+    /// Split the terminal's value from this source record under `output_owner`.
+    /// The terminal receives one admitted value handle; the returned native
+    /// record keeps its metadata and the sibling handle. Its diagnostics name
+    /// the terminal through `diagnostic_link`, while the original diagnostic
+    /// stream moves only to the terminal. Warnings remain native on the record
+    /// for a caller to project under its own output policy.
+    ///
+    /// # Errors
+    /// Returns the original record and typed failure if its refuted value
+    /// lacks reproduced evidence or the request owner refuses shared storage.
+    #[implements("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original model record unchanged on validation or output admission failure"
+    )]
+    pub fn into_terminal_retaining<DLink>(
+        mut self,
+        request_index: RequestIndex,
+        backend: BackendId,
+        output_owner: &mut OutputAdmission,
+        diagnostic_link: impl FnOnce(Option<&crate::RecordedDiagnosticStream>) -> Option<DLink>,
+    ) -> Result<
+        (TerminalRecord, ModelCheckRecord<T, DLink>),
+        ModelCheckTerminalRetentionError<T>,
+    > {
+        if matches!(self.value.native_value(), TerminalValue::Refuted)
+            && self.counterexample.is_none()
+        {
+            return Err(ModelCheckTerminalRetentionError::Terminal {
+                original: self,
+                refusal: TerminalRecordRefusal::RefutedWithoutCounterexample,
+            });
+        }
+
+        let (terminal_value, record_value) = match self.value.try_split_for_retention(output_owner)
+        {
+            Ok(values) => values,
+            Err((value, failure)) => {
+                return Err(ModelCheckTerminalRetentionError::OutputAdmission {
+                    original: Self { value, ..self },
+                    failure,
+                });
+            }
+        };
+        self.value = record_value;
+        let diagnostic_link = diagnostic_link(self.load_buffering_diagnostics.as_ref());
+        let Self {
+            canonical_refusal,
+            value,
+            label,
+            basis,
+            execution,
+            truth,
+            method,
+            depth,
+            limits,
+            limit_reached,
+            counterexample,
+            hints,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            memory_bound,
+            instance_bound,
+            exploration,
+            checker,
+        } = self;
+
+        let mut terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
+        if let Some(snapshot) = &verdict_cancellation {
+            terminal = terminal.with_verdict_cancellation(*snapshot);
+        }
+        if let Some(stream) = load_buffering_diagnostics {
+            terminal = terminal.with_load_buffering_diagnostics(stream);
+        }
+
+        Ok((
+            terminal,
+            ModelCheckRecord {
+                canonical_refusal,
+                value,
+                label,
+                basis,
+                execution,
+                truth,
+                method,
+                depth,
+                limits,
+                limit_reached,
+                counterexample,
+                hints,
+                warnings,
+                load_buffering_diagnostics: diagnostic_link,
+                verdict_cancellation,
+                memory_bound,
+                instance_bound,
+                exploration,
+                checker,
+            },
+        ))
     }
 
     /// This record as the FR-331 terminal record of the item at
@@ -2111,6 +2232,105 @@ mod shared_stop_outcome_tests {
             panic!("a non-limit shared cause remains shared in the terminal row");
         };
         assert!(std::sync::Arc::ptr_eq(&cause, &retained));
+    }
+}
+
+#[cfg(test)]
+mod retained_terminal_tests {
+    use super::*;
+    use filament_exact::CancelCause;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    fn record_with(value: TerminalValue) -> ModelCheckRecord {
+        let mut record = settle(
+            ModelCheckOutcome::<ModelTransition>::BoundReached {
+                depth: 1,
+                stats: RunStats::default(),
+            },
+            &ModelCheckLimits::default(),
+            |_| panic!("a bound-reached run has no certificate"),
+            |_| panic!("a bound-reached run has no counterexample"),
+        )
+        .expect("bound-reached settlement");
+        record.value = value;
+        record
+    }
+
+    #[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn model_terminal_retention_splits_value_and_returns_original_on_denial() {
+        let cause = IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        };
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        });
+        let (terminal, native) = record_with(TerminalValue::Incomplete(cause))
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut owner,
+                |_| None::<()>,
+            )
+            .expect("the owner admits one shared source");
+        let crate::TerminalValue::IncompleteShared(terminal_cause) = terminal.storage_value()
+        else {
+            panic!("the terminal keeps its funded shared native cause")
+        };
+        let crate::TerminalValue::IncompleteShared(native_cause) = native.value.native_value()
+        else {
+            panic!("the model view keeps the sibling handle")
+        };
+        assert!(std::sync::Arc::ptr_eq(terminal_cause, native_cause));
+
+        let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let error = record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }))
+        .into_terminal_retaining(
+            RequestIndex::new(3),
+            BackendId::new("en-1"),
+            &mut denied_owner,
+            |_| None::<()>,
+        )
+        .expect_err("the owner refuses an unfunded source");
+        let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
+            panic!("the owner denial retains the source record")
+        };
+        assert!(matches!(
+            original.value,
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            })
+        ));
+        assert!(matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, .. }));
+        assert_eq!(denied_owner.output_bytes(), 0);
+
+        let mut invalid_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        });
+        let error = record_with(TerminalValue::Refuted)
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut invalid_owner,
+                |_| None::<()>,
+            )
+            .expect_err("a refuted value needs reproduced evidence before splitting");
+        assert!(matches!(
+            error,
+            ModelCheckTerminalRetentionError::Terminal {
+                refusal: TerminalRecordRefusal::RefutedWithoutCounterexample,
+                ..
+            }
+        ));
+        assert_eq!(invalid_owner.output_bytes(), 0);
     }
 }
 
