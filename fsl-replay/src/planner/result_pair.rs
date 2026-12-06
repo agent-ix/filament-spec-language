@@ -513,7 +513,10 @@ fn valid_proof_basis(basis: &Value) -> bool {
     match basis.get("type").and_then(Value::as_str) {
         Some("bounded-proof") => {
             exact_members(basis, &["type", "checks"], "/result/cause/basis").is_ok()
-                && basis.get("checks").and_then(Value::as_u64).is_some()
+                && basis
+                    .get("checks")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|checks| u32::try_from(checks).is_ok())
         }
         Some("zone-certified") => exact_members(basis, &["type"], "/result/cause/basis").is_ok(),
         Some("closed-form") => {
@@ -525,7 +528,17 @@ fn valid_proof_basis(basis: &Value) -> bool {
         }
         Some("witnessed") => {
             exact_members(basis, &["type", "sources"], "/result/cause/basis").is_ok()
-                && basis.get("sources").is_some_and(Value::is_array)
+                && basis
+                    .get("sources")
+                    .and_then(Value::as_array)
+                    .is_some_and(|sources| {
+                        sources.iter().all(|source| {
+                            serde_json::from_value::<
+                                crate::model_check::state_graph::WitnessSourceWire,
+                            >(source.clone())
+                            .is_ok()
+                        })
+                    })
         }
         Some("exact-value") => {
             exact_members(
@@ -534,9 +547,15 @@ fn valid_proof_basis(basis: &Value) -> bool {
                 "/result/cause/basis",
             )
             .is_ok()
-                && basis.get("value").and_then(Value::as_str).is_some()
-                && basis.get("entries").is_some_and(Value::is_array)
-                && basis.get("reductions").is_some_and(Value::is_array)
+                && basis.get("value").is_some_and(valid_exact_rational)
+                && basis
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .is_some_and(|entries| entries.iter().all(valid_exact_entry))
+                && basis
+                    .get("reductions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|reductions| reductions.iter().all(valid_applied_reduction))
         }
         Some("value-bounds") => {
             exact_members(
@@ -553,12 +572,188 @@ fn valid_proof_basis(basis: &Value) -> bool {
                 "/result/cause/basis",
             )
             .is_ok()
-                && basis.get("lower").and_then(Value::as_str).is_some()
-                && basis.get("upper").and_then(Value::as_str).is_some()
-                && basis.get("method").and_then(Value::as_str).is_some()
-                && basis.get("exploration").and_then(Value::as_str).is_some()
-                && basis.get("entries").is_some_and(Value::is_array)
-                && basis.get("reductions").is_some_and(Value::is_array)
+                && basis.get("lower").is_some_and(valid_exact_rational)
+                && basis.get("upper").is_some_and(valid_exact_bound)
+                && basis.get("method").is_some_and(valid_bounds_method)
+                && matches!(
+                    basis.get("exploration").and_then(Value::as_str),
+                    Some("complete" | "partial")
+                )
+                && basis
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .is_some_and(|entries| entries.iter().all(valid_exact_entry))
+                && basis
+                    .get("reductions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|reductions| reductions.iter().all(valid_applied_reduction))
+        }
+        _ => false,
+    }
+}
+
+fn valid_exact_rational(value: &Value) -> bool {
+    let Some(value) = value.as_object() else {
+        return false;
+    };
+    if exact_members(value, &["numerator", "denominator"], "/result/cause/basis").is_err() {
+        return false;
+    }
+    let Some(numerator_text) = value.get("numerator").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(denominator_text) = value.get("denominator").and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(numerator) = numerator_text.parse::<filament_exact::Integer>() else {
+        return false;
+    };
+    let Ok(denominator) = denominator_text.parse::<filament_exact::Integer>() else {
+        return false;
+    };
+    let Ok(rational) = filament_exact::Rational::new(numerator, denominator) else {
+        return false;
+    };
+    rational.numerator().to_string() == numerator_text
+        && rational.denominator().to_string() == denominator_text
+}
+
+fn valid_exact_bound(value: &Value) -> bool {
+    value.as_str() == Some("infinity") || valid_exact_rational(value)
+}
+
+fn valid_bounds_method(value: &Value) -> bool {
+    let Some(method) = value.as_object() else {
+        return false;
+    };
+    match method.get("type").and_then(Value::as_str) {
+        Some("backward-induction") => {
+            exact_members(
+                method,
+                &["type", "precision_bits"],
+                "/result/cause/basis/method",
+            )
+            .is_ok()
+                && method
+                    .get("precision_bits")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|bits| u32::try_from(bits).is_ok())
+        }
+        Some("interval-iteration") => {
+            exact_members(
+                method,
+                &["type", "precision_bits", "sweeps"],
+                "/result/cause/basis/method",
+            )
+            .is_ok()
+                && method
+                    .get("precision_bits")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|bits| u32::try_from(bits).is_ok())
+                && method.get("sweeps").and_then(Value::as_u64).is_some()
+        }
+        _ => false,
+    }
+}
+
+fn valid_exact_entry(value: &Value) -> bool {
+    let Some(entry) = value.as_object() else {
+        return false;
+    };
+    exact_members(
+        entry,
+        &["initial", "binding", "instance", "value", "extremum"],
+        "/result/cause/basis/entries",
+    )
+    .is_ok()
+        && entry
+            .get("initial")
+            .and_then(Value::as_u64)
+            .is_some_and(|initial| u32::try_from(initial).is_ok())
+        && ["binding", "instance"].iter().all(|member| {
+            entry
+                .get(*member)
+                .is_some_and(|value| value.is_null() || value.is_object())
+        })
+        && entry.get("value").is_some_and(valid_exact_or_bounds)
+        && entry.get("extremum").is_some_and(|extremum| {
+            extremum.is_null() || matches!(extremum.as_str(), Some("min" | "max"))
+        })
+}
+
+fn valid_exact_or_bounds(value: &Value) -> bool {
+    let Some(value) = value.as_object() else {
+        return false;
+    };
+    match value.get("type").and_then(Value::as_str) {
+        Some("exact") => {
+            exact_members(
+                value,
+                &["type", "value"],
+                "/result/cause/basis/entries/value",
+            )
+            .is_ok()
+                && value.get("value").is_some_and(valid_exact_rational)
+        }
+        Some("bounds") => {
+            exact_members(
+                value,
+                &["type", "lower", "upper"],
+                "/result/cause/basis/entries/value",
+            )
+            .is_ok()
+                && value.get("lower").is_some_and(valid_exact_rational)
+                && value.get("upper").is_some_and(valid_exact_bound)
+        }
+        _ => false,
+    }
+}
+
+fn valid_applied_reduction(value: &Value) -> bool {
+    let Some(reduction) = value.as_object() else {
+        return false;
+    };
+    match reduction.get("type").and_then(Value::as_str) {
+        Some("symmetry") => {
+            exact_members(
+                reduction,
+                &["type", "groups", "orbit", "stabiliser"],
+                "/result/cause/basis/reductions",
+            )
+            .is_ok()
+                && reduction.get("groups").is_some_and(Value::is_array)
+                && reduction
+                    .get("orbit")
+                    .and_then(Value::as_array)
+                    .is_some_and(|orbit| orbit.iter().all(Value::is_string))
+                && reduction.get("stabiliser").is_some_and(Value::is_array)
+        }
+        Some("partial-order") => {
+            exact_members(
+                reduction,
+                &["type", "proviso"],
+                "/result/cause/basis/reductions",
+            )
+            .is_ok()
+                && reduction.get("proviso").and_then(Value::as_str) == Some("breadth-first-revisit")
+        }
+        Some("copy-swap") => {
+            exact_members(
+                reduction,
+                &["type", "classes"],
+                "/result/cause/basis/reductions",
+            )
+            .is_ok()
+                && reduction
+                    .get("classes")
+                    .and_then(Value::as_array)
+                    .is_some_and(|classes| {
+                        classes.iter().all(|class| {
+                            class
+                                .as_array()
+                                .is_some_and(|members| members.iter().all(Value::is_string))
+                        })
+                    })
         }
         _ => false,
     }

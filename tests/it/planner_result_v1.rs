@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-1879 coverage for the QSL-owned planner request/result envelope.
 
+use filament_exact::{Integer, Rational};
 use fsl_replay::planner::{PairFreshness, PlannerResultPair, PAIR_FORMAT};
+use fsl_replay::{
+    BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds, ExactRational,
+    Extremum, ProofBasis,
+};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -187,9 +192,61 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     retained_basis["result"]["cause"]["basis"] = json!({"type": "bounded-complete", "depth": 3});
     assert!(PlannerResultPair::read(retained_basis).is_ok());
 
+    let rational = ExactRational::new(
+        Rational::new(Integer::from(1_i64), Integer::from(3_i64)).expect("valid rational"),
+    );
+    let exact_value = ProofBasis::ExactValue {
+        value: rational.clone(),
+        entries: vec![ExactEntry {
+            initial: 0,
+            binding: None,
+            instance: None,
+            value: ExactOrBounds::Exact {
+                value: rational.clone(),
+            },
+            extremum: Some(Extremum::Min),
+        }],
+        reductions: vec![],
+    };
+    let mut exact_value_pair = emitted.clone();
+    exact_value_pair["result"]["cause"]["basis"] =
+        serde_json::to_value(exact_value).expect("writer serializes exact-value basis");
+    assert!(PlannerResultPair::read(exact_value_pair).is_ok());
+
+    let value_bounds = ProofBasis::ValueBounds {
+        lower: rational.clone(),
+        upper: ExactBound::Finite(rational.clone()),
+        method: BoundsMethod::BackwardInduction { precision_bits: 8 },
+        exploration: BoundsExploration::Complete,
+        entries: vec![ExactEntry {
+            initial: 0,
+            binding: None,
+            instance: None,
+            value: ExactOrBounds::Bounds {
+                lower: rational.clone(),
+                upper: ExactBound::Finite(rational),
+            },
+            extremum: Some(Extremum::Min),
+        }],
+        reductions: vec![],
+    };
+    let mut value_bounds_pair = emitted.clone();
+    value_bounds_pair["result"]["cause"]["basis"] =
+        serde_json::to_value(value_bounds).expect("writer serializes value-bounds basis");
+    assert!(PlannerResultPair::read(value_bounds_pair).is_ok());
+
     let mut impossible_basis = emitted;
     impossible_basis["result"]["cause"]["basis"] = json!("decisive-witness");
     assert!(PlannerResultPair::read(impossible_basis).is_err());
+    let mut oversized_checks = runtime_example::produce_require_certified_pair()
+        .expect("RequireCertified emits a real cause");
+    oversized_checks["result"]["cause"]["basis"] =
+        json!({"type": "bounded-proof", "checks": u64::from(u32::MAX) + 1});
+    assert!(PlannerResultPair::read(oversized_checks).is_err());
+    let mut null_witness = runtime_example::produce_require_certified_pair()
+        .expect("RequireCertified emits a real cause");
+    null_witness["result"]["cause"]["basis"] = json!({"type": "witnessed", "sources": [null]});
+    assert!(PlannerResultPair::read(null_witness).is_err());
 }
 
 #[trace("FR-530-AC-18")]
