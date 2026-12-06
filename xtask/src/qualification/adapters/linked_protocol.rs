@@ -53,9 +53,31 @@ pub(super) fn execute(
     operands: &[String],
     caller: &fsl_replay::CallerLimits,
 ) -> Result<Execution, Failure> {
+    execute_inner(inputs, operands, caller, false)
+}
+
+#[implements("FR-350-AC-73")]
+pub(super) fn execute_linked_assembly(
+    inputs: &Inputs<'_>,
+    operands: &[String],
+    caller: &fsl_replay::CallerLimits,
+) -> Result<Execution, Failure> {
+    execute_inner(inputs, operands, caller, true)
+}
+
+#[implements("FR-350-AC-73")]
+fn execute_inner(
+    inputs: &Inputs<'_>,
+    operands: &[String],
+    caller: &fsl_replay::CallerLimits,
+    require_distinct_packages: bool,
+) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(inputs, WireFormat::CompileRequest)?
         .ok_or_else(|| Failure::decode("/input/files", "requires one native-compile/1 request"))?;
     let directory = super::listed_request_directory(inputs, file, bytes, &[])?;
+    if require_distinct_packages {
+        require_distinct_model_packages(inputs, file, bytes)?;
+    }
     let settings = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;
     let mut stages = BTreeMap::new();
@@ -182,6 +204,69 @@ pub(super) fn execute(
         status: "admitted",
         roles,
     })
+}
+
+#[implements("FR-350-AC-73")]
+fn require_distinct_model_packages(
+    inputs: &Inputs<'_>,
+    request_file: &super::InputFile,
+    request_bytes: &[u8],
+) -> Result<(), Failure> {
+    let document = fsl_command::unique_json::read(request_bytes)
+        .map_err(|message| Failure::decode(&request_file.path, message))?;
+    let models = document
+        .get("request")
+        .and_then(|request| request.get("models"))
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| Failure::decode("/request/models", "requires model package references"))?;
+    if models.len() < 2 {
+        return Err(Failure::decode(
+            "/request/models",
+            "linked assembly requires at least two distinct model package identities",
+        ));
+    }
+
+    let request_directory = std::path::Path::new(&request_file.path)
+        .parent()
+        .unwrap_or(std::path::Path::new(""));
+    let mut identities = std::collections::BTreeSet::new();
+    for (index, model) in models.iter().enumerate() {
+        let pointer = format!("/request/models/{index}/source/file");
+        let path = model
+            .get("source")
+            .and_then(|source| source.get("file"))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Failure::decode(&pointer, "requires a listed model file"))?;
+        let relative = super::safe_input_path(path, &pointer)?;
+        let resolved = request_directory.join(relative);
+        let (_, model_bytes) = inputs
+            .files
+            .iter()
+            .find(|(file, _)| {
+                file.kind == super::InputKind::Model && std::path::Path::new(&file.path) == resolved
+            })
+            .ok_or_else(|| Failure::decode(&pointer, "does not resolve to a listed model file"))?;
+        let package = fsl_model_intake::package_input(std::iter::once(model_bytes.as_slice()))
+            .map_err(|error| Failure::decode(&pointer, format!("{error:?}")))?;
+        let mut package_identities = package.keys();
+        let identity = package_identities
+            .next()
+            .ok_or_else(|| Failure::decode(&pointer, "model file contains no package identity"))?;
+        if package_identities.next().is_some() {
+            return Err(Failure::decode(
+                &pointer,
+                "each model reference must identify exactly one package",
+            ));
+        }
+        identities.insert(identity.clone());
+    }
+    if identities.len() < 2 {
+        return Err(Failure::decode(
+            "/request/models",
+            "linked assembly requires at least two distinct model package identities",
+        ));
+    }
+    Ok(())
 }
 
 #[implements("FR-350-AC-69", "FR-350-AC-73")]
@@ -342,5 +427,62 @@ mod tests {
         let mut foreign = expected.clone();
         foreign["source"]["identity"] = serde_json::json!("b");
         assert_ne!(&*result.actual, &foreign);
+    }
+
+    #[test]
+    #[trace("FR-350-AC-73")]
+    fn native_linked_assembly_requires_distinct_referenced_model_packages() {
+        for duplicate_reference in [false, true] {
+            let (files, mut bytes) = candidate("linked-compile.json", false);
+            let request = files
+                .iter()
+                .position(|file| file.path == "linked-compile.json")
+                .expect("linked compile request");
+            let mut document: serde_json::Value = serde_json::from_slice(&bytes[request]).unwrap();
+            if duplicate_reference {
+                document["request"]["models"][1]["source"]["file"] =
+                    serde_json::json!("linked-a-model.json");
+            } else {
+                document["request"]["models"].as_array_mut().unwrap().pop();
+            }
+            bytes[request] = serde_json::to_vec(&document).unwrap();
+            let inputs = Inputs {
+                files: files.iter().zip(bytes).collect(),
+                unreadable_bytes: Vec::new(),
+            };
+            let error = execute_linked_assembly(&inputs, &[], &fsl_replay::CallerLimits::default())
+                .expect_err("linked assembly cannot fall back to a single package");
+            assert!(error.message.contains("distinct model package identities"));
+        }
+    }
+
+    #[test]
+    #[trace("FR-350-AC-73", "FSpec-FR-050-AC-4")]
+    fn native_linked_assembly_does_not_fall_back_to_equal_member_in_other_package() {
+        let (files, mut bytes) = candidate("linked-compile.json", false);
+        let model = files
+            .iter()
+            .position(|file| file.path == "linked-a-model.json")
+            .expect("package A model");
+        let mut document: serde_json::Value = serde_json::from_slice(&bytes[model]).unwrap();
+        document["types"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|definition| definition["identity"] != "ix://test/plant-a/PumpOut");
+        document["constructs"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|construct| construct["kind"]["name"] != "port");
+        bytes[model] = serde_json::to_vec(&document).unwrap();
+        let inputs = Inputs {
+            files: files.iter().zip(bytes).collect(),
+            unreadable_bytes: Vec::new(),
+        };
+        let result = execute_linked_assembly(&inputs, &[], &fsl_replay::CallerLimits::default())
+            .expect("typed missing-role refusal");
+        assert_eq!(result.actual["status"], "refused");
+        assert_eq!(result.actual["kind"], "missing-role-type");
+        assert_eq!(result.actual["context"], "N::PumpOut");
+        assert_eq!(result.actual["source"]["identity"], "a");
     }
 }

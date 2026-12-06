@@ -624,6 +624,25 @@ fn protocol_and_cst_vectors_execute_against_independent_oracles() {
 }
 
 #[test]
+#[trace("FR-350-AC-43", "FSpec-FR-322-AC-667")]
+fn induction_expression_vectors_execute_through_the_pinned_compile_route() {
+    let (fspec, corpus) = published_corpus();
+    let report = qualify(fspec.path(), corpus.path(), &["V1-EXPR-028"]);
+    assert_eq!(
+        capability_outcome(&report, "V1-EXPR-028"),
+        "passed",
+        "{report}"
+    );
+    for id in ["V1-EXPR-028-positive", "V1-EXPR-028-refusal"] {
+        assert_eq!(
+            vector_outcome(&report, "V1-EXPR-028", id),
+            "passed",
+            "{id}: {report}"
+        );
+    }
+}
+
+#[test]
 #[trace(
     "FR-350-AC-43",
     "FR-350-AC-73",

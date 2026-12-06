@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Library-level corpus subjects beyond the formatter, compiler and runtime
-//! (QSL-4219). `CLAIMED` is the one table of pairs this module executes;
-//! `is_fsl_subject` and the dispatch read it. A new pair adds a row to
-//! `CLAIMED` and one arm to `execute`.
+//! (QSL-4219). `SUBJECTS` is the one table that claims each pair and selects
+//! its adapter, so admission and dispatch cannot drift apart.
 
 use ix_trace_rs::implements;
 use serde_json::json;
@@ -10,32 +9,84 @@ use serde_json::json;
 use super::{Execution, Failure, Inputs, Partition};
 use crate::qualification::{ConsumerType, Operation};
 
-/// Pairs this module executes.
-pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
-    (ConsumerType::Tool, "analyze"),
-    (ConsumerType::Tool, "prove"),
-    (ConsumerType::Language, "export"),
-    (ConsumerType::Tool, "read-result"),
-    (ConsumerType::Tool, "refinement-gate"),
-    (ConsumerType::Tool, "qualify-corpus"),
-    (ConsumerType::Tool, "attach-evidence"),
-    (ConsumerType::Tool, "lineage"),
-    (ConsumerType::Tool, "view"),
-    (ConsumerType::Tool, "protocol-analysis"),
-    (ConsumerType::Tool, "parse-cst"),
-    (ConsumerType::Tool, "linked-protocol"),
-    (ConsumerType::Tool, "linked-assembly"),
-    (ConsumerType::Tool, "protocol-refinement"),
-    (ConsumerType::Tool, "composition-analysis"),
-    (ConsumerType::Tool, "planner-settlement"),
+#[derive(Clone, Copy)]
+pub(in crate::qualification) enum Adapter {
+    Analyze,
+    Prove,
+    Export,
+    ReadResult,
+    RefinementGate,
+    QualifyCorpus,
+    AttachEvidence,
+    Lineage,
+    View,
+    ProtocolAnalysis,
+    ParseCst,
+    LinkedProtocol,
+    LinkedAssembly,
+    ProtocolRefinement,
+    CompositionAnalysis,
+    PlannerSettlement,
+}
+
+/// Subjects and their executable public adapters.
+pub(in crate::qualification) const SUBJECTS: &[(ConsumerType, &str, Adapter)] = &[
+    (ConsumerType::Tool, "analyze", Adapter::Analyze),
+    (ConsumerType::Tool, "prove", Adapter::Prove),
+    (ConsumerType::Language, "export", Adapter::Export),
+    (ConsumerType::Tool, "read-result", Adapter::ReadResult),
+    (
+        ConsumerType::Tool,
+        "refinement-gate",
+        Adapter::RefinementGate,
+    ),
+    (ConsumerType::Tool, "qualify-corpus", Adapter::QualifyCorpus),
+    (
+        ConsumerType::Tool,
+        "attach-evidence",
+        Adapter::AttachEvidence,
+    ),
+    (ConsumerType::Tool, "lineage", Adapter::Lineage),
+    (ConsumerType::Tool, "view", Adapter::View),
+    (
+        ConsumerType::Tool,
+        "protocol-analysis",
+        Adapter::ProtocolAnalysis,
+    ),
+    (ConsumerType::Tool, "parse-cst", Adapter::ParseCst),
+    (
+        ConsumerType::Tool,
+        "linked-protocol",
+        Adapter::LinkedProtocol,
+    ),
+    (
+        ConsumerType::Tool,
+        "linked-assembly",
+        Adapter::LinkedAssembly,
+    ),
+    (
+        ConsumerType::Tool,
+        "protocol-refinement",
+        Adapter::ProtocolRefinement,
+    ),
+    (
+        ConsumerType::Tool,
+        "composition-analysis",
+        Adapter::CompositionAnalysis,
+    ),
+    (
+        ConsumerType::Tool,
+        "planner-settlement",
+        Adapter::PlannerSettlement,
+    ),
 ];
 
 /// Whether `(consumer, operation)` is executed by this module.
 #[implements("FR-350-AC-43")]
 pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
-    CLAIMED
+    SUBJECTS
         .iter()
-        .any(|(kind, name)| *kind == consumer && *name == operation.as_str())
+        .any(|(kind, name, _)| *kind == consumer && *name == operation.as_str())
 }
 
 /// Execute one claimed pair, or `None` when this module does not own it.
@@ -47,7 +98,8 @@ pub(super) fn claims(consumer: ConsumerType, operation: &Operation) -> bool {
     "FR-350-AC-64",
     "FR-350-AC-66",
     "FR-350-AC-67",
-    "FR-350-AC-68"
+    "FR-350-AC-68",
+    "FR-350-AC-73"
 )]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
@@ -58,43 +110,36 @@ pub(super) fn execute(
     schemas: &super::Schemas,
     limits: &fsl_replay::CallerLimits,
 ) -> Option<Result<Execution, Failure>> {
-    if !claims(consumer, operation) {
-        return None;
-    }
-    Some(match (consumer, operation.as_str()) {
-        (ConsumerType::Tool, "analyze") => analyze(inputs, overrides, analysis),
-        (ConsumerType::Tool, "prove") => prove(inputs, overrides),
-        (ConsumerType::Language, "export") => super::export::execute(inputs, overrides),
-        (ConsumerType::Tool, "read-result") => super::read_result::execute(inputs),
-        (ConsumerType::Tool, "refinement-gate") => super::refinement_gate::request(inputs)
+    let (_, _, adapter) = SUBJECTS
+        .iter()
+        .find(|(kind, name, _)| *kind == consumer && *name == operation.as_str())?;
+    Some(match adapter {
+        Adapter::Analyze => analyze(inputs, overrides, analysis),
+        Adapter::Prove => prove(inputs, overrides),
+        Adapter::Export => super::export::execute(inputs, overrides),
+        Adapter::ReadResult => super::read_result::execute(inputs),
+        Adapter::RefinementGate => super::refinement_gate::request(inputs)
             .and_then(|(file, bytes)| super::refinement_gate::execute(inputs, file, bytes)),
-        (ConsumerType::Tool, "qualify-corpus") => super::qualify_corpus::request(inputs)
+        Adapter::QualifyCorpus => super::qualify_corpus::request(inputs)
             .and_then(|(file, bytes)| super::qualify_corpus::execute(inputs, file, bytes, schemas)),
-        (ConsumerType::Tool, "attach-evidence") => {
-            super::decided_contracts::attach_evidence(inputs)
+        Adapter::AttachEvidence => super::decided_contracts::attach_evidence(inputs),
+        Adapter::Lineage => super::decided_contracts::counterexample_lineage(inputs),
+        Adapter::View => super::decided_contracts::view(inputs),
+        Adapter::ProtocolAnalysis => super::protocol_analysis::execute(inputs, overrides, analysis),
+        Adapter::ParseCst => super::parse_cst::execute(inputs, limits.spine.source),
+        Adapter::LinkedProtocol => super::linked_protocol::execute(inputs, overrides, limits),
+        Adapter::LinkedAssembly => {
+            super::linked_protocol::execute_linked_assembly(inputs, overrides, limits)
         }
-        (ConsumerType::Tool, "lineage") => super::decided_contracts::counterexample_lineage(inputs),
-        (ConsumerType::Tool, "view") => super::decided_contracts::view(inputs),
-        (ConsumerType::Tool, "protocol-analysis") => {
-            super::protocol_analysis::execute(inputs, overrides, analysis)
-        }
-        (ConsumerType::Tool, "parse-cst") => super::parse_cst::execute(inputs, limits.spine.source),
-        (ConsumerType::Tool, "linked-protocol") => {
-            super::linked_protocol::execute(inputs, overrides, limits)
-        }
-        (ConsumerType::Tool, "linked-assembly") => {
-            super::linked_protocol::execute(inputs, overrides, limits)
-        }
-        (ConsumerType::Tool, "protocol-refinement") => {
+        Adapter::ProtocolRefinement => {
             super::protocol_refinement::execute(inputs, overrides, analysis)
         }
-        (ConsumerType::Tool, "composition-analysis") => {
+        Adapter::CompositionAnalysis => {
             super::composition_analysis::execute(inputs, overrides, analysis)
         }
-        (ConsumerType::Tool, "planner-settlement") => {
+        Adapter::PlannerSettlement => {
             super::planner_settlement::execute(inputs, overrides, analysis)
         }
-        _ => return None,
     })
 }
 
@@ -249,7 +294,7 @@ mod tests {
         )
         .expect("schemas");
         let mut seen = std::collections::BTreeSet::new();
-        for &(consumer, operation) in CLAIMED {
+        for &(consumer, operation, _) in SUBJECTS {
             assert!(
                 seen.insert((format!("{consumer:?}"), operation)),
                 "duplicate {consumer:?}/{operation}"
