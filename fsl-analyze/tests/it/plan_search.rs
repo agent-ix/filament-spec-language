@@ -4506,7 +4506,8 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
                         clause.to_owned(),
                         matches!(
                             &*outcome,
-                            ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_)
+                            fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(_)
+                                | fsl_eval::simulation::model::ClauseOutcome::FamilyUndefined(_)
                         ),
                     ));
                 }
