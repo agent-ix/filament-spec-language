@@ -136,6 +136,10 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/observations/value-parity-profile-selections".to_owned(),
+        }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
