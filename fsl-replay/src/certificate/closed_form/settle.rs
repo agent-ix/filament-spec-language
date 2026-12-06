@@ -14,6 +14,9 @@ use crate::proof_result::{
 };
 use crate::result::{DisagreementCause, Verdict};
 
+#[cfg(test)]
+mod retention_tests;
+
 /// The terminal value `outcome` settles as once [`recompute`] has checked
 /// it (FR-248), so no caller can settle an outcome the checker did not see:
 /// `Proved{ClosedForm{analysis}, Certified}` for a schedule the checker
