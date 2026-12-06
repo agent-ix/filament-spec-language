@@ -243,6 +243,14 @@ pub enum ReplayRefusal {
     /// The request's output owner refused exact typed path comparison.
     #[error("runtime value path comparison refused: {0:?}")]
     RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
+    /// The request output owner refused retaining a hybrid certificate rejection.
+    #[error("hybrid certificate rejection retention refused: {failure:?}")]
+    CertificateRetention {
+        /// The original certificate pointer returned by admission.
+        at: String,
+        /// The exact request-owner refusal, including its counters.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
@@ -844,6 +852,9 @@ impl ReplayRefusal {
             Self::RuntimeValuePathComparison(failure) => {
                 runtime_value_path_comparison_catalog(failure).0
             }
+            Self::CertificateRetention { failure, .. } => {
+                output_admission_catalog(failure).0
+            }
             Self::SourceCount(_) => Code::InvalidRequest,
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
@@ -1101,6 +1112,9 @@ impl ReplayRefusal {
             | Self::Fault(_) => None,
             Self::RuntimeValuePathComparison(failure) => {
                 Some(runtime_value_path_comparison_catalog(failure).1)
+            }
+            Self::CertificateRetention { failure, .. } => {
+                Some(output_admission_catalog(failure).1)
             }
         }
     }
@@ -2275,6 +2289,12 @@ fn hybrid_runtime_refusal(refusal: HybridReplayRefusal) -> ReplayRefusal {
             "replay",
             "hybrid-resource-exhaustion-settles-incomplete",
         )),
+        HybridReplayRefusal::CertificateRetention { rejection, failure } => {
+            ReplayRefusal::CertificateRetention {
+                at: rejection.at,
+                failure,
+            }
+        }
     }
 }
 
