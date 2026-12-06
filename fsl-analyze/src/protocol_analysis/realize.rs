@@ -127,6 +127,7 @@ impl From<ExpansionStop> for RealizabilityRefusal {
 }
 
 impl From<ArenaError> for RealizabilityRefusal {
+    #[implements("FSpec-FR-331-AC-87")]
     fn from(error: ArenaError) -> Self {
         match error {
             ArenaError::WitnessComparison(refusal) => Self::Comparison(refusal),
@@ -271,6 +272,7 @@ impl Game<'_, '_> {
 
     /// Explore the arena to the bounds and evaluate every node (PA-17).
     #[implements("FR-276-AC-7")]
+    #[implements("FSpec-FR-331-AC-87")]
     fn explore(
         &self,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -1039,6 +1041,7 @@ impl Game<'_, '_> {
     }
 
     /// PA-19's gate over the finished table `strategies`.
+    #[implements("FSpec-FR-331-AC-87")]
     fn gate(
         &self,
         key: &ProtocolAnalysisKey,
@@ -1069,6 +1072,7 @@ impl Game<'_, '_> {
     /// selecting each role's action by its recomputed class, and check that
     /// every play wins with every committed action enabled.
     #[implements("FR-276-AC-7")]
+    #[implements("FSpec-FR-331-AC-87")]
     fn walk(
         &self,
         strategies: &[RoleStrategy],
