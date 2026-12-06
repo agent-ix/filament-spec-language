@@ -854,7 +854,9 @@ mod tests {
                     item: 0,
                     instance: 0,
                     role: PredicateRole::Target,
-                    reading: PredicateReading::Refused(ClauseOutcome::NotBoolean),
+                    reading: PredicateReading::Refused(std::sync::Arc::new(
+                        ClauseOutcome::NotBoolean,
+                    )),
                 }],
             }],
             edges: Vec::new(),
@@ -879,14 +881,17 @@ mod tests {
             },
             source: WitnessSource::Explored,
         }];
-        assert_eq!(
-            decide_with_replay(&graph, &form, &view(0), &[], None, None).expect("decides"),
-            StateGraphOutcome::WitnessedUnchecked {
-                paths: paths.clone(),
-                end: RunEnd::Completed,
-                open: BTreeSet::from([OpenCause::UndecidedSuccessor]),
-            }
-        );
+        let StateGraphOutcome::WitnessedUnchecked {
+            paths: unchecked,
+            end,
+            open,
+        } = decide_with_replay(&graph, &form, &view(0), &[], None, None).expect("decides")
+        else {
+            panic!("the refused reading must remain an unchecked witness");
+        };
+        assert_eq!(unchecked, paths);
+        assert!(matches!(end, RunEnd::Completed));
+        assert_eq!(open, BTreeSet::from([OpenCause::UndecidedSuccessor]));
         let StateGraphOutcome::Witnessed {
             paths: witnessed, ..
         } = decide_with_replay(&graph, &form, &view(1), &[], None, None).expect("decides")

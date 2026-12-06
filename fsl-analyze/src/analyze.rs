@@ -6890,6 +6890,8 @@ mod tests {
                 cause: None,
                 basis: "explored".to_owned(),
                 witness: None,
+                violations: Vec::new(),
+                awaiting: Vec::new(),
             }],
             closure: fsl_replay::ConformanceClosureOutput {
                 state: "closed".to_owned(),
@@ -7571,7 +7573,7 @@ mod tests {
         assert_eq!(records.capacity(), capacity);
         assert_eq!(records.len(), 3);
         for (index, record) in records.iter().enumerate() {
-            assert_eq!(record.request_index(), RequestIndex::new(index));
+            assert_eq!(record.request_index, RequestIndex::new(index));
         }
         let original = records[1].terminal().expect("denied original terminal");
         assert!(std::ptr::eq(original, denied_terminal));
@@ -8397,11 +8399,12 @@ mod tests {
     #[test]
     fn protocol_report_wrappers_preserve_the_verdict_cancellation_snapshot() {
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+        use fsl_model_intake::package_input;
         use fsl_replay::{
             CheckedSubject, ModelCheckOutcome, OwnedCheckItem, ProtocolCertificateRequest,
             ProtocolCheckSubject, SubjectPackage, SubjectRunLimits,
         };
-        use fsl_semantics::model::intake::{admit_unit, package_input};
+        use fsl_semantics::model::intake::admit_unit;
 
         let packages = package_input(std::iter::empty::<&[u8]>()).expect("empty domain input");
         let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
@@ -8455,6 +8458,7 @@ mod tests {
                         emit: limits.emit,
                     },
                     proof_bounds: Vec::new(),
+                    reference_budget: None,
                 },
                 protocol: "unentered".to_owned(),
                 over: fsl_eval::model_subject::ModelInstance {
@@ -8474,6 +8478,12 @@ mod tests {
             max_messages: None,
             max_live_instances: None,
         };
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
         let request = Cancel::new();
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
             ModelCheckOutcome::Stopped {
@@ -8483,8 +8493,9 @@ mod tests {
             },
             &fsl_replay::ModelCheckLimits::default(),
             &certificate,
+            &mut output_owner,
             &request,
-            |_| panic!("the stopped outcome has no replay"),
+            |_, _| panic!("the stopped outcome has no replay"),
         )
         .expect("the original verdict settles");
         let snapshot = record

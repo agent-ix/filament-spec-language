@@ -169,6 +169,85 @@ fn completed(outcome: StatisticalOutcome) -> StatisticalVerdict {
     }
 }
 
+fn assert_fixed_stop(actual: StatisticalStop, expected: StatisticalStop) {
+    match (actual, expected) {
+        (
+            StatisticalStop::AutomatonStates { value },
+            StatisticalStop::AutomatonStates { value: expected },
+        ) => assert_eq!(value, expected),
+        (
+            StatisticalStop::Limit { limit, value },
+            StatisticalStop::Limit {
+                limit: expected_limit,
+                value: expected_value,
+            },
+        ) => {
+            assert_eq!(limit, expected_limit);
+            assert_eq!(value, expected_value);
+        }
+        (
+            StatisticalStop::PreflightLimit {
+                limit,
+                value,
+                required,
+            },
+            StatisticalStop::PreflightLimit {
+                limit: expected_limit,
+                value: expected_value,
+                required: expected_required,
+            },
+        ) => {
+            assert_eq!(limit, expected_limit);
+            assert_eq!(value, expected_value);
+            assert_eq!(required, expected_required);
+        }
+        (StatisticalStop::Cancelled(source), StatisticalStop::Cancelled(expected)) => {
+            assert_eq!(source, expected)
+        }
+        _ => panic!("the fixture requires its exact fixed native stop variant and fields"),
+    }
+}
+
+fn assert_refused(
+    actual: Result<StatisticalOutcome, StatisticalRefusal>,
+    expected: StatisticalRefusal,
+) {
+    let actual = actual.expect_err("the sampled request must retain its native refusal");
+    match (actual, expected) {
+        (StatisticalRefusal::NoTest, StatisticalRefusal::NoTest)
+        | (StatisticalRefusal::FractionForEvent, StatisticalRefusal::FractionForEvent) => {}
+        (
+            StatisticalRefusal::NotStatistical { method, form },
+            StatisticalRefusal::NotStatistical {
+                method: expected_method,
+                form: expected_form,
+            },
+        ) => {
+            assert_eq!(method, expected_method);
+            assert_eq!(form, expected_form);
+        }
+        (
+            StatisticalRefusal::TraceIndexRange { max_draws, tests },
+            StatisticalRefusal::TraceIndexRange {
+                max_draws: expected_draws,
+                tests: expected_tests,
+            },
+        ) => {
+            assert_eq!(max_draws, expected_draws);
+            assert_eq!(tests, expected_tests);
+        }
+        (
+            StatisticalRefusal::GeneratorMismatch { supplied },
+            StatisticalRefusal::GeneratorMismatch { supplied: expected },
+        ) => assert_eq!(supplied, expected),
+        (
+            StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean),
+            StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean),
+        ) => {}
+        _ => panic!("the fixture requires its exact native refusal variant and fields"),
+    }
+}
+
 /// A stub sampler that reads the claim's sample with no steps: the
 /// samplers of the engine's statistics, which keep witnesses with empty
 /// paths.
@@ -450,6 +529,11 @@ fn one_request_twice_gives_equal_outcomes() {
         request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
         &mut Service::new(5),
     );
+    let (StatisticalOutcome::Completed(first), StatisticalOutcome::Completed(second)) =
+        (&first, &second)
+    else {
+        panic!("both identical requests must complete");
+    };
     assert_eq!(first, second);
 }
 
@@ -532,7 +616,7 @@ fn a_quantile_claim_counts_only_activated_samples() {
 
 /// A sampler that reports one fixed stop or sample for every draw.
 struct Fixed {
-    sample: Result<Sample, SampleHalt>,
+    sample: Option<Result<Sample, SampleHalt>>,
     calls: u64,
 }
 
@@ -541,7 +625,14 @@ impl ClaimSampler for Fixed {
 
     fn read(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> Result<Sample, SampleHalt> {
         self.calls += 1;
-        self.sample.clone()
+        match self.sample.as_ref() {
+            Some(Ok(sample)) => Ok(sample.clone()),
+            Some(Err(_)) => self
+                .sample
+                .take()
+                .expect("a stopped fixture draw is consumed once"),
+            None => panic!("the sampled run must stop after its original fixture refusal"),
+        }
     }
 
     fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> NoWalk {
@@ -550,7 +641,10 @@ impl ClaimSampler for Fixed {
 }
 
 fn fixed(sample: Result<Sample, SampleHalt>) -> Fixed {
-    Fixed { sample, calls: 0 }
+    Fixed {
+        sample: Some(sample),
+        calls: 0,
+    }
 }
 
 /// ADR-024 §7.1's `NoFault`: `probability >= 0.999` at `ι = 1/2000`.
@@ -579,15 +673,14 @@ fn an_automaton_over_its_limit_stops_and_a_refused_read_refuses() {
     let StatisticalOutcome::Stopped { stop, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(stop, StatisticalStop::AutomatonStates { value: 1 << 20 });
-    let refused = fsl_eval::simulation::model::ClauseOutcome::NotBoolean;
-    assert_eq!(
+    assert_fixed_stop(stop, StatisticalStop::AutomatonStates { value: 1 << 20 });
+    assert_refused(
         check_sampled(
             request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
-            &mut fixed(Err(SampleHalt::PredicateRefused(refused.clone()))),
+            &mut fixed(Err(SampleHalt::PredicateRefused(ClauseOutcome::NotBoolean))),
             &Cancel::new(),
         ),
-        Err(StatisticalRefusal::PredicateRefused(refused))
+        StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean),
     );
 }
 
@@ -623,16 +716,16 @@ fn not_markov_undecided_successor_and_sequential_mean_settle_as_stated() {
     assert_eq!(verdict.decision, undecided);
 
     let mean = claim_of_mean();
-    assert_eq!(
+    assert_refused(
         check_sampled(
             request(&mean, &tests, StatisticalMethod::Sprt, &sampler),
             &mut fixed(Ok(Sample::Event(true))),
             &Cancel::new(),
         ),
-        Err(StatisticalRefusal::NotStatistical {
+        StatisticalRefusal::NotStatistical {
             method: StatisticalMethod::Sprt,
             form: ClaimForm::MeanOfFraction,
-        })
+        },
     );
 }
 
@@ -1109,12 +1202,12 @@ fn a_transient_start_stops_on_max_cycle_steps_and_min_cycles_is_a_floor() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::Limit {
             limit: StatisticalLimit::MaxCycleSteps,
-            value: 10_000
-        }
+            value: 10_000,
+        },
     );
     assert_eq!(
         StatisticalLimit::MaxCycleSteps.setting(),
@@ -1175,27 +1268,27 @@ fn a_weighted_long_run_reads_each_position_weight_from_its_leaving_step() {
     assert_eq!(verdict.estimate, y.div(&l));
 
     let p95 = p95();
-    assert_eq!(
+    assert_refused(
         check_sampled(
             request(&p95, &tests, method, &sampler),
             &mut Service::new(5),
-            &Cancel::new()
+            &Cancel::new(),
         ),
-        Err(StatisticalRefusal::NotStatistical {
+        StatisticalRefusal::NotStatistical {
             method,
             form: ClaimForm::Quantile,
-        })
+        },
     );
-    assert_eq!(
+    assert_refused(
         check_sampled(
             request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
             &mut Avail::default(),
             &Cancel::new(),
         ),
-        Err(StatisticalRefusal::NotStatistical {
+        StatisticalRefusal::NotStatistical {
             method: StatisticalMethod::Okamoto,
             form: ClaimForm::LongRunFraction,
-        })
+        },
     );
 }
 
@@ -1216,13 +1309,13 @@ fn max_samples_stops_a_run_before_its_method_completes() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::PreflightLimit {
             limit: StatisticalLimit::MaxSamples,
             value: 1_000_000,
             required: Integer::from(9_210_341_u64),
-        }
+        },
     );
     assert_eq!(
         StatisticalLimit::MaxSamples.setting(),
@@ -1237,13 +1330,13 @@ fn max_samples_stops_a_run_before_its_method_completes() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::PreflightLimit {
             limit: StatisticalLimit::MaxDraws,
             value: 1_000_000,
             required: Integer::from(9_210_341_u64),
-        }
+        },
     );
     assert_eq!((partial.samples, partial.draws, probe.calls), (0, 0, 0));
 
@@ -1278,13 +1371,13 @@ fn a_max_draws_equal_to_the_sample_count_admits_the_run() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::PreflightLimit {
             limit: StatisticalLimit::MaxDraws,
             value: 23_025,
             required: Integer::from(23_026_u64),
-        }
+        },
     );
     assert_eq!((partial.samples, partial.draws, probe.calls), (0, 0, 0));
 }
@@ -1295,6 +1388,14 @@ fn a_max_draws_equal_to_the_sample_count_admits_the_run() {
 #[trace("FR-191-AC-6")]
 #[test]
 fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
+    let output_limits =
+        crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: output_limits.accounting.work_units,
+            output_bytes: output_limits.emit.output_bytes,
+        },
+    );
     let tests = one_test();
     let sampler = sampler_ref();
     let p95 = p95();
@@ -1302,20 +1403,32 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     let mut serial_request = request(&p95, &tests, StatisticalMethod::Sprt, &sampler);
     serial_request.workers = 1;
     let serial = run(serial_request, &mut WorkerSampler::service(1, 5));
+    let StatisticalOutcome::Completed(verdict) = &serial else {
+        panic!("P95 with SPRT must complete");
+    };
     assert_eq!(
-        completed(serial.clone()).decision,
+        verdict.decision,
         Decision::Accepted,
         "P95 with SPRT should settle on the known service distribution"
     );
-    let serial_bytes = serde_json::to_vec(&item(&serial, 0)).expect("serial outcome bytes");
+    let mut serial = settle(serial).into_terminal(
+        fsl_replay::RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-4"),
+    );
+    let serial_bytes = serde_json::to_vec(&item(&mut serial, &mut output_admission))
+        .expect("serial outcome bytes");
 
     for workers in [2, 4, 64] {
         let mut parallel_request = request(&p95, &tests, StatisticalMethod::Sprt, &sampler);
         parallel_request.workers = workers;
         let mut parallel_sampler = WorkerSampler::service(workers, 5);
         let parallel = run(parallel_request, &mut parallel_sampler);
-        let parallel_bytes =
-            serde_json::to_vec(&item(&parallel, 0)).expect("parallel outcome bytes");
+        let mut parallel = settle(parallel).into_terminal(
+            fsl_replay::RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-4"),
+        );
+        let parallel_bytes = serde_json::to_vec(&item(&mut parallel, &mut output_admission))
+            .expect("parallel outcome bytes");
         assert_eq!(parallel_bytes, serial_bytes, "workers={workers}");
         assert!(
             parallel_sampler
@@ -1331,8 +1444,6 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     serial_limit.workers = 1;
     serial_limit.limits.max_samples = 1_000;
     let serial_limited = run(serial_limit, &mut WorkerSampler::service(1, 5));
-    let serial_limit_bytes =
-        serde_json::to_vec(&item(&serial_limited, 0)).expect("serial preflight bytes");
     let StatisticalOutcome::Stopped {
         stop:
             StatisticalStop::PreflightLimit {
@@ -1348,6 +1459,12 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     };
     assert_eq!(*required, Integer::from(9_210_341_u64));
     assert_eq!((partial.samples, partial.draws), (0, 0));
+    let mut serial_limited = settle(serial_limited).into_terminal(
+        fsl_replay::RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-4"),
+    );
+    let serial_limit_bytes = serde_json::to_vec(&item(&mut serial_limited, &mut output_admission))
+        .expect("serial preflight bytes");
 
     for workers in [2, 4, 64] {
         let mut limited_request = request(&no_fault, &tests, StatisticalMethod::Okamoto, &sampler);
@@ -1355,7 +1472,12 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
         limited_request.limits.max_samples = 1_000;
         let mut limited_sampler = WorkerSampler::service(workers, 5);
         let limited = run(limited_request, &mut limited_sampler);
-        let limited_bytes = serde_json::to_vec(&item(&limited, 0)).expect("preflight bytes");
+        let mut limited = settle(limited).into_terminal(
+            fsl_replay::RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-4"),
+        );
+        let limited_bytes = serde_json::to_vec(&item(&mut limited, &mut output_admission))
+            .expect("preflight bytes");
         assert_eq!(limited_bytes, serial_limit_bytes, "workers={workers}");
         assert!(limited_sampler.completion_batches.is_empty());
     }
@@ -1364,8 +1486,6 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     serial_limit_request.workers = 1;
     serial_limit_request.limits.max_samples = 100;
     let serial_limited = run(serial_limit_request, &mut WorkerSampler::balanced_p95(1));
-    let serial_limit_bytes =
-        serde_json::to_vec(&item(&serial_limited, 0)).expect("serial stopped bytes");
     let StatisticalOutcome::Stopped {
         stop:
             StatisticalStop::Limit {
@@ -1379,15 +1499,18 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
         panic!("expected the serial max-samples stop, got {serial_limited:?}");
     };
     assert_eq!((serial_partial.samples, serial_partial.draws), (100, 100));
+    let mut serial_limited = settle(serial_limited).into_terminal(
+        fsl_replay::RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-4"),
+    );
+    let serial_limit_bytes = serde_json::to_vec(&item(&mut serial_limited, &mut output_admission))
+        .expect("serial stopped bytes");
 
     let mut parallel_limit_request = request(&p95, &tests, StatisticalMethod::Sprt, &sampler);
     parallel_limit_request.workers = 4;
     parallel_limit_request.limits.max_samples = 100;
     let mut parallel_sampler = WorkerSampler::balanced_p95(4);
     let parallel_limited = run(parallel_limit_request, &mut parallel_sampler);
-    let parallel_limit_bytes =
-        serde_json::to_vec(&item(&parallel_limited, 0)).expect("parallel stopped bytes");
-    assert_eq!(parallel_limit_bytes, serial_limit_bytes);
     let StatisticalOutcome::Stopped {
         stop:
             StatisticalStop::Limit {
@@ -1404,6 +1527,14 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
         (parallel_partial.samples, parallel_partial.draws),
         (100, 100)
     );
+    let mut parallel_limited = settle(parallel_limited).into_terminal(
+        fsl_replay::RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-4"),
+    );
+    let parallel_limit_bytes =
+        serde_json::to_vec(&item(&mut parallel_limited, &mut output_admission))
+            .expect("parallel stopped bytes");
+    assert_eq!(parallel_limit_bytes, serial_limit_bytes);
     let mut physical_traces: Vec<_> = parallel_sampler
         .completion_batches
         .iter()
@@ -1430,12 +1561,12 @@ fn max_draws_and_cancellation_stop_with_no_decision() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::Limit {
             limit: StatisticalLimit::MaxDraws,
-            value: 1_000
-        }
+            value: 1_000,
+        },
     );
     assert_eq!(
         StatisticalLimit::MaxDraws.setting(),
@@ -1454,7 +1585,7 @@ fn max_draws_and_cancellation_stop_with_no_decision() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(stop, StatisticalStop::Cancelled(CancelCause::Requested));
+    assert_fixed_stop(stop, StatisticalStop::Cancelled(CancelCause::Requested));
     assert_eq!(partial.draws, 0);
 }
 
@@ -1471,8 +1602,13 @@ fn a_rerun_reproduces_every_sample_from_its_seed() {
     let sprt = request(&claim, &tests, StatisticalMethod::Sprt, &sampler);
     let first = run(sprt, &mut Service::new(5));
     let second = run(sprt, &mut Service::new(5));
+    let (StatisticalOutcome::Completed(first), StatisticalOutcome::Completed(second)) =
+        (&first, &second)
+    else {
+        panic!("both seeded reruns must complete");
+    };
     assert_eq!(first, second);
-    assert_eq!(format!("{first:?}"), format!("{second:?}"));
+    assert_eq!(first.provenance, second.provenance);
 
     let mut stopped = sprt;
     stopped.limits.max_samples = 100;
@@ -1598,13 +1734,13 @@ fn requests_and_claims_outside_the_method_are_refused() {
     let sampler = sampler_ref();
     let none: Vec<TestSubject> = Vec::new();
     let mut probe = fixed(Ok(Sample::Event(true)));
-    assert_eq!(
+    assert_refused(
         check_sampled(
             request(&claim, &none, StatisticalMethod::Okamoto, &sampler),
             &mut probe,
             &Cancel::new(),
         ),
-        Err(StatisticalRefusal::NoTest)
+        StatisticalRefusal::NoTest,
     );
     let tests = vec![
         TestSubject {
@@ -1616,12 +1752,12 @@ fn requests_and_claims_outside_the_method_are_refused() {
     ];
     let mut overflowing = request(&claim, &tests, StatisticalMethod::Okamoto, &sampler);
     overflowing.limits.max_draws = u64::MAX;
-    assert_eq!(
+    assert_refused(
         check_sampled(overflowing, &mut probe, &Cancel::new()),
-        Err(StatisticalRefusal::TraceIndexRange {
+        StatisticalRefusal::TraceIndexRange {
             max_draws: u64::MAX,
-            tests: 2
-        })
+            tests: 2,
+        },
     );
     assert_eq!(probe.calls, 0);
 
@@ -1630,13 +1766,13 @@ fn requests_and_claims_outside_the_method_are_refused() {
     let mut mismatch = fixed(Err(SampleHalt::GeneratorMismatch {
         supplied: other.clone(),
     }));
-    assert_eq!(
+    assert_refused(
         check_sampled(
             request(&claim, &one_test(), StatisticalMethod::Okamoto, &sampler),
             &mut mismatch,
             &Cancel::new(),
         ),
-        Err(StatisticalRefusal::GeneratorMismatch { supplied: other })
+        StatisticalRefusal::GeneratorMismatch { supplied: other },
     );
 
     let wide = Bound {
@@ -1941,12 +2077,12 @@ fn a_quantile_claim_never_activated_stops_at_max_draws() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::Limit {
             limit: StatisticalLimit::MaxDraws,
-            value: 30_000
-        }
+            value: 30_000,
+        },
     );
     assert_eq!((partial.samples, partial.draws), (0, 30_000));
 }
@@ -1974,13 +2110,13 @@ fn max_samples_stops_before_the_next_draw_and_stops_carry_provenance() {
     else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::PreflightLimit {
             limit: StatisticalLimit::MaxSamples,
             value: 9_210_340,
             required: Integer::from(9_210_341_u64),
-        }
+        },
     );
     assert_eq!(partial.samples, 0);
     assert_eq!(probe.calls, 0);
@@ -1994,13 +2130,13 @@ fn max_samples_stops_before_the_next_draw_and_stops_carry_provenance() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::PreflightLimit {
             limit: StatisticalLimit::MaxDraws,
             value: 1_000,
             required: Integer::from(23_026_u64),
-        }
+        },
     );
     assert_eq!((partial.samples, partial.draws), (0, 0));
 
@@ -2048,13 +2184,13 @@ fn clopper_pearson_compares_its_sample_count_with_the_budgets_before_drawing() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_eq!(
+    assert_fixed_stop(
         stop,
         StatisticalStop::PreflightLimit {
             limit: StatisticalLimit::MaxDraws,
             value: 5_000_000,
             required: Integer::from(9_210_341_u64),
-        }
+        },
     );
     assert_eq!((partial.samples, partial.draws, probe.calls), (0, 0, 0));
 }
@@ -2136,7 +2272,7 @@ fn a_verdict_carries_the_claims_own_bound() {
 
     for verdict in [accepted, rejected, undecided] {
         let expected = verdict.bound.clone();
-        let record = settle(&StatisticalOutcome::Completed(Box::new(verdict)));
+        let record = settle(StatisticalOutcome::Completed(Box::new(verdict)));
         assert_eq!(measured(&record).bound, expected);
     }
 }
@@ -2148,13 +2284,13 @@ fn okamoto_refuses_a_fraction_for_a_probability_claim() {
     let tests = one_test();
     let sampler = sampler_ref();
     let fraction = UnitFraction::try_from(ratio(1, 2)).expect("a fraction");
-    assert_eq!(
+    assert_refused(
         check_sampled(
             request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
             &mut fixed(Ok(Sample::Fraction(fraction))),
             &Cancel::new(),
         ),
-        Err(StatisticalRefusal::FractionForEvent)
+        StatisticalRefusal::FractionForEvent,
     );
 }
 
@@ -2183,12 +2319,12 @@ fn a_regenerative_request_is_not_refused_for_the_interleaved_trace_range() {
     let mut interleaved = request(&event, &tests, StatisticalMethod::Okamoto, &sampler);
     interleaved.limits.max_draws = u64::MAX;
     let mut probe = fixed(Ok(Sample::Event(true)));
-    assert_eq!(
+    assert_refused(
         check_sampled(interleaved, &mut probe, &Cancel::new()),
-        Err(StatisticalRefusal::TraceIndexRange {
+        StatisticalRefusal::TraceIndexRange {
             max_draws: u64::MAX,
-            tests: 2
-        })
+            tests: 2,
+        },
     );
     assert_eq!(probe.calls, 0);
 }
@@ -2260,7 +2396,7 @@ impl BehaviourSampler for ServiceSteps {
     }
 }
 
-fn settle(outcome: &StatisticalOutcome) -> fsl_replay::statistical::StatisticalRecord {
+fn settle(outcome: StatisticalOutcome) -> fsl_replay::statistical::StatisticalRecord {
     let meter = filament_exact::ScalarLimits {
         integer_bits: 64,
         decimal_digits: 64,
@@ -2287,18 +2423,18 @@ fn settle(outcome: &StatisticalOutcome) -> fsl_replay::statistical::StatisticalR
 }
 
 fn measured(record: &fsl_replay::statistical::StatisticalRecord) -> &StatisticalVerdict {
-    match &record.value {
+    match record.value.native_value() {
         fsl_replay::TerminalValue::Measured(verdict) => verdict,
         other => panic!("expected a measured record, got {other:?}"),
     }
 }
 
-fn item(outcome: &StatisticalOutcome, index: usize) -> fsl_replay::OutcomeItem {
-    let mut record = settle(outcome).into_terminal(
-        fsl_replay::RequestIndex::new(index),
-        fsl_foundation::BackendId::new("en-4"),
-    );
-    fsl_replay::OutcomeItem::from_terminal(&mut record)
+fn item(
+    record: &mut fsl_replay::TerminalRecord,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> fsl_replay::OutcomeItem {
+    fsl_replay::OutcomeItem::from_terminal_using(record, output_owner)
+        .expect("the fixture's actual parent request admits its original terminal projection")
 }
 
 /// FR-192-AC-2: FR-189-AC-1's Okamoto result at 5 ms settles `measured`,
@@ -2323,7 +2459,7 @@ fn okamoto_sprt_and_regenerative_results_settle_measured() {
     let five = at(5);
     let two = at(2);
 
-    let okamoto = settle(&run(
+    let okamoto = settle(run(
         request(&five, &tests, StatisticalMethod::Okamoto, &sampler),
         &mut Service::new(5),
     ));
@@ -2339,7 +2475,7 @@ fn okamoto_sprt_and_regenerative_results_settle_measured() {
     assert_eq!(verdict.basis.tests, 1);
     assert_eq!(verdict.basis.alpha_per_test, ratio(1, 100));
 
-    let sprt = settle(&run(
+    let sprt = settle(run(
         request(&two, &tests, StatisticalMethod::Sprt, &sampler),
         &mut Service::new(2),
     ));
@@ -2351,7 +2487,7 @@ fn okamoto_sprt_and_regenerative_results_settle_measured() {
     assert_eq!(measured(&sprt).interval, None);
 
     let long = long_run(Comparison::AtLeast, ratio(999, 1000));
-    let regenerative = settle(&run(
+    let regenerative = settle(run(
         request(
             &long,
             &tests,
@@ -2373,6 +2509,14 @@ fn okamoto_sprt_and_regenerative_results_settle_measured() {
 fn a_rejected_measurement_fails_the_gate_as_a_violation() {
     use filament_semantic_value::catalog::Category;
     use fsl_replay::{Operation, OutcomeDocument, OutcomeItem, RequestIndex};
+    let output_limits =
+        crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: output_limits.accounting.work_units,
+            output_bytes: output_limits.emit.output_bytes,
+        },
+    );
 
     let tests = one_test();
     let sampler = sampler_ref();
@@ -2394,17 +2538,24 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
         request(&two, &tests, StatisticalMethod::Sprt, &sampler),
         &mut Service::new(2),
     );
+    let mut accepted = settle(accepted)
+        .into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));
+    let mut rejected = settle(rejected)
+        .into_terminal(RequestIndex::new(1), fsl_foundation::BackendId::new("en-4"));
 
     let both = OutcomeDocument::settled(
         Operation::Analyze,
         None,
-        vec![item(&accepted, 0), item(&rejected, 1)],
+        vec![
+            item(&mut accepted, &mut output_admission),
+            item(&mut rejected, &mut output_admission),
+        ],
     );
     let violation = OutcomeDocument::settled(
         Operation::Analyze,
         None,
         vec![
-            item(&accepted, 0),
+            item(&mut accepted, &mut output_admission),
             OutcomeItem::undefined_evaluation(RequestIndex::new(1), "at", "cause"),
         ],
     );
@@ -2414,7 +2565,11 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
         both.category().exit_code(),
         violation.category().exit_code()
     );
-    let passing = OutcomeDocument::settled(Operation::Analyze, None, vec![item(&accepted, 0)]);
+    let passing = OutcomeDocument::settled(
+        Operation::Analyze,
+        None,
+        vec![item(&mut accepted, &mut output_admission)],
+    );
     assert_eq!(passing.category(), Category::Success);
 
     let json = serde_json::to_value(both.items()).expect("items");
@@ -2433,6 +2588,14 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
 #[trace("TC-640", "FR-192-AC-5")]
 #[test]
 fn an_undefined_sample_settles_measured_rejected() {
+    let output_limits =
+        crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
+    let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: output_limits.accounting.work_units,
+            output_bytes: output_limits.emit.output_bytes,
+        },
+    );
     let claim = claim(
         ClaimForm::Probability,
         Comparison::AtLeast,
@@ -2448,7 +2611,7 @@ fn an_undefined_sample_settles_measured_rejected() {
             calls: 0,
         },
     );
-    let record = settle(&outcome);
+    let record = settle(outcome);
     assert_eq!(record.measured(), Some(Decision::Rejected));
     assert_eq!(
         record.category(),
@@ -2463,7 +2626,11 @@ fn an_undefined_sample_settles_measured_rejected() {
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
 
-    let entry = item(&outcome, 0);
+    let mut terminal = record.into_terminal(
+        fsl_replay::RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-4"),
+    );
+    let entry = item(&mut terminal, &mut output_admission);
     let json = serde_json::to_value(&entry).expect("an item");
     assert_eq!(json["measured"], "rejected");
     assert_eq!(json["cause"]["kind"], "undefined-evaluation");

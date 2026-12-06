@@ -1192,12 +1192,8 @@ mod tests {
             }))
         };
         let counter = filament_exact::LimitKind::WorkUnits;
-        assert_eq!(
-            metered(&meter, stop(Some(ExpansionLimit::EvaluationMeter(counter)))).ok(),
-            Some(Settled::Failed(RunLimit {
-                limit: ModelCheckLimit::EvaluationMeter { counter },
-                value: 7,
-            }))
+        assert!(
+            matches!(metered(&meter, stop(Some(ExpansionLimit::EvaluationMeter(counter)))).ok(), Some(Settled::Failed(RunLimit { limit: ModelCheckLimit::EvaluationMeter { counter: actual }, value: 7 })) if actual == counter)
         );
         assert!(matches!(
             metered(&meter, stop(Some(ExpansionLimit::MaxCandidates))),

@@ -7041,7 +7041,7 @@ mod worker_determinism_tests {
         let cause = IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested,
         };
-        let cancelled = combine_with_earlier(stopped(cause.clone()), kept()).expect("combined");
+        let cancelled = combine_with_earlier(stopped(cause), kept()).expect("combined");
         let ModelCheckOutcome::Stopped {
             cause: found,
             stats: total,
@@ -7050,7 +7050,12 @@ mod worker_determinism_tests {
         else {
             panic!("the cancellation, got {cancelled:?}");
         };
-        assert_eq!(found, cause);
+        assert!(matches!(
+            found,
+            IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested,
+            }
+        ));
         assert_eq!(total.product_states, 3);
     }
 
@@ -7269,7 +7274,7 @@ mod worker_determinism_tests {
             let evidence = run(workers, 1_200, None, true);
             let outcome = evidence.outcome.expect("the worker request is valid");
             let (cause, limit, stats) = stopped(&outcome);
-            assert_eq!(cause, &IncompleteCause::ResourceExhausted);
+            assert!(matches!(cause, IncompleteCause::ResourceExhausted));
             assert_eq!(
                 limit,
                 Some(ReachedLimit {
@@ -7317,12 +7322,12 @@ mod worker_determinism_tests {
         let sequential_stop = stopped(&sequential_outcome);
         let parallel_stop = stopped(&parallel_outcome);
         let sequential_frontier = counter_frontier(&sequential.frontier);
-        assert_eq!(
+        assert!(matches!(
             sequential_stop.0,
-            &IncompleteCause::Cancelled {
+            IncompleteCause::Cancelled {
                 source: filament_exact::CancelCause::Requested,
             }
-        );
+        ));
         assert_eq!(sequential_stop.1, None);
         assert_eq!(
             sequential_stop.2,
@@ -7341,7 +7346,14 @@ mod worker_determinism_tests {
                 instance_limited: 0,
             }
         );
-        assert_eq!(parallel_stop, sequential_stop);
+        assert!(matches!(
+            parallel_stop.0,
+            IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested,
+            }
+        ));
+        assert_eq!(parallel_stop.1, sequential_stop.1);
+        assert_eq!(parallel_stop.2, sequential_stop.2);
         assert_eq!(sequential.frontier, parallel.frontier);
         assert_eq!(sequential.merged_states, Some(4));
         assert_eq!(parallel.merged_states, Some(4));

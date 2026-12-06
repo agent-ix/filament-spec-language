@@ -1330,14 +1330,17 @@ mod fingerprint_tests {
             Some(options),
             17,
         );
-        assert_eq!(
-            outcome,
-            StateGraphOutcome::FingerprintComplete {
-                fingerprint_bits: 64,
-                fingerprint_seed: [0xab; 32],
-                fingerprint_key_inputs: 17,
-            }
-        );
+        let StateGraphOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } = outcome
+        else {
+            panic!("the clean fingerprint run must retain its native fingerprint outcome");
+        };
+        assert_eq!(fingerprint_bits, 64);
+        assert_eq!(fingerprint_seed, [0xab; 32]);
+        assert_eq!(fingerprint_key_inputs, 17);
     }
 }
 

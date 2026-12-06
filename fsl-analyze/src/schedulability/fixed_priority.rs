@@ -131,13 +131,16 @@ mod tests {
             buttazzo_overload(),
             SchedulingPolicy::FixedPriority,
         );
-        assert_eq!(
-            run(&claim),
-            ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
-                task: id("tau2"),
-                job: 0,
-                iterates: vec![n(6), n(10), n(14)],
-            })
-        );
+        let ClosedFormOutcome::Miss(MissEvidence::FixedPriority {
+            task,
+            job,
+            iterates,
+        }) = run(&claim)
+        else {
+            panic!("the overload must retain its native fixed-priority miss evidence");
+        };
+        assert_eq!(task, id("tau2"));
+        assert_eq!(job, 0);
+        assert_eq!(iterates, vec![n(6), n(10), n(14)]);
     }
 }

@@ -637,8 +637,8 @@ mod tests {
     fn certificate_retention_refusal_keeps_its_output_admission_diagnostic() {
         let report = fault_of(
             HybridReplayRefusal::CertificateRetention {
-                rejection: fsl_replay::hybrid_replay::Rejection {
-                    rule: fsl_replay::hybrid_replay::HybridCertificateRule::BoxShape,
+                rejection: fsl_replay::HybridCertificateRejection {
+                    rule: fsl_replay::HybridCertificateRule::BoxShape,
                     at: "/certificate/steps/0".to_owned(),
                 },
                 failure: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
@@ -658,10 +658,7 @@ mod tests {
         else {
             panic!("the original certificate rejection accompanies the actual owner denial");
         };
-        assert_eq!(
-            rejection.rule,
-            fsl_replay::hybrid_replay::HybridCertificateRule::BoxShape
-        );
+        assert_eq!(rejection.rule, fsl_replay::HybridCertificateRule::BoxShape);
         assert_eq!(rejection.at, "/certificate/steps/0");
         assert!(matches!(
             failure,
@@ -671,7 +668,8 @@ mod tests {
                 requested: 8
             }
         ));
-        let document = error.document_for(fsl_replay::Operation::Analyze).as_json();
+        let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
+            .expect("the original refusal document encodes");
         assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
         assert_eq!(document["diagnostics"][0]["cause"], "output-bytes-exceeded");
         assert_eq!(

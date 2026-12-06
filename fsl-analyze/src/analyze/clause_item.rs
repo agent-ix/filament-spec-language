@@ -2290,10 +2290,10 @@ protocol Flow using p over (input: M::Widget) on origin {
             ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)
         ));
         assert_eq!(refusal.code(), Code::InvalidPackage);
-        assert_eq!(
-            TerminalValue::from_replay_refusal(&refusal),
+        assert!(matches!(
+            TerminalValue::from_replay_refusal(&refusal).native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidPackage))
-        );
+        ));
 
         let bounded = AnalyzeLimits {
             replay: fsl_replay::ReplayLimits::default().with_input_bytes(4),

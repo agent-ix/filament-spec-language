@@ -635,7 +635,9 @@ mod tests {
                 }
             ))
         ));
-        let document = error.document_for(fsl_replay::Operation::Analyze).as_json();
+        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
+        let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
+            .expect("the actual denial document serializes through its canonical writer");
         assert_eq!(document["diagnostics"][0]["details"]["limit_kind"], "work");
         assert_eq!(document["diagnostics"][0]["details"]["limit"], 0);
         assert_eq!(document["diagnostics"][0]["details"]["consumed"], 0);
@@ -709,9 +711,13 @@ mod tests {
                 &original,
                 ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { .. })
             );
-            let document = crate::analyze::AnalyzeRefusal::ZoneSourceKey { original, code }
-                .document_for(fsl_replay::Operation::Analyze)
-                .as_json();
+            assert_eq!(owner.work_units(), 0);
+            assert_eq!(owner.output_bytes(), 0);
+            let document = serde_json::to_value(
+                crate::analyze::AnalyzeRefusal::ZoneSourceKey { original, code }
+                    .document_for(fsl_replay::Operation::Analyze),
+            )
+            .expect("the original source-key refusal serializes through its canonical writer");
             assert_eq!(document["diagnostics"][0]["code"], expected_code.as_str());
             if allocation {
                 assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");

@@ -8456,12 +8456,12 @@ mod threshold_tests {
         let ExactReport::Settled(cancelled) = *cancelled else {
             panic!("a settled cancel");
         };
-        assert_eq!(
-            cancelled.value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Deadline,
+        assert!(matches!(
+            cancelled.value().incomplete_cause(),
+            Some(IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Deadline
             })
-        );
+        ));
         let allocation = build_refusal(
             ProductRefusal::Document(Box::new(ProbabilityDocumentError::KeyEncoding(
                 fsl_eval::simulation::EncodingRefusal::Allocation { requested: 19 },

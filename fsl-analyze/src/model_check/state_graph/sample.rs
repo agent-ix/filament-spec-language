@@ -697,7 +697,15 @@ mod tests {
         let ObservedSample::Completed(observed) = observed else {
             panic!("always-continue observer must complete");
         };
-        assert_eq!(observed, ordinary);
+        assert_eq!(observed.initial, ordinary.initial);
+        assert_eq!(observed.steps, ordinary.steps);
+        assert_eq!(observed.provenance, ordinary.provenance);
+        assert_eq!(observed.findings.len(), ordinary.findings.len());
+        for (actual, expected) in observed.findings.iter().zip(&ordinary.findings) {
+            assert_eq!(actual.state, expected.state);
+            assert_eq!(actual.depth, expected.depth);
+            assert_eq!(actual.findings, expected.findings);
+        }
     }
 
     /// FR-101-AC-23: observers receive a stopped state's cause and can stop
@@ -761,21 +769,24 @@ mod tests {
                 key: stopped.clone(),
             }]
         );
-        assert_eq!(
-            prefix.findings,
-            vec![
-                fsl_eval::simulation::StateFindings {
-                    state: initial,
-                    depth: 0,
-                    findings: vec!["expanded-zero"],
-                },
-                fsl_eval::simulation::StateFindings {
-                    state: stopped,
-                    depth: 1,
-                    findings: vec!["stopped-one"],
-                },
-            ]
-        );
+        let expected_findings = vec![
+            fsl_eval::simulation::StateFindings {
+                state: initial,
+                depth: 0,
+                findings: vec!["expanded-zero"],
+            },
+            fsl_eval::simulation::StateFindings {
+                state: stopped,
+                depth: 1,
+                findings: vec!["stopped-one"],
+            },
+        ];
+        assert_eq!(prefix.findings.len(), expected_findings.len());
+        for (actual, expected) in prefix.findings.iter().zip(&expected_findings) {
+            assert_eq!(actual.state, expected.state);
+            assert_eq!(actual.depth, expected.depth);
+            assert_eq!(actual.findings, expected.findings);
+        }
     }
 
     /// FR-166-AC-2: each seeded walk closes the complete 9-state/18-edge
@@ -854,7 +865,7 @@ mod tests {
         memo.retain(
             &key,
             0,
-            &PredicateReading::Refused(ClauseOutcome::NotBoolean),
+            &PredicateReading::Refused(std::sync::Arc::new(ClauseOutcome::NotBoolean)),
         );
         memo.retain(
             &key,

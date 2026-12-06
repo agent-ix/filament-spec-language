@@ -7521,16 +7521,20 @@ mod unlisted_rejection_route_tests {
         rule: CertificateRule,
         at: CertificateLocus,
     ) -> Result<SettledRun, AnalyzeDocumentError> {
-        let record = TerminalRecord::inconclusive(
-            RequestIndex::new(0),
-            fsl_foundation::BackendId::new("backend"),
-            InconclusiveCause::CertificateRejected { rule, at },
-        );
         let limits = AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
-        let output_admission = fsl_foundation::budget::OutputAdmission::new(
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: limits.accounting.work_units,
                 output_bytes: limits.emit.output_bytes,
+            },
+        );
+        let record = TerminalRecord::inconclusive(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("backend"),
+            InconclusiveCause::CertificateRejected {
+                rule,
+                at: fsl_replay::SharedCertificateLocus::try_new(at, &mut output_admission)
+                    .expect("the declared run owner admits the authored locus"),
             },
         );
         write_run(
@@ -7563,23 +7567,19 @@ mod unlisted_rejection_route_tests {
     #[trace("TC-1197", "FR-338-AC-13")]
     #[test]
     fn analyze_and_prove_fault_instead_of_publishing_unlisted_rejection() {
-        let query_base = CertificateLocus::Query {
+        let query_base = || CertificateLocus::Query {
             part: QueryPart::Base,
         };
         for operation in [fsl_replay::Operation::Analyze, fsl_replay::Operation::Prove] {
-            let fault =
-                run_with_rejection(operation, CertificateRule::BadState, query_base.clone());
+            let fault = run_with_rejection(operation, CertificateRule::BadState, query_base());
             assert!(
                 matches!(fault, Err(AnalyzeDocumentError::Fault)),
                 "{operation:?} must propagate the internal fault before producing an FR-621 record, exit code or aggregate"
             );
 
-            let listed = run_with_rejection(
-                operation,
-                CertificateRule::NotRefutation,
-                query_base.clone(),
-            )
-            .expect("the listed neighbor remains a result");
+            let listed =
+                run_with_rejection(operation, CertificateRule::NotRefutation, query_base())
+                    .expect("the listed neighbor remains a result");
             assert_eq!(listed.category, Category::Inconclusive);
             assert_eq!(listed.exit_code, Category::Inconclusive.exit_code());
             assert_eq!(listed.document["category"], "inconclusive");

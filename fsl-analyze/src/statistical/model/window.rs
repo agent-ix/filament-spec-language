@@ -1511,6 +1511,19 @@ mod idle_tail_tests {
         (result, order.into_inner())
     }
 
+    fn assert_read_result<T: std::fmt::Debug + PartialEq>(
+        actual: &Result<T, SampleHalt>,
+        expected: &Result<T, SampleHalt>,
+    ) {
+        match (actual, expected) {
+            (Ok(actual), Ok(expected)) => assert_eq!(actual, expected),
+            (Err(SampleHalt::Cancelled(actual)), Err(SampleHalt::Cancelled(expected))) => {
+                assert_eq!(actual, expected);
+            }
+            _ => panic!("the original reading and exact native cancellation must agree: {actual:?}, {expected:?}"),
+        }
+    }
+
     /// The heap-stack reads equal the recursive ones on random formulas and
     /// atom readings: the same value, `saw_temporal`, halt or cancel, and
     /// the same atoms read in the same order, so a short-circuited operand
@@ -1535,7 +1548,8 @@ mod idle_tail_tests {
                 .collect();
             let expected_value = read(&nodes, &atoms, |idle| value_recursive(idle, id(root)));
             let actual_value = read(&nodes, &atoms, |idle| idle.value(id(root)));
-            assert_eq!(actual_value, expected_value);
+            assert_read_result(&actual_value.0, &expected_value.0);
+            assert_eq!(actual_value.1, expected_value.1);
             undecided += usize::from(matches!(expected_value.0, Ok(None)));
             halted += usize::from(expected_value.0.is_err());
             let expected = read(&nodes, &atoms, |idle| {
@@ -1553,7 +1567,8 @@ mod idle_tail_tests {
                 };
                 fold(&mut tail, id(root)).map(|value| (value, tail.saw_temporal))
             });
-            assert_eq!(actual, expected);
+            assert_read_result(&actual.0, &expected.0);
+            assert_eq!(actual.1, expected.1);
             proven += usize::from(matches!(expected.0, Ok((true, true))));
         }
         assert!(undecided > 100, "undecided state reads: {undecided}");
@@ -1608,12 +1623,12 @@ mod idle_tail_tests {
                     cancel: &cancel,
                     holds: &holds,
                 };
-                assert_eq!(idle.value(id(state)), Ok(Some(true)));
+                assert!(matches!(idle.value(id(state)), Ok(Some(true))));
                 let mut tail = TailInvariant {
                     idle,
                     saw_temporal: false,
                 };
-                assert_eq!(fold(&mut tail, id(root)), Ok(true));
+                assert!(matches!(fold(&mut tail, id(root)), Ok(true)));
                 assert!(tail.saw_temporal);
             })
             .expect("the thread starts")

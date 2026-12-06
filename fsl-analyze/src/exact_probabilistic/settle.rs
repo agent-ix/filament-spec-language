@@ -149,14 +149,14 @@ mod tests {
             subject,
         )
         .expect("a reached budget settles");
-        assert_eq!(
+        assert!(matches!(
             product_limit.value(),
-            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::ExactProbMaxStates,
                 value: 1_000,
                 required: None,
             })
-        );
+        ));
 
         let expansion = settle_product_refusal(
             ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
@@ -167,14 +167,14 @@ mod tests {
             subject,
         )
         .expect("a named expansion budget settles");
-        assert_eq!(
+        assert!(matches!(
             expansion.value(),
-            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::MaxCandidates,
                 value: 2,
                 required: None,
             })
-        );
+        ));
     }
 
     #[trace("TC-638", "FR-203-AC-2")]
@@ -211,10 +211,10 @@ mod tests {
         )
         .expect("an extent limit settles as a terminal record");
 
-        assert_eq!(
+        assert!(matches!(
             record.value(),
-            &TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
-        );
+            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+        ));
         assert_eq!(record.diagnostic(), None);
     }
 
@@ -272,7 +272,10 @@ mod tests {
         for (refusal, cause) in cases {
             let settled = settle_product_refusal(refusal, subject)
                 .expect("a recognized digital refusal settles");
-            assert_eq!(settled.value(), &TerminalValue::Unsupported(cause));
+            let TerminalValue::Unsupported(actual) = settled.value() else {
+                panic!("the original refusal must retain its typed unsupported cause");
+            };
+            assert_eq!(actual, &cause);
             assert_eq!(settled.diagnostic(), None);
         }
     }
@@ -334,10 +337,12 @@ mod tests {
         )
         .expect("a recognized zero-delay cycle settles");
 
-        assert_eq!(
-            record.value(),
-            &TerminalValue::Unsupported(UnavailabilityCause::ZeroDelayCycle { states: identities })
-        );
+        let TerminalValue::Unsupported(UnavailabilityCause::ZeroDelayCycle { states }) =
+            record.value()
+        else {
+            panic!("the original zero-delay cycle identities must remain typed");
+        };
+        assert_eq!(states, &identities);
         assert_eq!(record.diagnostic(), None);
     }
 }

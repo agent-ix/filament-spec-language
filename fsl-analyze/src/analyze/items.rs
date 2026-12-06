@@ -2385,6 +2385,7 @@ mod tests {
     use fsl_replay::{IncompleteCause, TerminalValue};
     use fsl_semantics::model::observation::AdmissionRecord;
     use ix_trace_rs::trace;
+    use serde_json::json;
 
     use super::*;
 
@@ -2511,6 +2512,9 @@ mod tests {
 
     fn code(refusal: &Refusal) -> Option<String> {
         match refusal {
+            Refusal::ReplayMaterialization(original) => original
+                .cause()
+                .map(|cause| format!("{}/{cause}", original.code().as_str())),
             Refusal::ReferenceOutput(cause) => Some(cause.catalog_code().to_string()),
             Refusal::Declined(_, _, code)
             | Refusal::DeclinedWithDetail(_, _, code, _)
@@ -2524,7 +2528,6 @@ mod tests {
             | Refusal::OperationContractRequiresBound { .. }
             | Refusal::RequiresFiniteHyperBound { .. }
             | Refusal::NotStatistical
-            | Refusal::UnboundProtocolCapacity(_)
             | Refusal::InvalidOptionValue { .. }
             | Refusal::NotEmitted
             | Refusal::UnsupportedConstruct(_)
@@ -2533,6 +2536,10 @@ mod tests {
             | Refusal::Allocation { .. }
             | Refusal::NativeStatistical(_)
             | Refusal::NativeExactBuild(_)
+            | Refusal::NativeProduct(_)
+            | Refusal::GraphStopRetention { .. }
+            | Refusal::NativeGraphConstruction { .. }
+            | Refusal::NativeGraphAllocation { .. }
             | Refusal::Identity(_) => None,
         }
     }
@@ -2876,7 +2883,7 @@ mod tests {
         let family = settled(&|| {
             StatisticalRefusal::PredicateRefused(ClauseOutcome::FamilyRefused(outside))
         });
-        assert_eq!(family.value, TerminalValue::Failed);
+        assert!(matches!(family.value.native_value(), TerminalValue::Failed));
         assert_eq!(family.diagnostic, Some(outside));
 
         let exhausted = settled(&|| {
@@ -2894,7 +2901,7 @@ mod tests {
         ));
 
         let broken = settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean));
-        assert_eq!(broken.value, TerminalValue::Failed);
+        assert!(matches!(broken.value.native_value(), TerminalValue::Failed));
         assert_eq!(broken.diagnostic, Some(BROKEN));
 
         let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal) {

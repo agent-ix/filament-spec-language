@@ -2331,6 +2331,14 @@ mod tests {
             .clone();
         let engines = super::super::Engines::fsl().expect("the linked engines register");
         let sources = SourceProvision::default();
+        let limits =
+            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        );
         for backend in [
             crate::contract_check::manifest::BACKEND_ID,
             crate::model_check::manifest::BACKEND_ID,
@@ -2359,9 +2367,7 @@ mod tests {
                     &sources,
                     &negotiated,
                     &engines,
-                    &super::super::AnalyzeLimits::published(
-                        super::super::DeadlineSupply::Unbounded,
-                    ),
+                    &limits,
                     None,
                 );
                 if backend == crate::contract_check::manifest::BACKEND_ID {
@@ -2377,8 +2383,16 @@ mod tests {
                         .get(candidate.id())
                         .expect("the contract checker is registered");
                     assert!(matches!(
-                        refuse(&filament_exact::Cancel::new(), engine, Some(&claim), None),
-                        super::super::EngineReport::Refused(super::super::Refusal::RequiresBound)
+                        refuse(
+                            &filament_exact::Cancel::new(),
+                            engine,
+                            Some(&claim),
+                            None,
+                            &mut output_owner
+                        ),
+                        Ok(super::super::EngineReport::Refused(
+                            super::super::Refusal::RequiresBound
+                        ))
                     ));
                 } else {
                     // Another target's refusal keeps its own disposition.
