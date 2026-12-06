@@ -48,29 +48,21 @@ pub enum StepRecordVerdict {
     NoCandidate,
     /// The obligation holds.
     Holds,
-    /// An already settled proof whose effective certification remains capped.
-    /// Retain the complete source so the cap cannot be erased by rebuilding
-    /// a proof from its borrowed basis.
-    RetainedProof(RetainedProofBackendResult),
     /// The backend found a counterexample.
     Counterexample,
     /// The backend settled the obligation neither way (FSpec FR-468 "Other
     /// backend results").
     Other(OtherBackendResult),
-    /// A backend's other terminal result retained through its storage-only
-    /// shared handle.
+    /// A shared or proof-capped backend value retained through its original
+    /// storage handle.
     SharedOther(SharedOtherBackendResult),
 }
 
-/// An other backend value already checked through its original shared
-/// terminal wrapper. The private field keeps invalid verdicts from bypassing
-/// `StepRecordVerdict::of_backend`'s classification.
+/// A backend value already checked through its original shared terminal
+/// wrapper or proof-cap view. The private field keeps invalid verdicts from
+/// bypassing `StepRecordVerdict::of_backend`'s classification.
 #[derive(Debug)]
-pub struct SharedOtherBackendResult(Arc<TerminalValue>);
-
-/// A checked proof view retained without replacing its effective certification.
-#[derive(Debug)]
-pub struct RetainedProofBackendResult(TerminalValue);
+pub struct SharedOtherBackendResult(TerminalValue);
 
 enum BackendTerminalKind {
     Holds,
@@ -88,13 +80,12 @@ impl StepRecordVerdict {
     /// `operation-contract` obligation.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn of_backend(value: TerminalValue) -> Option<Self> {
-        if matches!(value.native_value(), TerminalValue::ProofView(_)) {
-            // proof_view observes the effective certification while `value`
-            // remains the exact retained source moved into the verdict.
-            let _effective_proof = value
-                .proof_view()
-                .expect("a proof-view terminal has a borrowed proof view");
-            return Some(Self::RetainedProof(RetainedProofBackendResult(value)));
+        if value.proof_view().is_some()
+            && matches!(value.native_value(), TerminalValue::ProofView(_))
+        {
+            // Keep the proof-cap value in the existing checked source holder;
+            // rebuilding Proved from its borrowed basis would erase the cap.
+            return Some(Self::SharedOther(SharedOtherBackendResult(value)));
         }
         let kind = match value.native_value() {
             TerminalValue::Proved { .. } => BackendTerminalKind::Holds,
@@ -109,6 +100,9 @@ impl StepRecordVerdict {
             | TerminalValue::Failed
             | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => BackendTerminalKind::Other,
+            TerminalValue::ProofView(_) => {
+                unreachable!("proof views are retained before backend classification")
+            }
             TerminalValue::Shared(_) => unreachable!("native_value resolves shared wrappers"),
         };
         match kind {
@@ -117,7 +111,7 @@ impl StepRecordVerdict {
             BackendTerminalKind::NotBackendResult => None,
             BackendTerminalKind::Other => Some(match value {
                 TerminalValue::Shared(original) => {
-                    Self::SharedOther(SharedOtherBackendResult(original))
+                    Self::SharedOther(SharedOtherBackendResult(TerminalValue::Shared(original)))
                 }
                 TerminalValue::Inconclusive(cause) => {
                     Self::Other(OtherBackendResult::Inconclusive(cause))
@@ -325,7 +319,10 @@ mod rejection_admission_tests {
         let StepRecordVerdict::SharedOther(retained) = verdict else {
             panic!("the other backend result retains its shared terminal handle")
         };
-        assert!(Arc::ptr_eq(&source, &retained.0));
+        let TerminalValue::Shared(retained_source) = &retained.0 else {
+            panic!("the holder keeps the original shared terminal wrapper")
+        };
+        assert!(Arc::ptr_eq(&source, retained_source));
 
         let settled = settle_shared_other(retained);
         assert_eq!(settled.basis, SettlementBasis::Unavailable);
@@ -444,11 +441,6 @@ pub fn settle_step_records(
         .enumerate()
         .map(|(index, verdict)| match verdict {
             StepRecordVerdict::SharedOther(original) => settle_shared_other(original),
-            StepRecordVerdict::RetainedProof(original) => StepSimulationSettlement {
-                value: original.0,
-                basis: SettlementBasis::DecisiveWitness,
-                truth: Truth::Satisfied,
-            },
             verdict => settle_step_simulation(match verdict {
                 StepRecordVerdict::NoCandidate => StepBackendOutcome::NoCandidate,
                 StepRecordVerdict::Holds => StepBackendOutcome::Holds {
@@ -458,9 +450,6 @@ pub fn settle_step_records(
                 StepRecordVerdict::Other(other) => StepBackendOutcome::Other(other),
                 StepRecordVerdict::SharedOther(_) => {
                     unreachable!("shared values are settled before backend conversion")
-                }
-                StepRecordVerdict::RetainedProof(_) => {
-                    unreachable!("retained proofs are settled without reconstructing their source")
                 }
             }),
         })
@@ -475,8 +464,14 @@ pub fn settle_step_records(
 
 #[implements("FSpec-FR-331-AC-87")]
 fn settle_shared_other(original: SharedOtherBackendResult) -> StepSimulationSettlement {
-    let value = TerminalValue::Shared(original.0);
+    let value = original.0;
     let (basis, truth) = match value.native_value() {
+        TerminalValue::ProofView(_) => {
+            let Some((_, _effective_certification)) = value.proof_view() else {
+                unreachable!("a native proof view exposes its effective proof")
+            };
+            (SettlementBasis::DecisiveWitness, Truth::Satisfied)
+        }
         TerminalValue::Inconclusive(_) => (SettlementBasis::Unsettled, Truth::Pending),
         TerminalValue::Incomplete(_)
         | TerminalValue::IncompleteShared(_)
@@ -485,7 +480,6 @@ fn settle_shared_other(original: SharedOtherBackendResult) -> StepSimulationSett
         | TerminalValue::SpillStorageFailed(_)
         | TerminalValue::ToolFailed(_) => (SettlementBasis::Unavailable, Truth::Unavailable),
         TerminalValue::Proved { .. }
-        | TerminalValue::ProofView(_)
         | TerminalValue::Refuted
         | TerminalValue::Tested
         | TerminalValue::Measured(_)
