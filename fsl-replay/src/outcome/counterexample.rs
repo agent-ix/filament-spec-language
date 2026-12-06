@@ -1435,35 +1435,119 @@ pub fn read_protocol_step(
     value: &Json,
     pointer: &str,
 ) -> Result<ProtocolWireStep, TemporalCounterexampleReadRefusal> {
-    exact_members(
+    protocol_step_members(value, pointer)?;
+    let post_state = post_state_key(value, pointer)?;
+    Ok(ProtocolWireStep {
+        pointer: pointer.to_owned(),
+        transition: required(value, "transition", pointer)?.clone(),
+        send_record: value.get("send_record").cloned(),
+        post_state,
+    })
+}
+
+/// Admit the existing wrapper shape and move its original JSON payloads.
+/// Canonical/duplicate admission and allocation funding belong to the enclosing
+/// original input owner, as for [`read_protocol_step`]. No native authority is
+/// established by this structural read.
+///
+/// # Errors
+/// Preserves the same structural cause and pointer as [`read_protocol_step`].
+pub fn read_protocol_step_owned(
+    mut value: Json,
+    pointer: String,
+) -> Result<ProtocolWireStep, TemporalCounterexampleReadRefusal> {
+    protocol_step_members(&value, &pointer)?;
+    let post_state = post_state_key(&value, &pointer)?;
+    let map = value
+        .as_object_mut()
+        .ok_or_else(|| malformed("wrong-value-kind", pointer.clone()))?;
+    let transition = map
+        .remove("transition")
+        .ok_or_else(|| malformed("missing-member", format!("{pointer}/transition")))?;
+    let send_record = map.remove("send_record");
+    Ok(ProtocolWireStep {
+        pointer,
+        transition,
+        send_record,
+        post_state,
+    })
+}
+
+pub(crate) fn protocol_step_members<'a>(
+    value: &'a Json,
+    pointer: &str,
+) -> Result<&'a Json, TemporalCounterexampleReadRefusal> {
+    protocol_step_members_with(value, pointer, &mut |_| Ok(()), &mut |parts, token| {
+        Ok(crate::shared_wire::join_pointer(parts, token))
+    })
+}
+
+/// The same protocol wrapper validator with the original caller's admitted
+/// work and diagnostic-pointer construction. No payload is cloned or decoded.
+pub(crate) fn protocol_step_members_with<'a, E: From<TemporalCounterexampleReadRefusal>>(
+    value: &'a Json,
+    pointer: &str,
+    work: &mut impl FnMut(usize) -> Result<(), E>,
+    join: &mut impl FnMut(&[&str], Option<&str>) -> Result<String, E>,
+) -> Result<&'a Json, E> {
+    let map = crate::shared_wire::closed_object_with(
         value,
         &["transition", "post_state"],
         &["send_record"],
-        pointer,
+        work,
+        &mut |name, kind| {
+            let pointer = match name {
+                Some(name) => join(&[pointer, "/"], Some(name))?,
+                None => join(&[pointer], None)?,
+            };
+            Ok(E::from(malformed(
+                match kind {
+                    WireDefectKind::Missing => "missing-member",
+                    WireDefectKind::UnknownMember => "unknown-member",
+                    _ => "wrong-value-kind",
+                },
+                pointer,
+            )))
+        },
     )?;
-    let transition_pointer = format!("{pointer}/transition");
-    let transition = required(value, "transition", pointer)?;
-    object(transition, &transition_pointer)?;
-    match required(transition, "type", &transition_pointer)?.as_str() {
+    let transition_pointer = join(&[pointer, "/transition"], None)?;
+    work(12usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
+    let transition = &map["transition"];
+    work(1)?;
+    let Some(transition_map) = transition.as_object() else {
+        return Err(E::from(malformed("wrong-value-kind", transition_pointer)));
+    };
+    work(
+        5usize
+            .saturating_mul((usize::BITS - transition_map.len().leading_zeros()) as usize * 2 + 1),
+    )?;
+    let Some(kind) = transition_map.get("type") else {
+        return Err(E::from(malformed(
+            "missing-member",
+            join(&[&transition_pointer, "/type"], None)?,
+        )));
+    };
+    work(kind.as_str().map_or(1, |text| {
+        text.len()
+            .min("protocol-transition".len())
+            .saturating_add(1)
+    }))?;
+    match kind.as_str() {
         Some("protocol-transition") => {}
         Some(_) => {
-            return Err(TemporalCounterexampleReadRefusal::TraceAlphabet {
-                pointer: format!("{transition_pointer}/type"),
-            });
+            return Err(E::from(TemporalCounterexampleReadRefusal::TraceAlphabet {
+                pointer: join(&[&transition_pointer, "/type"], None)?,
+            }))
         }
         None => {
-            return Err(malformed(
+            return Err(E::from(malformed(
                 "wrong-value-kind",
-                format!("{transition_pointer}/type"),
-            ));
+                join(&[&transition_pointer, "/type"], None)?,
+            )))
         }
     }
-    Ok(ProtocolWireStep {
-        pointer: pointer.to_owned(),
-        transition: transition.clone(),
-        send_record: value.get("send_record").cloned(),
-        post_state: post_state_key(value, pointer)?,
-    })
+    work(11usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
+    Ok(&map["post_state"])
 }
 
 fn read_protocol_subject(

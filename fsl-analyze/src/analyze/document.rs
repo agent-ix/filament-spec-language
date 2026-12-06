@@ -5823,6 +5823,7 @@ fn with_settlement<'a, R>(
                 }
                 write_run(
                     SettledParts {
+                        shared_recording_outputs: outcome.shared_recording_outputs,
                         records: outcome.records,
                         counterexamples: outcome.counterexamples,
                         details: outcome.details,
@@ -6303,6 +6304,7 @@ fn negotiated_routes(
 
 /// What the engines settled for a run's negotiated items.
 struct SettledParts {
+    shared_recording_outputs: BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     records: Vec<TerminalRecord>,
     counterexamples: Vec<super::ItemCounterexample>,
     details: Vec<super::ItemDetail>,
@@ -6362,6 +6364,7 @@ fn write_run(
         &outcome.counterexamples,
         routes,
         &BTreeMap::new(),
+        &BTreeMap::new(),
         &outcome.item_diagnostics,
     )
     .map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -6388,7 +6391,12 @@ fn write_run(
                 written["counterpart"] = counterpart_member(document);
             }
         }
-        if let Some(output) = outcome.protocol_conformance.get(&index) {
+        if let Some(output) = outcome
+            .shared_recording_outputs
+            .get(&index)
+            .map(fsl_replay::outcome::SharedRecordingOutput::output)
+            .or_else(|| outcome.protocol_conformance.get(&index))
+        {
             if let (Some(record), Ok(Value::Object(members))) =
                 (written.as_object_mut(), serde_json::to_value(output))
             {
@@ -6417,8 +6425,10 @@ fn write_run(
         }
         .map_err(|_| AnalyzeDocumentError::Fault)?;
         let replay_was_published = outcome
-            .protocol_conformance
+            .shared_recording_outputs
             .get(&index)
+            .map(fsl_replay::outcome::SharedRecordingOutput::output)
+            .or_else(|| outcome.protocol_conformance.get(&index))
             .is_none_or(|conformance| conformance.replay.is_some());
         let target = replay_was_published
             .then(|| {
@@ -7366,6 +7376,7 @@ mod unlisted_rejection_route_tests {
         );
         write_run(
             SettledParts {
+                shared_recording_outputs: BTreeMap::new(),
                 records: vec![record],
                 counterexamples: Vec::new(),
                 details: Vec::new(),

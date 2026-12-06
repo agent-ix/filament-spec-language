@@ -41,19 +41,20 @@ pub(crate) use counterexample::{
 };
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
 pub mod hint;
+pub(crate) use counterexample::protocol_step_members_with;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
     graph_evidence_wire_for_parameters, graph_undefined_occurrence, hyper_counterexample_wire,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
-    read_protocol_step, read_task_temporal_counterexample, read_task_temporal_document,
-    read_temporal_counterexample, read_temporal_counterexample_in, replay_model_trace_document,
-    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
-    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
-    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
-    CounterexampleWireError, ModelCounterexampleWire, ProbabilisticValueSchema,
-    ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire, ProtocolWireStep,
-    ReadCounterexample, SampledSpelling, TaskProductCounterexampleDocument,
+    read_protocol_step, read_protocol_step_owned, read_task_temporal_counterexample,
+    read_task_temporal_document, read_temporal_counterexample, read_temporal_counterexample_in,
+    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
+    task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
+    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire,
+    temporal_wire_from_initial, test_trace_wire, CounterexampleWireError, ModelCounterexampleWire,
+    ProbabilisticValueSchema, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
+    ProtocolWireStep, ReadCounterexample, SampledSpelling, TaskProductCounterexampleDocument,
     TaskProductTraceReplayRefusal, TemporalCounterexampleReadRefusal, TraceAlphabet,
     WitnessDeclarations,
 };
@@ -1357,6 +1358,8 @@ pub struct OutcomeItem {
     /// The FR-990 per-obligation, closure and global conformance result.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     protocol_conformance: Option<ProtocolConformanceOutput>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    shared_recording_output: Option<SharedRecordingOutput>,
     #[serde(serialize_with = "category_str")]
     category: Category,
 }
@@ -1436,6 +1439,33 @@ impl ProtocolConformanceOutput {
                 projection.label = inconclusive();
             }
         }
+    }
+}
+
+/// A shared existing raw output, with proof-bearing members unavailable.
+/// This handle establishes no native lifecycle, identity or assessment authority.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SharedRecordingOutput(std::sync::Arc<ProtocolConformanceOutput>);
+impl SharedRecordingOutput {
+    pub fn try_new(output: std::sync::Arc<ProtocolConformanceOutput>) -> Option<Self> {
+        if output.recording.is_none()
+            || output.global.is_some()
+            || output.instance_recovery.is_some()
+            || output.prefixes.is_some()
+            || output.projections.is_some()
+            || output.replay.is_some()
+        {
+            return None;
+        }
+        Some(Self(output))
+    }
+    pub fn output(&self) -> &ProtocolConformanceOutput {
+        &self.0
+    }
+}
+impl serde::Serialize for SharedRecordingOutput {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
     }
 }
 
@@ -1951,6 +1981,7 @@ impl OutcomeItem {
             clause: None,
             axes: None,
             protocol_conformance: None,
+            shared_recording_output: None,
             category,
         }
     }
@@ -1988,9 +2019,18 @@ impl OutcomeItem {
         Ok(item)
     }
 
+    /// Attach the same already funded raw recording output without copying rows.
+    #[must_use]
+    pub fn with_shared_recording_output(mut self, output: SharedRecordingOutput) -> Self {
+        self.protocol_conformance = None;
+        self.shared_recording_output = Some(output);
+        self
+    }
+
     /// Attach the typed FR-990 result members to a global-conformance item.
     #[must_use]
     pub fn with_protocol_conformance(mut self, output: ProtocolConformanceOutput) -> Self {
+        self.shared_recording_output = None;
         self.protocol_conformance = Some(output);
         self
     }
@@ -2103,6 +2143,7 @@ impl OutcomeItem {
             clause: None,
             axes: None,
             protocol_conformance: None,
+            shared_recording_output: None,
             category: Category::Violation,
         }
     }
@@ -2173,6 +2214,7 @@ impl OutcomeItem {
             clause: Some(clause.to_owned()),
             axes: Some(report.axes()),
             protocol_conformance: None,
+            shared_recording_output: None,
             category,
         })
     }

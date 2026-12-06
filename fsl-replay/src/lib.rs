@@ -74,7 +74,7 @@ pub use reference_budget::NormalizationReferenceBudget;
 mod reference_codec;
 pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
-pub use outcome::{read_protocol_step, ProtocolWireStep};
+pub use outcome::{read_protocol_step, read_protocol_step_owned, ProtocolWireStep};
 pub use reference_codec::admit_native_value_bytes;
 pub use reference_codec::{
     with_model_output_context, ReferenceCodec, ReferenceCodecError, ReferenceFailure,
@@ -466,16 +466,16 @@ pub use model_check::refinement_settle::{
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
 pub use model_check::replay::{
-    admit_native_protocol_charge, with_native_protocol_prefix, NativeProtocolPrefixView, NativeProtocolPrefixRefusal, NativeProtocolPrefixMember,
-    replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
-    replay_model_trace, replay_model_trace_from_package,
+    admit_native_protocol_charge, admit_recording_read_charge, admit_native_protocol_json_ownership, project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned, replay_checked_source_model_trace, replay_model_subject,
+    replay_model_subject_from_package, replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
-    replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
-    BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
-    ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceRun, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, ProtocolTraceEnd,
-    ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
+    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
+    BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
+    HandoffSupply, ModelTraceEnd, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
+    ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember,
+    NativeProtocolPrefixRefusal, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
+    ProtocolTraceSubject, StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
@@ -501,14 +501,14 @@ pub use model_check::step_settle::{
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
 pub use model_check::subject_identity::SubjectIdentity;
+pub use model_check::trace_engine::{
+    behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
+};
 pub use monitor_plan::{
     canonical_rational, plan_obligations, ActivationToken, AtomId, ClockBindingKey, FormulaToken,
     MonitorAtom, MonitorPlanRefusal, MonitorProgram, MonitorSubject, MonitorTarget, PlanId,
     PlanRootPremises, PremiseDefect, SubformulaId, TickInterval, TimedMonitorPlan,
     TimingObligation, TimingObligationSettings, PLAN_ROOT_BINDINGS,
-};
-pub use model_check::trace_engine::{
-    behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
 };
 
 // FR-492: the refinement simulation query, its request and kind, as
@@ -529,14 +529,13 @@ pub use refinement::{
     ObservationLabel, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
     PairedAssumptionPath, PairedAssumptionStep, PopulationMapping, ProtocolAssumptionFairness,
     ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolCandidate, ProtocolClassKey,
-    ProtocolPathNode,
-    ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep, ProtocolStepView,
-    ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure, RefinementOutcome,
-    RefinementPosition, RefinementRead, RefinementReplayRequest, RefinementSystems,
-    RefinementWitness, RefinementWitnessError, RefinementWorld, RequiredTemporalFairness,
-    SafetyOutcome, SafetyUndecided, StateIndex, StepArgument, StepMapping, StepRejection,
-    StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, TerminalSuccessDirection,
-    Undetermined, UnsteppedConstruct,
+    ProtocolPathNode, ProtocolPathRef, ProtocolRelationError, ProtocolStateRelation, ProtocolStep,
+    ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, ProtocolTrace, RefinementFailure,
+    RefinementOutcome, RefinementPosition, RefinementRead, RefinementReplayRequest,
+    RefinementSystems, RefinementWitness, RefinementWitnessError, RefinementWorld,
+    RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, StateIndex, StepArgument,
+    StepMapping, StepRejection, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken,
+    TerminalSuccessDirection, Undetermined, UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -559,22 +558,22 @@ pub use outcome::{
     graph_undefined_occurrence, hyper_counterexample_wire, omitted_witnesses,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_model_counterexample_wire, read_outcome_diagnostics,
-    read_outcome_document, read_recording_result_entry, read_protocol_counterexample, read_task_temporal_counterexample,
-    read_task_temporal_document, read_temporal_counterexample, read_temporal_counterexample_in,
-    replay_model_trace_document, replay_task_product_trace, sampled_witness_wire, state_key_wire,
-    task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
-    task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire,
-    temporal_wire_from_initial, test_trace_wire, ClauseRunNotAnItem, ConformanceClosureOutput,
-    ConformanceGlobalOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
-    ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome, RecordingResultCause,
+    read_outcome_document, read_protocol_counterexample, read_recording_result_entry,
+    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
+    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
+    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
+    task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
+    ClauseRunNotAnItem, ConformanceClosureOutput, ConformanceGlobalOutput,
+    ConformanceInstanceRecoveryOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
     ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
-    ConformanceReplayOutput, CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel,
-    ModelCounterexampleWire, OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead,
-    OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus,
-    OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
-    ProtocolConformanceOutput, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
-    ReadCounterexample, ResultLimit, ResultValue, SampledSpelling,
-    TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
+    ConformanceRecoveryOutcome, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
+    ItemCause, ItemLabel, ModelCounterexampleWire, OmittedWitness, Operation, OutcomeDiagnostic,
+    OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError,
+    OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason,
+    ProbabilisticValueSchema, ProtocolConformanceOutput, ProtocolCounterexampleWire,
+    ProtocolSubjectRead, ProtocolWire, ReadCounterexample, RecordingResultCause, ResultLimit,
+    ResultValue, SampledSpelling, TaskProductCounterexampleDocument, TaskProductTraceReplayRefusal,
     TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
     OUTCOME_FORMAT,
 };

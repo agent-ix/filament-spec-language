@@ -11,9 +11,10 @@ use super::recording_input::{
 };
 use super::recording_workflow_bindings::RecordingWorkflowBindings;
 use crate::analyze::document::{ActivatedRoleMember, ActivatedRolePopulation};
+use filament_canonical::FixedShape;
 use filament_eval::FamilyOutcome;
 use filament_exact::{FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
-use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_foundation::WorkflowInstanceKey;
@@ -37,7 +38,7 @@ pub enum RecordingVerdict {
 }
 
 /// A violated recording obligation and the observations that witness it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, FixedShape)]
 #[serde(rename_all = "kebab-case")]
 pub enum RecordingCause {
     /// The observed action is not enabled by the protocol history.
@@ -53,7 +54,7 @@ pub enum RecordingCause {
 }
 
 /// The identity of one obligation assessed from a recording.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, FixedShape)]
 pub struct RecordingObligationId {
     /// The kind of protocol obligation.
     pub kind: String,
@@ -146,7 +147,7 @@ pub struct RecordingClosure {
 }
 
 /// A premise asserted by the recording's closure record.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, FixedShape)]
 #[serde(deny_unknown_fields)]
 pub struct RecordingPremise {
     /// The premise kind, such as `execution` or `branch`.
@@ -166,7 +167,9 @@ pub struct RecordingPremise {
 }
 
 /// The closed kinds of FR-990 closure premise.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, FixedShape,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordingPremiseKind {
     /// One protocol instance's finish terminal.
@@ -178,7 +181,7 @@ pub enum RecordingPremiseKind {
 }
 
 /// A replicated-role member reference used by an FR-990 branch premise.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, FixedShape)]
 #[serde(deny_unknown_fields)]
 pub struct RecordingRoleInstance {
     /// The reference authority.
@@ -295,8 +298,7 @@ pub struct RecordingEffectOccurrence {
 }
 
 /// Why a recording could not be read against the checked protocol.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("{}: {detail}", self.code())]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordingRefusal {
     cause: &'static str,
     detail: String,
@@ -305,8 +307,30 @@ pub struct RecordingRefusal {
     header_admitted: bool,
     limit: Option<(fsl_replay::ModelCheckLimit, u64)>,
     pointer: Option<String>,
-    #[source]
-    native_join: Option<fsl_package::NativeJoinFailure>,
+    native: Option<RecordingNativeFailure>,
+    native_catalog: Option<CatalogCode>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum RecordingNativeFailure {
+    Join(fsl_package::NativeJoinFailure),
+    Prefix(fsl_replay::NativeProtocolPrefixRefusal),
+}
+
+impl std::fmt::Display for RecordingRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code(), self.detail)
+    }
+}
+
+impl std::error::Error for RecordingRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self.native.as_ref() {
+            Some(RecordingNativeFailure::Join(error)) => Some(error),
+            Some(RecordingNativeFailure::Prefix(error)) => Some(error),
+            None => None,
+        }
+    }
 }
 
 /// Who a [`RecordingRefusal`] blames.
@@ -316,8 +340,14 @@ enum RefusalKind {
     Recording,
     /// The separately selected invocation: `invalid-request` disposition.
     Selection,
+    /// Lifecycle evidence, after ordinary raw recording admission succeeds.
+    LifecycleRecording,
+    /// Selected lifecycle relationships, after raw recording admission succeeds.
+    LifecycleSelection,
     /// Original invocation authority is unavailable to a direct caller.
     Unavailable,
+    /// An original typed native stop whose catalog is retained from its owner.
+    Native,
     /// A bound of the assessment: `stage_limit_exceeded`.
     Limit,
     /// The evaluator, which broke an invariant: `runtime_invariant`.
@@ -338,7 +368,8 @@ impl RecordingRefusal {
             header_admitted: false,
             limit: None,
             pointer: None,
-            native_join: None,
+            native: None,
+            native_catalog: None,
         }
     }
 
@@ -353,7 +384,8 @@ impl RecordingRefusal {
             header_admitted: false,
             limit: None,
             pointer: None,
-            native_join: None,
+            native: None,
+            native_catalog: None,
         }
     }
 
@@ -369,7 +401,8 @@ impl RecordingRefusal {
             header_admitted: true,
             limit: Some((limit, value)),
             pointer: None,
-            native_join: None,
+            native: None,
+            native_catalog: None,
         }
     }
 
@@ -384,7 +417,8 @@ impl RecordingRefusal {
             header_admitted: false,
             limit: None,
             pointer: None,
-            native_join: None,
+            native: None,
+            native_catalog: None,
         }
     }
 
@@ -400,12 +434,31 @@ impl RecordingRefusal {
 
     /// Whether a separately selected invocation member caused the refusal.
     pub fn is_selection(&self) -> bool {
-        self.kind == RefusalKind::Selection
+        matches!(
+            self.kind,
+            RefusalKind::Selection | RefusalKind::LifecycleSelection
+        )
     }
 
     /// Whether a direct caller lacks the original authority required here.
     pub fn is_unavailable(&self) -> bool {
         self.kind == RefusalKind::Unavailable
+    }
+
+    /// Whether a refusal was produced after raw admission by lifecycle evidence checks.
+    pub fn is_lifecycle_evidence(&self) -> bool {
+        matches!(
+            self.kind,
+            RefusalKind::LifecycleRecording | RefusalKind::LifecycleSelection
+        )
+    }
+
+    fn lifecycle_evidence(cause: &'static str, pointer: String) -> Self {
+        let mut refusal = Self::new(cause, "recording lifecycle evidence", None);
+        refusal.kind = RefusalKind::LifecycleRecording;
+        refusal.pointer = Some(pointer);
+        refusal.header_admitted = true;
+        refusal
     }
 
     pub(super) fn unavailable(detail: &'static str) -> Self {
@@ -416,18 +469,176 @@ impl RecordingRefusal {
 
     /// The original native owner refusal, including denied charge and locus.
     pub fn native_join(&self) -> Option<&fsl_package::NativeJoinFailure> {
-        self.native_join.as_ref()
+        match self.native.as_ref() {
+            Some(RecordingNativeFailure::Join(error)) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// The original prefix failure, retaining its cancellation, identity and limit causes.
+    pub fn native_prefix(&self) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
+        match self.native.as_ref() {
+            Some(RecordingNativeFailure::Prefix(error)) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// Preserve the original typed native failure and its catalog category.
+    /// Lifecycle member attribution remains with the post-admission caller.
+    pub(crate) fn native_prefix_failure(failure: fsl_replay::NativeProtocolPrefixRefusal) -> Self {
+        use fsl_eval::simulation::model::{ModelKeyError as K, ModelKeyExpansionError as X};
+        use fsl_eval::simulation::EncodingRefusal as E;
+        use fsl_replay::NativeProtocolPrefixRefusal as P;
+        fn key(error: &K) -> (RefusalKind, CatalogCode) {
+            match error {
+                K::Cancelled(_) => (
+                    RefusalKind::Native,
+                    CatalogCode::new("cancelled", "caller-cancelled"),
+                ),
+                K::Encoding(E::Limit(limit)) => (RefusalKind::Limit, limit.catalog_code()),
+                K::Encoding(E::Allocation { .. }) => (
+                    RefusalKind::Native,
+                    fsl_foundation::diagnostic::ALLOCATION_FAILED,
+                ),
+                K::Unsupported(_) | K::Encoding(E::NoEncoding(_)) => (
+                    RefusalKind::Unavailable,
+                    CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+                ),
+                K::Denied | K::SizeOverflow => (
+                    RefusalKind::Native,
+                    CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+                ),
+            }
+        }
+        let (kind, catalog) = match &failure {
+            P::Cancelled(_) => (
+                RefusalKind::Native,
+                CatalogCode::new("cancelled", "caller-cancelled"),
+            ),
+            P::Budget { denied, .. } => (
+                RefusalKind::Limit,
+                CatalogCode::new(
+                    "stage_limit_exceeded",
+                    match denied.kind {
+                        filament_contract_model::NativeJoinChargeKind::Work => {
+                            fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause()
+                        }
+                        filament_contract_model::NativeJoinChargeKind::Storage => {
+                            fsl_foundation::Setting::I2NativeJoinStorage
+                                .kind()
+                                .catalog_cause()
+                        }
+                    },
+                ),
+            ),
+            P::ReadStorage { .. } => (
+                RefusalKind::Limit,
+                CatalogCode::new(
+                    "stage_limit_exceeded",
+                    fsl_foundation::Setting::I2ReadStorageBytes
+                        .kind()
+                        .catalog_cause(),
+                ),
+            ),
+            P::Limited { .. } => (
+                RefusalKind::Native,
+                CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+            ),
+            P::Key(error) | P::Expansion(X::Key(error)) => key(error),
+            P::Expansion(X::Expansion(stop)) => (
+                if stop.is_internal_failure() {
+                    RefusalKind::Fault
+                } else if stop.limit.is_some() {
+                    RefusalKind::Limit
+                } else {
+                    RefusalKind::Native
+                },
+                stop.cause,
+            ),
+            P::NodeWire(fsl_foundation::node_wire::NodeWireError::Allocation) => (
+                RefusalKind::Native,
+                fsl_foundation::diagnostic::ALLOCATION_FAILED,
+            ),
+            P::NodeWire(fsl_foundation::node_wire::NodeWireError::Denied) => (
+                RefusalKind::Native,
+                CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+            ),
+            P::NodeWire(_)
+            | P::Initial { .. }
+            | P::Mismatch {
+                member:
+                    fsl_replay::NativeProtocolPrefixMember::SendRecord
+                    | fsl_replay::NativeProtocolPrefixMember::PostState,
+                ..
+            } => (
+                RefusalKind::LifecycleRecording,
+                CatalogCode::new("invalid_runtime_input", "invalid-value"),
+            ),
+            P::StepWire(error) => {
+                let cause = match error {
+                    fsl_replay::TemporalCounterexampleReadRefusal::MalformedWire {
+                        cause: "missing-member",
+                        ..
+                    } => "missing-member",
+                    fsl_replay::TemporalCounterexampleReadRefusal::MalformedWire {
+                        cause: "unknown-member",
+                        ..
+                    } => "unknown-member",
+                    _ => "invalid-value",
+                };
+                (
+                    RefusalKind::LifecycleRecording,
+                    CatalogCode::new("invalid_runtime_input", cause),
+                )
+            }
+            P::Mismatch {
+                member: fsl_replay::NativeProtocolPrefixMember::Transition,
+                ..
+            } => (
+                RefusalKind::Unavailable,
+                CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+            ),
+            P::MissingBudget
+            | P::MissingCancellation
+            | P::ForeignBudget
+            | P::ForeignCancellation
+            | P::IdentityPolicy { .. }
+            | P::Poisoned
+            | P::Fault(_) => (
+                RefusalKind::Fault,
+                CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+            ),
+        };
+        let mut refusal = Self::new("native-prefix", String::new(), None);
+        refusal.kind = kind;
+        refusal.native_catalog = Some(catalog);
+        refusal.native = Some(RecordingNativeFailure::Prefix(failure));
+        refusal
     }
 
     pub(super) fn native_denial(failure: fsl_package::NativeJoinFailure) -> Self {
         let mut refusal = Self::limit("native-join-budget", String::new());
-        refusal.native_join = Some(failure);
+        refusal.native = Some(RecordingNativeFailure::Join(failure));
         refusal
     }
 
     /// The RFC6901 member pointer relative to the recording or selected item.
     pub fn pointer(&self) -> Option<&str> {
-        self.pointer.as_deref()
+        self.pointer
+            .as_deref()
+            .or_else(|| match self.native_prefix() {
+                Some(fsl_replay::NativeProtocolPrefixRefusal::StepWire(
+                    fsl_replay::TemporalCounterexampleReadRefusal::MalformedWire {
+                        pointer, ..
+                    }
+                    | fsl_replay::TemporalCounterexampleReadRefusal::TraceAlphabet { pointer }
+                    | fsl_replay::TemporalCounterexampleReadRefusal::InvalidRuntimeInput {
+                        pointer,
+                        ..
+                    },
+                )) => Some(pointer.as_str()),
+                _ => None,
+            })
     }
 
     fn at_recording(mut self, pointer: impl Into<String>) -> Self {
@@ -451,15 +662,21 @@ impl RecordingRefusal {
     /// failure, `stage_limit_exceeded` for a bound, `runtime_invariant` for
     /// an evaluator fault.
     pub fn code(&self) -> CatalogCode {
+        if let Some(code) = self.native_catalog {
+            return code;
+        }
         match self.kind {
-            RefusalKind::Recording | RefusalKind::Selection => {
+            RefusalKind::Recording
+            | RefusalKind::Selection
+            | RefusalKind::LifecycleRecording
+            | RefusalKind::LifecycleSelection => {
                 CatalogCode::new("invalid_runtime_input", self.cause)
             }
             RefusalKind::Unavailable => {
                 CatalogCode::new("unsupported_construct", "not-yet-implemented")
             }
             RefusalKind::Limit => CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded"),
-            RefusalKind::Fault => {
+            RefusalKind::Fault | RefusalKind::Native => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
         }
@@ -468,7 +685,9 @@ impl RecordingRefusal {
     /// The cause of the refusal: the catalog cause for a recording failure,
     /// the name of the bound or fault otherwise.
     pub fn cause(&self) -> &str {
-        self.cause
+        self.native_catalog
+            .as_ref()
+            .map_or(self.cause, |code| code.cause())
     }
 
     /// The observation index named by the refusal, when present.
@@ -542,6 +761,13 @@ impl ObservationKind {
 struct RecordingDocument {
     format: String,
     protocol: String,
+    // Metadata only: the provisioned recording reference remains authoritative.
+    #[serde(
+        default,
+        rename = "identity",
+        deserialize_with = "present_recording_identity"
+    )]
+    _identity: Option<fsl_semantics::model::observation::DocumentRef>,
     #[serde(default, deserialize_with = "present_workflow_key")]
     execution_instance: Option<WorkflowInstanceKey>,
     observations: Vec<Observation>,
@@ -596,6 +822,21 @@ struct ClosureDocument {
     state: String,
     #[serde(default)]
     premises: Vec<RecordingPremise>,
+}
+
+fn present_recording_identity<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<fsl_semantics::model::observation::DocumentRef>, D::Error> {
+    let selected = crate::analyze::document::DocumentSelection::deserialize(decoder)?;
+    if selected.authority.is_empty() || selected.identity.is_empty() {
+        return Err(serde::de::Error::custom(
+            "recording identity requires nonempty labels",
+        ));
+    }
+    Ok(Some(fsl_semantics::model::observation::DocumentRef {
+        authority: selected.authority,
+        identity: selected.identity,
+    }))
 }
 
 fn present_workflow_key<'de, D: serde::Deserializer<'de>>(

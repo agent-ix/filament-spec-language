@@ -1436,6 +1436,8 @@ pub struct AnalyzeRequest<'a> {
 /// item in request order.
 #[derive(Debug)]
 pub struct AnalyzeOutcome {
+    pub shared_recording_outputs:
+        std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     /// The per-item outcomes.
     pub records: Vec<TerminalRecord>,
     /// Exactly the counterexamples whose native replay reproduced a refutation.
@@ -2135,6 +2137,7 @@ impl AnalyzeOutcome {
             &self.counterexamples,
             &std::collections::BTreeMap::new(),
             &self.protocol_conformance,
+            &self.shared_recording_outputs,
             &self.item_diagnostics,
         )
         .map(|document| {
@@ -2191,6 +2194,7 @@ pub fn analyze_document_routed(
         routes,
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
+        &std::collections::BTreeMap::new(),
     )
 }
 
@@ -2199,15 +2203,23 @@ fn analyze_document_routed_with_conformance(
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     conformance: &std::collections::BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
+    shared_recording_outputs: &std::collections::BTreeMap<
+        RequestIndex,
+        fsl_replay::outcome::SharedRecordingOutput,
+    >,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     let items = records
         .iter()
         .map(|record| {
             let item = analyze_item(record, counterexamples)?;
-            let item = match conformance.get(&record.request_index()) {
-                Some(output) => item.with_protocol_conformance(output.clone()),
-                None => item,
+            let item = match (
+                shared_recording_outputs.get(&record.request_index()),
+                conformance.get(&record.request_index()),
+            ) {
+                (Some(output), _) => item.with_shared_recording_output(output.clone()),
+                (None, Some(output)) => item.with_protocol_conformance(output.clone()),
+                (None, None) => item,
             };
             Ok::<_, OutcomeItemError>(
                 item.with_outcome_diagnostics(
@@ -3277,6 +3289,7 @@ fn unsupported_kind(kind: Capability) -> Diagnostic {
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord {
+    pub(crate) shared_recording_output: Option<fsl_replay::outcome::SharedRecordingOutput>,
     /// The actual route's accounting core, without a fabricated diagnostic stream.
     pub accounting: Result<
         fsl_replay::outcome::accounting::ItemAccounting,
@@ -3437,6 +3450,7 @@ impl AnalyzeRecord {
             replayed_steps: None,
             finite_replay: None,
             protocol_analysis: None,
+            shared_recording_output: None,
             protocol_conformance: None,
             protocol_conformance_counterexample: None,
             closed_form: None,
@@ -3741,10 +3755,13 @@ impl AnalyzeRecord {
         Some(
             wire.map_err(OutcomeItemError::from)
                 .and_then(|wire| OutcomeItem::from_analyze(terminal, wire, undefined))
-                .map(|item| match &self.protocol_conformance {
-                    Some(output) => item.with_protocol_conformance(output.clone()),
-                    None => item,
-                })
+                .map(
+                    |item| match (&self.shared_recording_output, &self.protocol_conformance) {
+                        (Some(output), _) => item.with_shared_recording_output(output.clone()),
+                        (None, Some(output)) => item.with_protocol_conformance(output.clone()),
+                        (None, None) => item,
+                    },
+                )
                 .map(|item| item.with_outcome_diagnostics(self.item_diagnostics.clone())),
         )
     }
@@ -4566,11 +4583,24 @@ fn settle(
             settled.protocol_analysis = Some(Box::new(artifact));
             settled
         }
-        EngineReport::GlobalConformance(report) => AnalyzeRecord {
-            protocol_conformance: report.output,
-            protocol_conformance_counterexample: report.counterexample,
-            ..record(terminal(report.terminal), None)
-        },
+        EngineReport::GlobalConformance(report) => {
+            if report.output.is_some() && report.shared_recording_output.is_some() {
+                return record(
+                    terminal(TerminalRecord::failed_with(
+                        index,
+                        backend,
+                        CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    )),
+                    None,
+                );
+            }
+            AnalyzeRecord {
+                shared_recording_output: report.shared_recording_output,
+                protocol_conformance: report.output,
+                protocol_conformance_counterexample: report.counterexample,
+                ..record(terminal(report.terminal), None)
+            }
+        }
         EngineReport::FiniteHyper(report) => AnalyzeRecord {
             finite_hyper_counterexample: report.counterexample,
             ..record(terminal(report.terminal), None)
@@ -5196,6 +5226,102 @@ mod tests {
         )
     }
 
+    #[test]
+    #[trace("FR-621-AC-42", "FR-990-AC-16", "FR-990-AC-17")]
+    fn shared_recording_output_moves_through_report_record_and_document_without_row_clone() {
+        let index = RequestIndex::new(0);
+        let terminal = TerminalRecord::declined_with(
+            index,
+            BackendId::new("conformance"),
+            ProofRefusalCause::IncompleteInput,
+            DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "missing-member"),
+        );
+        let original = std::sync::Arc::new(fsl_replay::ProtocolConformanceOutput {
+            obligations: vec![fsl_replay::ConformanceObligationOutput {
+                obligation: serde_json::json!({"kind":"compensation","node":"P::Refund"}),
+                verdict: "violated".to_owned(),
+                cause: Some("missing".to_owned()),
+                basis: "observed".to_owned(),
+                witness: Some(serde_json::json!([])),
+                attempt_outcomes: Some(Vec::new()),
+                violations: Vec::new(),
+                awaiting: Vec::new(),
+            }],
+            closure: fsl_replay::ConformanceClosureOutput {
+                state: "closed".to_owned(),
+                premises: Vec::new(),
+                producer: "recording".to_owned(),
+            },
+            global: None,
+            instance_recovery: None,
+            max_messages: None,
+            projections: None,
+            recording: Some(fsl_replay::ConformanceRecordingIdentity {
+                authority: "test".to_owned(),
+                identity: "recording".to_owned(),
+            }),
+            replay: None,
+            prefixes: None,
+        });
+        let shared = fsl_replay::outcome::SharedRecordingOutput::try_new(original.clone()).unwrap();
+        let engine = engine("conformance", Capability::GlobalConformance);
+        let record = settle(
+            index,
+            Capability::GlobalConformance,
+            &engine,
+            EngineReport::GlobalConformance(Box::new(
+                crate::protocol_analysis::conformance::ConformanceReport {
+                    terminal,
+                    output: None,
+                    shared_recording_output: Some(shared),
+                    counterexample: None,
+                    stats: None,
+                },
+            )),
+        );
+        assert!(record.protocol_conformance.is_none());
+        assert!(std::ptr::eq(
+            original.as_ref(),
+            record.shared_recording_output.as_ref().unwrap().output()
+        ));
+        let shared = [(
+            index,
+            record.shared_recording_output.as_ref().unwrap().clone(),
+        )]
+        .into_iter()
+        .collect();
+        let document = analyze_document_routed_with_conformance(
+            &[record.terminal().unwrap().clone()],
+            &[],
+            &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
+            &shared,
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::sync::Arc::strong_count(&original),
+            4,
+            "every owner shares the original row allocation"
+        );
+        let wire = serde_json::to_value(document).unwrap();
+        assert_eq!(
+            wire["items"][0]["obligations"][0]["witness"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            wire["items"][0]["obligations"][0]["attempt_outcomes"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            wire["items"][0]["recording"],
+            serde_json::json!({"authority":"test","identity":"recording"})
+        );
+        assert!(wire["items"][0].get("global").is_none());
+        assert!(wire["items"][0].get("instance_recovery").is_none());
+    }
+
     #[trace("TC-2801", "FR-990-AC-1")]
     #[test]
     fn global_conformance_survives_analyze_document_settlement() {
@@ -5239,6 +5365,7 @@ mod tests {
             &[],
             &std::collections::BTreeMap::new(),
             &[(index, output)].into_iter().collect(),
+            &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
         )
         .expect("the settled item serializes");
