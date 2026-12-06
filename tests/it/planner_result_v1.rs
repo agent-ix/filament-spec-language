@@ -172,6 +172,62 @@ fn incomplete_result_slots_may_be_a_contiguous_visited_prefix() {
     assert!(PlannerResultPair::read(contradictory).is_err());
 }
 
+#[trace("FR-530-AC-18")]
+#[test]
+fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
+    let emitted = runtime_example::produce_require_certified_pair()
+        .expect("RequireCertified settles the trusted producer evidence");
+    let pair = PlannerResultPair::read(emitted.clone()).expect("the real downgraded result reads");
+    assert_eq!(pair.result()["value"], "inconclusive");
+    assert_eq!(pair.result()["cause"]["type"], "proof-not-certified");
+    assert_eq!(pair.result()["cause"]["certification"], "trusted");
+    assert!(pair.result()["cause"].get("basis").is_none());
+
+    let mut retained_basis = emitted.clone();
+    retained_basis["result"]["cause"]["basis"] = json!({"type": "bounded-complete", "depth": 3});
+    assert!(PlannerResultPair::read(retained_basis).is_ok());
+
+    let mut impossible_basis = emitted;
+    impossible_basis["result"]["cause"]["basis"] = json!("decisive-witness");
+    assert!(PlannerResultPair::read(impossible_basis).is_err());
+}
+
+#[trace("FR-530-AC-18")]
+#[test]
+fn fairness_transfer_cause_uses_the_canonical_fairness_operation_wire_shape() {
+    let mut canonical = pair_document();
+    canonical["result"]["value"] = json!("inconclusive");
+    canonical["result"]["basis"] = json!("unsettled");
+    canonical["result"]
+        .as_object_mut()
+        .expect("result object")
+        .remove("certification");
+    canonical["result"]["cause"] = json!({
+        "type": "transfer-not-preserving",
+        "reason": "fairness",
+        "constraint": {
+            "kind": "weak",
+            "granularity": "each",
+            "operation": {
+                "declaring_type": {
+                    "original": {"package": "model", "node": "T"},
+                    "owner_effective_type": null
+                },
+                "name": "send"
+            }
+        }
+    });
+    assert!(PlannerResultPair::read(canonical.clone()).is_ok());
+
+    canonical["result"]["cause"]["constraint"] = json!({
+        "kind": "weak",
+        "granularity": "each",
+        "context": {"package": "model", "node": "T"},
+        "operation": "send"
+    });
+    assert!(PlannerResultPair::read(canonical).is_err());
+}
+
 #[trace("FR-530-AC-16")]
 #[test]
 fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {

@@ -465,6 +465,28 @@ pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>
     Err("no work limit produced a nonempty incomplete prefix with discharges".into())
 }
 
+/// Emit a real proof result downgraded by the `RequireCertified` policy.
+pub fn produce_require_certified_pair() -> Result<Value, Box<dyn std::error::Error>> {
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let mut request: Value = serde_json::from_slice(&request_bytes)?;
+    let guarantees = request["guarantees"]
+        .as_array_mut()
+        .ok_or("planner request has no guarantee pool")?;
+    for guarantee in guarantees {
+        guarantee["result"]["certification"] = json!("trusted");
+    }
+    let request_bytes = serde_json::to_vec(&request)?;
+    let pair = PlannerResultPair::settle_pair(
+        &package,
+        &dependencies,
+        &request_bytes,
+        &ReadLimits::default(),
+        Budget::default(),
+        CertificationPolicy::RequireCertified,
+    )?;
+    Ok(pair.to_wire())
+}
+
 /// Emit a refuted composition with its real interface counterexample and an
 /// independently settled FR-492 result for preservation assertions.
 pub fn produce_refuted_with_reference() -> Result<(Value, Value), Box<dyn std::error::Error>> {

@@ -404,7 +404,7 @@ fn validate_planner_only_cause(outcome: &str, cause: &Value) -> bool {
                         .is_ok()
                         && exact_members(
                             constraint,
-                            &["kind", "granularity", "context", "operation"],
+                            &["kind", "granularity", "operation"],
                             "/result/cause/constraint",
                         )
                         .is_ok()
@@ -416,13 +416,9 @@ fn validate_planner_only_cause(outcome: &str, cause: &Value) -> bool {
                             constraint.get("granularity").and_then(Value::as_str),
                             Some("whole" | "each")
                         )
-                        && constraint.get("context").is_some_and(|context| {
-                            fsl_foundation::node_wire::node_key_from_json(context).is_ok()
-                        })
                         && constraint
                             .get("operation")
-                            .and_then(Value::as_str)
-                            .is_some_and(|operation| !operation.is_empty())
+                            .is_some_and(valid_fairness_operation)
                 }
                 "stutter-closure" => {
                     exact_members(members, &["type", "reason"], "/result/cause").is_ok()
@@ -434,31 +430,135 @@ fn validate_planner_only_cause(outcome: &str, cause: &Value) -> bool {
             let Some(members) = cause.as_object() else {
                 return false;
             };
-            exact_members(
-                members,
-                &["type", "basis", "certification"],
-                "/result/cause",
-            )
+            (if cause.get("basis").is_some() {
+                exact_members(
+                    members,
+                    &["type", "basis", "certification"],
+                    "/result/cause",
+                )
+            } else {
+                exact_members(members, &["type", "certification"], "/result/cause")
+            })
             .is_ok()
-                && cause
-                    .get("basis")
-                    .and_then(Value::as_str)
-                    .is_some_and(|basis| {
-                        matches!(
-                            basis,
-                            "closed-scope"
-                                | "decisive-witness"
-                                | "decisive-counterexample"
-                                | "unsettled"
-                                | "unavailable"
-                        )
-                    })
+                && cause.get("basis").is_none_or(valid_proof_basis)
                 && cause
                     .get("certification")
                     .and_then(Value::as_str)
-                    .is_some_and(|certification| {
-                        matches!(certification, "certified" | "uncertified" | "trusted")
-                    })
+                    .is_some_and(|certification| matches!(certification, "uncertified" | "trusted"))
+        }
+        _ => false,
+    }
+}
+
+fn valid_fairness_operation(operation: &Value) -> bool {
+    let Some(operation) = operation.as_object() else {
+        return false;
+    };
+    exact_members(
+        operation,
+        &["declaring_type", "name"],
+        "/result/cause/constraint/operation",
+    )
+    .is_ok()
+        && operation
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.is_empty())
+        && operation
+            .get("declaring_type")
+            .is_some_and(valid_effective_type)
+}
+
+fn valid_effective_type(identity: &Value) -> bool {
+    let Some(identity) = identity.as_object() else {
+        return false;
+    };
+    exact_members(
+        identity,
+        &["original", "owner_effective_type"],
+        "/result/cause/constraint/operation/declaring_type",
+    )
+    .is_ok()
+        && identity.get("original").is_some_and(|original| {
+            let Some(original) = original.as_object() else {
+                return false;
+            };
+            exact_members(
+                original,
+                &["package", "node"],
+                "/result/cause/constraint/operation/declaring_type/original",
+            )
+            .is_ok()
+                && original
+                    .get("package")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.is_empty())
+                && original
+                    .get("node")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.is_empty())
+        })
+        && identity
+            .get("owner_effective_type")
+            .is_some_and(|owner| owner.is_null() || valid_effective_type(owner))
+}
+
+fn valid_proof_basis(basis: &Value) -> bool {
+    if crate::read_plugin_basis(basis).is_ok() {
+        return true;
+    }
+    let Some(basis) = basis.as_object() else {
+        return false;
+    };
+    match basis.get("type").and_then(Value::as_str) {
+        Some("bounded-proof") => {
+            exact_members(basis, &["type", "checks"], "/result/cause/basis").is_ok()
+                && basis.get("checks").and_then(Value::as_u64).is_some()
+        }
+        Some("zone-certified") => exact_members(basis, &["type"], "/result/cause/basis").is_ok(),
+        Some("closed-form") => {
+            exact_members(basis, &["type", "analysis"], "/result/cause/basis").is_ok()
+                && matches!(
+                    basis.get("analysis").and_then(Value::as_str),
+                    Some("fixed-priority" | "edf" | "amc-rtb")
+                )
+        }
+        Some("witnessed") => {
+            exact_members(basis, &["type", "sources"], "/result/cause/basis").is_ok()
+                && basis.get("sources").is_some_and(Value::is_array)
+        }
+        Some("exact-value") => {
+            exact_members(
+                basis,
+                &["type", "value", "entries", "reductions"],
+                "/result/cause/basis",
+            )
+            .is_ok()
+                && basis.get("value").and_then(Value::as_str).is_some()
+                && basis.get("entries").is_some_and(Value::is_array)
+                && basis.get("reductions").is_some_and(Value::is_array)
+        }
+        Some("value-bounds") => {
+            exact_members(
+                basis,
+                &[
+                    "type",
+                    "lower",
+                    "upper",
+                    "method",
+                    "exploration",
+                    "entries",
+                    "reductions",
+                ],
+                "/result/cause/basis",
+            )
+            .is_ok()
+                && basis.get("lower").and_then(Value::as_str).is_some()
+                && basis.get("upper").and_then(Value::as_str).is_some()
+                && basis.get("method").and_then(Value::as_str).is_some()
+                && basis.get("exploration").and_then(Value::as_str).is_some()
+                && basis.get("entries").is_some_and(Value::is_array)
+                && basis.get("reductions").is_some_and(Value::is_array)
         }
         _ => false,
     }
