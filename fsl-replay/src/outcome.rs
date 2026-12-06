@@ -2183,6 +2183,7 @@ impl OutcomeItem {
         Self::admit_terminal_item(item, record, owner)
     }
 
+    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     fn terminal_item_using(
         record: &TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
