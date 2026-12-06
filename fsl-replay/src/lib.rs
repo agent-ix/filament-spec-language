@@ -494,10 +494,6 @@ pub use model_check::settle::{
     ModelCheckTerminalRetentionError, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
     EXPLICIT_STATE, K_INDUCTION,
 };
-#[cfg(feature = "test-support")]
-pub use model_check::settle::{
-    settle_model_check_with_source, ModelCheckOutcomeView, SettledModelCheck,
-};
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
     SmtQueryKind, SmtQuerySubject,
