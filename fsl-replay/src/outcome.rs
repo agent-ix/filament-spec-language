@@ -313,6 +313,23 @@ pub struct ParityReason {
     replayed: Option<&'static str>,
 }
 
+impl ParityReason {
+    /// Project the existing parity fields directly from their native cause.
+    fn of(parity: &DisagreementCause) -> Self {
+        Self {
+            reason: parity.as_str(),
+            disagreement: match parity {
+                DisagreementCause::HybridTrace(disagreement) => Some(HybridDisagreementType {
+                    kind: disagreement.as_str(),
+                }),
+                _ => None,
+            },
+            proved: parity.proved().map(|verdict| verdict.category().as_str()),
+            replayed: parity.replayed().map(|verdict| verdict.category().as_str()),
+        }
+    }
+}
+
 /// A checked-package node id on the wire: the structural
 /// `{"package", "path", "ordinal"}` object (FSpec FR-322), a path segment
 /// being a string or a nested node id.
@@ -1175,19 +1192,7 @@ impl ItemCause {
             }
             ReportedInconclusiveCause::KaniVacuousProof => {}
             ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayParity(parity)) => {
-                item.parity = Some(ParityReason {
-                    reason: parity.as_str(),
-                    disagreement: match parity {
-                        DisagreementCause::HybridTrace(disagreement) => {
-                            Some(HybridDisagreementType {
-                                kind: disagreement.as_str(),
-                            })
-                        }
-                        _ => None,
-                    },
-                    proved: parity.proved().map(|verdict| verdict.category().as_str()),
-                    replayed: parity.replayed().map(|verdict| verdict.category().as_str()),
-                });
+                item.parity = Some(ParityReason::of(parity));
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::ReplayRefused(code)) => {
                 item.code = Some(code.as_str().to_owned());
