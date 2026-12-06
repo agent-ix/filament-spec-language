@@ -5,7 +5,7 @@
 use crate::simulation::expansion::ExpansionStop;
 use std::collections::BTreeMap;
 
-use filament_canonical::{Error, Limits, Sink, Writer};
+use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     CollectionKind, EffectiveId, FieldValue, IeeeWidth, Integer, NodeKey, ObjectReference,
@@ -964,7 +964,7 @@ impl<S: Sink + ?Sized> StructuralSink for ReferenceWriter<'_, '_, S> {
     }
 
     fn node(&mut self, source: &NodeKey) -> Result<(), Self::Error> {
-        fsl_foundation::node_wire::encode_node_key(source, self.writer)
+        super::BorrowedIdentity::Node(source).encode_into(self.writer)
     }
 
     fn effective(&mut self, source: &EffectiveId) -> Result<(), Self::Error> {

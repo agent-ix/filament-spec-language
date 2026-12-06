@@ -18,6 +18,272 @@ use super::memory::{MemoryChoice, MemoryStepId};
 use super::race::{AccessRecord, DataRace};
 use crate::simulation::model::encode::{reference_enc, Enc};
 
+// The retained tree and the borrowed writer consume this one field projection.
+// These private events borrow existing identities; they carry no runtime state.
+pub(super) trait IdentityProjection {
+    const TAG: Option<&'static str>;
+
+    fn fields<'a, E>(
+        &'a self,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E>;
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum IdentityValue<'a> {
+    Null,
+    Text(&'a str),
+    Ordinal(u64),
+    Tree(&'a Enc),
+    Trees(&'a [Enc]),
+    Reference(&'a ObjectReference),
+    Thread(&'a ThreadPath),
+    Steps(&'a [PathStep]),
+    Message(&'a MessageOccurrence),
+    Delivery(&'a DeliveryIdentity),
+    Effect(&'a BusinessEffectOccurrence),
+    Registration(&'a RegistrationKey),
+    RegistrationParts(&'a str, &'a ThreadPath, u64),
+    Rest(RestKind, Option<&'a str>),
+    Memory(&'a MemoryStepId),
+    Choice(&'a MemoryChoice),
+    Channel(&'a str, u64),
+    Recommendation(&'a ProtocolTransition),
+    Entries(&'a [SendOutcome], &'a [Option<Enc>]),
+    Unsupported(&'static str),
+}
+
+pub(super) fn projected_enc(value: &impl IdentityProjection) -> Enc {
+    let mut fields = Vec::new();
+    let result: Result<(), std::convert::Infallible> = value.fields(|name, value| {
+        fields.push((name, value.retained()));
+        Ok(())
+    });
+    match result {
+        Ok(()) => {}
+        Err(never) => match never {},
+    }
+    // The tag is part of the same projection, shared by both destinations.
+    match projection_tag(value) {
+        Some(tag) => Enc::tagged(tag, fields),
+        None => Enc::Object(fields),
+    }
+}
+
+fn projection_tag<P: IdentityProjection>(_: &P) -> Option<&'static str> {
+    P::TAG
+}
+
+pub(super) fn write_projected<S: Sink + ?Sized>(
+    value: &impl IdentityProjection,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    writer.begin_object()?;
+    if let Some(tag) = projection_tag(value) {
+        writer.name("type")?;
+        writer.string(tag)?;
+    }
+    value.fields(|name, value| {
+        writer.name(name)?;
+        value.write(writer)
+    })?;
+    writer.end_object()
+}
+
+impl IdentityValue<'_> {
+    pub(super) fn retained(self) -> Enc {
+        match self {
+            Self::Null => Enc::Null,
+            Self::Text(text) => Enc::text(text),
+            Self::Ordinal(value) => Enc::text(value.to_string()),
+            Self::Tree(tree) => tree.clone(),
+            Self::Trees(trees) => Enc::Array(trees.to_vec()),
+            Self::Reference(reference) => reference_enc(reference),
+            Self::Thread(value) => value.enc(),
+            Self::Steps(steps) => Enc::Array(steps.iter().map(PathStep::enc).collect()),
+            Self::Message(value) => value.enc(),
+            Self::Delivery(value) => value.enc(),
+            Self::Effect(value) => value.enc(),
+            Self::Registration(value) => value.enc(),
+            Self::RegistrationParts(template, thread, ordinal) => {
+                projected_enc(&RegistrationIdentity {
+                    template,
+                    thread,
+                    ordinal,
+                })
+            }
+            Self::Rest(kind, node) => projected_enc(&RestIdentity { kind, node }),
+            Self::Memory(value) => value.enc(),
+            Self::Choice(value) => value.enc(),
+            Self::Channel(name, instance) => projected_enc(&ChannelIdentity { name, instance }),
+            Self::Recommendation(value) => projected_enc(&RecommendationIdentity(value)),
+            Self::Entries(outcomes, displacements) => Enc::Array(
+                outcomes
+                    .iter()
+                    .zip(displacements)
+                    .map(|(outcome, displaced)| {
+                        projected_enc(&SendEntryIdentity {
+                            outcome: *outcome,
+                            displaced: displaced.as_ref(),
+                        })
+                    })
+                    .collect(),
+            ),
+            Self::Unsupported(reason) => Enc::Unencodable(reason),
+        }
+    }
+
+    pub(super) fn write<S: Sink + ?Sized>(self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        match self {
+            Self::Null => writer.null(),
+            Self::Text(text) => writer.string(text),
+            Self::Ordinal(mut value) => {
+                // Protocol ordinals are decimal strings. Their maximum width
+                // is fixed by u64, so projecting one needs no heap scratch.
+                let mut digits = [0u8; 20];
+                let mut start = digits.len();
+                loop {
+                    start -= 1;
+                    digits[start] = b'0' + (value % 10) as u8;
+                    value /= 10;
+                    if value == 0 {
+                        break;
+                    }
+                }
+                let text = std::str::from_utf8(&digits[start..])
+                    .map_err(|_| Error::Serialize("decimal digits are UTF-8".into()))?;
+                writer.string(text)
+            }
+            Self::Tree(tree) => tree.encode_into(writer),
+            Self::Trees(trees) => {
+                writer.begin_array()?;
+                for tree in trees {
+                    tree.encode_into(writer)?;
+                }
+                writer.end_array()
+            }
+            Self::Reference(reference) => {
+                crate::simulation::model::encode::write_reference(reference, writer)
+            }
+            Self::Thread(value) => write_projected(value, writer),
+            Self::Steps(steps) => {
+                writer.begin_array()?;
+                for step in steps {
+                    write_projected(step, writer)?;
+                }
+                writer.end_array()
+            }
+            Self::Message(value) => write_projected(value, writer),
+            Self::Delivery(value) => write_projected(value, writer),
+            Self::Effect(value) => write_projected(value, writer),
+            Self::Registration(value) => write_projected(value, writer),
+            Self::RegistrationParts(template, thread, ordinal) => write_projected(
+                &RegistrationIdentity {
+                    template,
+                    thread,
+                    ordinal,
+                },
+                writer,
+            ),
+            Self::Rest(kind, node) => write_projected(&RestIdentity { kind, node }, writer),
+            Self::Memory(value) => write_projected(value, writer),
+            Self::Choice(value) => write_projected(value, writer),
+            Self::Channel(name, instance) => {
+                write_projected(&ChannelIdentity { name, instance }, writer)
+            }
+            Self::Recommendation(value) => write_projected(&RecommendationIdentity(value), writer),
+            Self::Entries(outcomes, displacements) => {
+                writer.begin_array()?;
+                for (outcome, displaced) in outcomes.iter().zip(displacements) {
+                    write_projected(
+                        &SendEntryIdentity {
+                            outcome: *outcome,
+                            displaced: displaced.as_ref(),
+                        },
+                        writer,
+                    )?;
+                }
+                writer.end_array()
+            }
+            Self::Unsupported(reason) => Enc::Unencodable(reason).encode_into(writer),
+        }
+    }
+}
+
+fn encoded(value: Option<&Enc>) -> IdentityValue<'_> {
+    value.map_or(IdentityValue::Null, IdentityValue::Tree)
+}
+
+struct ChannelIdentity<'a> {
+    name: &'a str,
+    instance: u64,
+}
+
+impl IdentityProjection for ChannelIdentity<'_> {
+    const TAG: Option<&'static str> = Some("channel");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("name", IdentityValue::Text(self.name))?;
+        emit("instance", IdentityValue::Ordinal(self.instance))
+    }
+}
+
+struct SendEntryIdentity<'a> {
+    outcome: SendOutcome,
+    displaced: Option<&'a Enc>,
+}
+
+impl IdentityProjection for SendEntryIdentity<'_> {
+    const TAG: Option<&'static str> = None;
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("outcome", IdentityValue::Text(self.outcome.text()))?;
+        emit("displaced", encoded(self.displaced))
+    }
+}
+
+struct RecommendationIdentity<'a>(&'a ProtocolTransition);
+
+impl IdentityProjection for RecommendationIdentity<'_> {
+    const TAG: Option<&'static str> = Some("protocol-recommendation");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if let Members::Recommendation {
+            role,
+            operation,
+            receiver,
+            arguments,
+        } = &self.0.members
+        {
+            emit(
+                "node",
+                IdentityValue::Text(self.0.node.as_deref().unwrap_or_default()),
+            )?;
+            emit("role", IdentityValue::Text(role))?;
+            emit(
+                "instance",
+                self.0.thread.as_ref().map_or(
+                    IdentityValue::Unsupported("a-recommendation-has-a-thread"),
+                    |thread| IdentityValue::Ordinal(thread.instance),
+                ),
+            )?;
+            emit("operation", IdentityValue::Text(operation))?;
+            emit("receiver", IdentityValue::Tree(receiver))?;
+            emit("arguments", IdentityValue::Trees(arguments))?;
+            if let Some(actor) = &self.0.actor {
+                emit("actor", IdentityValue::Reference(&actor.object))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One step of a thread's path (FSpec FR-425): for a branch thread, the
 /// `parallel` that forked it, its branch label and the parallel instance's
 /// ordinal; for a compensation thread, its template and its ordinal
@@ -83,21 +349,7 @@ impl PathStep {
     }
 
     pub(crate) fn enc(&self) -> Enc {
-        match self {
-            Self::Branch {
-                node,
-                branch,
-                ordinal,
-            } => Enc::Object(vec![
-                ("node", Enc::text(node.clone())),
-                ("branch", Enc::text(branch.clone())),
-                ("ordinal", Enc::text(ordinal.to_string())),
-            ]),
-            Self::Compensation { template, ordinal } => Enc::Object(vec![
-                ("template", Enc::text(template.clone())),
-                ("ordinal", Enc::text(ordinal.to_string())),
-            ]),
-        }
+        projected_enc(self)
     }
 }
 
@@ -163,16 +415,7 @@ impl ThreadPath {
     }
 
     pub(crate) fn enc(&self) -> Enc {
-        Enc::tagged(
-            "thread-path",
-            vec![
-                ("instance", Enc::text(self.instance.to_string())),
-                (
-                    "steps",
-                    Enc::Array(self.steps.iter().map(PathStep::enc).collect()),
-                ),
-            ],
-        )
+        projected_enc(self)
     }
 }
 
@@ -228,15 +471,7 @@ impl MessageOccurrence {
     }
 
     pub(crate) fn enc(&self) -> Enc {
-        Enc::tagged(
-            "message-occurrence",
-            vec![
-                ("instance", Enc::text(self.instance.to_string())),
-                ("node", Enc::text(self.node.clone())),
-                ("path", self.path.enc()),
-                ("ordinal", Enc::text(self.ordinal.to_string())),
-            ],
-        )
+        projected_enc(self)
     }
 }
 
@@ -264,13 +499,7 @@ impl DeliveryIdentity {
     }
 
     pub(crate) fn enc(&self) -> Enc {
-        Enc::tagged(
-            "delivery-identity",
-            vec![
-                ("message", self.message.enc()),
-                ("index", Enc::text(self.index.to_string())),
-            ],
-        )
+        projected_enc(self)
     }
 }
 
@@ -318,42 +547,34 @@ impl BusinessEffectOccurrence {
 
     #[implements("FR-1048-AC-2")]
     pub(crate) fn enc(&self) -> Enc {
-        Enc::tagged(
-            "business-effect-occurrence",
-            vec![
-                ("instance", Enc::text(self.instance.to_string())),
-                ("node", Enc::text(self.node.clone())),
-                ("path", self.path.enc()),
-                ("ordinal", Enc::text(self.ordinal.to_string())),
-            ],
-        )
+        projected_enc(self)
     }
 }
 
 impl Encode for ThreadPath {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        self.enc().encode_into(writer)
+        write_projected(self, writer)
     }
 }
 
 impl Encode for MessageOccurrence {
     #[implements("FR-338-AC-27")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        self.enc().encode_into(writer)
+        write_projected(self, writer)
     }
 }
 
 impl Encode for DeliveryIdentity {
     #[implements("FR-338-AC-27")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        self.enc().encode_into(writer)
+        write_projected(self, writer)
     }
 }
 
 impl Encode for BusinessEffectOccurrence {
     #[implements("FR-338-AC-27")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        self.enc().encode_into(writer)
+        write_projected(self, writer)
     }
 }
 
@@ -374,7 +595,7 @@ pub enum RestKind {
 }
 
 impl RestKind {
-    fn text(self) -> &'static str {
+    pub(super) fn text(self) -> &'static str {
         match self {
             Self::Node => "node",
             Self::Fork => "fork",
@@ -397,13 +618,7 @@ pub struct RestPoint {
 
 impl RestPoint {
     pub(crate) fn enc(&self) -> Enc {
-        Enc::tagged(
-            "rest",
-            vec![
-                ("kind", Enc::text(self.kind.text())),
-                ("node", self.node.clone().map_or(Enc::Null, Enc::Str)),
-            ],
-        )
+        IdentityValue::Rest(self.kind, self.node.as_deref()).retained()
     }
 }
 
@@ -642,14 +857,7 @@ pub struct RegistrationKey {
 
 impl RegistrationKey {
     pub(crate) fn enc(&self) -> Enc {
-        Enc::tagged(
-            "registration",
-            vec![
-                ("template", Enc::text(self.template.clone())),
-                ("thread", self.thread.enc()),
-                ("ordinal", Enc::text(self.ordinal.to_string())),
-            ],
-        )
+        projected_enc(self)
     }
 }
 
@@ -799,46 +1007,11 @@ impl SendRecord {
         self.outcome = outcome;
         self
     }
-
-    fn enc(&self) -> Enc {
-        let mut fields = vec![
-            ("channel", Enc::text(self.channel.clone())),
-            ("payload", self.payload.clone()),
-        ];
-        if let Some(interval) = &self.interval {
-            fields.extend([
-                ("count", Enc::text(interval.count.to_string())),
-                (
-                    "entries",
-                    Enc::Array(
-                        interval
-                            .outcomes
-                            .iter()
-                            .zip(&interval.displacements)
-                            .map(|(outcome, displaced)| {
-                                Enc::Object(vec![
-                                    ("outcome", Enc::text(outcome.text())),
-                                    ("displaced", displaced.clone().unwrap_or(Enc::Null)),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-                ("pending", Enc::text(interval.pending.to_string())),
-            ]);
-        } else {
-            fields.extend([
-                ("outcome", Enc::text(self.outcome.text())),
-                ("displaced", self.displaced.clone().unwrap_or(Enc::Null)),
-            ]);
-        }
-        Enc::tagged("send-record", fields)
-    }
 }
 
 impl Encode for SendRecord {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        self.enc().encode_into(writer)
+        write_projected(self, writer)
     }
 }
 
@@ -1791,33 +1964,8 @@ impl ProtocolTransition {
     }
 
     fn recommendation_enc(&self) -> Option<Enc> {
-        let Members::Recommendation {
-            role,
-            operation,
-            receiver,
-            arguments,
-        } = &self.members
-        else {
-            return None;
-        };
-        let mut record = vec![
-            ("node", Enc::Str(self.node.clone().unwrap_or_default())),
-            ("role", Enc::Str(role.clone())),
-            (
-                "instance",
-                self.thread
-                    .as_ref()
-                    .map(|thread| Enc::Str(thread.instance.to_string()))
-                    .unwrap_or(Enc::Unencodable("a-recommendation-has-a-thread")),
-            ),
-            ("operation", Enc::Str(operation.clone())),
-            ("receiver", receiver.clone()),
-            ("arguments", Enc::Array(arguments.clone())),
-        ];
-        if let Some(actor) = &self.actor {
-            record.push(("actor", reference_enc(&actor.object)));
-        }
-        Some(Enc::tagged("protocol-recommendation", record))
+        matches!(&self.members, Members::Recommendation { .. })
+            .then(|| projected_enc(&RecommendationIdentity(self)))
     }
 
     /// The per-attempt compensation outcome named by this transition.
@@ -1973,137 +2121,6 @@ impl ProtocolTransition {
             | Members::CEnd { .. } => None,
         }
     }
-
-    fn enc(&self) -> Enc {
-        let mut members = vec![("step", Enc::text(self.kind.text()))];
-        if let Some(thread) = &self.thread {
-            members.push(("thread", thread.enc()));
-        }
-        if let Some(node) = &self.node {
-            members.push(("node", Enc::text(node.clone())));
-        }
-        if let Some(actor) = &self.actor {
-            members.push(("actor", reference_enc(&actor.object)));
-        }
-        if let Some(message) = &self.message {
-            members.push(("message", message.enc()));
-        }
-        if let Some(delivery) = &self.delivery {
-            members.push(("delivery", delivery.enc()));
-        }
-        if let Some(effect) = &self.business_effect {
-            members.push(("business_effect", effect.enc()));
-        }
-        match &self.members {
-            Members::Attempt {
-                operation,
-                receiver,
-                arguments,
-                choice,
-                ..
-            } => {
-                members.push(("operation", Enc::text(operation.clone())));
-                members.push(("receiver", receiver.clone()));
-                members.push(("arguments", Enc::Array(arguments.clone())));
-                if let Some(choice) = choice {
-                    members.push(("memory_choice", choice.enc()));
-                }
-            }
-            Members::Recommendation { .. } => {
-                if let Some(record) = self.recommendation_enc() {
-                    members.push(("recommendation", record));
-                }
-            }
-            Members::Control => {}
-            Members::Record {
-                record,
-                recovery_summary,
-            } if self.message.is_none()
-                && self.delivery.is_none()
-                && self.business_effect.is_none() =>
-            {
-                members.push(("record", record.clone()));
-                if let Some(summary) = recovery_summary {
-                    members.push(("recovery_summary", Enc::text(summary.clone())));
-                }
-            }
-            Members::Record { .. } => {}
-            Members::Channel {
-                name,
-                instance,
-                entry,
-            } => {
-                members.push((
-                    "channel",
-                    Enc::tagged(
-                        "channel",
-                        vec![
-                            ("name", Enc::text(name.clone())),
-                            ("instance", Enc::text(instance.to_string())),
-                        ],
-                    ),
-                ));
-                members.push(("entry", entry.clone()));
-            }
-            Members::Memory { identity } => {
-                members.push(("memory_step", identity.enc()));
-            }
-            Members::Fence { ordering } => members.push(("ordering", Enc::text(ordering.label()))),
-            Members::CAttempt {
-                operation,
-                receiver,
-                arguments,
-                record,
-                template,
-                registration,
-                ..
-            } => {
-                members.push(("operation", Enc::text(operation.clone())));
-                members.push(("receiver", receiver.clone()));
-                members.push(("arguments", Enc::Array(arguments.clone())));
-                members.push(("record", record.clone()));
-                members.push(("template", Enc::text(template.clone())));
-                members.push(("registration", registration.enc()));
-            }
-            Members::COutcome {
-                operation,
-                receiver,
-                arguments,
-                record,
-                template,
-                registration,
-                ..
-            } => {
-                members.push(("operation", Enc::text(operation.clone())));
-                members.push(("receiver", receiver.clone()));
-                members.push(("arguments", Enc::Array(arguments.clone())));
-                members.push(("record", record.clone()));
-                members.push(("template", Enc::text(template.clone())));
-                members.push(("registration", registration.enc()));
-            }
-            Members::CEnd {
-                template,
-                registration,
-                record,
-            } => {
-                members.push(("template", Enc::text(template.clone())));
-                members.push(("registration", registration.enc()));
-                if let Some(record) = record {
-                    members.push(("record", record.clone()));
-                }
-            }
-            Members::Role {
-                role,
-                object,
-                instance,
-            } => {
-                members.push(("role", Enc::text(role.clone())));
-                members.push(("object", reference_enc(object)));
-                members.push(("instance", Enc::text(instance.to_string())));
-            }
-        }
-        Enc::tagged("protocol-transition", members)
-    }
 }
 
 impl PartialEq for ProtocolTransition {
@@ -2156,7 +2173,7 @@ impl PartialOrd for ProtocolTransition {
 
 impl Encode for ProtocolTransition {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
-        self.enc().encode_into(writer)
+        write_projected(self, writer)
     }
 }
 
@@ -2358,5 +2375,273 @@ mod send_record_encoding_tests {
         assert_eq!(ordinary["outcome"], "accepted");
         assert_eq!(ordinary["displaced"], "removed-queue-entry");
         assert!(ordinary.get("entries").is_none());
+    }
+}
+
+impl IdentityProjection for PathStep {
+    const TAG: Option<&'static str> = None;
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::Branch {
+                node,
+                branch,
+                ordinal,
+            } => {
+                emit("node", IdentityValue::Text(node))?;
+                emit("branch", IdentityValue::Text(branch))?;
+                emit("ordinal", IdentityValue::Ordinal(*ordinal))
+            }
+            Self::Compensation { template, ordinal } => {
+                emit("template", IdentityValue::Text(template))?;
+                emit("ordinal", IdentityValue::Ordinal(*ordinal))
+            }
+        }
+    }
+}
+
+impl IdentityProjection for ThreadPath {
+    const TAG: Option<&'static str> = Some("thread-path");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("instance", IdentityValue::Ordinal(self.instance))?;
+        emit("steps", IdentityValue::Steps(&self.steps))
+    }
+}
+
+impl IdentityProjection for MessageOccurrence {
+    const TAG: Option<&'static str> = Some("message-occurrence");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("instance", IdentityValue::Ordinal(self.instance))?;
+        emit("node", IdentityValue::Text(&self.node))?;
+        emit("path", IdentityValue::Thread(&self.path))?;
+        emit("ordinal", IdentityValue::Ordinal(self.ordinal))
+    }
+}
+
+impl IdentityProjection for DeliveryIdentity {
+    const TAG: Option<&'static str> = Some("delivery-identity");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("message", IdentityValue::Message(&self.message))?;
+        emit("index", IdentityValue::Ordinal(self.index))
+    }
+}
+
+impl IdentityProjection for BusinessEffectOccurrence {
+    const TAG: Option<&'static str> = Some("business-effect-occurrence");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("instance", IdentityValue::Ordinal(self.instance))?;
+        emit("node", IdentityValue::Text(&self.node))?;
+        emit("path", IdentityValue::Thread(&self.path))?;
+        emit("ordinal", IdentityValue::Ordinal(self.ordinal))
+    }
+}
+
+struct RegistrationIdentity<'a> {
+    template: &'a str,
+    thread: &'a ThreadPath,
+    ordinal: u64,
+}
+
+fn registration_fields<'a, E>(
+    template: &'a str,
+    thread: &'a ThreadPath,
+    ordinal: u64,
+    mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+) -> Result<(), E> {
+    emit("template", IdentityValue::Text(template))?;
+    emit("thread", IdentityValue::Thread(thread))?;
+    emit("ordinal", IdentityValue::Ordinal(ordinal))
+}
+
+impl IdentityProjection for RegistrationIdentity<'_> {
+    const TAG: Option<&'static str> = Some("registration");
+    fn fields<'a, E>(
+        &'a self,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        registration_fields(self.template, self.thread, self.ordinal, emit)
+    }
+}
+
+impl IdentityProjection for RegistrationKey {
+    const TAG: Option<&'static str> = Some("registration");
+    fn fields<'a, E>(
+        &'a self,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        registration_fields(&self.template, &self.thread, self.ordinal, emit)
+    }
+}
+
+struct RestIdentity<'a> {
+    kind: RestKind,
+    node: Option<&'a str>,
+}
+
+impl IdentityProjection for RestIdentity<'_> {
+    const TAG: Option<&'static str> = Some("rest");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("kind", IdentityValue::Text(self.kind.text()))?;
+        emit(
+            "node",
+            self.node.map_or(IdentityValue::Null, IdentityValue::Text),
+        )
+    }
+}
+
+impl IdentityProjection for SendRecord {
+    const TAG: Option<&'static str> = Some("send-record");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("channel", IdentityValue::Text(&self.channel))?;
+        emit("payload", IdentityValue::Tree(&self.payload))?;
+        if let Some(interval) = &self.interval {
+            emit("count", IdentityValue::Ordinal(interval.count))?;
+            emit(
+                "entries",
+                IdentityValue::Entries(&interval.outcomes, &interval.displacements),
+            )?;
+            emit("pending", IdentityValue::Ordinal(interval.pending))?;
+        } else {
+            emit("outcome", IdentityValue::Text(self.outcome.text()))?;
+            emit("displaced", encoded(self.displaced.as_ref()))?;
+        }
+        Ok(())
+    }
+}
+
+impl IdentityProjection for ProtocolTransition {
+    const TAG: Option<&'static str> = Some("protocol-transition");
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("step", IdentityValue::Text(self.kind.text()))?;
+        if let Some(thread) = &self.thread {
+            emit("thread", IdentityValue::Thread(thread))?;
+        }
+        if let Some(node) = &self.node {
+            emit("node", IdentityValue::Text(node))?;
+        }
+        if let Some(actor) = &self.actor {
+            emit("actor", IdentityValue::Reference(&actor.object))?;
+        }
+        if let Some(message) = &self.message {
+            emit("message", IdentityValue::Message(message))?;
+        }
+        if let Some(delivery) = &self.delivery {
+            emit("delivery", IdentityValue::Delivery(delivery))?;
+        }
+        if let Some(effect) = &self.business_effect {
+            emit("business_effect", IdentityValue::Effect(effect))?;
+        }
+        match &self.members {
+            Members::Attempt {
+                operation,
+                receiver,
+                arguments,
+                choice,
+                ..
+            } => {
+                emit("operation", IdentityValue::Text(operation))?;
+                emit("receiver", IdentityValue::Tree(receiver))?;
+                emit("arguments", IdentityValue::Trees(arguments))?;
+                if let Some(choice) = choice {
+                    emit("memory_choice", IdentityValue::Choice(choice))?;
+                }
+            }
+            Members::Recommendation { .. } => {
+                emit("recommendation", IdentityValue::Recommendation(self))?
+            }
+            Members::Control => {}
+            Members::Record {
+                record,
+                recovery_summary,
+            } if self.message.is_none()
+                && self.delivery.is_none()
+                && self.business_effect.is_none() =>
+            {
+                emit("record", IdentityValue::Tree(record))?;
+                if let Some(summary) = recovery_summary {
+                    emit("recovery_summary", IdentityValue::Text(summary))?;
+                }
+            }
+            Members::Record { .. } => {}
+            Members::Channel {
+                name,
+                instance,
+                entry,
+            } => {
+                emit("channel", IdentityValue::Channel(name, *instance))?;
+                emit("entry", IdentityValue::Tree(entry))?;
+            }
+            Members::Memory { identity } => emit("memory_step", IdentityValue::Memory(identity))?,
+            Members::Fence { ordering } => emit("ordering", IdentityValue::Text(ordering.label()))?,
+            Members::CAttempt {
+                operation,
+                receiver,
+                arguments,
+                record,
+                template,
+                registration,
+                ..
+            }
+            | Members::COutcome {
+                operation,
+                receiver,
+                arguments,
+                record,
+                template,
+                registration,
+                ..
+            } => {
+                emit("operation", IdentityValue::Text(operation))?;
+                emit("receiver", IdentityValue::Tree(receiver))?;
+                emit("arguments", IdentityValue::Trees(arguments))?;
+                emit("record", IdentityValue::Tree(record))?;
+                emit("template", IdentityValue::Text(template))?;
+                emit("registration", IdentityValue::Registration(registration))?;
+            }
+            Members::CEnd {
+                template,
+                registration,
+                record,
+            } => {
+                emit("template", IdentityValue::Text(template))?;
+                emit("registration", IdentityValue::Registration(registration))?;
+                if let Some(record) = record {
+                    emit("record", IdentityValue::Tree(record))?;
+                }
+            }
+            Members::Role {
+                role,
+                object,
+                instance,
+            } => {
+                emit("role", IdentityValue::Text(role))?;
+                emit("object", IdentityValue::Reference(object))?;
+                emit("instance", IdentityValue::Ordinal(*instance))?;
+            }
+        }
+        Ok(())
     }
 }

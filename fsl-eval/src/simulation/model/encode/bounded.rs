@@ -1619,6 +1619,67 @@ fn projected_text(
     String::from_utf8(bytes).map_err(|_| ModelKeyError::Unsupported("canonical identity UTF-8"))
 }
 
+/// Write the existing semantic projection into the caller's admitted writer.
+/// The caller's writer and this arena must use the same operation controls.
+pub(crate) fn write_semantic_into<S: Sink + ?Sized>(
+    model: &StateModel,
+    state: &ModelState,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    let mut sink = Bounded::new(&scope);
+    scope.work(1)?;
+    projection::project_semantic(&mut sink, model, state, typing)?;
+    write_projected_arena(&sink, writer)
+}
+
+/// Write a borrowed value through the existing admission-aware projection.
+pub(crate) fn write_value_into<S: Sink + ?Sized>(
+    value: &Value,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    let mut sink = Bounded::new(&scope);
+    scope.work(1)?;
+    projection::project_value(&mut sink, value, typing, None, false)?;
+    write_projected_arena(&sink, writer)
+}
+
+fn write_projected_arena<S: Sink + ?Sized>(
+    sink: &Bounded<'_, '_>,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), ModelKeyError> {
+    let scope = sink.scope;
+    scope.poll()?;
+    let root = sink
+        .root
+        .ok_or(ModelKeyError::Unsupported("identity root"))?;
+    let result = write_arena(scope, &sink.nodes, root, writer);
+    let native_allocation =
+        scope.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
+    if !scope.has_admission_or_allocation_refusal() && !native_allocation {
+        scope.poll()?;
+    }
+    if let Some(error) = scope.refused.borrow_mut().take() {
+        return Err(error);
+    }
+    result.map_err(|error| match error {
+        Error::Limit(_) | Error::Allocation { .. } => {
+            ModelKeyError::Encoding(EncodingRefusal::of(&error, scope.identity))
+        }
+        Error::ReservationDenied { .. } => ModelKeyError::Denied,
+        _ => ModelKeyError::Unsupported("canonical value"),
+    })
+}
+
 #[implements("FR-120-AC-4")]
 #[implements("FR-120-AC-42")]
 pub(crate) fn model_bytes(

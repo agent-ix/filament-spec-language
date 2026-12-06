@@ -33,6 +33,7 @@ use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
 pub(in crate::simulation) mod bounded;
+pub(crate) use bounded::write_value_into;
 mod projection;
 
 /// One JSON value in FR-181's typed canonical form, before it is written.
@@ -989,6 +990,21 @@ impl<'w, 's, S: Sink + ?Sized> Scratch<'w, 's, S> {
     }
 }
 
+/// Share the admitted stable ordering owner with borrowed protocol-key entries.
+pub(crate) fn sort_admitted<T, S: Sink + ?Sized>(
+    values: &mut [T],
+    comparison_work: impl Fn(&T, &T) -> usize,
+    compare: impl Fn(&T, &T) -> Ordering,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    let mut scratch = Scratch::admitted(writer);
+    let result = scratch.sorted(values, comparison_work, compare);
+    match scratch.refusal {
+        Some(error) => Err(error),
+        None => result.ok_or_else(|| unencodable("admitted ordering")),
+    }
+}
+
 fn map_order<S: Sink + ?Sized>(
     entries: &[(Enc, Enc)],
     orders: &mut Orders,
@@ -1713,6 +1729,14 @@ impl Encode for DeclarationRecord<'_> {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         projection::write_declaration(writer, *self)
     }
+}
+
+/// Write a borrowed reference with the existing reference projection.
+pub(crate) fn write_reference<S: Sink + ?Sized>(
+    source: &ObjectReference,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    projection::write_reference(source, writer)
 }
 
 /// Write `id` as FR-201's recursive record, outermost owner last, one loop
