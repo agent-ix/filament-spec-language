@@ -53,7 +53,10 @@ pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
     RecordedWarning, SmtCrossCheckTool,
 };
-pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
+pub use plugin::{
+    read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
+    ValueFault,
+};
 pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
     read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
@@ -1220,6 +1223,7 @@ impl UnavailabilityCause {
             | TemporalOutcome::Pending
             | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::FamilyIncomplete(_)
+            | TemporalOutcome::FamilyIncompleteShared(_)
             | TemporalOutcome::WindowLimitReached(_) => None,
         }
     }
