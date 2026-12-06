@@ -274,7 +274,7 @@ mod producer_validation {
         "FR-056-AC-30",
         "FR-512-AC-4",
         "FR-512-AC-7",
-        "FR-512-AC-15"
+        "FR-260-AC-6"
     )]
     #[test]
     fn duplicate_reader_identities_keep_the_second_member_and_all_reader_details() {
@@ -286,9 +286,30 @@ mod producer_validation {
             "amount",
             "ix://filament/native/Integer",
         );
-        let mut operation = query(json!([parameter.clone(), parameter]));
-        operation["frame"]["modifies"] =
+        let operation = query(json!([parameter.clone(), parameter]));
+        let mut with_bad_frame = operation.clone();
+        with_bad_frame["frame"]["modifies"] =
             json!(["ix://example/config-version/ConfigVersion/missingField"]);
+        let first = refused(&operations(vec![with_bad_frame]));
+        assert!(
+            matches!(&first.cause, ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+            if node == "ix://example/config-version/ConfigVersion/advance"
+                && member.to_string() == "Operation.frame.modifies[0]"),
+            "{first:?}"
+        );
+        let frame = first
+            .detail
+            .find("UNRESOLVED_FRAME_PATH")
+            .expect("first reader error");
+        let identity = first
+            .detail
+            .find("DUPLICATE_IDENTITY")
+            .expect("retained identity diagnostic");
+        let parameter = first
+            .detail
+            .find("DUPLICATE_PARAM")
+            .expect("retained parameter diagnostic");
+        assert!(frame < identity && identity < parameter, "{first:?}");
         for (document, node, path, parameter) in [
             (
                 duplicate_operation,
