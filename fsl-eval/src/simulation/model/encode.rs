@@ -85,6 +85,7 @@ impl Encode for Enc {
     /// [`Canonicalizer`]'s work list: a map nested through a map key costs
     /// no native frame either, and a map of one entry or none needs no key
     /// bytes at all.
+    #[implements("FR-120-AC-42")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         let limits = Limits::new(u64::MAX);
         let canonical = Canonicalizer::default();
