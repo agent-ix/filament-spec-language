@@ -244,6 +244,11 @@ pub enum ReplayRefusal {
     /// The request's output owner refused exact typed path comparison.
     #[error("runtime value path comparison refused: {0:?}")]
     RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
+    /// A checked value copy could not be materialized under its request owner.
+    #[error("value materialization refused: {0:?}")]
+    ValueMaterialization(
+        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
+    ),
     /// The protocol witness cause codec refused while reading or retaining its typed payload.
     #[error(transparent)]
     WitnessCodec(#[from] crate::CauseCodecError),
@@ -841,6 +846,9 @@ impl ReplayRefusal {
             Self::OutputAdmission(failure) | Self::CertificateRetention { failure, .. } => {
                 Some(failure)
             }
+            Self::ValueMaterialization(filament_exact::ValueFundingError::Policy(failure)) => {
+                Some(failure)
+            }
             Self::WitnessCodec(error) => error.output_admission_failure(),
             _ => None,
         }
@@ -852,6 +860,9 @@ impl ReplayRefusal {
     pub fn native_allocation_requested(&self) -> Option<usize> {
         match self {
             Self::WitnessCodec(error) => error.native_allocation_requested(),
+            Self::ValueMaterialization(filament_exact::ValueFundingError::Allocation {
+                requested,
+            }) => Some(*requested),
             Self::Admission(failure) => failure.allocation_requested(),
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
                 .allocation_stop()
@@ -887,6 +898,7 @@ impl ReplayRefusal {
             Self::RuntimeValuePathComparison(failure) => {
                 runtime_value_path_comparison_catalog(failure).0
             }
+            Self::ValueMaterialization(failure) => value_materialization_catalog(failure).0,
             Self::WitnessCodec(error) => error.catalog().0,
             Self::CertificateRetention { failure, .. } => output_admission_catalog(failure).0,
             Self::OutputAdmission(failure) => output_admission_catalog(failure).0,
@@ -1157,6 +1169,7 @@ impl ReplayRefusal {
             Self::RuntimeValuePathComparison(failure) => {
                 Some(runtime_value_path_comparison_catalog(failure).1)
             }
+            Self::ValueMaterialization(failure) => Some(value_materialization_catalog(failure).1),
             Self::WitnessCodec(error) => Some(error.catalog().1),
             Self::CertificateRetention { failure, .. } => Some(output_admission_catalog(failure).1),
             Self::OutputAdmission(failure) => Some(output_admission_catalog(failure).1),
@@ -1295,19 +1308,27 @@ fn runtime_value_path_comparison_catalog(
 
     match failure {
         CompareFailure::Admission(failure) => output_admission_catalog(failure),
-        CompareFailure::ValueFunding(failure) => match failure {
-            filament_exact::ValueFundingError::Policy(failure) => output_admission_catalog(failure),
-            filament_exact::ValueFundingError::Allocation { .. } => {
-                replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation)
-            }
-            filament_exact::ValueFundingError::Capacity { .. } => replay_materialization_catalog(
-                ReplayMaterializationFailure::ReservationSizeOverflow,
-            ),
-        },
+        CompareFailure::ValueFunding(failure) => value_materialization_catalog(failure),
         CompareFailure::IncomparableMapKey => (Code::InvalidRuntimeInput, "invalid-value"),
         CompareFailure::InvalidStepRank => {
             (Code::RuntimeInvariant, "established-invariant-broken")
         }
+    }
+}
+
+fn value_materialization_catalog(
+    failure: &filament_exact::ValueFundingError<
+        fsl_foundation::budget::OutputAdmissionFailure,
+    >,
+) -> (Code, &'static str) {
+    match failure {
+        filament_exact::ValueFundingError::Policy(failure) => output_admission_catalog(failure),
+        filament_exact::ValueFundingError::Allocation { .. } => {
+            replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation)
+        }
+        filament_exact::ValueFundingError::Capacity { .. } => replay_materialization_catalog(
+            ReplayMaterializationFailure::ReservationSizeOverflow,
+        ),
     }
 }
 
