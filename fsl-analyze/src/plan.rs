@@ -547,6 +547,7 @@ fn claim(package: &CheckedPackage, node: &VerificationPlanNode) -> Option<Occurr
         })
 }
 
+#[implements("FSpec-FR-192-AC-4")]
 fn status(record: &TerminalRecord) -> PlanStatus {
     let mut value = record.value();
     loop {
