@@ -161,6 +161,7 @@ pub fn run_package_snapshots(
     Ok(report)
 }
 
+#[implements("FR-330-AC-3", "FR-350-AC-35")]
 fn evaluate_snapshots(
     request: &PackageSnapshotRequest<'_, '_>,
 ) -> Result<ClauseRunReport, PackageSelectionNotRead> {

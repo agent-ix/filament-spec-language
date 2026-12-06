@@ -1120,6 +1120,7 @@ pub(crate) fn complete_population_over_failure(
 }
 
 /// The complete-population rule over the source or package route's typed resolution.
+#[implements("FR-350-AC-35")]
 pub(crate) fn complete_population_over_failure_from_resolution(
     resolved: Result<filament_exact::ObjectReference, OverMiss>,
     over: &OverObject,
