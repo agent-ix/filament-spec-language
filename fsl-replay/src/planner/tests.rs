@@ -1088,8 +1088,8 @@ fn retained_uncertified_proof_serializes_the_original_basis_and_certification() 
             "cause",
             json!({
                 "type": "proof-not-certified",
-                "basis": {"BoundedComplete": {"depth": 7}},
-                "certification": "Trusted",
+                "basis": {"type": "bounded-complete", "depth": 7},
+                "certification": "trusted",
             })
         )
     );
