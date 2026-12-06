@@ -451,7 +451,7 @@ impl<'a> ClauseState<'a> {
     /// resolve, then the stream's verdict with its counterexample and, for a
     /// violation, its decisive record.
     #[implements("FR-350-AC-35")]
-    pub(super) fn snapshot_finite_report(&self, meter: &mut Meter) -> ClauseRunReport {
+    pub(super) fn snapshot_finite_report(&mut self, meter: &mut Meter) -> ClauseRunReport {
         let finish = |disposition: ClauseDisposition, meter: &Meter| ClauseRunReport {
             binding: None,
             basis: match &disposition {
@@ -487,7 +487,7 @@ impl<'a> ClauseState<'a> {
                 );
             }
         };
-        let result = match (&self.exhausted, &self.stream) {
+        let result = match (&self.exhausted, &mut self.stream) {
             (Some(incomplete), _) => Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(
                 fsl_eval::temporal::TemporalOutcome::Incomplete(incomplete.clone()),
             )),

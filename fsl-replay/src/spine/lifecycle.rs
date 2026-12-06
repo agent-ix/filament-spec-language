@@ -441,7 +441,8 @@ fn limit_of_leaf(
             _ => None,
         },
         CompileRefusal::Limit(limit) => Some(limit.clone()),
-        CompileRefusal::UnitList(_)
+        CompileRefusal::CheckerRefusalCustody { .. }
+        | CompileRefusal::UnitList(_)
         | CompileRefusal::SourceDiagnostics { .. }
         | CompileRefusal::Forms { .. }
         | CompileRefusal::OperationClause { .. }
@@ -2866,7 +2867,22 @@ fn package_with_temporal_selections_impl(
                 }
                 fsl_package::ProtocolEmissionAggregate::Refused { primary } => {
                     let refusal = checked.protocol_failure.as_ref().map_or_else(
-                        || Box::new(check_failure([(primary.clone(), None)])),
+                        || {
+                            Box::new(check_failure(
+                                checked
+                                    .package
+                                    .graph()
+                                    .protocol_refusals()
+                                    .iter()
+                                    .flat_map(|refused| {
+                                        checked
+                                            .package
+                                            .graph()
+                                            .retained_protocol_refusals(&refused.declaration)
+                                    })
+                                    .map(|refusal| (refusal, None)),
+                            ))
+                        },
                         |failure| Box::new(failure.to_refusal()),
                     );
                     return Err(StageError::with_protocol_results(refusal, results));
@@ -4511,7 +4527,7 @@ impl<'a> Resolution<'a> {
             .clocks
             .filter(|_| self.temporal_selections_for(&frame.raw).is_empty());
         let mut source_use = pkg::UseEmissionBudget::new(limits.package.emit(), cancel);
-        let graph = charged(cancel, &mut self.work.s3, || {
+        let graph = match charged(cancel, &mut self.work.s3, || {
             source_use.check_source(
                 declarations,
                 self.check_mode,
@@ -4519,49 +4535,56 @@ impl<'a> Resolution<'a> {
                 &S6aRewardEvaluator,
                 frame.raw == self.continuation_source,
             )
-        })
-        .map_err(|failure| {
-            let refusals = match failure {
-                fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
-                fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
-                    return emit_refusal(pkg::UseEmissionBudget::source_refusal(refusal))
+        }) {
+            Ok(graph) => graph,
+            Err(failure) => {
+                let refusals = match failure {
+                    fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => refusals,
+                    fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
+                        return Err(emit_refusal(pkg::UseEmissionBudget::source_refusal(
+                            refusal,
+                        )))
+                    }
+                };
+                let refusals = pending.report(refusals);
+                if let Some(clocks) = by_name_clocks {
+                    if let Some(refusal) = refusals.iter().find_map(|refusal| {
+                        super::clocks::check_clock_refusal(clocks, refusal, &regions)
+                    }) {
+                        return refusal;
+                    }
                 }
-            };
-            let refusals = pending.report(refusals);
-            if let Some(clocks) = by_name_clocks {
-                if let Some(refusal) = refusals.iter().find_map(|refusal| {
-                    super::clocks::check_clock_refusal(clocks, refusal, &regions)
-                }) {
-                    return refusal;
+                let mut refusals = refusals;
+                let region = refusals.first().and_then(|refusal| match &*refusal.cause {
+                    CheckCause::EmptyPackage { .. } => {
+                        frame.source_units.first().and_then(|unit| {
+                            region(unit.source().reference(), language_header_span(unit))
+                        })
+                    }
+                    _ => regions
+                        .refusal_region(refusal)
+                        .or_else(|| match &*refusal.cause {
+                            CheckCause::MissingName(name)
+                                if frame.execution_points.contains_key(name) =>
+                            {
+                                SourceRegion::new(frame.raw.clone(), 0, 0).ok()
+                            }
+                            _ => None,
+                        }),
+                });
+                name_operand(&mut refusals, region.as_ref(), &frame.source_units);
+                let mut refusal_regions: Vec<_> = refusals
+                    .iter()
+                    .map(|refusal| regions.refusal_region(refusal))
+                    .collect();
+                if let Some(first_region) = refusal_regions.first_mut() {
+                    *first_region = region.clone();
                 }
+                return Err(Box::new(check_failure(
+                    refusals.into_iter().zip(refusal_regions),
+                )));
             }
-            let mut refusals = refusals;
-            let region = refusals.first().and_then(|refusal| match &*refusal.cause {
-                CheckCause::EmptyPackage { .. } => frame
-                    .source_units
-                    .first()
-                    .and_then(|unit| region(unit.source().reference(), language_header_span(unit))),
-                _ => regions
-                    .refusal_region(refusal)
-                    .or_else(|| match &*refusal.cause {
-                        CheckCause::MissingName(name)
-                            if frame.execution_points.contains_key(name) =>
-                        {
-                            SourceRegion::new(frame.raw.clone(), 0, 0).ok()
-                        }
-                        _ => None,
-                    }),
-            });
-            name_operand(&mut refusals, region.as_ref(), &frame.source_units);
-            let mut refusal_regions: Vec<_> = refusals
-                .iter()
-                .map(|refusal| regions.refusal_region(refusal))
-                .collect();
-            if let Some(first_region) = refusal_regions.first_mut() {
-                *first_region = region.clone();
-            }
-            Box::new(check_failure(refusals.into_iter().zip(refusal_regions)))
-        })?;
+        };
         // The protocol continuation check keeps a refused state clause on the
         // graph instead of failing: report it the same way (FR-302).
         let graph = if graph.unit_refusals().is_empty() {

@@ -1104,7 +1104,7 @@ impl<'a> ClauseState<'a> {
             absent: Vec::new(),
         });
         let report = self.streamed_report(
-            stream.as_ref(),
+            stream.as_mut(),
             stop.as_ref(),
             exhausted.as_ref(),
             &mut meter,
@@ -1148,12 +1148,12 @@ impl<'a> ClauseState<'a> {
     /// FR-330's report over the positions seen, from the stream's outcome.
     fn streamed_report(
         &self,
-        stream: Option<&ClauseStream>,
+        mut stream: Option<&mut ClauseStream>,
         stop: Option<&(u64, Value)>,
         exhausted: Option<&filament_exact::Incomplete>,
         meter: &mut Meter,
     ) -> ClauseRunReport {
-        let result = match (exhausted, stream) {
+        let result = match (exhausted, stream.as_deref_mut()) {
             (Some(incomplete), _) => Ok(TemporalOutcomeView::Owned(TemporalOutcome::Incomplete(
                 incomplete.clone(),
             ))),
@@ -1165,7 +1165,7 @@ impl<'a> ClauseState<'a> {
         let read = stop
             .map(|(index, sample)| read_sample_stop(self.package, self.node, sample, *index, meter))
             .unwrap_or_default();
-        let inactive = stream.is_some_and(ClauseStream::inactive)
+        let inactive = stream.as_deref().is_some_and(ClauseStream::inactive)
             && matches!(
                 result,
                 Ok(TemporalOutcomeView::Owned(TemporalOutcome::Holds))
@@ -1359,8 +1359,8 @@ impl<'a> ClauseState<'a> {
 
     /// FR-330-AC-17's report over the positions seen, from the trace-subject
     /// stream's outcome.
-    fn subject_stream_report(&self, meter: &mut Meter) -> ClauseRunReport {
-        let result = match (&self.exhausted, &self.stream) {
+    fn subject_stream_report(&mut self, meter: &mut Meter) -> ClauseRunReport {
+        let result = match (&self.exhausted, &mut self.stream) {
             (Some(incomplete), _) => Ok(TemporalOutcomeView::Owned(TemporalOutcome::Incomplete(
                 incomplete.clone(),
             ))),
@@ -2741,7 +2741,7 @@ impl<'a> ClauseState<'a> {
             }
             cancelled(cancel)?;
             state.report = Arc::new(state.streamed_report(
-                Some(&stream),
+                Some(&mut stream),
                 state.stop.as_ref(),
                 None,
                 &mut meter,

@@ -117,6 +117,7 @@ impl CompileRefusal {
     /// `runtime_invariant` cause, as [`Self::code`] does.
     pub fn causes(&self) -> Vec<RefusalCause> {
         match self {
+            Self::CheckerRefusalCustody { .. } => vec![RefusalCause::new(self.code(), None)],
             Self::UnitList(refusal) => vec![RefusalCause::new(refusal.code(), refusal.cause())],
             Self::Source(diagnostic) => {
                 vec![
@@ -466,7 +467,8 @@ fn group(refusal: &CompileRefusal) -> Group {
             UnitIntakeCause::Limit(_) => Group::IntakeBudget,
             UnitIntakeCause::Refused(_) | UnitIntakeCause::Invariant => Group::Setup,
         },
-        CompileRefusal::Profile { .. }
+        CompileRefusal::CheckerRefusalCustody { .. }
+        | CompileRefusal::Profile { .. }
         | CompileRefusal::Extension(_)
         | CompileRefusal::UnitList(_)
         | CompileRefusal::DependencyInput(_)
