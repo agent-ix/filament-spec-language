@@ -1037,6 +1037,7 @@ fn declare(
 }
 
 #[implements("FSpec-FR-491-AC-9")]
+#[implements("FSpec-FR-492-AC-2")]
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn admit_parsed(
@@ -1356,6 +1357,7 @@ fn admit_limits(top: &Map<String, Value>) -> Result<Option<u64>, Fault> {
     count(require(members, "max_work", "/limits")?, "/limits/max_work").map(Some)
 }
 
+#[implements("FSpec-FR-492-AC-2")]
 fn admit_slot_keys(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), Fault> {
     for (index, (slot, derived)) in slots.iter().zip(&declaration.slots).enumerate() {
         admit_slot_key(index, slot, derived)?;
@@ -1363,6 +1365,7 @@ fn admit_slot_keys(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<
     admit_slot_count(declaration, slots)
 }
 
+#[implements("FSpec-FR-492-AC-2")]
 fn admit_slot_key(index: usize, slot: &Value, derived: &DerivedSlot) -> Result<(), Fault> {
     let pointer = format!("/slots/{index}");
     let members = object(slot, &pointer)?;
@@ -1383,6 +1386,7 @@ fn admit_slot_key(index: usize, slot: &Value, derived: &DerivedSlot) -> Result<(
     Ok(())
 }
 
+#[implements("FSpec-FR-492-AC-2")]
 fn admit_slot_count(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), Fault> {
     match slots.len().cmp(&declaration.slots.len()) {
         std::cmp::Ordering::Less => Err(Fault::invalid(format!("/slots/{}", slots.len()))),
@@ -2206,6 +2210,7 @@ fn held_scope<'a>(
 /// resolve in it.
 #[implements("FR-530-AC-8", "FR-530-AC-10")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+#[implements("FSpec-FR-492-AC-2")]
 fn resolve_held_slots(
     scope: &HeldScope<'_>,
     declaration: &PlannerDeclaration,
@@ -3039,6 +3044,7 @@ mod held_slot_tests {
     /// FR-492 "Admission" 3: a foreign identity in an earlier slot is the
     /// first defect, ahead of a later slot's wrong identity.
     #[trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
+    #[trace("FSpec-FR-492-AC-2")]
     #[test]
     fn the_first_differing_slot_is_named() {
         let (declaration, graphs) = (declaration(), graphs());
