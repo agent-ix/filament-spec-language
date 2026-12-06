@@ -101,6 +101,7 @@ impl TemporalOutcome {
     ///
     /// # Errors
     /// Returns the original owned outcome and exact admission refusal before allocation.
+    #[implements("FSpec-FR-331-AC-87")]
     #[allow(
         clippy::result_large_err,
         reason = "Admission denial returns the original native outcome without allocation"

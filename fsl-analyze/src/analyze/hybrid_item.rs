@@ -402,6 +402,7 @@ fn emitted_bytes(package: &CheckedPackage, spelling: Spelling<'_>) -> Option<Vec
 /// A process provider's `proved` word without an accepted certificate is
 /// `trusted`, not the first-party `uncertified` (FR-290, FSpec FR-331
 /// "Certification"); a `certified` proof stays so.
+#[implements("FR-290-AC-18")]
 fn plugin_trust(value: TerminalValue) -> Result<TerminalValue, TerminalValue> {
     if matches!(&value, TerminalValue::Shared(_))
         && matches!(
