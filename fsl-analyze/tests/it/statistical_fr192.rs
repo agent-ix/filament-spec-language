@@ -175,14 +175,6 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             result_units: u64::MAX,
             projection_bytes: u64::MAX,
         };
-        let record = fsl_replay::statistical::settle_statistical(
-            &outcome,
-            fsl_replay::statistical::SubjectLimits {
-                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 },
-                meter: &meter,
-            },
-        )
-        .expect("the fixture native construction succeeds");
         let StatisticalOutcome::Stopped {
             stop:
                 StatisticalStop::PreflightLimit {
@@ -192,13 +184,21 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
                 },
             partial,
             ..
-        } = outcome
+        } = &outcome
         else {
             panic!("fixed-N preflight stops exactly: {outcome:?}");
         };
-        assert_eq!(required, Integer::from(expected_count));
+        assert_eq!(*required, Integer::from(expected_count));
         assert_eq!((partial.samples, partial.draws), (0, 0));
         assert_eq!(probe.calls, 0);
+        let record = fsl_replay::statistical::settle_statistical(
+            outcome,
+            fsl_replay::statistical::SubjectLimits {
+                expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 },
+                meter: &meter,
+            },
+        )
+        .expect("the fixture native construction succeeds");
         assert_eq!(
             StatisticalLimit::MaxSamples.setting(),
             "statistical.max_samples"
