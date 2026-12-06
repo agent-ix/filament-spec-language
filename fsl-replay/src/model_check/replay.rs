@@ -83,8 +83,15 @@ mod task_product;
 mod timed;
 mod undefined;
 pub use native_wire::{
-    replay_model_wire, replay_protocol_wire, admit_native_protocol_charge, admit_recording_read_charge, clone_recording_read_json, materialize_recording_read_json, project_native_protocol_node_text, admit_native_protocol_json_ownership, project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned, with_native_protocol_prefix, CheckedItemSource,
+    admit_native_protocol_charge, admit_native_protocol_json_ownership,
+    admit_recording_read_charge, clone_recording_read_json, materialize_recording_read_json,
+    native_protocol_recording_root_matches, project_native_protocol_node_text,
+    project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
+    replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
     NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+};
+pub(crate) use native_wire::{
+    project_native_protocol_effective_text, project_native_protocol_recording_witness,
 };
 pub use task_product::replay_task_product_counterexample;
 
@@ -1565,7 +1572,6 @@ fn replay_model_trace_from_package_with_target(
                 &subject.universes,
             );
             validate_model_subject_selection(target, &read)?;
-
         }
         refuse_model_alphabet_for_a_task_item(names_package_task_product_item(
             &bare,
@@ -1851,7 +1857,6 @@ fn replay_model_trace_with_target(
                 let clause = resolve_item(
                     envelope.clause_node(),
                     envelope.occurrence_key(),
-
                     envelope.family_payload(),
                     package.0,
                     DerivedAnchors::Model,

@@ -89,14 +89,36 @@ pub(crate) fn universe_from_text(text: &str) -> Option<UniverseId> {
     node_from_text(text).map(UniverseId::new)
 }
 
+/// The existing effective-id field table, borrowing primitive text only. Its
+/// depth does not depend on the declaration chain and it invokes no ID serializer.
+pub(crate) struct EffectiveText<'a>(pub(crate) &'a EffectiveId);
+impl serde::Serialize for EffectiveText<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        struct Original<'a>(&'a OriginalDeclarationKey);
+        impl serde::Serialize for Original<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("node", self.0.node())?;
+                map.serialize_entry("package", self.0.package())?;
+                map.end()
+            }
+        }
+        let chain = self.0.owner_chain();
+        let mut sequence = serializer.serialize_seq(Some(chain.len()))?;
+        for original in chain {
+            sequence.serialize_element(&Original(original))?;
+        }
+        sequence.end()
+    }
+}
+impl filament_canonical::FixedShape for EffectiveText<'_> {
+    const DEPTH: usize = 2;
+}
+
 /// An effective declaration identity: its owner chain, root type first.
 pub(crate) fn effective_text(id: &EffectiveId) -> Option<String> {
-    let chain: Vec<Value> = id
-        .owner_chain()
-        .iter()
-        .map(|original| json!({ "package": original.package(), "node": original.node() }))
-        .collect();
-    written(Value::Array(chain))
+    serde_json::to_string(&EffectiveText(id)).ok()
 }
 
 /// The effective declaration identity `text` spells.

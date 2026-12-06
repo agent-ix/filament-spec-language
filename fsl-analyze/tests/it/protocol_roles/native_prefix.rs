@@ -1918,3 +1918,155 @@ fn native_prefix_node_text_source_package_roundtrip_and_original_first_denial() 
         );
     }
 }
+
+#[test]
+#[trace("FR-896-AC-12", "FR-895-AC-58")]
+fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
+    use fsl_replay::protocol_analysis::{AssessedRoot, AssessedRootDraft};
+    with_source_and_genuine_package_native(
+        |source, source_budget, package, package_budget, cancel, world, key| {
+            let reference = source
+                .model()
+                .reference_model()
+                .object_reference(&crate::fill::key("Cell"), "c")
+                .expect("actual original model member");
+            let checked_keys = world
+                .checked
+                .graph()
+                .protocol_node_keys("R")
+                .expect("original checked control keys");
+            let source_key = checked_keys
+                .nodes
+                .values()
+                .find(|candidate| *candidate == key)
+                .expect("actual package key belongs to the checked protocol");
+            let expected_node =
+                serde_json::to_string(&fsl_foundation::node_wire::NodeId(source_key.clone()))
+                    .expect("existing original structural node codec");
+            for (system, allowance) in [(source, source_budget), (package, package_budget)] {
+                let locus = NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(11),
+                    form: "recording-caller-root-witness",
+                };
+                assert!(fsl_replay::native_protocol_recording_root_matches(
+                    system, allowance, cancel, &reference, locus
+                )
+                .unwrap());
+                let mut original_node = None;
+                for observed in &world.initial {
+                    // This is actual caller input authoring from the existing
+                    // fixture's declared snapshot; it grants no native coverage.
+                    let draft = AssessedRootDraft {
+                        observation: Some(fsl_replay::ObservationIdentity {
+                            authority: observed.authority.clone(),
+                            identity: observed.identity.clone(),
+                        }),
+                        object: Some(reference.clone()),
+                    };
+                    let expected_path = fsl_replay::RuntimeValuePath {
+                        observation: draft
+                            .observation
+                            .clone()
+                            .expect("authored caller observation"),
+                        subject: fsl_replay::ValuePathSubject::Object(reference.clone()),
+                        steps: Vec::new(),
+                    };
+                    for position in [Some(1), None] {
+                        // Optional position is a representation check; eligibility
+                        // for closed absence belongs to the native assessment.
+                        let owned = draft
+                            .recording_copy_funded(system, allowance, cancel, locus)
+                            .unwrap();
+                        let record = AssessedRoot::new(Some(owned))
+                            .unwrap()
+                            .recording_record_funded(
+                                key, position, system, allowance, cancel, locus,
+                            )
+                            .unwrap();
+                        let wire = record
+                            .recording_wire_funded(system, allowance, cancel, locus)
+                            .unwrap();
+                        assert_eq!(
+                            wire["value_path"],
+                            fsl_replay::runtime_value_path_json(&expected_path)
+                        );
+                        if position.is_some() {
+                            assert_eq!(wire["trace_position"], "1");
+                        } else {
+                            assert!(wire.get("trace_position").is_none());
+                        }
+                        assert_eq!(wire["deciding_element"], expected_node);
+                        if let Some(node) = &original_node {
+                            assert_eq!(wire["deciding_element"], *node);
+                        }
+                        original_node = Some(wire["deciding_element"].clone());
+                        assert_eq!(record.value_path, expected_path);
+                        assert_eq!(
+                            record.deciding_element,
+                            fsl_replay::DecidingElement::Protocol(expected_node.clone())
+                        );
+                    }
+                }
+            }
+        },
+    );
+}
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-58")]
+fn recording_root_witness_codec_stops_on_original_denial_before_later_cancel() {
+    use fsl_replay::protocol_analysis::AssessedRootDraft;
+    for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+        with_source_and_genuine_package_native(
+            |source, source_budget, package, package_budget, cancel, world, _| {
+                let reference = source
+                    .model()
+                    .reference_model()
+                    .object_reference(&crate::fill::key("Cell"), "c")
+                    .unwrap();
+                let observed = &world.initial[0];
+                let draft = AssessedRootDraft {
+                    observation: Some(fsl_replay::ObservationIdentity {
+                        authority: observed.authority.clone(),
+                        identity: observed.identity.clone(),
+                    }),
+                    object: Some(reference),
+                };
+                let locus = NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(11),
+                    form: "recording-caller-root-witness",
+                };
+                let cases = [(source, source_budget), (package, package_budget)];
+                let mut errors = Vec::new();
+                for (system, allowance) in cases {
+                    let mut ledger = allowance.0.lock().unwrap();
+                    let consumed = ledger.consumed();
+                    let remaining = match kind {
+                        NativeJoinChargeKind::Work => WORK - consumed.work,
+                        NativeJoinChargeKind::Storage => STORAGE - consumed.storage,
+                    };
+                    ledger
+                        .accounted_charge(kind, u128::from(remaining), locus)
+                        .unwrap();
+                    drop(ledger);
+                    let error = draft
+                        .recording_copy_funded(system, allowance, cancel, locus)
+                        .unwrap_err();
+                    assert!(
+                        matches!(&error,NativeProtocolPrefixRefusal::Budget{denied,locus:Some(actual),..} if denied.kind==kind && *actual==locus)
+                    );
+                    errors.push(error);
+                }
+                cancel.cancel(CancelCause::Deadline);
+                for ((system, allowance), expected) in cases.into_iter().zip(errors) {
+                    assert_eq!(
+                        draft
+                            .recording_copy_funded(system, allowance, cancel, locus)
+                            .unwrap_err(),
+                        expected
+                    );
+                }
+            },
+        );
+    }
+}

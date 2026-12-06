@@ -466,8 +466,12 @@ pub use model_check::refinement_settle::{
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
 pub use model_check::replay::{
-    admit_native_protocol_charge, admit_recording_read_charge, clone_recording_read_json, materialize_recording_read_json, project_native_protocol_node_text, admit_native_protocol_json_ownership, project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned, replay_checked_source_model_trace, replay_model_subject,
-    replay_model_subject_from_package, replay_model_trace, replay_model_trace_from_package,
+    admit_native_protocol_charge, admit_native_protocol_json_ownership,
+    admit_recording_read_charge, clone_recording_read_json, materialize_recording_read_json,
+    native_protocol_recording_root_matches, project_native_protocol_node_text,
+    project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
+    replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
+    replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,

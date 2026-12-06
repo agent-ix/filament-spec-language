@@ -2116,3 +2116,87 @@ pub fn project_native_protocol_node_text<M: MemoryModel>(
     scope.poll()?;
     Ok(text)
 }
+/// Fund the existing effective-declaration text owner, using its audited plain
+/// node/package field table rather than a foreign structural-ID serializer.
+pub(crate) fn project_native_protocol_effective_text<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    effective: &filament_exact::EffectiveId,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<String, NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    let bytes = scope.encoded(|writer| {
+        filament_canonical::Encode::encode_into(&crate::id_text::EffectiveText(effective), writer)
+    })?;
+    scope.work(bytes.len())?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        NativeProtocolPrefixRefusal::Fault("the original effective-id writer emits UTF8")
+    })?;
+    scope.poll()?;
+    Ok(text)
+}
+/// Original protocol witness projection using its existing typed field owner.
+/// This only owns wire data; recording coverage and closed absence remain with
+/// the actual native assessment and original-session validator.
+pub(crate) fn project_native_protocol_recording_witness<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    record: &crate::SeparatingWitnessRecord,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<Json, NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    let wire = crate::result::ProtocolWitnessWire::recording_funded(
+        record, system, original, cancel, locus,
+    )?;
+    let bytes = scope.encoded(|writer| wire.encode_recording_into(writer))?;
+    scope.key(crate::reference_codec::written_native_json_with_budget(
+        &bytes,
+        &mut NativeProtocolPrefixModelBudget(&scope),
+        &actual_cancel,
+    ))
+}
+
+/// Resolve the caller's actual object-reference triple against this original
+/// model. The result is membership only, not occurrence or lifecycle authority.
+pub fn native_protocol_recording_root_matches<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    original: &ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    reference: &filament_exact::ObjectReference,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<bool, NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_native_protocol_owner(system, original, cancel)?;
+    let scope = NativeProtocolPrefixScope {
+        original,
+        cancel: &actual_cancel,
+        position: std::cell::Cell::new(0),
+        form: std::cell::Cell::new(locus.form),
+        source: locus.source,
+        refused: std::cell::RefCell::new(None),
+    };
+    scope.work(0)?;
+    scope.key(system.model().recording_root_reference_with_budget(
+        reference,
+        original.1,
+        &mut NativeProtocolPrefixModelBudget(&scope),
+        &actual_cancel,
+    ))
+}
