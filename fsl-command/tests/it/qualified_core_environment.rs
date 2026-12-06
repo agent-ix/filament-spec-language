@@ -189,11 +189,17 @@ fn replay_outcome() -> JsonValue {
         )],
         documents: Vec::new(),
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: wire.accounting_limits.projection_bytes,
+        },
+    );
     let replayed = fsl_replay::replay(wire, &ModelPackageInput::new(), ReplayLimits::default())
         .expect("the fixture counterexample replays");
     serde_json::from_str(
         &replayed
-            .to_function_json()
+            .to_function_json(Some(&mut output_owner))
             .expect("the replay result serializes"),
     )
     .expect("the replay result is JSON")
