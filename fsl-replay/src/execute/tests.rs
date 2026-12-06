@@ -890,7 +890,7 @@ fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -
     refusal
 }
 
-fn recompile_wire(wire: ReplayRequestWire) -> Result<super::Recompiled, ReplayRefusal> {
+fn recompile_wire(wire: ReplayRequestWire) -> Result<(), ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
     let replay_limits = ReplayLimits::default();
     let request =
@@ -900,7 +900,7 @@ fn recompile_wire(wire: ReplayRequestWire) -> Result<super::Recompiled, ReplayRe
         request.accounting_limits(),
         replay_limits,
     )?;
-    super::recompile(&request, &packages, &caller)
+    super::recompile(&request, &packages, &caller).map(|_| ())
 }
 
 fn assert_public_replay_refuses_before_parse(

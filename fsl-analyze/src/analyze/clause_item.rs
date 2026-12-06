@@ -2103,7 +2103,14 @@ mod tests {
     /// Read the actual package produced at Source replay's emission seam. An
     /// untimed replay outcome alone cannot detect a substituted clock authority.
     #[trace("TC-2958", "FR-517-AC-33")]
-    #[trace("TC-185", "FR-071-AC-33", "FSpec-FR-323-AC-50", "FSpec-FR-207-AC-13")]
+    #[trace(
+        "TC-185",
+        "FR-071-AC-33",
+        "FSpec-FR-323-AC-50",
+        "FSpec-FR-207-AC-13",
+        "FSpec-FR-323-AC-51",
+        "FSpec-FR-207-AC-14"
+    )]
     #[test]
     fn replay_wire_preserves_invocation_and_supplied_await_clock_authority() {
         use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
@@ -2244,6 +2251,10 @@ protocol Flow using p over (input: M::Widget) on origin {
         .expect("the Source replay request emits its actual package");
         assert_eq!(wire.invocation.as_ref(), Some(&invocation));
         assert_eq!(wire.source_invocation.as_ref(), Some(&invocation));
+        assert!(
+            wire.observation.is_none(),
+            "analyze cannot derive source observation from the invocation reference"
+        );
         let bytes = wire.package.bytes();
         let admitted = fsl_package::admit_checked_package(
             bytes,
