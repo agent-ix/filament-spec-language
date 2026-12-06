@@ -59,6 +59,14 @@ fn temporal_provider_run(
     name: &str,
     verdict: fsl_analyze::provider::ProviderVerdict,
 ) -> (crate::analyze_cli_support::Run, Vec<serde_json::Value>) {
+    temporal_provider_run_with_selection(name, verdict, json!({}))
+}
+
+fn temporal_provider_run_with_selection(
+    name: &str,
+    verdict: fsl_analyze::provider::ProviderVerdict,
+    overrides: serde_json::Value,
+) -> (crate::analyze_cli_support::Run, Vec<serde_json::Value>) {
     let ws = Workspace::new(name);
     let request = counter_request(
         &ws,
@@ -87,6 +95,9 @@ fn temporal_provider_run(
     let mut native: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&request).expect("the actual native request"))
             .expect("native request JSON");
+    for (key, value) in overrides.as_object().expect("item overrides") {
+        native["request"]["items"][1][key] = value.clone();
+    }
     native["request"]["documents"]
         .as_array_mut()
         .expect("documents")
@@ -104,7 +115,9 @@ fn temporal_provider_run(
             ..fsl_route::ManifestMembers::default()
         },
     )
-    .expect("the unbounded temporal descriptor");
+    .expect("the unbounded temporal descriptor")
+    .with_option_values("method", ["external-only".to_owned()])
+    .with_reductions([fsl_foundation::ReductionKind::PartialOrder]);
     let seen = Arc::new(Mutex::new(Vec::new()));
     let engine = fsl_analyze::analyze::Engine::external(
         descriptor,
@@ -204,6 +217,62 @@ fn temporal_provider_keeps_declared_trust_and_never_accepts_an_unreplayed_assign
             assert!(item.get("counterexample").is_none(), "{item}");
         }
     }
+}
+
+#[test]
+#[trace("FR-968-AC-5")]
+fn temporal_provider_retains_the_native_option_filtered_candidates() {
+    let (run, sent) = temporal_provider_run_with_selection(
+        "temporal-provider-options",
+        fsl_analyze::provider::ProviderVerdict::Unknown,
+        json!({"backend":null,"options":{"method":"external-only"}}),
+    );
+    assert_eq!(
+        sent.len(),
+        1,
+        "actual option-selected dispatch: {}",
+        run.document()
+    );
+    let sent_item = &sent[0]["items"][0];
+    assert_eq!(
+        sent_item["candidates"],
+        json!({"type":"set","backends":[PROVIDER]})
+    );
+    assert_eq!(sent_item["options"], json!({"method":"external-only"}));
+    assert!(
+        sent_item.get("backend").is_none(),
+        "the request was unnamed"
+    );
+    assert_eq!(run.item(1)["record"]["backend"], PROVIDER);
+}
+
+#[test]
+#[trace("FR-968-AC-5")]
+fn temporal_provider_refuses_reductions_before_dispatch_instead_of_erasing_them() {
+    let (run, sent) = temporal_provider_run_with_selection(
+        "temporal-provider-reductions",
+        fsl_analyze::provider::ProviderVerdict::Proved,
+        json!({"reductions":{"partial_order":true}}),
+    );
+    assert!(
+        sent.is_empty(),
+        "no reduced obligation reaches the unreduced provider settlement"
+    );
+    let item = run.item(1);
+    assert_eq!(item["record"]["result"], "unsupported", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"], "unsupported_construct",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "not-yet-implemented",
+        "{item}"
+    );
+    assert_eq!(
+        item["request"]["reductions"]["partial_order"], true,
+        "the original admitted selection remains visible: {item}"
+    );
+    assert!(item.get("counterexample").is_none());
 }
 
 /// What the recording provider saw of the request it was given.

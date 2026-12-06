@@ -5447,7 +5447,7 @@ fn with_settlement<'a, R>(
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
     let subjects = echoes
         .iter()
-        .map(|(index, echo)| (*index, echo.subject.clone()))
+        .map(|(index, echo)| (*index, (echo.subject.clone(), echo.candidates.clone())))
         .collect();
     let required = echoes
         .iter()
@@ -6230,6 +6230,7 @@ fn negotiate_items(
                 claim_name,
                 request: echo,
                 subject,
+                candidates: candidates.clone(),
                 locus: fsl_replay::claim_locus_wire(&item.claim).ok(),
                 identity,
                 required: item.options.required,
@@ -6916,6 +6917,8 @@ struct Echo {
     request: Value,
     /// The original selection, retaining document labels before binding to populations.
     subject: SubjectSelection,
+    /// The effective candidate outcome used for native negotiation.
+    candidates: CandidateOutcome,
     /// The item's obligation identity (FSpec FR-412); `None` when no one
     /// domain package owns the claim. Statistical results publish it beside
     /// the verdict so FR-191 can reproduce identity across run settings.

@@ -990,7 +990,15 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
     /// Original native selections; absence never invents initial-state or universe labels.
-    pub(crate) subjects: Option<BTreeMap<RequestIndex, super::document::SubjectSelection>>,
+    pub(crate) subjects: Option<
+        BTreeMap<
+            RequestIndex,
+            (
+                super::document::SubjectSelection,
+                fsl_route::CandidateOutcome,
+            ),
+        >,
+    >,
     /// The original acquisition when document reduction admission needed it
     /// before negotiation; no reader or allowance is restarted for execution.
     pub(crate) source_read: Option<(
@@ -1397,7 +1405,10 @@ fn work<'a>(
     engines: &super::Engines,
     limits: &super::AnalyzeLimits,
     shared: Option<crate::provider::Shared<'a>>,
-    source_subject: Option<&super::document::SubjectSelection>,
+    source_subject: Option<&(
+        super::document::SubjectSelection,
+        fsl_route::CandidateOutcome,
+    )>,
 ) -> super::AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
     use super::AnalyzeItem;
@@ -1691,13 +1702,14 @@ fn work<'a>(
                             .is_some_and(|engine| engine.provider().is_some())
                     }) {
                         Some(backend) => match source_subject {
-                            Some(selected) => {
+                            Some((selected, candidates)) => {
                                 let routed = crate::provider::routed_temporal_item(
                                     package,
                                     engines.registrations(),
                                     item.request_index,
                                     &item.claim,
                                     item.backend.as_ref(),
+                                    candidates,
                                 )
                                 .map(|routed| {
                                     routed.with_options(item.options.backend_options.clone())

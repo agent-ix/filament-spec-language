@@ -486,6 +486,16 @@ impl<'a> TemporalTarget<'a> {
         if let Some(refusal) = subject.configuration_refusal() {
             return Err(refusal);
         }
+        if matches!(&item.form, Some(crate::analyze::ItemForm::Temporal(form))
+            if !form.reductions.is_empty() || form.pending_reductions.is_some())
+        {
+            // This boundary has no reduced temporal certificate/replay settlement.
+            // Refuse the selected obligation before dispatch rather than erase its reductions.
+            return Err(Refusal::Unsupported(CatalogCode::new(
+                "unsupported_construct",
+                "not-yet-implemented",
+            )));
+        }
         Ok(Self {
             subject,
             item,
@@ -1322,6 +1332,7 @@ pub(crate) fn routed_temporal_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
+    candidates: &CandidateOutcome,
 ) -> Option<RequirementItem> {
     let mut registry = Registry::new();
     for descriptor in registrations {
@@ -1330,7 +1341,7 @@ pub(crate) fn routed_temporal_item<'d>(
     fsl_route::request::items_from_requirements(package.graph().requirements(), &registry, named)
         .into_iter()
         .find(|item| item.occurrence() == claim && item.kind() == Capability::TemporalSatisfaction)
-        .map(|item| item.at_index(index))
+        .map(|item| RequirementItem::from_parts(item.at_index(index).parts(), candidates.clone()))
 }
 
 /// The FR-331 request item for an operation-contract claim, with candidates
