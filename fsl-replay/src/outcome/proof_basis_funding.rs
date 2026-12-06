@@ -9,6 +9,9 @@ use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug)]
 pub(super) enum FundedBasis {
     Native(ProofBasis),
