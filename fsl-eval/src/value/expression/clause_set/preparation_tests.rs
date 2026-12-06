@@ -41,7 +41,7 @@ fn fixture(run: impl FnOnce(&CheckedPackage, &[(QualifiedName, AdmittedObservati
         br#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 model M = "example/config-version";
-invariant AlphaFalse using v on M::ConfigVersion at current { false }
+invariant AlphaFalse using v on M::ConfigVersion at current { not true }
 invariant BetaTrue using v on M::ConfigVersion at current { true }
 "#,
         fsl_cst::Limits::default(),
