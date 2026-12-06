@@ -60,7 +60,7 @@ pub use warning_retention::{RecordWarnings, RetainedLoadBufferingWarning, Retain
 mod tool_failure;
 pub use cross_check::{
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
-    RecordedWarning, SmtCrossCheckTool,
+    RecordedWarning, RecordedWarningView, SmtCrossCheckTool,
 };
 pub use plugin::{
     read_plugin_cause_kind, FslOnlyCause, PluginInconclusiveRefused, PluginResultRefusal,
@@ -4740,7 +4740,7 @@ mod tests {
             )
         };
         let bare = source(vec![terminal(None)]);
-        let result = source(vec![terminal(Some(fields))]);
+        let result = source(vec![terminal(Some(Box::new(fields)))]);
         let measured = measured_encoded_bytes(&result, ReplayLimits::default())
             .expect("the fixture's diagnostic traversal is admitted");
         let expected_field_bytes = "field".len() + "Aλ".len();
@@ -6229,10 +6229,8 @@ mod tests {
         let b = read_backend_provider_envelope(&source_b, crate::ReplayLimits::default()).unwrap();
         let mut mixed = a;
         mixed.extend(b);
-        assert_eq!(
-            ProofResultEnvelope::to_source(&mixed),
-            Err(EnvelopeSourceRefusal::MixedSources)
-        );
+        assert!(matches!(ProofResultEnvelope::to_source(&mixed),
+            Err(EnvelopeSourceRefusal::MixedSources)));
     }
 
     #[test]
@@ -6619,12 +6617,8 @@ mod diagnostic_transport_tests {
                 cancelled.backend().map(|backend| backend.as_str().as_ptr()),
                 backend_pointer
             );
-            assert_eq!(
-                cancelled.value(),
-                &TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: CancelCause::Requested
-                })
-            );
+            assert!(matches!(cancelled.value().incomplete_cause(),
+                Some(IncompleteCause::Cancelled { source: CancelCause::Requested })));
             assert!(
                 cancelled.cross_check().is_none(),
                 "old proof evidence is cleared as on a fresh cancellation"
@@ -6650,12 +6644,10 @@ mod diagnostic_transport_tests {
                         load_pointer,
                         "endpoint storage also remains original"
                     );
-                    assert_eq!(
-                        cause.native_stop(),
-                        Some(&DiagnosticStop::Budget(
+                    assert!(matches!(cause.native_stop(),
+                        Some(DiagnosticStop::Budget(
                             fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline)
-                        ))
-                    );
+                        ))));
                     assert_eq!(*retained_usage, usage);
                 }
                 DiagnosticWarningStream::Complete { .. } => {
