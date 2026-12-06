@@ -784,7 +784,6 @@ enum BasisPreparation {
 }
 
 impl BasisPreparation {
-    #[implements("FSpec-FR-331-AC-87")]
     fn for_record(record: &TerminalRecord, owner: &mut fsl_foundation::budget::OutputAdmission)
         -> Result<Self, crate::CauseCodecError> {
         let owned = match record.value() {
@@ -1101,7 +1100,6 @@ impl ItemCause {
         Self::inconclusive_with_basis(cause, &mut BasisPreparation::Legacy)
     }
 
-    #[implements("FSpec-FR-331-AC-87")]
     fn inconclusive_with_basis(cause: &ReportedInconclusiveCause, preparation: &mut BasisPreparation) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {

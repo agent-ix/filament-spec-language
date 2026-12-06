@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical owned proof-basis projection under the originating output owner.
+//!
+//! QSL-3899 assigns this funding policy directly. No existing criterion has
+//! been mapped to it; FR-331-AC-87 instead specifies a semantic-incomplete
+//! diagnostic and is not a resource-funding criterion.
 
 use super::*;
 use crate::proof_result::{AppliedReduction, ExactBound, ExactEntry, ExactOrBounds, ExactRational};
 use filament_exact::{ObjectReference, ValueFundingRequest};
 use fsl_eval::simulation::{SampleProvenance, SymmetryClass};
 use fsl_foundation::budget::OutputAdmission;
-use ix_trace_rs::implements;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -39,7 +42,6 @@ impl Serialize for FundedBasis {
     }
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn work(owner: &mut OutputAdmission, count: usize) -> Result<(), crate::CauseCodecError> {
     owner
         .admit_work(
@@ -48,7 +50,6 @@ fn work(owner: &mut OutputAdmission, count: usize) -> Result<(), crate::CauseCod
         .map_err(crate::CauseCodecError::OutputAdmission)
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn storage(owner: &mut OutputAdmission, bytes: usize) -> Result<(), crate::CauseCodecError> {
     owner
         .admit_value_funding(ValueFundingRequest::InitializePayload {
@@ -60,7 +61,6 @@ fn storage(owner: &mut OutputAdmission, bytes: usize) -> Result<(), crate::Cause
         .map_err(crate::CauseCodecError::OutputAdmission)
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn text(source: &str, owner: &mut OutputAdmission) -> Result<String, crate::CauseCodecError> {
     work(
         owner,
@@ -80,7 +80,6 @@ fn text(source: &str, owner: &mut OutputAdmission) -> Result<String, crate::Caus
     Ok(copied)
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn vector<T, U>(
     source: &[T],
     owner: &mut OutputAdmission,
@@ -101,7 +100,6 @@ fn vector<T, U>(
     Ok(copied)
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn rational(
     source: &filament_exact::Rational,
     owner: &mut OutputAdmission,
@@ -112,7 +110,6 @@ fn rational(
     copied.map_err(crate::CauseCodecError::ProofBasisIntegerCopy)
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn exact(
     source: &ExactRational,
     owner: &mut OutputAdmission,
@@ -120,7 +117,6 @@ fn exact(
     rational(source.value(), owner).map(ExactRational::new)
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn bound(
     source: &ExactBound,
     owner: &mut OutputAdmission,
@@ -132,7 +128,6 @@ fn bound(
     }
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn reference(
     source: &ObjectReference,
     owner: &mut OutputAdmission,
@@ -147,7 +142,6 @@ fn reference(
         })
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn entry(
     source: &ExactEntry,
     owner: &mut OutputAdmission,
@@ -179,7 +173,6 @@ fn entry(
     })
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn symmetry(
     source: &SymmetryClass,
     owner: &mut OutputAdmission,
@@ -194,7 +187,6 @@ fn symmetry(
     })
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn reduction(
     source: &AppliedReduction,
     owner: &mut OutputAdmission,
@@ -221,7 +213,6 @@ fn reduction(
     })
 }
 
-#[implements("FSpec-FR-331-AC-87")]
 fn witness(
     source: &crate::model_check::state_graph::WitnessSource,
     owner: &mut OutputAdmission,
@@ -246,7 +237,6 @@ fn witness(
 
 /// Copy only the owned wire projection, admitting each operation beforehand.
 /// The original native proof and all its evidence remain borrowed and intact.
-#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn project(
     source: &ProofBasis,
     owner: &mut OutputAdmission,

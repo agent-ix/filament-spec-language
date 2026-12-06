@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admission order, original native custody and canonical proof-basis parity.
+//!
+//! These QSL-3899 controls have no confirmed criterion mapping. They must not
+//! inflate FR-331-AC-87's unrelated semantic-incomplete diagnostic evidence.
 
 use super::*;
 use crate::proof_result::{
@@ -8,7 +11,6 @@ use crate::proof_result::{
 use crate::{RequestIndex, TerminalRecord, TerminalValue};
 use filament_exact::{Integer, Rational};
 use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
-use ix_trace_rs::trace;
 
 fn owner(work_units: u64, output_bytes: u64) -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
@@ -71,7 +73,6 @@ fn original_basis(record: &TerminalRecord) -> &ProofBasis {
 }
 
 #[test]
-#[trace("FSpec-FR-331-AC-87")]
 fn basis_projection_zero_denial_precedes_copy_on_both_public_owned_routes() {
     for value in [
         TerminalValue::Proved {
@@ -110,7 +111,6 @@ fn basis_projection_zero_denial_precedes_copy_on_both_public_owned_routes() {
 }
 
 #[test]
-#[trace("FSpec-FR-331-AC-87")]
 fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
     let source = dynamic_basis();
     let identity = entries_pointer(&source);
@@ -145,7 +145,6 @@ fn basis_projection_exact_and_one_byte_short_preserve_original_and_same_wire() {
 }
 
 #[test]
-#[trace("FSpec-FR-331-AC-87")]
 fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensions() {
     use crate::model_check::state_graph::WitnessSource;
     let cases = [
@@ -266,7 +265,6 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
 }
 
 #[test]
-#[trace("FSpec-FR-331-AC-87")]
 fn basis_projection_existing_shared_source_does_not_copy_owned_basis() {
     let mut output = owner(1_000_000, 1_000_000);
     let (shared, sibling) = TerminalValue::Proved {
