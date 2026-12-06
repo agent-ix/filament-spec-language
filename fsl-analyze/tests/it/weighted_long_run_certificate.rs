@@ -585,7 +585,9 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         let reached = probe.has_reached_after(Phase::Membership, Phase::Arithmetic);
         assert!(reached);
         match cause {
-            Some(cause) => assert_eq!(result, Err(ProbabilityDocumentError::Cancelled(cause))),
+            Some(cause) => assert!(
+                matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
+            ),
             None => assert!(matches!(
                 result.unwrap(),
                 ExactProbabilityCertificateCheck::Accepted(_)
@@ -1001,6 +1003,6 @@ fn zero_weight_certificate_checks() {
         check(&world, "Zero", &offered_bytes, &Cancel::new(), limits()),
         Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
             if rejection.rule == ProbabilityCertificateRule::InequalityFails
-                && matches!(rejection.at, ProbabilityCertificateLocus::ProductState(state) if state == component.bias[0].state)
+                && matches!(&rejection.at, ProbabilityCertificateLocus::ProductState(state) if state == &component.bias[0].state)
     ));
 }
