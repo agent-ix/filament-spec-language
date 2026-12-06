@@ -16,6 +16,7 @@ use super::{
 #[derive(Clone, Debug)]
 pub struct RetainedUncertifiedProof {
     original: Arc<TerminalValue>,
+    certification: Certification,
 }
 
 impl RetainedUncertifiedProof {
@@ -28,7 +29,8 @@ impl RetainedUncertifiedProof {
                 CertificationPolicy::RequireCertified.withholds(certification)
             })
         {
-            Ok(Self { original })
+            let certification = original.certification().expect("checked proof certification");
+            Ok(Self { original, certification })
         } else {
             Err(original)
         }
@@ -42,12 +44,10 @@ impl RetainedUncertifiedProof {
             .expect("the retained source was checked as an uncertified proof")
     }
 
-    /// The original proof's certification.
+    /// The effective certification of the proof withheld by the policy.
     #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     pub fn certification(&self) -> Certification {
-        self.original
-            .certification()
-            .expect("the retained source was checked as an uncertified proof")
+        self.certification
     }
 
     /// Share the source with its existing canonical output view.
@@ -58,11 +58,16 @@ impl RetainedUncertifiedProof {
 
     /// Retain only a proof already checked by its consuming record policy.
     #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub(super) fn retain_checked(
         original: TerminalValue,
         owner: &mut OutputAdmission,
     ) -> Result<Self, (TerminalValue, OutputAdmissionFailure)> {
         let source = match original {
+            TerminalValue::ProofView(view) => {
+                let (original, certification) = view.into_parts();
+                return Ok(Self { original, certification });
+            }
             TerminalValue::Shared(source) => source,
             original => {
                 if let Err(failure) =
@@ -157,9 +162,11 @@ impl TerminalValue {
 
     /// Duplicate only fixed scalars or previously admitted source handles.
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn retention_handle_or_scalar(&self) -> Option<Self> {
         Some(match self {
             Self::Shared(original) => Self::Shared(Arc::clone(original)),
+            Self::ProofView(view) => Self::ProofView(view.clone()),
             Self::IncompleteShared(cause) => Self::IncompleteShared(Arc::clone(cause)),
             Self::Tested => Self::Tested,
             Self::Refuted => Self::Refuted,
