@@ -22,6 +22,11 @@
 //! `unknown_required_feature`/`unsupported-feature` at the point in the
 //! reading order where it is read.
 
+#![allow(
+    clippy::result_large_err,
+    reason = "reader refusals retain the original native cause without allocating on refusal"
+)]
+
 use crate::shared_wire::{StateLocus, WireDefectKind};
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
@@ -220,7 +225,7 @@ impl EntryCause {
 
 /// A result entry the planner refuses, naming its first defect in FR-331's
 /// reading order.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("{}/{} at `{pointer}` of result item {item_index}", .cause.code(), .cause.as_str())]
 pub struct ResultEntryRefusal {
     /// The result item index the entry answers.
@@ -228,13 +233,17 @@ pub struct ResultEntryRefusal {
     /// The offending member's RFC 6901 pointer relative to the entry (the
     /// empty pointer names the whole entry).
     pub pointer: String,
-    /// The cause.
+    /// The static reader classification.
     pub cause: EntryCause,
+    /// The exact native plugin cause rejected after it was already read.
+    /// Static shape/spelling refusals have no native cause to retain.
+    pub original_inconclusive: Option<InconclusiveCause>,
 }
 
 struct Defect {
     pointer: String,
     cause: EntryCause,
+    original_inconclusive: Option<InconclusiveCause>,
 }
 
 impl Defect {
@@ -242,6 +251,16 @@ impl Defect {
         Self {
             pointer: pointer.into(),
             cause,
+            original_inconclusive: None,
+        }
+    }
+
+    fn into_refusal(self, item_index: usize) -> ResultEntryRefusal {
+        ResultEntryRefusal {
+            item_index,
+            pointer: self.pointer,
+            cause: self.cause,
+            original_inconclusive: self.original_inconclusive,
         }
     }
 
@@ -307,8 +326,11 @@ impl From<PluginResultRefusal> for Defect {
 }
 
 impl From<crate::proof_result::PluginInconclusiveRefused> for Defect {
-    fn from(refusal: crate::proof_result::PluginInconclusiveRefused) -> Self {
-        refusal.refusal.into()
+    fn from(refused: crate::proof_result::PluginInconclusiveRefused) -> Self {
+        let crate::proof_result::PluginInconclusiveRefused { refusal, original } = refused;
+        let mut defect: Self = refusal.into();
+        defect.original_inconclusive = Some(original);
+        defect
     }
 }
 
@@ -421,11 +443,7 @@ pub fn read_result_entry(
     item_index: usize,
     origin: EntryOrigin,
 ) -> Result<ResultEntry, ResultEntryRefusal> {
-    read_entry(entry, origin).map_err(|defect| ResultEntryRefusal {
-        item_index,
-        pointer: defect.pointer,
-        cause: defect.cause,
-    })
+    read_entry(entry, origin).map_err(|defect| defect.into_refusal(item_index))
 }
 
 /// Read an analyze item's nested accounting record through the native FR-331 reader.
@@ -452,11 +470,13 @@ pub fn read_analyze_record(
         item_index: usize::MAX,
         pointer: "/request_index".to_owned(),
         cause: EntryCause::InvalidValue,
+        original_inconclusive: None,
     })?;
     let fault = |pointer: &str, cause| ResultEntryRefusal {
         item_index: index,
         pointer: pointer.to_owned(),
         cause,
+        original_inconclusive: None,
     };
     let Value::Object(record) = record else {
         return Err(fault("", EntryCause::WrongValueKind));
@@ -1670,4 +1690,66 @@ fn assemble(
         limit_reached,
         task_search: rest.task_search,
     })
+}
+
+#[cfg(test)]
+mod original_plugin_cause_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1052-AC-4")]
+    fn public_reader_refusal_keeps_the_original_native_plugin_cause() {
+        let basis = Box::new(ProofBasis::BoundedComplete { depth: 4 });
+        let original_basis = std::ptr::from_ref(basis.as_ref());
+        let defect = assemble(
+            ResultValue::Inconclusive,
+            EntryOrigin::Plugin,
+            None,
+            Main::Cause(CauseValue::Inconclusive(
+                InconclusiveCause::ProofNotCertified {
+                    basis: Some(basis),
+                    certification: Certification::Trusted,
+                },
+            )),
+            Rest {
+                backend: Some(BackendId::new("plugin")),
+                kind: Some(ClaimKind::TemporalSatisfaction),
+                request_index: Some(7),
+                ..Rest::default()
+            },
+        )
+        .unwrap_err();
+        let refusal = defect.into_refusal(3);
+        assert_eq!(refusal.item_index, 3);
+        assert_eq!(refusal.pointer, "/cause/type");
+        assert_eq!(refusal.cause, EntryCause::UnknownCause);
+        let Some(InconclusiveCause::ProofNotCertified {
+            basis: Some(basis),
+            certification,
+        }) = refusal.original_inconclusive
+        else {
+            panic!("the public refusal must own the exact original native cause");
+        };
+        assert!(std::ptr::eq(basis.as_ref(), original_basis));
+        assert!(matches!(
+            basis.as_ref(),
+            ProofBasis::BoundedComplete { depth: 4 }
+        ));
+        assert_eq!(certification, Certification::Trusted);
+    }
+
+    #[test]
+    #[trace("FR-289-AC-14")]
+    fn static_plugin_refusals_keep_their_classification_without_a_native_cause() {
+        let pointer = "/counterexample/trace".to_owned();
+        let original_pointer = pointer.as_ptr();
+        let defect: Defect = PluginResultRefusal::MissingMember { pointer }.into();
+        let refusal = defect.into_refusal(5);
+        assert_eq!(refusal.item_index, 5);
+        assert_eq!(refusal.pointer, "/counterexample/trace");
+        assert_eq!(refusal.pointer.as_ptr(), original_pointer);
+        assert_eq!(refusal.cause, EntryCause::MissingMember);
+        assert!(refusal.original_inconclusive.is_none());
+    }
 }
