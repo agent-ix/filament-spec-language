@@ -52,10 +52,13 @@ fn settles_is_proved_and_its_strict_variant_refuted() {
         let world = settles(t, "[0 ms, 3 ms]");
         let certificate = proved(decide(&world));
         assert!(certificate.components.is_some());
-        assert!(matches!(
-            check(&world, &certificate, CertificateCheckLimits::default()),
-            Ok(ZoneCertificateVerdict::Accepted),
-        ), "T = {t}");
+        assert!(
+            matches!(
+                check(&world, &certificate, CertificateCheckLimits::default()),
+                Ok(ZoneCertificateVerdict::Accepted),
+            ),
+            "T = {t}"
+        );
     }
     let strict = settles(4, "[0 ms, 3 ms)");
     let counterexample = violated(decide(&strict));
@@ -284,10 +287,13 @@ fn open_upper_intervals_are_decided_by_zone_search() {
     ] {
         let world = world(body);
         let certificate = proved(decide(&world));
-        assert!(matches!(
-            check(&world, &certificate, CertificateCheckLimits::default()),
-            Ok(ZoneCertificateVerdict::Accepted),
-        ), "{body}");
+        assert!(
+            matches!(
+                check(&world, &certificate, CertificateCheckLimits::default()),
+                Ok(ZoneCertificateVerdict::Accepted),
+            ),
+            "{body}"
+        );
     }
     let strict = world("always (holds(c.phase = 2) implies once(1 ms, *] holds(c.phase = 1))");
     let counterexample = violated(decide(&strict));
