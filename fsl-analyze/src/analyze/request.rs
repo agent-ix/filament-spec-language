@@ -907,7 +907,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
         let shared_recording_outputs = settled
             .iter()
             .filter_map(|record| {
-                record.shared_recording_output.clone().map(|output| (record.request_index, output))
+                record
+                    .recording_owner
+                    .as_ref()
+                    .map(|owner| owner.publication.clone())
+                    .or_else(|| record.shared_recording_output.clone())
+                    .map(|output| (record.request_index, output))
             })
             .collect();
         let protocol_conformance = settled
@@ -943,15 +948,14 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
-            settled
-                .iter()
-                .map(super::AnalyzeRecord::diagnostic_context)
-                .collect()
+            settled.iter().map(super::AnalyzeRecord::diagnostic_context).collect()
         } else {
             Vec::new()
         };
-        let (records, counterexamples) = super::split_records(settled, package);
+        let (records, counterexamples, recording_settlements) =
+            super::split_records_retaining(settled, package);
         Ok(Staged::new(super::AnalyzeOutcome {
+            recording_settlements,
             shared_recording_outputs,
             records,
             diagnostic_items,
@@ -1498,6 +1502,9 @@ fn work<'a>(
                                     _form.recording_compensation_limits,
                                     item.options.execution_instance.clone(),
                                     item.options.workflow_bindings.clone(),
+                                    _form.max_messages,
+                                    _form.max_live_instances,
+                                    item.options.assessed_root_draft.as_ref(),
                                 )
                             } else {
                                 crate::protocol_analysis::conformance::global_behavior_item(

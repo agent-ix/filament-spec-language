@@ -25,10 +25,15 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+mod result_read;
+pub(crate) use result_read::read_original_entry as read_original_result_entry;
 mod causal_prefix;
 use causal_prefix::causal_prefix_order_core;
-pub(crate) use causal_prefix::recording_counterexample_funded;
 use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_prefix_bytes_funded};
+pub(crate) use causal_prefix::{
+    recording_counterexample_funded, recording_counterexample_payload_funded,
+    recording_counterexample_retained_funded,
+};
 mod lifecycle;
 pub(crate) use lifecycle::AdmittedRecording;
 pub use lifecycle::RecordingNativeFacts;
@@ -361,6 +366,7 @@ pub struct RecordingRefusal {
     pointer: Option<String>,
     native: Option<RecordingNativeFailure>,
     native_catalog: Option<CatalogCode>,
+    safe_output: Option<Arc<fsl_replay::ProtocolConformanceOutput>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -407,6 +413,20 @@ enum RefusalKind {
 }
 
 impl RecordingRefusal {
+    /// Move the funded raw output with a later preparation failure.
+    /// This grants neither native coverage nor a factory invocation.
+    pub(crate) fn with_safe_output(
+        mut self,
+        output: Arc<fsl_replay::ProtocolConformanceOutput>,
+    ) -> Self {
+        self.safe_output = Some(output);
+        self
+    }
+
+    fn take_safe_output(&mut self) -> Option<Arc<fsl_replay::ProtocolConformanceOutput>> {
+        self.safe_output.take()
+    }
+
     pub(super) fn new(
         cause: &'static str,
         detail: impl Into<String>,
@@ -422,6 +442,7 @@ impl RecordingRefusal {
             pointer: None,
             native: None,
             native_catalog: None,
+            safe_output: None,
         }
     }
 
@@ -438,6 +459,7 @@ impl RecordingRefusal {
             pointer: None,
             native: None,
             native_catalog: None,
+            safe_output: None,
         }
     }
 
@@ -455,6 +477,7 @@ impl RecordingRefusal {
             pointer: None,
             native: None,
             native_catalog: None,
+            safe_output: None,
         }
     }
 
@@ -471,6 +494,7 @@ impl RecordingRefusal {
             pointer: None,
             native: None,
             native_catalog: None,
+            safe_output: None,
         }
     }
 
@@ -5762,7 +5786,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                     fsl_eval::simulation::model::ModelKeyError::Unsupported(
                         "native supplied Option record admission",
                     ),
-                )))
+                )));
             }
             (serde_json::Value::Null, ValueType::Option(payload)) => {
                 Some(filament_exact::OptionValue::none((**payload).clone()))
@@ -5823,7 +5847,7 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                         let supplied = values.get(field.name());
                         match supplied {
                             None if field.presence() == filament_exact::Presence::Required => {
-                                return Err(None)
+                                return Err(None);
                             }
                             None => slots.push(FieldValue::Absent),
                             Some(serde_json::Value::Null)

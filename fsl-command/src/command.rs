@@ -1676,16 +1676,28 @@ pub(crate) fn identity_cause(error: fsl_analyze::analyze::document::HeldIdentity
     }
 }
 
+fn recording_read_native_prefix(
+    error: &AnalyzeReadError,
+) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
+    match error {
+        AnalyzeReadError::NativePrefix(source) => Some(source),
+        AnalyzeReadError::RecordingPreparation(failure) => failure.native_prefix(),
+        _ => None,
+    }
+}
+
 #[implements("FR-621-AC-36")]
 fn recording_read_code(error: &AnalyzeReadError) -> Code {
     use analyze::AnalyzeMeaningError;
     use AnalyzeReadError as Read;
     match error {
+        Read::RecordingPreparation(failure) => failure.native_prefix().map(|native| {
+            Code::from_code(fsl_analyze::protocol_analysis::recording::RecordingRefusal::native_prefix_code(native).code())
+                .unwrap_or(Code::RuntimeInvariant)
+        }).unwrap_or(Code::RuntimeInvariant),
         Read::NativePrefix(native) => Code::from_code(
-            fsl_analyze::protocol_analysis::recording::RecordingRefusal::native_prefix_code(native)
-                .code(),
-        )
-        .unwrap_or(Code::RuntimeInvariant),
+            fsl_analyze::protocol_analysis::recording::RecordingRefusal::native_prefix_code(native).code(),
+        ).unwrap_or(Code::RuntimeInvariant),
         Read::NativeJoin(native) => native
             .limit()
             .and_then(|limit| {
@@ -1769,10 +1781,21 @@ fn recording_canonical_read_code(error: &filament_canonical::ReadError) -> Code 
 }
 
 #[implements("FR-621-AC-36")]
-fn recording_read_cause(error: &AnalyzeReadError) -> Option<&str> {
+fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
     use analyze::AnalyzeMeaningError;
     use AnalyzeReadError as Read;
     match error {
+        Read::RecordingPreparation(failure) => Some(
+            failure
+                .native_prefix()
+                .map(|native| {
+                    fsl_analyze::protocol_analysis::recording::RecordingRefusal::native_prefix_code(
+                        native,
+                    )
+                    .cause()
+                })
+                .unwrap_or("established-invariant-broken"),
+        ),
         Read::NativePrefix(native) => Some(
             fsl_analyze::protocol_analysis::recording::RecordingRefusal::native_prefix_code(native)
                 .cause(),
@@ -1831,6 +1854,15 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
     match error {
         Read::NativePrefix(native) => {
             details = recording_native_prefix_details(native);
+        }
+        Read::RecordingPreparation(failure) => {
+            if let Some(native) = failure.native_prefix() {
+                details = recording_native_prefix_details(native);
+            }
+            details.insert(
+                "item_index".to_owned(),
+                json!(failure.request_index().get()),
+            );
         }
         Read::NativeJoin(native) => {
             if let Some(limit) = native.limit() {
@@ -1893,29 +1925,9 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
             }
         }
         Read::CanonicalRead(error)
-        | Read::Outcome(fsl_replay::OutcomeReadError::Canonical(error)) => match error {
-            filament_canonical::ReadError::Limit(limit) => {
-                details = recording_canonical_limit_details(limit);
-            }
-            filament_canonical::ReadError::NumberOutOfRange {
-                pointer,
-                lexeme,
-                offset,
-            } => {
-                details.insert("pointer".to_owned(), json!(pointer));
-                details.insert("value".to_owned(), json!(lexeme));
-                details.insert("offset".to_owned(), json!(offset));
-            }
-            filament_canonical::ReadError::DuplicateName { pointer, offset } => {
-                details.insert("pointer".to_owned(), json!(pointer));
-                details.insert("offset".to_owned(), json!(offset));
-            }
-            filament_canonical::ReadError::Allocation { requested }
-            | filament_canonical::ReadError::ReservationDenied { requested } => {
-                details.insert("requested".to_owned(), json!(requested));
-            }
-            _ => {}
-        },
+        | Read::Outcome(fsl_replay::OutcomeReadError::Canonical(error)) => {
+            details = recording_canonical_read_details(error);
+        }
         Read::Canonical(filament_canonical::Error::Limit(limit))
         | Read::Meaning(analyze::AnalyzeMeaningError::Canonical(
             filament_canonical::Error::Limit(limit),
@@ -1932,6 +1944,34 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
         _ => {}
     }
     details
+}
+
+fn recording_canonical_read_details(
+    error: &filament_canonical::ReadError,
+) -> serde_json::Map<String, serde_json::Value> {
+    use filament_canonical::ReadError as E;
+    use serde_json::{json, Map};
+    match error {
+        E::Limit(limit) => recording_canonical_limit_details(limit),
+        E::Malformed { offset, .. } => Map::from_iter([("offset".to_owned(), json!(offset))]),
+        E::NumberOutOfRange {
+            pointer,
+            lexeme,
+            offset,
+        } => Map::from_iter([
+            ("pointer".to_owned(), json!(pointer)),
+            ("value".to_owned(), json!(lexeme)),
+            ("offset".to_owned(), json!(offset)),
+        ]),
+        E::DuplicateName { pointer, offset } => Map::from_iter([
+            ("pointer".to_owned(), json!(pointer)),
+            ("offset".to_owned(), json!(offset)),
+        ]),
+        E::Allocation { requested } | E::ReservationDenied { requested } => {
+            Map::from_iter([("requested".to_owned(), json!(requested))])
+        }
+        _ => Map::new(),
+    }
 }
 
 #[implements("FR-621-AC-35", "FR-621-AC-36")]
@@ -1979,6 +2019,10 @@ fn recording_native_prefix_details(
         return package_read_limit_details(limit, None);
     }
     match error {
+        Prefix::JsonRead(error) => recording_canonical_read_details(error),
+        Prefix::NumberHintMismatch { pointer } => {
+            Map::from_iter([("pointer".to_owned(), json!(pointer))])
+        }
         Prefix::Cancelled(source)
         | Prefix::Key(Key::Cancelled(source))
         | Prefix::Expansion(Expansion::Key(Key::Cancelled(source))) => Map::from_iter([(
@@ -2030,10 +2074,181 @@ fn recording_canonical_limit_details(
     ])
 }
 
+fn finish_recording_acquisition_headers(
+    error: &AnalyzeReadError,
+    affected_original: Option<fsl_foundation::RequestIndex>,
+    mut storage: fsl_replay::outcome::RecordingFailureStorage,
+) -> Option<std::sync::Arc<Vec<fsl_replay::OutcomeItem>>> {
+    use AnalyzeReadError as Read;
+    if let Some(index) = affected_original {
+        if !storage.attribute_entry(index) {
+            return None;
+        }
+    }
+    for (index, header) in storage.headers_mut() {
+        let attributed = affected_original == Some(index);
+        let mut valid = header.set_str("locus", "");
+        match error {
+            Read::NativePrefix(_) | Read::RecordingPreparation(_)
+                if recording_read_native_prefix(error).is_some() =>
+            {
+                let native =
+                    recording_read_native_prefix(error).expect("matched original native source");
+                use fsl_analyze::protocol_analysis::recording::RecordingRefusal;
+                use fsl_eval::simulation::model::{
+                    ModelKeyError as Key, ModelKeyExpansionError as Expansion,
+                };
+                use fsl_eval::simulation::EncodingRefusal;
+                use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
+                if let Some((setting, amount, consumed, bound, locus)) =
+                    RecordingRefusal::native_prefix_limit(native)
+                {
+                    valid &= header.set_static("kind", setting.kind().catalog_cause());
+                    valid &= header.set_u128("bound", bound);
+                    valid &= header.set_u128("actual", amount);
+                    valid &= header.set_u128("consumed", consumed);
+                    valid &= header.set_static("setting", setting.name());
+                    if let Some(locus) = locus {
+                        valid &= header.set_static("native_form", locus.form);
+                    }
+                } else if let Some(limit) = recording_native_prefix_encoding_limit(native) {
+                    valid &= header.set_static("kind", limit.kind().catalog_cause());
+                    valid &= header.set_u128("bound", u128::from(limit.configured_bound()));
+                    valid &= header.set_u128("actual", limit.actual());
+                    valid &= header.set_static("setting", limit.setting().name());
+                } else {
+                    match native {
+                        Prefix::NumberHintMismatch { pointer } if attributed => {
+                            valid &= header.set_str("pointer", pointer);
+                        }
+                        Prefix::JsonRead(error) => {
+                            use filament_canonical::ReadError as E;
+                            match error {
+                                E::Limit(limit) => {
+                                    valid &= header.set_u128("bound", u128::from(limit.bound));
+                                    valid &= header.set_u128("actual", u128::from(limit.required));
+                                }
+                                E::Malformed { offset, .. } => {
+                                    valid &= header.set_numeric("offset", *offset as u128)
+                                }
+                                E::NumberOutOfRange {
+                                    pointer,
+                                    lexeme,
+                                    offset,
+                                } => {
+                                    valid &= header.set_numeric("offset", *offset as u128);
+                                    if attributed {
+                                        valid &= header.set_str("pointer", pointer);
+                                        valid &= header.set_str("value", lexeme);
+                                    }
+                                }
+                                E::DuplicateName { pointer, offset } => {
+                                    valid &= header.set_numeric("offset", *offset as u128);
+                                    if attributed {
+                                        valid &= header.set_str("pointer", pointer);
+                                    }
+                                }
+                                E::Allocation { requested }
+                                | E::ReservationDenied { requested } => {
+                                    valid &= header.set_numeric("requested", *requested as u128)
+                                }
+                                _ => {}
+                            }
+                        }
+                        Prefix::Cancelled(source)
+                        | Prefix::Key(Key::Cancelled(source))
+                        | Prefix::Expansion(Expansion::Key(Key::Cancelled(source))) => {
+                            valid &= header.set_str(
+                                "source",
+                                match source {
+                                    filament_exact::CancelCause::Requested => "requested",
+                                    filament_exact::CancelCause::Deadline => "deadline",
+                                },
+                            );
+                        }
+                        Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
+                        | Prefix::Expansion(Expansion::Key(Key::Encoding(
+                            EncodingRefusal::Allocation { requested },
+                        ))) => {
+                            valid &= header.set_numeric("requested", *requested as u128);
+                        }
+                        Prefix::Expansion(Expansion::Expansion(stop)) => {
+                            if let Some(requested) = stop.allocation_requested {
+                                valid &= header.set_numeric("requested", requested as u128);
+                            }
+                            if let Some(limit) = stop.limit {
+                                valid &= header.set_static("resource", limit.limit_name());
+                            }
+                        }
+                        Prefix::Fault(invariant) => {
+                            valid &= header.set_static("invariant", invariant)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Read::NativeJoin(native) => {
+                if let Some(limit) = native.limit() {
+                    valid &= header.set_static("kind", limit.kind().catalog_cause());
+                    valid &= header.set_u128("bound", u128::from(limit.configured_bound()));
+                    valid &= header.set_u128("actual", limit.actual());
+                    valid &= header.set_static("setting", limit.setting().name());
+                }
+            }
+            Read::Cancelled(source) => {
+                valid &= header.set_str(
+                    "source",
+                    match source {
+                        filament_exact::CancelCause::Requested => "requested",
+                        filament_exact::CancelCause::Deadline => "deadline",
+                    },
+                )
+            }
+            Read::Outcome(fsl_replay::OutcomeReadError::Recording { pointer, locus, .. })
+                if attributed =>
+            {
+                valid &= header.set_str("pointer", pointer);
+                valid &= header.set_str("locus", locus);
+            }
+            Read::Outcome(fsl_replay::OutcomeReadError::Schema { pointer, .. }) if attributed => {
+                valid &= header.set_str("pointer", pointer)
+            }
+            Read::Record(refusal) if attributed => {
+                valid &= header.set_str("pointer", &refusal.pointer);
+                valid &= header.set_numeric("item_index", refusal.item_index as u128);
+            }
+            Read::Limit { resource, limit } => {
+                valid &= header.set_static("resource", resource);
+                valid &= header.set_u128("value", u128::from(*limit));
+            }
+            Read::ReplayLimit => valid &= header.set_static("resource", "replay-cases"),
+            Read::RecordingPreparation(failure) => {
+                valid &= header.set_numeric("item_index", failure.request_index().get() as u128)
+            }
+            _ => {}
+        }
+        if let Read::RecordingPreparation(failure) = error {
+            valid &= header.set_numeric("item_index", failure.request_index().get() as u128);
+        }
+        if !valid {
+            return None;
+        }
+    }
+    let code = recording_read_code(error);
+    storage.finish_acquisition(
+        filament_semantic_value::catalog::CatalogCode::new(
+            code.as_str(),
+            recording_read_cause(error).unwrap_or(""),
+        ),
+        code.category(),
+    )
+}
+
 /// Failed command with its typed cause.
 #[derive(Debug, thiserror::Error)]
 #[error("{cause}")]
 pub struct RunError {
+    recording_retained: Option<analyze::persisted::RetainedRecordingResult>,
     /// Original typed failure.
     #[source]
     pub cause: RunCause,
@@ -2053,7 +2268,11 @@ fn native_header_selection_cause(code: Code) -> Option<&'static str> {
 impl RunError {
     /// Preserve an original typed failure and its admitted source provisions.
     pub fn new(cause: RunCause, sources: crate::Sources) -> Self {
-        Self { cause, sources }
+        Self {
+            cause,
+            sources,
+            recording_retained: None,
+        }
     }
 
     /// Sources admitted while producing this failure (FR-865).
@@ -2072,8 +2291,13 @@ impl RunError {
         &self,
         operation: fsl_replay::Operation,
     ) -> fsl_replay::OutcomeDocument {
-        self.refusal_document(operation)
-            .with_empty_lifecycle_members()
+        let document = self
+            .refusal_document(operation)
+            .with_empty_lifecycle_members();
+        match &self.recording_retained {
+            Some(retained) => document.with_retained_recording_items(retained.items().clone()),
+            None => document,
+        }
     }
 
     #[ix_trace_rs::string_edge]

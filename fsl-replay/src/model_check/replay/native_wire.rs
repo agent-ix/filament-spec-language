@@ -2053,6 +2053,56 @@ pub fn materialize_recording_read_json(
     original_json: &Json,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<Json, NativeProtocolPrefixRefusal> {
+    materialize_recording_read_json_core(
+        original,
+        cancel,
+        bytes,
+        max_bytes,
+        original_json,
+        None,
+        locus,
+    )
+}
+
+/// Materialize mixed recording results with the original ordinary number policy
+/// only beneath item positions selected by the private original request owner.
+/// Unknown positions and every other path retain strict original-number hints.
+/// The callback is representation policy, never evidence or native provenance.
+/// Canonical arenas and the common walker use the original controls; ordinary
+/// scalar parsing retains its existing policy without new serde allocation hooks.
+///
+/// # Errors
+/// Preserves canonical admission, strict number-hint mismatch, and the original
+/// resource, poison and cancellation sources without replacing their allowance.
+pub fn materialize_recording_read_json_with_ordinary_items(
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    bytes: &[u8],
+    max_bytes: u64,
+    original_json: &Json,
+    ordinary_item: &dyn Fn(usize) -> bool,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<Json, NativeProtocolPrefixRefusal> {
+    materialize_recording_read_json_core(
+        original,
+        cancel,
+        bytes,
+        max_bytes,
+        original_json,
+        Some(ordinary_item),
+        locus,
+    )
+}
+
+fn materialize_recording_read_json_core(
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    bytes: &[u8],
+    max_bytes: u64,
+    original_json: &Json,
+    ordinary_item: Option<&dyn Fn(usize) -> bool>,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<Json, NativeProtocolPrefixRefusal> {
     let scope = NativeProtocolPrefixScope {
         original,
         cancel,
@@ -2070,13 +2120,25 @@ pub fn materialize_recording_read_json(
     // A typed first denial/poison precedes any generic reader sentinel.
     scope.poll()?;
     let document = document.map_err(NativeProtocolPrefixRefusal::JsonRead)?;
-    let result = crate::reference_codec::materialize_recording_document_with_budget(
-        &document,
-        original_json,
-        &mut NativeProtocolPrefixModelBudget(&scope),
-        cancel,
-        original.1,
-    );
+    let result = match ordinary_item {
+        Some(ordinary_item) => {
+            crate::reference_codec::materialize_recording_document_with_ordinary_items(
+                &document,
+                original_json,
+                &mut NativeProtocolPrefixModelBudget(&scope),
+                cancel,
+                original.1,
+                ordinary_item,
+            )
+        }
+        None => crate::reference_codec::materialize_recording_document_with_budget(
+            &document,
+            original_json,
+            &mut NativeProtocolPrefixModelBudget(&scope),
+            cancel,
+            original.1,
+        ),
+    };
     scope.poll()?;
     match result {
         Ok(value) => Ok(value),

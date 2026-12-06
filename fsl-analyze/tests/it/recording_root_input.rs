@@ -200,3 +200,139 @@ fn recording_request_echo_keeps_two_actual_caller_roots_and_the_same_checked_cla
         assert_ne!(first["request"], second["request"]);
     });
 }
+
+#[test]
+#[trace("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-19")]
+fn recording_payload_publication_preserves_original_rows_and_actual_recovery_summaries() {
+    use crate::protocol_recording_fixture_handoffs::{
+        authored_checkpoint, with_fixture_routes, FinalCheckpoint,
+    };
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+    use fsl_analyze::protocol_analysis::recording::recording_assessment_native;
+    with_fixture_routes(|route, ws, system, budget, cancel, definition| {
+        for (checkpoint, expected_outcome) in [
+            (FinalCheckpoint::Recovered, "recovered"),
+            (FinalCheckpoint::Unrecovered, "unrecovered"),
+            (FinalCheckpoint::Activated, "pending"),
+        ] {
+            let recording = authored_checkpoint(system, budget, cancel, definition, checkpoint);
+            let selected: fsl_foundation::WorkflowInstanceKey =
+                serde_json::from_value(recording["execution_instance"].clone())
+                    .expect("the fixture's actual selected opaque key");
+            let recording_identity = fsl_semantics::model::observation::DocumentRef {
+                authority: recording["identity"]["authority"]
+                    .as_str()
+                    .expect("the provisioned recording's actual authority")
+                    .to_owned(),
+                identity: recording["identity"]["identity"]
+                    .as_str()
+                    .expect("the provisioned recording's actual identity")
+                    .to_owned(),
+            };
+            let assessment = recording_assessment_native(
+                system,
+                &serde_json::to_vec(&recording).unwrap(),
+                &recording_identity,
+                &Default::default(),
+                Some(&selected),
+                None,
+                budget,
+                cancel,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::PreparationOutput(0),
+                    form: "recording-publication-original-oracle",
+                },
+            )
+            .expect("original source/package assessment of actual native fixture actions");
+            let native = assessment
+                .native_facts()
+                .expect("original native assessment owner");
+            assert!(native.evidence_refusal().is_none(), "{route}");
+            assert!(native.prefix_refusal().is_none(), "{route}");
+            assert!(native.owner_refusal().is_none(), "{route}");
+            let summaries = native
+                .instance_recovery()
+                .expect("actual complete original coverage");
+            assert_eq!(summaries.len(), 1, "{route}");
+            assert_eq!(
+                serde_json::to_value(summaries).unwrap(),
+                json!([
+                    {"instance":selected,"outcome":expected_outcome}
+                ]),
+                "{route}"
+            );
+            let mut expected_rows = serde_json::to_value(&assessment.obligations).unwrap();
+            for row in expected_rows.as_array_mut().unwrap() {
+                row["basis"] = json!("observed");
+                // Existing public obligation spellings differ from the assessment's kinds.
+                match row["obligation"]["kind"].as_str() {
+                    Some("causal-edge") => row["obligation"]["kind"] = json!("causal-order"),
+                    Some("join") => row["obligation"]["kind"] = json!("control"),
+                    _ => {}
+                }
+            }
+            let root = caller_root(
+                system.model(),
+                &crate::fill::key("Cell"),
+                &crate::fill::instance("c"),
+                fsl_replay::ObservationIdentity {
+                    authority: "test/publication-claim".into(),
+                    identity: "caller-selected-root".into(),
+                },
+            );
+            let request_file = if route == "source" {
+                "analyze.json"
+            } else {
+                "package-analyze.json"
+            };
+            let mut request: Value =
+                serde_json::from_slice(&std::fs::read(ws.path(request_file)).unwrap()).unwrap();
+            request["request"]["items"][0]["recording"] = recording["identity"].clone();
+            request["request"]["items"][0]["assessed_root"] = root;
+            request["request"]["items"][0]["execution_instance"] =
+                serde_json::to_value(&selected).unwrap();
+            request["request"]["documents"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "file":"publication-recording.json", "identity":recording["identity"]
+                }));
+            ws.write(
+                "publication-recording.json",
+                serde_json::to_vec(&recording).unwrap().as_slice(),
+            );
+            let path = ws.write(
+                "publication-request.json",
+                serde_json::to_vec(&request).unwrap().as_slice(),
+            );
+            let run = crate::analyze_cli_support::analyze_under(
+                &path,
+                &[
+                    (fsl_foundation::Setting::I2WorkUnits, 1_000_000_000),
+                    (fsl_foundation::Setting::I2NativeJoinStorage, 1_000_000_000),
+                    (fsl_foundation::Setting::I2ReadStorageBytes, 1_000_000_000),
+                ],
+            );
+            let item = run.item(0);
+            assert_eq!(item["obligations"], expected_rows, "{route}: {item}");
+            assert_eq!(
+                item["closure"],
+                serde_json::to_value(&assessment.closure).unwrap(),
+                "{route}: {item}"
+            );
+            assert_eq!(item["recording"], recording["identity"], "{route}: {item}");
+            assert_eq!(
+                item["instance_recovery"],
+                json!([
+                    {"instance":selected,"outcome":expected_outcome}
+                ]),
+                "{route}: {item}"
+            );
+            // These recordings have an open logical closure. Complete native
+            // coverage of their actions does not prove global conformance.
+            assert_eq!(assessment.closure.state, "open");
+            assert_eq!(item["global"]["complete"], false, "{route}: {item}");
+            assert_ne!(item["global"]["label"], "proved", "{route}: {item}");
+        }
+    });
+}

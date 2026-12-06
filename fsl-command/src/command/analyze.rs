@@ -1751,7 +1751,7 @@ pub struct AnalyzeExecution<'a> {
 }
 
 mod execution;
-mod persisted;
+pub(super) mod persisted;
 pub use execution::AnalyzeMeaningError;
 pub use persisted::{
     AnalyzeCompute, AnalyzeFacts, AnalyzeFinishError, AnalyzeReadContext, AnalyzeReadError,
@@ -1771,7 +1771,12 @@ impl<'a> AnalyzeExecution<'a> {
     /// Preserves the original execution cause and admitted sources.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
-        self.into_parts().1.execute()
+        let (reader, compute) = self.into_parts();
+        let result = compute.execute()?;
+        reader
+            .validate_original_recording_result(&result)
+            .map_err(|error| reader.recording_result_error(error))?;
+        Ok(result)
     }
 
     #[implements("FSpec-FR-833-AC-2", "FSpec-FR-331-AC-81")]
@@ -1791,17 +1796,25 @@ impl<'a> AnalyzeExecution<'a> {
     #[implements("FR-620-AC-19", "FR-621-AC-36")]
     pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
         let (selection, execute) = self.admitted.into_parts();
-        let session = std::rc::Rc::new(());
+        let session = std::rc::Rc::new(persisted::AnalyzeSession::new());
         let registry = selection.registry();
+        let selection = std::rc::Rc::new(selection);
         (
             AnalyzeReadContext::new(
-                selection,
+                selection.clone(),
                 self.sources.clone(),
                 self.cancel,
                 self.inputs,
                 session.clone(),
             ),
-            AnalyzeCompute::new(execute, self.sources, self.cancel, session, registry),
+            AnalyzeCompute::new(
+                execute,
+                self.sources,
+                self.cancel,
+                session,
+                registry,
+                selection,
+            ),
         )
     }
 
@@ -2788,6 +2801,9 @@ fn with_settled_items<'u, R>(
 #[implements("FR-620-AC-21")]
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
+        AnalyzeDocumentError::RecordingPreparation(failure) => {
+            RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
+        }
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         other => analyze_document_cause(other),
     }
@@ -3742,7 +3758,7 @@ fn package_loop_proofs_unreadable(
                     cause: Some("established-invariant-broken".to_owned()),
                     pointer: None,
                     message: refusal.to_string(),
-                })
+                });
             }
         };
         for control in form

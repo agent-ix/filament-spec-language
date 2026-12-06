@@ -382,17 +382,7 @@ pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::M
         fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
             .map_err(RecordingRefusal::native_prefix_failure)
     };
-    charge(K::Work, kept.len() as u128)?;
-    if kept
-        .iter()
-        .any(|index| *index >= admitted.observations.len())
-        || kept.windows(2).any(|pair| pair[0] >= pair[1])
-    {
-        return Err(RecordingRefusal::fault(
-            "recording-prefix-owner",
-            "causal subset is not in original array order",
-        ));
-    }
+    prefix_check_kept(admitted, kept, &mut charge)?;
     // The first existing serializer pass scans the actual admitted input's
     // dynamic strings. Its sink only counts; no encoded buffer exists yet.
     charge(K::Work, admitted.input_bytes as u128)?;
@@ -486,6 +476,109 @@ impl std::io::Write for RecordingPrefixBytes<'_> {
 
 // These borrowed views are serializers of the existing admitted fields. They
 // own no input, identity, context, JSON mirror or independently asserted fact.
+macro_rules! recording_fields {
+    ($prefix:expr, $emit:ident) => {{
+        let prefix = $prefix;
+        $emit!(text, "format", "filament.protocol-recording/1");
+        $emit!(text, "protocol", prefix.admitted.protocol.as_str());
+        if let Some(identity) = &prefix.admitted.recording_identity {
+            $emit!(identity, "identity", identity);
+        }
+        if let Some(instance) = &prefix.admitted.execution_instance {
+            $emit!(plain, "execution_instance", instance);
+        }
+        $emit!(observations, "observations", prefix);
+        $emit!(orders, "local_order", prefix);
+        $emit!(correlations, "correlations", prefix);
+        $emit!(closure, "closure", prefix);
+        if let Some(lifecycle) = &prefix.admitted.lifecycle {
+            $emit!(lifecycle, "lifecycle", (prefix, lifecycle));
+        }
+    }};
+}
+
+macro_rules! observation_fields {
+    ($observation:expr, $kept:expr, $count:expr, $emit:ident) => {{
+        let observation = $observation;
+        $emit!(text, "kind", observation.kind.label());
+        $emit!(text, "node", observation.node.as_str());
+        $emit!(text, "role", observation.role.as_str());
+        if let Some(instance) = &observation.instance {
+            $emit!(plain, "instance", instance);
+        }
+        if let Some(instance) = &observation.role_instance {
+            $emit!(plain, "role_instance", instance);
+        }
+        if !observation.keys.is_empty() {
+            $emit!(json_map, "keys", &observation.keys);
+        }
+        if let Some(value) = &observation.record {
+            $emit!(json, "record", value);
+        }
+        if let Some(value) = &observation.outcome {
+            $emit!(text, "outcome", value.as_str());
+        }
+        if !observation.clocks.is_empty() {
+            $emit!(json_map, "clocks", &observation.clocks);
+        }
+        if let Some(value) = &observation.occurrence {
+            $emit!(occurrence, "occurrence", value);
+        }
+        if let Some(value) = &observation.evidence {
+            $emit!(evidence, "evidence", (&value.value, $kept, $count));
+        }
+    }};
+}
+
+macro_rules! identity_fields {
+    ($identity:expr, $emit:ident) => {{
+        let identity = $identity;
+        $emit!(text, "authority", identity.authority.as_str());
+        $emit!(text, "identity", identity.identity.as_str());
+    }};
+}
+
+macro_rules! occurrence_fields {
+    ($occurrence:expr, $emit:ident) => {{
+        let occurrence = $occurrence;
+        $emit!(json, "path", &occurrence.path);
+        $emit!(plain, "ordinal", &occurrence.ordinal);
+    }};
+}
+
+macro_rules! closure_fields {
+    ($prefix:expr, $emit:ident) => {{
+        let prefix = $prefix;
+        let whole = prefix.kept.len() == prefix.admitted.observations.len();
+        $emit!(
+            text,
+            "state",
+            if whole {
+                prefix.closure.state.as_str()
+            } else {
+                "open"
+            }
+        );
+        $emit!(
+            plain,
+            "premises",
+            if whole {
+                prefix.closure.premises.as_slice()
+            } else {
+                &[]
+            }
+        );
+    }};
+}
+
+macro_rules! correlation_fields {
+    ($pair:expr, $emit:ident) => {{
+        let pair = $pair;
+        $emit!(plain, "send", &pair.0);
+        $emit!(plain, "receive", &pair.1);
+    }};
+}
+
 struct BorrowedRecordingPrefix<'a> {
     closure: &'a RecordingClosure,
     admitted: &'a AdmittedRecording,
@@ -495,21 +588,33 @@ impl serde::Serialize for BorrowedRecordingPrefix<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("format", "filament.protocol-recording/1")?;
-        map.serialize_entry("protocol", &self.admitted.protocol)?;
-        if let Some(identity) = &self.admitted.recording_identity {
-            map.serialize_entry("identity", &BorrowedRecordingIdentity(identity))?;
+        macro_rules! emit {
+            (text, $name:literal, $value:expr) => {
+                map.serialize_entry($name, $value)?
+            };
+            (plain, $name:literal, $value:expr) => {
+                map.serialize_entry($name, $value)?
+            };
+            (identity, $name:literal, $value:expr) => {
+                map.serialize_entry($name, &BorrowedRecordingIdentity($value))?
+            };
+            (observations, $name:literal, $value:expr) => {
+                map.serialize_entry($name, &BorrowedPrefixObservations($value))?
+            };
+            (orders, $name:literal, $value:expr) => {
+                map.serialize_entry($name, &BorrowedPrefixOrders($value))?
+            };
+            (correlations, $name:literal, $value:expr) => {
+                map.serialize_entry($name, &BorrowedPrefixCorrelations($value))?
+            };
+            (closure, $name:literal, $value:expr) => {
+                map.serialize_entry($name, &BorrowedPrefixClosure($value))?
+            };
+            (lifecycle, $name:literal, $value:expr) => {
+                map.serialize_entry($name, &BorrowedPrefixLifecycle(($value).0, ($value).1))?
+            };
         }
-        if let Some(instance) = &self.admitted.execution_instance {
-            map.serialize_entry("execution_instance", instance)?;
-        }
-        map.serialize_entry("observations", &BorrowedPrefixObservations(self))?;
-        map.serialize_entry("local_order", &BorrowedPrefixOrders(self))?;
-        map.serialize_entry("correlations", &BorrowedPrefixCorrelations(self))?;
-        map.serialize_entry("closure", &BorrowedPrefixClosure(self))?;
-        if let Some(lifecycle) = &self.admitted.lifecycle {
-            map.serialize_entry("lifecycle", &BorrowedPrefixLifecycle(self, lifecycle))?;
-        }
+        recording_fields!(self, emit);
         map.end()
     }
 }
@@ -518,8 +623,12 @@ impl serde::Serialize for BorrowedRecordingIdentity<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(2))?;
-        map.serialize_entry("authority", &self.0.authority)?;
-        map.serialize_entry("identity", &self.0.identity)?;
+        macro_rules! emit {
+            ($kind:ident, $name:literal, $value:expr) => {
+                map.serialize_entry($name, $value)?
+            };
+        }
+        identity_fields!(self.0, emit);
         map.end()
     }
 }
@@ -532,44 +641,47 @@ impl serde::Serialize for BorrowedPrefixObservations<'_> {
         for index in self.0.kept {
             seq.serialize_element(&BorrowedPrefixObservation(
                 &self.0.admitted.observations[*index],
+                self.0.kept,
+                self.0.admitted.observations.len(),
             ))?;
         }
         seq.end()
     }
 }
-struct BorrowedPrefixObservation<'a>(&'a Observation);
+struct BorrowedPrefixObservation<'a>(&'a Observation, &'a [usize], usize);
 impl serde::Serialize for BorrowedPrefixObservation<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let observation = self.0;
         let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("kind", observation.kind.label())?;
-        map.serialize_entry("node", &observation.node)?;
-        map.serialize_entry("role", &observation.role)?;
-        if let Some(instance) = &observation.instance {
-            map.serialize_entry("instance", instance)?;
+        macro_rules! emit {
+            (evidence, $name:literal, $value:expr) => {
+                map.serialize_entry(
+                    $name,
+                    &BorrowedPrefixEvidence(($value).0, ($value).1, ($value).2),
+                )?
+            };
+            (occurrence, $name:literal, $value:expr) => {
+                map.serialize_entry($name, &BorrowedPrefixOccurrence($value))?
+            };
+            ($kind:ident, $name:literal, $value:expr) => {
+                map.serialize_entry($name, $value)?
+            };
         }
-        if let Some(instance) = &observation.role_instance {
-            map.serialize_entry("role_instance", instance)?;
+        observation_fields!(self.0, self.1, self.2, emit);
+        map.end()
+    }
+}
+struct BorrowedPrefixOccurrence<'a>(&'a super::EffectOccurrenceDocument);
+impl serde::Serialize for BorrowedPrefixOccurrence<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(2))?;
+        macro_rules! emit {
+            ($kind:ident,$name:literal,$value:expr) => {
+                map.serialize_entry($name, $value)?
+            };
         }
-        if !observation.keys.is_empty() {
-            map.serialize_entry("keys", &observation.keys)?;
-        }
-        if let Some(value) = &observation.record {
-            map.serialize_entry("record", value)?;
-        }
-        if let Some(value) = &observation.outcome {
-            map.serialize_entry("outcome", value)?;
-        }
-        if !observation.clocks.is_empty() {
-            map.serialize_entry("clocks", &observation.clocks)?;
-        }
-        if let Some(value) = &observation.occurrence {
-            map.serialize_entry("occurrence", value)?;
-        }
-        if let Some(value) = &observation.evidence {
-            map.serialize_entry("evidence", &value.value)?;
-        }
+        occurrence_fields!(self.0, emit);
         map.end()
     }
 }
@@ -622,8 +734,12 @@ impl serde::Serialize for BorrowedPrefixCorrelation {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(2))?;
-        map.serialize_entry("send", &self.0)?;
-        map.serialize_entry("receive", &self.1)?;
+        macro_rules! emit {
+            ($kind:ident, $name:literal, $value:expr) => {
+                map.serialize_entry($name, $value)?
+            };
+        }
+        correlation_fields!(self, emit);
         map.end()
     }
 }
@@ -631,24 +747,13 @@ struct BorrowedPrefixClosure<'a>(&'a BorrowedRecordingPrefix<'a>);
 impl serde::Serialize for BorrowedPrefixClosure<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let whole = self.0.kept.len() == self.0.admitted.observations.len();
         let mut map = serializer.serialize_map(Some(2))?;
-        map.serialize_entry(
-            "state",
-            if whole {
-                self.0.closure.state.as_str()
-            } else {
-                "open"
-            },
-        )?;
-        map.serialize_entry(
-            "premises",
-            if whole {
-                self.0.closure.premises.as_slice()
-            } else {
-                &[]
-            },
-        )?;
+        macro_rules! emit {
+            ($kind:ident, $name:literal, $value:expr) => {
+                map.serialize_entry($name, $value)?
+            };
+        }
+        closure_fields!(self.0, emit);
         map.end()
     }
 }
@@ -665,12 +770,12 @@ impl serde::Serialize for BorrowedPrefixLifecycle<'_> {
         };
         let mut map = serializer.serialize_map(Some(fields.len()))?;
         for (field, value) in fields {
-            match field.as_str() {
-                "bindings" => map.serialize_entry(
+            match prefix_lifecycle_member(field) {
+                PrefixLifecycleMember::Bindings => map.serialize_entry(
                     field,
                     &BorrowedPrefixBindings(self.0.kept, value, self.0.admitted.observations.len()),
                 )?,
-                "horizon" => map.serialize_entry(
+                PrefixLifecycleMember::Horizon => map.serialize_entry(
                     field,
                     &BorrowedPrefixHorizon(
                         self.0.kept.len(),
@@ -678,7 +783,7 @@ impl serde::Serialize for BorrowedPrefixLifecycle<'_> {
                         self.0.admitted.observations.len(),
                     ),
                 )?,
-                _ => map.serialize_entry(field, value)?,
+                PrefixLifecycleMember::Other => map.serialize_entry(field, value)?,
             }
         }
         map.end()
@@ -693,20 +798,12 @@ impl serde::Serialize for BorrowedPrefixBindings<'_> {
         };
         let mut seq = serializer.serialize_seq(None)?;
         for value in values {
-            let original = value
-                .get("observation")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|value| usize::try_from(value).ok());
-            if let Some(original) = original {
-                if original >= self.2 {
-                    seq.serialize_element(value)?;
-                } else if let Ok(index) = self.0.binary_search(&original) {
-                    seq.serialize_element(&BorrowedPrefixBinding(index, value))?;
+            match prefix_binding(value, self.0, self.2) {
+                PrefixBinding::Keep => seq.serialize_element(value)?,
+                PrefixBinding::Compact(index) => {
+                    seq.serialize_element(&BorrowedPrefixBinding(index, value))?
                 }
-            } else {
-                // Raw admission precedes lifecycle validation. Preserve an
-                // invalid owned value; this view never repairs its evidence.
-                seq.serialize_element(value)?;
+                PrefixBinding::Omit => {}
             }
         }
         seq.end()
@@ -721,7 +818,7 @@ impl serde::Serialize for BorrowedPrefixBinding<'_> {
         };
         let mut map = serializer.serialize_map(Some(fields.len()))?;
         for (field, value) in fields {
-            if field == "observation" {
+            if prefix_binding_observation(field) {
                 map.serialize_entry(field, &self.0)?;
             } else {
                 map.serialize_entry(field, value)?;
@@ -739,7 +836,7 @@ impl serde::Serialize for BorrowedPrefixHorizon<'_> {
         };
         let mut map = serializer.serialize_map(Some(fields.len()))?;
         for (field, value) in fields {
-            if field == "observations" && value.as_u64() == u64::try_from(self.2).ok() {
+            if prefix_horizon_replaced(field, value, self.2) {
                 map.serialize_entry(field, &self.0)?;
             } else {
                 map.serialize_entry(field, value)?;
@@ -849,7 +946,7 @@ mod retained_prefix_encoding_tests {
             {"kind":"event","node":"P::a","role":"A","record":1.50},
             {"kind":"event","node":"P::b","role":"B"},
             {"kind":"event","node":"P::c","role":"A"},
-            {"kind":"event","node":"P::d","role":"B"}],
+            {"kind":"activate","node":"P::d","role":"B","evidence":{"trigger":1,"definition":{"retained":1.50}}}],
             "local_order":{"A":[0,2],"B":[1,3]},"correlations":[{"send":2,"receive":0},{"send":1,"receive":3}],
             "closure":{"state":"closed","premises":[]},
             "lifecycle":{"initial_state":0,"prefix":[],"bindings":[{"observation":0,"checkpoint":0},{"observation":1,"checkpoint":0},{"observation":2,"checkpoint":0},{"observation":3,"checkpoint":0}],"horizon":{"observations":4,"checkpoint":0}}}"#;
@@ -902,6 +999,13 @@ mod retained_prefix_encoding_tests {
             );
             assert_eq!(projected["lifecycle"]["horizon"]["observations"], 2);
             assert_eq!(projected["closure"], json!({"state":"open","premises":[]}));
+            if kept[0] == 1 {
+                assert_eq!(projected["observations"][1]["evidence"]["trigger"], 0);
+                assert_eq!(
+                    admitted.observations[3].evidence.as_ref().unwrap().value["trigger"],
+                    1
+                );
+            }
             if kept[0] == 0 {
                 assert!(std::str::from_utf8(&encoded)
                     .unwrap()
@@ -933,7 +1037,7 @@ mod retained_prefix_encoding_tests {
             {"kind":"event","node":"P::a","role":"A"},
             {"kind":"event","node":"P::b","role":"A"},
             {"kind":"event","node":"P::c","role":"A"},
-            {"kind":"event","node":"P::d","role":"A"},
+            {"kind":"activate","node":"P::d","role":"A","evidence":{"trigger":1}},
             {"kind":"event","node":"P::e","role":"A"}],
             "local_order":{"A":[0,1,2,3,4]},"correlations":[{"send":0,"receive":3}],
             "closure":{"state":"open","premises":[]}}"#;
@@ -974,6 +1078,7 @@ mod retained_prefix_encoding_tests {
         kept.extend_from_slice(&order[..through]);
         let compact = kept.binary_search(&local).unwrap();
         assert_eq!(compact, 3);
+        assert_eq!(admitted.original_indices.as_ref().unwrap()[1], 2);
         let closure = RecordingClosure {
             state: "open".to_owned(),
             premises: vec![],
@@ -985,6 +1090,9 @@ mod retained_prefix_encoding_tests {
             kept: &kept,
         })
         .unwrap();
+        // Original observation 2 owns local trigger 1; this causal prefix keeps
+        // local 1 at compact 1. No original index is applied to raw local fields.
+        assert_eq!(encoded["observations"][3]["evidence"]["trigger"], 1);
         assert_eq!(encoded["observations"].as_array().unwrap().len(), 4);
         assert_eq!(encoded["local_order"], json!({"A":[0,1,2,3]}));
         assert_eq!(encoded["correlations"], json!([{"send":0,"receive":3}]));
@@ -996,4 +1104,683 @@ mod retained_prefix_encoding_tests {
         );
         assert!(causal_local_position(Some(0), &admitted, &mut charge).is_err());
     }
+}
+
+macro_rules! owned_prefix_value {
+    (plain, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr) => {
+        fsl_replay::project_native_protocol_output($system, $original, $cancel, $value, $locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    (json, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr) => {
+        fsl_replay::clone_recording_read_json($original, $cancel, $value, $locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    ($kind:ident, $value:expr, $system:expr, $original:expr, $cancel:expr, $locus:expr, $charge:expr) => {
+        owned_prefix_dispatch!($kind, $value, $system, $original, $cancel, $locus, $charge)
+    };
+}
+macro_rules! owned_prefix_dispatch {
+    (text, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_text($v, $charge)
+    };
+    (json_map, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_json_map($v, $s, $o, $c, $l, $charge)
+    };
+    (identity, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_identity($v, $s, $o, $c, $l, $charge)
+    };
+    (occurrence, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_occurrence($v, $s, $o, $c, $l, $charge)
+    };
+    (observations, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_observations($v, $s, $o, $c, $l, $charge)
+    };
+    (orders, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_orders($v, $s, $o, $c, $l, $charge)
+    };
+    (correlations, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_correlations($v, $s, $o, $c, $l, $charge)
+    };
+    (closure, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_closure($v, $s, $o, $c, $l, $charge)
+    };
+    (lifecycle, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_lifecycle(($v).0, ($v).1, $s, $o, $c, $l, $charge)
+    };
+    (evidence, $v:expr, $s:expr, $o:expr, $c:expr, $l:expr, $charge:expr) => {
+        prefix_owned_evidence(($v).0, ($v).1, ($v).2, $s, $o, $c, $l, $charge)
+    };
+}
+
+/// Materialize the same semantic prefix as the borrowed byte writer, before
+/// native work can stop. This owned value supplies no lifecycle authority.
+pub(crate) fn recording_counterexample_payload_funded<
+    M: fsl_eval::simulation::protocol::MemoryModel,
+>(
+    assessment: &RecordingAssessment,
+    admitted: &AdmittedRecording,
+    kept_local: &[usize],
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    let mut charge = |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    };
+    prefix_check_kept(admitted, kept_local, &mut charge)?;
+    let view = BorrowedRecordingPrefix {
+        closure: &assessment.closure,
+        admitted,
+        kept: kept_local,
+    };
+    let mut object = serde_json::Map::new();
+    macro_rules! emit {
+        ($kind:ident, $name:literal, $value:expr) => {{
+            let value =
+                owned_prefix_value!($kind, $value, system, original, cancel, locus, &mut charge)?;
+            prefix_owned_member(&mut object, $name, value, &mut charge)?;
+        }};
+    }
+    recording_fields!(&view, emit);
+    Ok(serde_json::Value::Object(object))
+}
+
+fn prefix_owned_text(
+    text: &str,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    prefix_owned_string(text, charge).map(serde_json::Value::String)
+}
+
+fn prefix_owned_string(
+    text: &str,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<String, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    charge(K::Work, text.len() as u128 + 1)?;
+    charge(K::Storage, text.len() as u128)?;
+    let mut output = String::new();
+    output
+        .try_reserve_exact(text.len())
+        .map_err(|_| prefix_allocation(text.len()))?;
+    output.push_str(text);
+    Ok(output)
+}
+fn prefix_allocation(requested: usize) -> RecordingRefusal {
+    RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
+        fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+        ),
+    ))
+}
+fn prefix_owned_member(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    name: &str,
+    value: serde_json::Value,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<(), RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    charge(
+        K::Storage,
+        (4 * std::mem::size_of::<(String, serde_json::Value)>()) as u128,
+    )?;
+    let key = prefix_owned_string(name, charge)?;
+    charge(
+        K::Work,
+        (name.len() as u128 + 1) * (object.len() as u128 + 1),
+    )?;
+    object.insert(key, value);
+    Ok(())
+}
+fn prefix_check_kept(
+    admitted: &AdmittedRecording,
+    kept: &[usize],
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<(), RecordingRefusal> {
+    charge(
+        filament_contract_model::NativeJoinChargeKind::Work,
+        kept.len() as u128 * 2 + 1,
+    )?;
+    if kept
+        .iter()
+        .any(|index| *index >= admitted.observations.len())
+        || kept.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(RecordingRefusal::fault(
+            "recording-prefix-owner",
+            "causal subset is not in original array order",
+        ));
+    }
+    Ok(())
+}
+
+fn prefix_owned_identity<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &fsl_semantics::model::observation::DocumentRef,
+    _system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    _original: &fsl_eval::simulation::model::ReferenceBudget,
+    _cancel: &filament_exact::Cancel,
+    _locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    let mut object = serde_json::Map::new();
+    macro_rules! emit {
+        (text,$name:literal,$value:expr) => {{
+            let value = prefix_owned_text($value, charge)?;
+            prefix_owned_member(&mut object, $name, value, charge)?;
+        }};
+    }
+    identity_fields!(value, emit);
+    Ok(serde_json::Value::Object(object))
+}
+fn prefix_owned_occurrence<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &super::EffectOccurrenceDocument,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    let mut object = serde_json::Map::new();
+    macro_rules! emit {
+        ($kind:ident,$name:literal,$value:expr) => {{
+            let value =
+                owned_prefix_value!($kind, $value, system, original, cancel, locus, charge)?;
+            prefix_owned_member(&mut object, $name, value, charge)?;
+        }};
+    }
+    occurrence_fields!(value, emit);
+    Ok(serde_json::Value::Object(object))
+}
+fn prefix_owned_closure<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &BorrowedRecordingPrefix<'_>,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    let mut object = serde_json::Map::new();
+    macro_rules! emit {
+        ($kind:ident,$name:literal,$value:expr) => {{
+            let value =
+                owned_prefix_value!($kind, $value, system, original, cancel, locus, charge)?;
+            prefix_owned_member(&mut object, $name, value, charge)?;
+        }};
+    }
+    closure_fields!(value, emit);
+    Ok(serde_json::Value::Object(object))
+}
+fn prefix_owned_observations<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &BorrowedRecordingPrefix<'_>,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let mut output = causal_storage(value.kept.len(), charge)?;
+    let mut entries = value.kept.iter();
+    loop {
+        charge(K::Work, 1)?;
+        let Some(index) = entries.next() else {
+            break;
+        };
+        let mut object = serde_json::Map::new();
+        macro_rules! emit {
+            ($kind:ident,$name:literal,$value:expr) => {{
+                let value =
+                    owned_prefix_value!($kind, $value, system, original, cancel, locus, charge)?;
+                prefix_owned_member(&mut object, $name, value, charge)?;
+            }};
+        }
+        observation_fields!(
+            &value.admitted.observations[*index],
+            value.kept,
+            value.admitted.observations.len(),
+            emit
+        );
+        output.push(serde_json::Value::Object(object));
+    }
+    Ok(serde_json::Value::Array(output))
+}
+fn prefix_owned_json_map<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &std::collections::BTreeMap<String, serde_json::Value>,
+    _system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    let mut output = serde_json::Map::new();
+    let mut entries = value.iter();
+    loop {
+        charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+        let Some((name, value)) = entries.next() else {
+            break;
+        };
+        let cloned = fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)?;
+        prefix_owned_member(&mut output, name, cloned, charge)?;
+    }
+    Ok(serde_json::Value::Object(output))
+}
+fn prefix_owned_orders<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &BorrowedRecordingPrefix<'_>,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let mut output = serde_json::Map::new();
+    let mut roles = value.admitted.local_order.iter();
+    loop {
+        charge(K::Work, 1)?;
+        let Some((role, order)) = roles.next() else {
+            break;
+        };
+        let mut owned = causal_storage(order.len(), charge)?;
+        let mut entries = order.iter();
+        loop {
+            charge(K::Work, value.kept.len() as u128 + 1)?;
+            let Some(index) = entries.next() else {
+                break;
+            };
+            if let Ok(compact) = value.kept.binary_search(index) {
+                owned.push(
+                    fsl_replay::project_native_protocol_output(
+                        system, original, cancel, &compact, locus,
+                    )
+                    .map_err(RecordingRefusal::native_prefix_failure)?,
+                );
+            }
+        }
+        prefix_owned_member(&mut output, role, serde_json::Value::Array(owned), charge)?;
+    }
+    Ok(serde_json::Value::Object(output))
+}
+fn prefix_owned_correlations<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &BorrowedRecordingPrefix<'_>,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let mut output = causal_storage(value.admitted.correlations.len(), charge)?;
+    let mut entries = value.admitted.correlations.iter();
+    loop {
+        charge(K::Work, value.kept.len() as u128 * 2 + 1)?;
+        let Some(pair) = entries.next() else {
+            break;
+        };
+        if let (Ok(send), Ok(receive)) = (
+            value.kept.binary_search(&pair.send),
+            value.kept.binary_search(&pair.receive),
+        ) {
+            let mut object = serde_json::Map::new();
+            macro_rules! emit {
+                ($kind:ident,$name:literal,$value:expr) => {{
+                    let value = owned_prefix_value!(
+                        $kind, $value, system, original, cancel, locus, charge
+                    )?;
+                    prefix_owned_member(&mut object, $name, value, charge)?;
+                }};
+            }
+            correlation_fields!((send, receive), emit);
+            output.push(serde_json::Value::Object(object));
+        }
+    }
+    Ok(serde_json::Value::Array(output))
+}
+
+#[derive(Clone, Copy)]
+enum PrefixLifecycleMember {
+    Bindings,
+    Horizon,
+    Other,
+}
+fn prefix_lifecycle_member(name: &str) -> PrefixLifecycleMember {
+    match name {
+        "bindings" => PrefixLifecycleMember::Bindings,
+        "horizon" => PrefixLifecycleMember::Horizon,
+        _ => PrefixLifecycleMember::Other,
+    }
+}
+#[derive(Clone, Copy)]
+enum PrefixBinding {
+    Keep,
+    Compact(usize),
+    Omit,
+}
+fn prefix_binding(value: &serde_json::Value, kept: &[usize], count: usize) -> PrefixBinding {
+    match value
+        .get("observation")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok())
+    {
+        Some(original) if original < count => match kept.binary_search(&original) {
+            Ok(compact) => PrefixBinding::Compact(compact),
+            Err(_) => PrefixBinding::Omit,
+        },
+        _ => PrefixBinding::Keep,
+    }
+}
+fn prefix_horizon_replaced(field: &str, value: &serde_json::Value, count: usize) -> bool {
+    field == "observations" && value.as_u64() == u64::try_from(count).ok()
+}
+fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
+    prefix: &BorrowedRecordingPrefix<'_>,
+    value: &serde_json::Value,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let Some(fields) = value.as_object() else {
+        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+            .map_err(RecordingRefusal::native_prefix_failure);
+    };
+    let mut output = serde_json::Map::new();
+    let mut fields = fields.iter();
+    loop {
+        charge(K::Work, 1)?;
+        let Some((name, value)) = fields.next() else {
+            break;
+        };
+        charge(K::Work, name.len() as u128 + 1)?;
+        let projected = match prefix_lifecycle_member(name) {
+            PrefixLifecycleMember::Bindings => {
+                prefix_owned_bindings(prefix, value, system, original, cancel, locus, charge)?
+            }
+            PrefixLifecycleMember::Horizon => {
+                prefix_owned_horizon(prefix, value, system, original, cancel, locus, charge)?
+            }
+            PrefixLifecycleMember::Other => {
+                fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+                    .map_err(RecordingRefusal::native_prefix_failure)?
+            }
+        };
+        prefix_owned_member(&mut output, name, projected, charge)?;
+    }
+    Ok(serde_json::Value::Object(output))
+}
+fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
+    prefix: &BorrowedRecordingPrefix<'_>,
+    value: &serde_json::Value,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let Some(values) = value.as_array() else {
+        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+            .map_err(RecordingRefusal::native_prefix_failure);
+    };
+    let mut output = causal_storage(values.len(), charge)?;
+    let mut entries = values.iter();
+    loop {
+        charge(K::Work, 1)?;
+        let Some(value) = entries.next() else {
+            break;
+        };
+        charge(
+            K::Work,
+            prefix.kept.len() as u128
+                + value.as_object().map_or(0, |fields| fields.len()) as u128 * 12
+                + 1,
+        )?;
+        let value = match prefix_binding(value, prefix.kept, prefix.admitted.observations.len()) {
+            PrefixBinding::Keep => {
+                fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+                    .map_err(RecordingRefusal::native_prefix_failure)?
+            }
+            PrefixBinding::Omit => continue,
+            PrefixBinding::Compact(compact) => {
+                prefix_owned_binding(value, compact, system, original, cancel, locus, charge)?
+            }
+        };
+        output.push(value);
+    }
+    Ok(serde_json::Value::Array(output))
+}
+fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &serde_json::Value,
+    compact: usize,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let Some(fields) = value.as_object() else {
+        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+            .map_err(RecordingRefusal::native_prefix_failure);
+    };
+    let mut output = serde_json::Map::new();
+    let mut fields = fields.iter();
+    loop {
+        charge(K::Work, 1)?;
+        let Some((name, value)) = fields.next() else {
+            break;
+        };
+        charge(K::Work, name.len() as u128 + 1)?;
+        let projected = if prefix_binding_observation(name) {
+            fsl_replay::project_native_protocol_output(system, original, cancel, &compact, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)?
+        } else {
+            fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)?
+        };
+        prefix_owned_member(&mut output, name, projected, charge)?;
+    }
+    Ok(serde_json::Value::Object(output))
+}
+fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
+    prefix: &BorrowedRecordingPrefix<'_>,
+    value: &serde_json::Value,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let Some(fields) = value.as_object() else {
+        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+            .map_err(RecordingRefusal::native_prefix_failure);
+    };
+    let mut output = serde_json::Map::new();
+    let mut fields = fields.iter();
+    loop {
+        charge(K::Work, 1)?;
+        let Some((name, value)) = fields.next() else {
+            break;
+        };
+        charge(K::Work, name.len() as u128 + 1)?;
+        let projected = if prefix_horizon_replaced(name, value, prefix.admitted.observations.len())
+        {
+            fsl_replay::project_native_protocol_output(
+                system,
+                original,
+                cancel,
+                &prefix.kept.len(),
+                locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)?
+        } else {
+            fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)?
+        };
+        prefix_owned_member(&mut output, name, projected, charge)?;
+    }
+    Ok(serde_json::Value::Object(output))
+}
+
+/// Select one actual causal subset and prepare its byte and owned-value forms
+/// while the original admission is live. Move the same map to original scope last.
+pub(crate) fn recording_counterexample_retained_funded<
+    M: fsl_eval::simulation::protocol::MemoryModel,
+>(
+    assessment: &RecordingAssessment,
+    admitted: &AdmittedRecording,
+    deciding_key: Option<&filament_exact::NodeKey>,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(Vec<u8>, serde_json::Value, Vec<usize>, Option<usize>), RecordingRefusal> {
+    let (mut kept, position) = recording_counterexample_indices_funded(
+        assessment,
+        admitted,
+        deciding_key,
+        system,
+        original,
+        cancel,
+        locus,
+    )?;
+    let bytes = recording_prefix_bytes_funded(
+        assessment, admitted, &kept, system, original, cancel, locus,
+    )?;
+    let payload = recording_counterexample_payload_funded(
+        assessment, admitted, &kept, system, original, cancel, locus,
+    )?;
+    causal_original_indices(&mut kept, admitted, &mut |kind, amount| {
+        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
+            .map_err(RecordingRefusal::native_prefix_failure)
+    })?;
+    Ok((bytes, payload, kept, position))
+}
+
+fn prefix_trigger_compact(
+    field: &str,
+    value: &serde_json::Value,
+    kept: &[usize],
+    count: usize,
+) -> Option<usize> {
+    if field != "trigger" {
+        return None;
+    }
+    let original = usize::try_from(value.as_u64()?).ok()?;
+    (original < count)
+        .then(|| kept.binary_search(&original).ok())
+        .flatten()
+}
+struct BorrowedPrefixEvidence<'a>(&'a serde_json::Value, &'a [usize], usize);
+impl serde::Serialize for BorrowedPrefixEvidence<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let Some(fields) = self.0.as_object() else {
+            return self.0.serialize(serializer);
+        };
+        let mut map = serializer.serialize_map(Some(fields.len()))?;
+        for (field, value) in fields {
+            if let Some(compact) = prefix_trigger_compact(field, value, self.1, self.2) {
+                map.serialize_entry(field, &compact)?;
+            } else {
+                map.serialize_entry(field, value)?;
+            }
+        }
+        map.end()
+    }
+}
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Original scope and admitted reference map stay explicit; no replacement context owner."
+)]
+fn prefix_owned_evidence<M: fsl_eval::simulation::protocol::MemoryModel>(
+    value: &serde_json::Value,
+    kept: &[usize],
+    count: usize,
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<serde_json::Value, RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind as K;
+    let Some(fields) = value.as_object() else {
+        return fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+            .map_err(RecordingRefusal::native_prefix_failure);
+    };
+    let mut output = serde_json::Map::new();
+    let mut fields = fields.iter();
+    loop {
+        charge(K::Work, 1)?;
+        let Some((field, value)) = fields.next() else {
+            break;
+        };
+        charge(K::Work, field.len() as u128 + kept.len() as u128 + 1)?;
+        let projected = if let Some(compact) = prefix_trigger_compact(field, value, kept, count) {
+            fsl_replay::project_native_protocol_output(system, original, cancel, &compact, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)?
+        } else {
+            fsl_replay::clone_recording_read_json(original, cancel, value, locus)
+                .map_err(RecordingRefusal::native_prefix_failure)?
+        };
+        prefix_owned_member(&mut output, field, projected, charge)?;
+    }
+    Ok(serde_json::Value::Object(output))
+}
+
+fn prefix_binding_observation(field: &str) -> bool {
+    field == "observation"
 }
