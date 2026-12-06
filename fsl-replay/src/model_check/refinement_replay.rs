@@ -3137,6 +3137,20 @@ mod tests {
             work_units: 0,
             output_bytes: 0,
         });
+        let reproduced = RetainedRefinementTraceSettlement::try_retain(
+            RefinementTraceSettlement::Reproduced {
+                failure: crate::refinement::RefinementFailure::InitialNotAbstract { initial: 0 },
+                mapped: Vec::new(),
+            },
+            &mut inline_owner,
+        )
+        .expect("a reproduced result stays inline without output admission");
+        assert!(matches!(
+            &reproduced.storage,
+            RetainedRefinementTraceStorage::Inline(RefinementTraceSettlement::Reproduced { .. })
+        ));
+        assert!(reproduced.replay_parity_handle().is_none());
+
         let inline = RetainedRefinementTraceSettlement::try_retain(
             RefinementTraceSettlement::Stopped(ReachedLimit {
                 limit: ModelCheckLimit::MaxStates,
