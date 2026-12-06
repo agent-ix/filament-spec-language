@@ -440,7 +440,7 @@ fn workers_preserve_counter_lassos_certificates_and_state_limit() {
         else {
             panic!("expected the five-state stop, got {outcome:?}");
         };
-        assert_eq!(cause, IncompleteCause::ResourceExhausted);
+        assert!(matches!(cause, IncompleteCause::ResourceExhausted));
         assert_eq!(
             limit,
             Some(ReachedLimit {
@@ -450,7 +450,16 @@ fn workers_preserve_counter_lassos_certificates_and_state_limit() {
         );
         if let Some((expected_stats, expected_cause, expected_limit)) = &stopped {
             assert_eq!(&stats, expected_stats, "workers={workers}");
-            assert_eq!(&cause, expected_cause, "workers={workers}");
+            assert!(
+                matches!(
+                    (&cause, expected_cause),
+                    (
+                        IncompleteCause::ResourceExhausted,
+                        IncompleteCause::ResourceExhausted
+                    )
+                ),
+                "workers={workers}"
+            );
             assert_eq!(&limit, expected_limit, "workers={workers}");
         } else {
             stopped = Some((stats, cause, limit));
@@ -505,7 +514,21 @@ fn model_safety_worker_modes_preserve_results() {
         )
         .expect("the worker request is admitted");
         if let Some(expected) = &expected {
-            assert_eq!(&outcome, expected, "workers={workers}");
+            let (
+                ModelCheckOutcome::Holds {
+                    certificate: actual,
+                    stats: actual_stats,
+                },
+                ModelCheckOutcome::Holds {
+                    certificate: expected,
+                    stats: expected_stats,
+                },
+            ) = (&outcome, expected)
+            else {
+                panic!("every worker count settles the same Holds outcome: {outcome:?}");
+            };
+            assert_eq!(actual, expected, "workers={workers}");
+            assert_eq!(actual_stats, expected_stats, "workers={workers}");
         } else {
             expected = Some(outcome);
         }
@@ -532,7 +555,21 @@ fn model_safety_worker_modes_preserve_results() {
         )
         .expect("the reduced worker request is admitted");
         if let Some(expected) = &expected_reduced {
-            assert_eq!(&outcome, expected, "POR workers={workers}");
+            let (
+                ModelCheckOutcome::HoldsReduced {
+                    reductions: actual,
+                    stats: actual_stats,
+                },
+                ModelCheckOutcome::HoldsReduced {
+                    reductions: expected,
+                    stats: expected_stats,
+                },
+            ) = (&outcome, expected)
+            else {
+                panic!("every POR worker count settles the same HoldsReduced outcome: {outcome:?}");
+            };
+            assert_eq!(actual, expected, "POR workers={workers}");
+            assert_eq!(actual_stats, expected_stats, "POR workers={workers}");
         } else {
             expected_reduced = Some(outcome);
         }
@@ -1269,54 +1306,50 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     };
     let mut states = defaults;
     states.limits.max_states = 2;
+    let (cause, limit) = stopped(with(None, states, UNLIMITED));
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        stopped(with(None, states, UNLIMITED)),
-        (
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 2
-            })
-        )
+        limit,
+        Some(ReachedLimit {
+            limit: ModelCheckLimit::MaxStates,
+            value: 2
+        })
     );
     let raised_states = CallerLimits::from_operands(["model_check.max_states=3"])
         .expect("the settings operation accepts the model-check limit")
         .engines
         .model_check;
     assert_eq!(raised_states.limits.max_states, 3);
+    let (cause, limit) = stopped(with(None, raised_states, UNLIMITED));
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        stopped(with(None, raised_states, UNLIMITED)),
-        (
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 3
-            })
-        )
+        limit,
+        Some(ReachedLimit {
+            limit: ModelCheckLimit::MaxStates,
+            value: 3
+        })
     );
     let mut transitions = defaults;
     transitions.limits.max_transitions = 1;
+    let (cause, limit) = stopped(with(None, transitions, UNLIMITED));
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        stopped(with(None, transitions, UNLIMITED)),
-        (
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: 1
-            })
-        )
+        limit,
+        Some(ReachedLimit {
+            limit: ModelCheckLimit::MaxTransitions,
+            value: 1
+        })
     );
+    let (cause, limit) = stopped(with(None, defaults, ZERO));
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        stopped(with(None, defaults, ZERO)),
-        (
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::ValueOccurrences
-                },
-                value: 0
-            })
-        )
+        limit,
+        Some(ReachedLimit {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::ValueOccurrences
+            },
+            value: 0,
+        })
     );
     let mut candidate_subject = subject(
         &world.package,
@@ -1344,7 +1377,7 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     )
     .expect("checked");
     let (cause, limit) = stopped(candidate_stop);
-    assert_eq!(cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     let reached = limit.expect("candidate bound stopped expansion");
     assert_eq!(reached.limit, ModelCheckLimit::MaxCandidates);
     assert_eq!(reached.value, 1);
@@ -1374,15 +1407,14 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
         &cancel,
     )
     .expect("checked");
-    assert_eq!(
-        stopped(cancelled),
-        (
-            IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            },
-            None
-        )
-    );
+    let (cause, limit) = stopped(cancelled);
+    assert!(matches!(
+        cause,
+        IncompleteCause::Cancelled {
+            source: CancelCause::Requested
+        }
+    ));
+    assert_eq!(limit, None);
 }
 
 /// FR-126-AC-19: the settings operation given `accounting.work_units=1000000`
@@ -1503,7 +1535,7 @@ fn a_terminal_when_meter_denial_stops_deadlock_check() {
     let ModelCheckOutcome::Stopped { cause, limit, .. } = outcome else {
         panic!("terminal predicate exhaustion stops the run: {outcome:?}");
     };
-    assert_eq!(cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     let reached = limit.expect("denied meter counter");
     assert_eq!(
         reached.limit,
@@ -1816,7 +1848,42 @@ fn two_runs_give_equal_outcomes() {
         )
         .expect("checked")
     };
-    assert_eq!(once(), once());
+    let first = once();
+    let second = once();
+    assert_eq!(first.stats(), second.stats());
+    match (&first, &second) {
+        (
+            ModelCheckOutcome::Violated {
+                counterexample: first,
+                ..
+            },
+            ModelCheckOutcome::Violated {
+                counterexample: second,
+                ..
+            },
+        ) => {
+            assert_eq!(first.initial_state, second.initial_state);
+            assert_eq!(first.kind, second.kind);
+            assert_eq!(first.prefix, second.prefix);
+            assert_eq!(first.over_binding, second.over_binding);
+            assert_eq!(first.fairness, second.fairness);
+            assert_eq!(first.lasso, second.lasso);
+            assert_eq!(first.blocked, second.blocked);
+            assert_eq!(first.refinement, second.refinement);
+            assert_eq!(first.final_delay, second.final_delay);
+            assert_eq!(first.closure_stutters, second.closure_stutters);
+        }
+        (
+            ModelCheckOutcome::Holds {
+                certificate: first, ..
+            },
+            ModelCheckOutcome::Holds {
+                certificate: second,
+                ..
+            },
+        ) => assert_eq!(first, second),
+        (first, second) => panic!("same request changed outcome variant: {first:?} vs {second:?}"),
+    }
 }
 
 /// Run the deadlock item over `world` with `universes` in place of the
