@@ -415,7 +415,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
             types::Details::Object(details.clone()),
         ),
-        RunCause::ClauseOutput(_) => (types::Stage::Output, types::Details::Empty {}),
+        RunCause::ClauseOutput(_) | RunCause::AnalyzeAccounting(_) => {
+            (types::Stage::Output, types::Details::Empty {})
+        }
         RunCause::Identifier { diagnostic, .. } => (
             types::Stage::Request,
             types::Details::Identifier(diagnostic),
