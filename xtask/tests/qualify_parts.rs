@@ -158,6 +158,7 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
         arguments: &[filament_exact::Value],
         environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
         limits: &fsl_eval::execution::CallLimits,
+        meter: &mut filament_exact::Meter,
         run: &mut filament_semantic_value::supplied_stop::SuppliedRun,
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
@@ -167,6 +168,7 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
             arguments,
             environment,
             limits,
+            meter,
             run,
             cancel,
         )?;
@@ -186,10 +188,10 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
         &self,
         clause: &fsl_eval::value::QualifiedName,
         input: &fsl_semantics::model::observation::AdmittedObservations,
-        accounting: &filament_exact::ScalarLimits,
+        meter: &mut filament_exact::Meter,
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        fsl_eval::execution::PreparedEntries::evaluate(&self.0, clause, input, accounting, cancel)
+        fsl_eval::execution::PreparedEntries::evaluate(&self.0, clause, input, meter, cancel)
     }
 }
 
