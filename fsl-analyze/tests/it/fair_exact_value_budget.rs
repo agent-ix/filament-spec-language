@@ -86,9 +86,15 @@ fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
              { probability >= rational(1,4) [ eventually holds(w.g) ] }",
     ));
     let record = settle_with_budget(&world, "DriftRefuted", 32);
-    assert_eq!(
-        record.terminal().expect("the fair claim settles").value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record
+                .terminal()
+                .expect("the fair claim settles")
+                .value()
+                .native_value(),
+            TerminalValue::Refuted
+        ),
         "{record:#?}"
     );
     let witness = record
@@ -134,9 +140,15 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
              { probability >= rational(1,2) [ eventually holds(w.g) ] }",
     ));
     let record = settle_with_budget(&world, "RetryRefuted", 4);
-    assert_eq!(
-        record.terminal().expect("the fair claim settles").value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            record
+                .terminal()
+                .expect("the fair claim settles")
+                .value()
+                .native_value(),
+            TerminalValue::Refuted
+        ),
         "{record:#?}"
     );
     let witness = record
@@ -260,13 +272,19 @@ fn a_partial_fair_product_settles_no_precision_budget() {
             .expect("the declared analysis output allowance admits this request")
         }
         .remove(0);
-        assert_eq!(
-            record.terminal().expect("the fair claim settles").value(),
-            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxStates,
-                value: 3,
-                required: None,
-            }),
+        assert!(
+            matches!(
+                record
+                    .terminal()
+                    .expect("the fair claim settles")
+                    .value()
+                    .incomplete_cause(),
+                Some(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ExactProbMaxStates,
+                    value: 3,
+                    required: None
+                })
+            ),
             "{claim}: {record:#?}"
         );
     }
@@ -284,13 +302,19 @@ fn a_fair_witness_past_the_rational_budget_stops_at_the_budget() {
              { probability >= rational(1,2) [ eventually holds(w.g) ] }",
     ));
     let record = settle_with_budget(&world, "RetryStopped", 2);
-    assert_eq!(
-        record.terminal().expect("the fair claim settles").value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxRationalBits,
-            value: 2,
-            required: None,
-        }),
+    assert!(
+        matches!(
+            record
+                .terminal()
+                .expect("the fair claim settles")
+                .value()
+                .incomplete_cause(),
+            Some(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                value: 2,
+                required: None
+            })
+        ),
         "{record:#?}"
     );
     assert!(record.probabilistic_counterexample.is_none());
