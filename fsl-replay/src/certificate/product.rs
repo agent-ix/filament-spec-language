@@ -328,6 +328,12 @@ pub enum ProductClosureRefusal {
     /// The supplied subject or binding does not admit.
     #[error("hyper certificate input does not admit: {0}")]
     Input(&'static str),
+    /// An invalid HP-5 binding, retaining its exact unconsumed native source.
+    #[error("hyper certificate input does not admit: HP-5-instance")]
+    InvalidExistentialInstance {
+        /// The original instance, including its certificate, witnesses and counts.
+        instance: crate::model_check::existential_outcome::ExistentialInstanceOutcome,
+    },
     /// A subject's model does not admit.
     #[error("hyper certificate model does not admit: {0}")]
     Admission(Box<fsl_semantics::model::observation::AdmissionFailure>),
@@ -355,6 +361,7 @@ impl ProductClosureRefusal {
             Self::Stopped(_)
             | Self::FamilyIncomplete(_)
             | Self::Input(_)
+            | Self::InvalidExistentialInstance { .. }
             | Self::OutputAdmission { .. }
             | Self::Recompute(_) => None,
         }
