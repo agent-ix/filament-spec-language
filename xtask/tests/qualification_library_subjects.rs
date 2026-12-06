@@ -624,6 +624,48 @@ fn protocol_and_cst_vectors_execute_against_independent_oracles() {
 }
 
 #[test]
+#[trace(
+    "FR-350-AC-43",
+    "FR-350-AC-73",
+    "FSpec-FR-336-AC-1",
+    "FSpec-FR-336-AC-4"
+)]
+fn linked_assembly_tool_vectors_execute_through_the_public_adapter() {
+    let (fspec, corpus) = published_corpus();
+    let report = qualify(fspec.path(), corpus.path(), &["V1-PROT-003"]);
+    assert_eq!(
+        capability_outcome(&report, "V1-PROT-003"),
+        "passed",
+        "{report}"
+    );
+    for id in [
+        "V1-PROT-003-positive",
+        "V1-PROT-003-refusal",
+        "V1-PROT-003-linked-assembly-positive",
+        "V1-PROT-003-linked-assembly-refusal",
+    ] {
+        assert_eq!(
+            vector_outcome(&report, "V1-PROT-003", id),
+            "passed",
+            "{id}: {report}"
+        );
+    }
+    let row = report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["capability_id"] == "V1-PROT-003")
+        .unwrap();
+    for class in ["positive", "refusal"] {
+        assert_eq!(row["vector_counts"][class]["executed"], 2, "{class}");
+        assert_eq!(
+            row["vector_counts"][class]["outcomes"]["passed"], 2,
+            "{class}"
+        );
+    }
+}
+
+#[test]
 #[trace("FR-350-AC-66", "FR-350-AC-67", "FR-350-AC-68")]
 fn protocol_and_recovery_oracle_mutations_fail_comparison() {
     for (capability, pointer, replacement) in [

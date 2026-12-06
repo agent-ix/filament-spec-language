@@ -24,6 +24,7 @@ pub(in crate::qualification) const CLAIMED: &[(ConsumerType, &str)] = &[
     (ConsumerType::Tool, "protocol-analysis"),
     (ConsumerType::Tool, "parse-cst"),
     (ConsumerType::Tool, "linked-protocol"),
+    (ConsumerType::Tool, "linked-assembly"),
     (ConsumerType::Tool, "protocol-refinement"),
     (ConsumerType::Tool, "composition-analysis"),
     (ConsumerType::Tool, "planner-settlement"),
@@ -79,6 +80,9 @@ pub(super) fn execute(
         }
         (ConsumerType::Tool, "parse-cst") => super::parse_cst::execute(inputs, limits.spine.source),
         (ConsumerType::Tool, "linked-protocol") => {
+            super::linked_protocol::execute(inputs, overrides, limits)
+        }
+        (ConsumerType::Tool, "linked-assembly") => {
             super::linked_protocol::execute(inputs, overrides, limits)
         }
         (ConsumerType::Tool, "protocol-refinement") => {

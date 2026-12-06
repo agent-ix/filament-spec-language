@@ -47,7 +47,7 @@ struct ByteSpan {
     end: u64,
 }
 
-#[implements("FR-350-AC-69")]
+#[implements("FR-350-AC-69", "FR-350-AC-73")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
@@ -184,7 +184,7 @@ pub(super) fn execute(
     })
 }
 
-#[implements("FR-350-AC-69")]
+#[implements("FR-350-AC-69", "FR-350-AC-73")]
 fn projection(value: impl Serialize) -> Result<Execution, Failure> {
     let actual =
         serde_json::to_value(value).map_err(|error| Failure::decode("", error.to_string()))?;
@@ -298,7 +298,12 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-350-AC-69", "FSpec-FR-465-AC-11", "FSpec-FR-465-AC-12")]
+    #[trace(
+        "FR-350-AC-69",
+        "FR-350-AC-73",
+        "FSpec-FR-465-AC-11",
+        "FSpec-FR-465-AC-12"
+    )]
     fn native_linked_readback_keeps_original_port_owners_in_either_listing_order() {
         let expected = filament_specification::published_file("proposals/conformance-corpus-v1/drafts/protocol-residuals/expected/linked-positive.json").unwrap();
         let expected: serde_json::Value = serde_json::from_slice(expected).unwrap();
@@ -322,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-350-AC-69", "FSpec-FR-050-AC-4")]
+    #[trace("FR-350-AC-69", "FR-350-AC-73", "FSpec-FR-050-AC-4")]
     fn native_linked_missing_role_retains_original_source_and_byte_region() {
         let expected = filament_specification::published_file("proposals/conformance-corpus-v1/drafts/protocol-residuals/expected/linked-missing.json").unwrap();
         let expected: serde_json::Value = serde_json::from_slice(expected).unwrap();
