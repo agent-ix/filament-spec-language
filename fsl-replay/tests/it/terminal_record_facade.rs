@@ -23,20 +23,20 @@ fn facade_caps_byte_read_proof_without_copying_its_source() {
         output_bytes: 100_000,
     });
     let record = TerminalRecord::proved(RequestIndex::new(23), BackendId::new("core"), 4);
-    let capped = record.try_cap_certification_from_bytes(&mut owner).unwrap();
+    let capped = record.cap_certification_from_bytes();
     assert_eq!(capped.value().category(), Category::Success);
     let Some((ProofBasis::Checks { success_checks: 4 }, Certification::Uncertified)) =
         capped.value().proof_view()
     else {
         panic!("the public byte-read cap retains the same proved basis");
     };
-    let TerminalValue::ProofView(view) = capped.value() else {
-        panic!("the original source is retained");
-    };
-    assert_eq!(
-        view.original_value().certification(),
-        Some(Certification::Certified)
-    );
+    assert!(matches!(
+        capped.value(),
+        TerminalValue::Proved {
+            basis: ProofBasis::Checks { success_checks: 4 },
+            certification: Certification::Uncertified,
+        }
+    ));
     assert_eq!(capped.request_index(), RequestIndex::new(23));
     assert_eq!(capped.backend().map(BackendId::as_str), Some("core"));
     let wire = OutcomeItem::wire_from_terminal_using(&capped, &mut owner).unwrap();
