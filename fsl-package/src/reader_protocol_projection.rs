@@ -40,6 +40,15 @@ use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 use crate::introduced_binders::is_sum_identity;
 use crate::wire_form::{has_form, has_tag, split_tag_form, OperationSuffix, WireForm, WireTag};
 
+mod preparation;
+mod storage;
+pub use preparation::admit_exact_type_copy;
+pub(crate) use preparation::caller::{
+    preparation_finish, AdmissionStopped, PreparationCaller, ReaderProvision,
+};
+pub(crate) use preparation::compare_node_ids;
+pub use storage::ReaderStorageSink;
+
 /// One projected protocol slot: owned evaluator nodes, the admitted function
 /// table its calls reach, and the frame its locals and case binders use.
 /// Wire terms and producer rows stay inside fsl-package.

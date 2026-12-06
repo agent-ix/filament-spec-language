@@ -27,7 +27,7 @@ use ix_trace_rs::implements;
 
 use crate::analysis_view::AnalysisView;
 use crate::bare::BarePackage;
-use crate::bare_slot::BareSelectionFailure;
+use crate::bare_slot::{BareSelectionFailure, SlotFailure};
 use crate::checked_v2::wire_graph;
 use crate::checked_views::{temporal_subject, Activation, FormulaOperation};
 use crate::native_row::{self, NativeRowError};
@@ -1773,9 +1773,9 @@ impl<'p> BarePackage<'p> {
         }
         let world = self.world()?;
         if projection.has_unrepresented_types(world.types()) {
-            return Err(SlotFailure::Selection(BareSelectionFailure::Unsupported(Box::new(
-                UnsupportedView::missing_type(package.name(), root_key),
-            ))));
+            return Err(SlotFailure::Selection(BareSelectionFailure::Unsupported(
+                Box::new(UnsupportedView::missing_type(package.name(), root_key)),
+            )));
         }
         let parameters = names
             .into_iter()

@@ -142,7 +142,7 @@ impl BarePackage<'_> {
         &self,
         original_world: &crate::BareWorld,
         selected: fsl_semantics::model::observation::ModelSelections<'_>,
-        packages: &PackageInput,
+        packages: &ModelPackageInput,
         model_limits: ModelNormalizationLimits,
     ) -> Result<PreparedProtocolModel, AdmissionFailure> {
         self.prepare_protocol_model_using(original_world, selected, |selected, table| {

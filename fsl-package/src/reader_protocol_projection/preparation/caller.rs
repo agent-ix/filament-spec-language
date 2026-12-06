@@ -15,7 +15,7 @@ use fsl_semantics::check::wire_id::{WireGraph, WireGraphPreparationError};
 
 use crate::bare_slot::BareProtocolPreparationError;
 
-/// A private unwinding marker. The original error is moved into Caller,
+/// A private unwinding marker. The original error is moved into PreparationCaller,
 /// never rendered, cloned, or replaced by this marker at the paid boundary.
 #[derive(Clone, Copy)]
 pub(crate) struct AdmissionStopped;
@@ -153,13 +153,13 @@ pub(crate) trait ReaderProvision {
 /// here for the original literal kernels; no default/session meter is minted.
 /// RefCell permits original read-only lookup methods to admit their native
 /// comparison and copy work without mutating semantic reader state.
-pub(crate) struct Caller<'a> {
+pub(crate) struct PreparationCaller<'a> {
     budget: RefCell<&'a mut dyn DiagnosticPreparationBudget>,
     failure: RefCell<Option<BareProtocolPreparationError>>,
     pub(super) meter: RefCell<&'a mut Meter>,
 }
 
-impl<'a> Caller<'a> {
+impl<'a> PreparationCaller<'a> {
     #[implements("FR-226-AC-13")]
     pub(crate) fn new(
         budget: &'a mut dyn DiagnosticPreparationBudget,
@@ -201,10 +201,10 @@ impl<'a> Caller<'a> {
     }
 }
 
-impl ReaderProvision for Caller<'_> {
+impl ReaderProvision for PreparationCaller<'_> {
     #[implements("FR-226-AC-13")]
     fn take_failure(&self) -> Option<BareProtocolPreparationError> {
-        Caller::take_failure(self)
+        PreparationCaller::take_failure(self)
     }
 
     #[implements("FR-226-AC-13")]
@@ -857,7 +857,7 @@ fn field_error(
 
 /// Move the original first cause before accepting any translated refusal.
 #[implements("FR-226-AC-13")]
-pub(crate) fn finish<T>(
+pub(crate) fn preparation_finish<T>(
     caller: &dyn ReaderProvision,
     result: Result<T, BareProtocolPreparationError>,
 ) -> Result<T, BareProtocolPreparationError> {
