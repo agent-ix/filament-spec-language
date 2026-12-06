@@ -175,6 +175,75 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
     }
 }
 
+/// The replay accessors preserve original policy denials and report only
+/// physical allocation requests from the runtime-value and materialization
+/// carriers.
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-286-AC-21", "FR-286-AC-43")]
+#[test]
+fn runtime_value_path_funding_accessors_preserve_native_failures() {
+    use filament_exact::ValueFundingError;
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure as CompareFailure;
+
+    let admission_failure = OutputAdmissionFailure::OutputBytes {
+        limit: 31,
+        consumed: 29,
+        requested: 4,
+    };
+    let admission =
+        ReplayRefusal::RuntimeValuePathComparison(CompareFailure::Admission(admission_failure));
+    let original_admission = match &admission {
+        ReplayRefusal::RuntimeValuePathComparison(CompareFailure::Admission(failure)) => failure,
+        _ => unreachable!("the fixture is a runtime-value admission refusal"),
+    };
+    let borrowed_admission = admission
+        .output_admission_failure()
+        .expect("the original runtime-value denial is exposed");
+    assert!(std::ptr::eq(borrowed_admission, original_admission));
+    assert!(matches!(
+        borrowed_admission,
+        OutputAdmissionFailure::OutputBytes {
+            limit: 31,
+            consumed: 29,
+            requested: 4,
+        }
+    ));
+    assert_eq!(admission.native_allocation_requested(), None);
+
+    let policy = ReplayRefusal::RuntimeValuePathComparison(CompareFailure::ValueFunding(
+        ValueFundingError::Policy(OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        }),
+    ));
+    assert!(matches!(
+        policy.output_admission_failure(),
+        Some(OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        })
+    ));
+    assert_eq!(policy.native_allocation_requested(), None);
+
+    let allocation = ReplayRefusal::RuntimeValuePathComparison(CompareFailure::ValueFunding(
+        ValueFundingError::Allocation { requested: 73 },
+    ));
+    assert_eq!(allocation.output_admission_failure(), None);
+    assert_eq!(allocation.native_allocation_requested(), Some(73));
+
+    let capacity = ReplayRefusal::RuntimeValuePathComparison(CompareFailure::ValueFunding(
+        ValueFundingError::Capacity { requested: 53 },
+    ));
+    assert_eq!(capacity.output_admission_failure(), None);
+    assert_eq!(capacity.native_allocation_requested(), None);
+
+    let replay_allocation =
+        ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 };
+    assert_eq!(replay_allocation.native_allocation_requested(), Some(4096));
+}
+
 /// A protocol witness codec refusal keeps its catalog pair and request-owner
 /// counters on the replay refusal rather than being collapsed into a fault.
 #[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
