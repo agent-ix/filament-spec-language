@@ -421,6 +421,7 @@ pub fn settle_step_records(
     })
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn settle_shared_other(original: SharedOtherBackendResult) -> StepSimulationSettlement {
     let value = TerminalValue::Shared(original.0);
     let (basis, truth) = match value.native_value() {
