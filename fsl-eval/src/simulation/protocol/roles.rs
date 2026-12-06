@@ -134,7 +134,6 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         outcome => match crate::simulation::model::verdict(
                             outcome,
                             evaluation.location.as_ref(),
-                            &mut meter,
                         ) {
                             Verdict::Undecided(outcome) => {
                                 if let Some(stop) = outcome.allocation_stop() {
@@ -340,13 +339,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
                 frame.push(Some(Value::Reference(object.clone())));
-                let mut meter = self.model.fresh_meter();
-                let evaluation =
-                    self.evaluate_expression(predicate, frame, &state.model, &mut meter)?;
+                let evaluation = self.evaluate_expression(predicate, frame, &state.model)?;
                 match crate::simulation::model::verdict(
                     evaluation.outcome,
                     evaluation.location.as_ref(),
-                    &mut meter,
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,
@@ -424,6 +420,60 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         free_instance_ordinal_using(|candidate| Ok(state.instances.contains_key(&candidate)))
     }
 
+    /// Evaluate the actual source guard or admitted package guard slot with
+    /// its original trigger and over binders and the model's evaluation meter.
+    #[implements("FR-1048-AC-5")]
+    fn evaluate_activation_guard(
+        &self,
+        guard: &super::program::ActivationGuard<'_>,
+        record: &Value,
+        state: &ProtocolState<M>,
+    ) -> Result<filament_eval::Evaluation, ExpansionStop> {
+        let mut meter = self.model.fresh_meter();
+        match guard {
+            super::program::ActivationGuard::Source(body) => {
+                let observation = self.model.observation_of(&state.model)?;
+                self.evaluator
+                    .evaluate_protocol_slot(
+                        body,
+                        vec![Some(record.clone()), Some(state.over.clone())],
+                        &observation.environment,
+                        &mut meter,
+                    )
+                    .map_err(|_| super::broken())
+            }
+            super::program::ActivationGuard::Package(slot) => {
+                let package = self.package_program.as_ref().ok_or_else(super::broken)?;
+                let observation = self.package_observation(&state.model)?;
+                let mut frame = vec![None; self.program.slots.len()];
+                let over = frame.get_mut(0).ok_or_else(super::broken)?;
+                *over = Some(state.over.clone());
+                let trigger = self
+                    .program
+                    .activation_slot
+                    .and_then(|index| frame.get_mut(index))
+                    .ok_or_else(super::broken)?;
+                *trigger = Some(record.clone());
+                let binders = self.package_binder_values(frame, &observation, slot)?;
+                let supply = package
+                    .supply_for_slot(slot, binders, Some(&observation))
+                    .map_err(|_| super::broken())?;
+                match self
+                    .evaluator
+                    .evaluate_package_protocol_slot(slot, &supply, &mut meter)
+                    .map_err(|_| super::broken())?
+                {
+                    crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
+                        Ok(evaluation)
+                    }
+                    crate::value::ProtocolSlotEvaluation::Unavailable { .. } => {
+                        Err(super::broken())
+                    }
+                }
+            }
+        }
+    }
+
     /// ST-13: the `activate` steps of `state`, one per record of the trigger
     /// type that satisfies the activation guard, starting an instance with
     /// the smallest ordinal no live instance holds (AE-2). At the instance
@@ -447,14 +497,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut enabled = false;
         for record in records {
             if let Some(guard) = &activation.guard {
-                let frame = vec![Some(record.clone()), Some(state.over.clone())];
-                let mut meter = self.model.fresh_meter();
-                let evaluation =
-                    self.evaluate_expression(guard, frame, &state.model, &mut meter)?;
+                let evaluation = self.evaluate_activation_guard(guard, &record, state)?;
                 match crate::simulation::model::verdict(
-                    &evaluation.outcome,
+                    evaluation.outcome,
                     evaluation.location.as_ref(),
-                    &mut meter,
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,

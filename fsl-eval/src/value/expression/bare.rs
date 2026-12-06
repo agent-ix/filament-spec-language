@@ -3171,6 +3171,7 @@ pub(crate) fn evaluate_terminal_predicate(
 }
 
 /// FR-940: run an HP-1 body using only its admitted reader projection.
+#[implements("FR-940-AC-24")]
 pub(crate) fn evaluate_model_relation_tuple(
     package: &BarePackage<'_>,
     relation: &crate::simulation::model::ModelRelationDescriptor,
@@ -3231,7 +3232,7 @@ pub(crate) fn evaluate_model_relation_tuple(
             body.projection().frame_slots(),
             arguments,
         )?;
-    super::settle_model_relation_evaluation(evaluation, meter)
+    super::settle_model_relation_evaluation(evaluation)
 }
 
 #[cfg(test)]

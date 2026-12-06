@@ -211,7 +211,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             }
         };
-        match super::value_outcome(outcome, &mut meter)? {
+        match super::value_outcome(outcome)? {
             Ok(value) => {
                 let enc = value_enc(&value, self.model.typing());
                 Ok(Ok(QueueKey {

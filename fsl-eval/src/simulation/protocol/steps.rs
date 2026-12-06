@@ -1621,7 +1621,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .evaluator
                 .evaluate_join_predicate(function, arguments, &mut meter)
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
-            return match super::evaluation_verdict(evaluation, &mut meter)? {
+            return match super::evaluation_verdict(evaluation)? {
                 Verdict::True => Ok(true),
                 Verdict::False => Ok(false),
                 Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => Err(ExpansionStop {
