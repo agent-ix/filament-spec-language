@@ -222,6 +222,9 @@ impl Fixture {
                 "identity": "ix://test/invocation",
                 "revision_namespace": "test-revisions",
                 "revision": "test-revision-1"},
+            "observation": {
+                "authority": "test",
+                "identity": "ix://test/observations/replay-request-file"},
             "source": {"kind": "claim_free"},
             "obligation_identity": {
                 "node_id": graph.wire_value(obligation.node()).unwrap(),
