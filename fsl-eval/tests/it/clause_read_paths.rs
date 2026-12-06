@@ -274,15 +274,29 @@ fn a_selection_on_a_navigation_is_located_at_the_referenced_object() {
     ));
     let reads: Vec<_> = evaluation.reads().iter().map(|read| &read.path).collect();
     assert_eq!(
-        reads,
-        vec![&Some(RuntimeValuePath {
-            observation: ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "N".to_owned(),
-            },
-            subject: ValuePathSubject::Object(t1),
-            steps: vec![ValuePathStep::Member("level".to_owned())],
-        })],
-        "one entry, `self.home.level`; the navigation `self.home` records none"
+        reads.len(),
+        1,
+        "one entry, self.home.level; self.home records none"
+    );
+    let actual = reads[0].as_ref().expect("the member read retains its path");
+    let expected = RuntimeValuePath {
+        observation: ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "N".to_owned(),
+        },
+        subject: ValuePathSubject::Object(t1),
+        steps: vec![ValuePathStep::Member("level".to_owned())],
+    };
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        },
+    );
+    assert!(
+        fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+            actual, &expected, &mut owner
+        )
+        .expect("fixture path comparison is funded")
     );
 }
