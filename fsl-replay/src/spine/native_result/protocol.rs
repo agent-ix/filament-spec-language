@@ -11,6 +11,7 @@
 //! have no record.
 
 use filament_contract_model::CheckedNodeId;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -315,7 +316,7 @@ pub enum ProtocolRecordError {
 /// A FSpec FR-352 protocol-analysis record: the result of one
 /// local-projection or realizability analysis. Writing one and reading it
 /// back restores an equal record.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ProtocolAnalysisRecord {
     key: ProtocolAnalysisKey,
     label: ResultLabel,
@@ -427,9 +428,20 @@ impl ProtocolAnalysisRecord {
 
     /// Whether the record's FR-351 record is `record` on the wire: the same
     /// deciding element, value path and trace position.
-    #[must_use]
-    pub fn witness_is(&self, record: &SeparatingWitnessRecord) -> bool {
-        ProtocolWitnessWire::of(record).is_ok_and(|wire| self.witness.as_ref() == Some(&wire))
+    ///
+    /// # Errors
+    ///
+    /// Returns the original output-owner denial or typed witness comparison failure.
+    #[implements("FSpec-FR-352-AC-14", "FR-574-AC-8")]
+    pub fn witness_is(
+        &self,
+        record: &SeparatingWitnessRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<bool, CauseCodecError> {
+        match self.witness.as_ref() {
+            Some(witness) => witness.equal_record_using(record, owner),
+            None => Ok(false),
+        }
     }
 
     /// This record as RFC 8785 `native-run-result/2` bytes.

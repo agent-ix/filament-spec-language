@@ -242,11 +242,21 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
                 assert_eq!(witness["trace_position"], "2");
             }
             let back = read(&bytes).unwrap();
-            assert_eq!(back, written, "{kind} {label}");
+            assert_eq!(back.key(), written.key(), "{kind} {label}");
+            assert_eq!(back.label(), written.label(), "{kind} {label}");
+            assert_eq!(back.execution(), written.execution(), "{kind} {label}");
+            assert_eq!(back.truth(), written.truth(), "{kind} {label}");
+            assert_eq!(back.settlement(), written.settlement(), "{kind} {label}");
+            assert_eq!(back.basis(), written.basis(), "{kind} {label}");
+            assert_eq!(back.has_witness(), written.has_witness(), "{kind} {label}");
             assert_eq!(back.to_bytes().unwrap(), bytes);
             assert_eq!(back.has_witness(), decisive);
             if decisive {
-                assert!(back.witness_is(&witness()));
+                let mut owner = fsl_foundation::budget::OutputAdmission::new(
+                    fsl_foundation::budget::OutputAdmissionLimits::default(),
+                );
+                assert!(back.witness_is(&witness(), &mut owner).unwrap());
+                assert!(written.witness_is(&witness(), &mut owner).unwrap());
                 assert_eq!(back.deciding_node(), Some(id("PickedUp")));
                 assert_eq!(back.trace_position(), Some(2));
             }
