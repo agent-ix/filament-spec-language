@@ -199,10 +199,19 @@ fn at(body: &str, stamps: &[u64], levels: &[i64], position: u64) -> TemporalOutc
     .expect("the trace is readable")
 }
 
-fn violated(position: u64) -> TemporalOutcome {
-    TemporalOutcome::Violated {
-        at: TemporalPosition::new(position),
-    }
+fn assert_holds(outcome: TemporalOutcome) {
+    assert!(matches!(&outcome, TemporalOutcome::Holds), "{outcome:?}");
+}
+
+fn assert_pending(outcome: TemporalOutcome) {
+    assert!(matches!(&outcome, TemporalOutcome::Pending), "{outcome:?}");
+}
+
+fn assert_violated(outcome: TemporalOutcome, position: u64) {
+    let TemporalOutcome::Violated { at } = outcome else {
+        panic!("expected violation at {position}, got {outcome:?}")
+    };
+    assert_eq!(at, TemporalPosition::new(position));
 }
 
 /// FR-234-AC-4: on stamps `0, 1, 3` with `q` (`c.level = 2`) only at
@@ -218,15 +227,15 @@ fn timed_operators_read_stamp_differences_with_each_ends_openness() {
     let open = "eventually[0 ms, 3 ms) holds(c.level = 2)";
     let once = "once(1 ms, 2 ms] holds(c.level = 1)";
     let (stamps, levels) = ([0, 1, 3], [0, 1, 2]);
-    assert_eq!(at(closed, &stamps, &levels, 0), TemporalOutcome::Holds);
-    assert_eq!(at(open, &stamps, &levels, 0), violated(0));
-    assert_eq!(at(once, &stamps, &levels, 2), TemporalOutcome::Holds);
+    assert_holds(at(closed, &stamps, &levels, 0));
+    assert_violated(at(open, &stamps, &levels, 0), 0);
+    assert_holds(at(once, &stamps, &levels, 2));
 
     // Position 1 repeated at stamp 1: the old position 2 is now 3.
     let (stamps, levels) = ([0, 1, 1, 3], [0, 1, 1, 2]);
-    assert_eq!(at(closed, &stamps, &levels, 0), TemporalOutcome::Holds);
-    assert_eq!(at(open, &stamps, &levels, 0), violated(0));
-    assert_eq!(at(once, &stamps, &levels, 3), TemporalOutcome::Holds);
+    assert_holds(at(closed, &stamps, &levels, 0));
+    assert_violated(at(open, &stamps, &levels, 0), 0);
+    assert_holds(at(once, &stamps, &levels, 3));
 }
 
 /// FR-234-AC-3: the unbounded `always (holds(p) implies eventually[2 ms,
@@ -238,11 +247,8 @@ fn timed_operators_read_stamp_differences_with_each_ends_openness() {
 #[test]
 fn a_punctual_unbounded_claim_evaluates_on_a_timed_trace() {
     let body = "always (holds(c.level = 1) implies eventually[2 ms, 2 ms] holds(c.level = 2))";
-    assert_eq!(at(body, &[0, 1, 3], &[1, 0, 2], 0), violated(0));
-    assert_eq!(
-        at(body, &[0, 2, 3], &[1, 2, 0], 0),
-        TemporalOutcome::Pending
-    );
+    assert_violated(at(body, &[0, 1, 3], &[1, 0, 2], 0), 0);
+    assert_pending(at(body, &[0, 2, 3], &[1, 2, 0], 0));
 }
 
 /// "Pointwise meaning": `until`, `since` and the duals read their
@@ -254,42 +260,35 @@ fn a_punctual_unbounded_claim_evaluates_on_a_timed_trace() {
 fn timed_until_since_and_the_duals_read_the_positions_between() {
     let (stamps, levels) = ([0, 1, 2, 4], [1, 1, 2, 0]);
     let until = "holds(c.level = 1) until[1 ms, 2 ms] holds(c.level = 2)";
-    assert_eq!(at(until, &stamps, &levels, 0), TemporalOutcome::Holds);
+    assert_holds(at(until, &stamps, &levels, 0));
     // The witness at 2 ms is outside `[0 ms, 1 ms]` and the window closed.
     let early = "holds(c.level = 1) until[0 ms, 1 ms] holds(c.level = 2)";
-    assert_eq!(at(early, &stamps, &levels, 0), violated(0));
+    assert_violated(at(early, &stamps, &levels, 0), 0);
     let since = "holds(c.level = 2) since[2 ms, 3 ms] holds(c.level = 1)";
     // At 4 ms: `c.level = 1` at 0 ms (4 ms back) is outside, at 1 ms (3 ms
     // back) inside, but position 3 breaks the `c.level = 2` run.
-    assert_eq!(at(since, &stamps, &levels, 3), violated(3));
-    assert_eq!(
-        at(
-            "historically[0 ms, 1 ms] holds(c.level = 1)",
-            &stamps,
-            &levels,
-            1
-        ),
-        TemporalOutcome::Holds
-    );
+    assert_violated(at(since, &stamps, &levels, 3), 3);
+    assert_holds(at(
+        "historically[0 ms, 1 ms] holds(c.level = 1)",
+        &stamps,
+        &levels,
+        1,
+    ));
     // `always[0 ms, 5 ms]` reaches past the last stamp: the prefix holds it
     // so far and decides nothing.
-    assert_eq!(
-        at("always[0 ms, 5 ms] holds(c.level = 1)", &[0, 1], &[1, 1], 0),
-        TemporalOutcome::Pending
-    );
-    assert_eq!(
-        at(
-            "always[0 ms, 1 ms] holds(c.level = 1)",
-            &[0, 1, 2],
-            &[1, 1, 0],
-            0
-        ),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(
-        at("eventually holds(c.level = 3)", &[0, 1], &[1, 1], 0),
-        TemporalOutcome::Pending
-    );
+    assert_pending(at(
+        "always[0 ms, 5 ms] holds(c.level = 1)",
+        &[0, 1],
+        &[1, 1],
+        0,
+    ));
+    assert_holds(at(
+        "always[0 ms, 1 ms] holds(c.level = 1)",
+        &[0, 1, 2],
+        &[1, 1, 0],
+        0,
+    ));
+    assert_pending(at("eventually holds(c.level = 3)", &[0, 1], &[1, 1], 0));
 }
 
 /// A timed trace refuses an empty, negative or decreasing stamp sequence;
@@ -298,22 +297,20 @@ fn timed_until_since_and_the_duals_read_the_positions_between() {
 #[trace("TC-689")]
 #[test]
 fn timed_traces_and_timed_clauses_are_read_by_the_timed_evaluator_only() {
-    assert_eq!(
+    assert!(matches!(
         TimedTrace::new(Vec::new()),
         Err(TemporalRefusal::EmptyTrace)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         TimedTrace::new(vec![ms(0), ms(2), ms(1)]),
-        Err(TemporalRefusal::DecreasingStamp {
-            position: TemporalPosition::new(2)
-        })
-    );
-    assert_eq!(
+        Err(TemporalRefusal::DecreasingStamp { position })
+            if position == TemporalPosition::new(2)
+    ));
+    assert!(matches!(
         TimedTrace::new(vec![Rational::from_integer(Integer::from(-1_i64))]),
-        Err(TemporalRefusal::NegativeStamp {
-            position: TemporalPosition::new(0)
-        })
-    );
+        Err(TemporalRefusal::NegativeStamp { position })
+            if position == TemporalPosition::new(0)
+    ));
     let fixture = timed("eventually[0 ms, 3 ms] holds(c.level = 2)");
     let trace = TimedTrace::new(vec![ms(0)]).expect("a timed trace");
     let mut letters = Levels {
@@ -322,7 +319,7 @@ fn timed_traces_and_timed_clauses_are_read_by_the_timed_evaluator_only() {
         undefined_at: None,
     };
     let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    assert_eq!(
+    assert!(matches!(
         evaluate_timed_at(
             &fixture.clause,
             &trace,
@@ -330,11 +327,10 @@ fn timed_traces_and_timed_clauses_are_read_by_the_timed_evaluator_only() {
             &mut letters,
             &mut meter
         ),
-        Err(TemporalRefusal::Position(PositionRefusal::OutsideTrace {
-            position: TemporalPosition::new(1)
-        }))
-    );
-    assert_eq!(
+        Err(TemporalRefusal::Position(PositionRefusal::OutsideTrace { position }))
+            if position == TemporalPosition::new(1)
+    ));
+    assert!(matches!(
         evaluate(
             &fixture.clause,
             TemporalTrace::Finite { len: 1 },
@@ -344,7 +340,7 @@ fn timed_traces_and_timed_clauses_are_read_by_the_timed_evaluator_only() {
         Err(TemporalRefusal::ProfileNotEvaluated {
             profile: filament_checked::model::temporal::TemporalProfile::Timed
         })
-    );
+    ));
 }
 
 /// The value of `body` at `position` of the timed lasso with `stamps` (in
@@ -390,18 +386,12 @@ fn lasso_at(
 #[test]
 fn a_timed_lasso_grows_its_stamps_by_the_loops_delay() {
     let body = "eventually[5 ms, 5 ms] holds(c.level = 2)";
-    assert_eq!(
-        lasso_at(body, &[0, 1], &[0, 2], 0, 2, 0),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 1), violated(1));
-    assert_eq!(at(body, &[0, 1], &[0, 2], 0), TemporalOutcome::Pending);
+    assert_holds(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 0));
+    assert_violated(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 1), 1);
+    assert_pending(at(body, &[0, 1], &[0, 2], 0));
     // Position 5 wraps to position 1, and position 4 to position 0.
-    assert_eq!(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 5), violated(5));
-    assert_eq!(
-        lasso_at(body, &[0, 1], &[0, 2], 0, 2, 4),
-        TemporalOutcome::Holds
-    );
+    assert_violated(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 5), 5);
+    assert_holds(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 4));
 }
 
 /// "Evaluation": an unbounded operator over a lasso is decided, not
@@ -412,21 +402,12 @@ fn a_timed_lasso_grows_its_stamps_by_the_loops_delay() {
 #[test]
 fn an_unbounded_claim_is_decided_on_a_timed_lasso() {
     let body = "always eventually holds(c.level = 2)";
-    assert_eq!(
-        lasso_at(body, &[0, 1, 2], &[0, 2, 0], 1, 3, 0),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(lasso_at(body, &[0, 1, 2], &[2, 0, 0], 1, 3, 0), violated(0));
+    assert_holds(lasso_at(body, &[0, 1, 2], &[0, 2, 0], 1, 3, 0));
+    assert_violated(lasso_at(body, &[0, 1, 2], &[2, 0, 0], 1, 3, 0), 0);
     // `until` needs its guard on every position before the witness.
     let until = "holds(c.level = 0) until holds(c.level = 2)";
-    assert_eq!(
-        lasso_at(until, &[0, 1, 2], &[0, 0, 2], 0, 4, 0),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(
-        lasso_at(until, &[0, 1, 2], &[0, 1, 2], 0, 4, 0),
-        violated(0)
-    );
+    assert_holds(lasso_at(until, &[0, 1, 2], &[0, 0, 2], 0, 4, 0));
+    assert_violated(lasso_at(until, &[0, 1, 2], &[0, 1, 2], 0, 4, 0), 0);
 }
 
 /// "Evaluation": a past operator over a lasso reads the unrolled
@@ -437,15 +418,9 @@ fn an_unbounded_claim_is_decided_on_a_timed_lasso() {
 #[test]
 fn a_past_operator_reads_the_unrolled_loop() {
     let body = "always once holds(c.level = 2)";
-    assert_eq!(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 0), violated(0));
-    assert_eq!(
-        lasso_at(body, &[0, 1], &[0, 2], 0, 2, 1),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(
-        lasso_at(body, &[0, 1], &[0, 2], 0, 2, 7),
-        TemporalOutcome::Holds
-    );
+    assert_violated(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 0), 0);
+    assert_holds(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 1));
+    assert_holds(lasso_at(body, &[0, 1], &[0, 2], 0, 2, 7));
 }
 
 /// A timed lasso refuses a loop start that is not a represented position,
@@ -455,18 +430,18 @@ fn a_past_operator_reads_the_unrolled_loop() {
 #[test]
 fn a_timed_lasso_refuses_a_loop_that_is_not_time_divergent() {
     let stamps = || vec![ms(0), ms(3)];
-    assert_eq!(
+    assert!(matches!(
         TimedTrace::lasso(stamps(), 2, ms(1)),
         Err(TemporalRefusal::EmptyLoop)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         TimedTrace::lasso(stamps(), 0, ms(0)),
         Err(TemporalRefusal::NonPositiveLoopDelay)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         TimedTrace::lasso(stamps(), 0, ms(2)),
         Err(TemporalRefusal::LoopReentersBeforeLastStamp)
-    );
+    ));
     assert!(TimedTrace::lasso(stamps(), 0, ms(3))
         .expect("a loop that re-enters at the last stamp")
         .is_lasso());
@@ -510,18 +485,9 @@ fn lasso_run(
 #[test]
 fn a_tail_scan_reads_every_position_that_shares_a_stamp() {
     let run = |body, position| lasso_at(body, &[0, 0, 0], &[0, 2, 0], 0, 1, position);
-    assert_eq!(
-        run("always eventually holds(c.level = 2)", 0),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(
-        run("eventually holds(c.level = 2)", 5),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(
-        run("eventually(0 ms, 1 ms] holds(c.level = 2)", 0),
-        TemporalOutcome::Holds
-    );
+    assert_holds(run("always eventually holds(c.level = 2)", 0));
+    assert_holds(run("eventually holds(c.level = 2)", 5));
+    assert_holds(run("eventually(0 ms, 1 ms] holds(c.level = 2)", 0));
 }
 
 /// A bounded `until` whose witness lies past the represented trace reads
@@ -532,13 +498,12 @@ fn a_tail_scan_reads_every_position_that_shares_a_stamp() {
 #[test]
 fn a_bounded_until_reads_its_window_in_the_tail() {
     let until = |body| lasso_at(body, &[0, 1, 2], &[2, 0, 0], 0, 3, 1);
-    assert_eq!(
-        until("holds(c.level = 0) until[2 ms, 2 ms] holds(c.level = 2)"),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(
+    assert_holds(until(
+        "holds(c.level = 0) until[2 ms, 2 ms] holds(c.level = 2)",
+    ));
+    assert_violated(
         until("holds(c.level = 0) until[3 ms, 3 ms] holds(c.level = 2)"),
-        violated(1)
+        1,
     );
 }
 
@@ -577,7 +542,7 @@ fn a_timed_lasso_refuses_an_unrolling_that_overflows() {
         Integer::from(10_u64).pow(&Integer::from(30_u64)),
     )
     .expect("a non-zero denominator");
-    assert_eq!(
+    assert!(matches!(
         lasso_run(
             "eventually[0 ms, 3 ms] holds(c.level = 2)",
             (&[0], &[0]),
@@ -587,7 +552,7 @@ fn a_timed_lasso_refuses_an_unrolling_that_overflows() {
             None,
         ),
         Err(TemporalRefusal::TraceTooLong)
-    );
+    ));
 }
 
 /// An atom undefined at a represented position leaves that position and
@@ -1521,25 +1486,18 @@ fn the_timed_claim_automaton_agrees_under_each_activation() {
 fn a_timed_interval_with_no_upper_bound_reads_every_difference_from_its_lower_bound() {
     let once = "once[5 ms, *] holds(c.level = 1)";
     let (stamps, levels) = ([0, 4, 6], [1, 0, 0]);
-    assert_eq!(at(once, &stamps, &levels, 1), violated(1));
-    assert_eq!(at(once, &stamps, &levels, 2), TemporalOutcome::Holds);
+    assert_violated(at(once, &stamps, &levels, 1), 1);
+    assert_holds(at(once, &stamps, &levels, 2));
     let open = "once(6 ms, *) holds(c.level = 1)";
-    assert_eq!(at(open, &[0, 6], &[1, 0], 1), violated(1));
-    assert_eq!(at(open, &[0, 7], &[1, 0], 1), TemporalOutcome::Holds);
+    assert_violated(at(open, &[0, 6], &[1, 0], 1), 1);
+    assert_holds(at(open, &[0, 7], &[1, 0], 1));
     // `[0 ms, *]` is the operator written with no interval.
-    assert_eq!(
-        at("once[0 ms, *] holds(c.level = 1)", &stamps, &levels, 2),
-        at("once holds(c.level = 1)", &stamps, &levels, 2)
-    );
+    // Both include the true observation at stamp 0.
+    assert_holds(at("once[0 ms, *] holds(c.level = 1)", &stamps, &levels, 2));
+    assert_holds(at("once holds(c.level = 1)", &stamps, &levels, 2));
     let eventually = "eventually[2 ms, *] holds(c.level = 2)";
-    assert_eq!(
-        at(eventually, &[0, 1, 3], &[0, 2, 2], 0),
-        TemporalOutcome::Holds
-    );
-    assert_eq!(
-        at(eventually, &[0, 1, 3], &[0, 2, 0], 0),
-        TemporalOutcome::Pending
-    );
+    assert_holds(at(eventually, &[0, 1, 3], &[0, 2, 2], 0));
+    assert_pending(at(eventually, &[0, 1, 3], &[0, 2, 0], 0));
 }
 
 /// FR-1034-AC-1 (TC-2969): an interval with a lower bound and no upper
