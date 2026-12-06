@@ -671,4 +671,167 @@ mod tests {
             "borrowing a source materializes nothing"
         );
     }
+
+    fn uncertified_proof() -> TerminalValue {
+        TerminalValue::Proved {
+            basis: ProofBasis::Reduced {
+                reductions: vec![super::super::AppliedReduction::PartialOrder {
+                    proviso: super::super::Proviso::BreadthFirstRevisit,
+                }],
+            },
+            certification: Certification::Uncertified,
+        }
+    }
+
+    fn reduction_buffer(value: &TerminalValue) -> *const super::super::AppliedReduction {
+        let Some(ProofBasis::Reduced { reductions }) = value.proof_basis() else {
+            panic!("the original proof keeps its reduced basis")
+        };
+        reductions.as_ptr()
+    }
+
+    #[test]
+    #[trace("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
+    fn certification_policy_restores_same_box_and_native_basis_on_denial() {
+        use crate::{BackendId, RequestIndex, TerminalRecord};
+        let record = Box::new(TerminalRecord::with_backend(
+            RequestIndex::new(7),
+            BackendId::new("original-backend"),
+            uncertified_proof(),
+        ));
+        let address = record.as_ref() as *const TerminalRecord;
+        let basis = reduction_buffer(record.value());
+        let backend = record.backend().unwrap().as_str().as_ptr();
+        let mut output = owner(0);
+        let (returned, failure) = record
+            .require_certified(&mut output)
+            .expect_err("retention must be admitted before mutation");
+        assert!(std::ptr::eq(returned.as_ref(), address));
+        assert_eq!(reduction_buffer(returned.value()), basis);
+        assert_eq!(
+            returned.value().certification(),
+            Some(Certification::Uncertified)
+        );
+        assert_eq!(returned.request_index(), RequestIndex::new(7));
+        assert_eq!(returned.backend().unwrap().as_str().as_ptr(), backend);
+        assert_eq!(output.output_bytes(), 0);
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: 0,
+                consumed: 0,
+                requested: u64::try_from(TerminalValue::retention_bytes()).unwrap()
+            }
+        );
+    }
+
+    #[test]
+    #[trace("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
+    fn certification_policy_retains_basis_once_and_wire_view_keeps_same_source() {
+        use crate::{BackendId, OutcomeItem, RequestIndex, TerminalRecord};
+        let record = Box::new(TerminalRecord::with_backend(
+            RequestIndex::new(3),
+            BackendId::new("backend"),
+            uncertified_proof(),
+        ));
+        let address = record.as_ref() as *const TerminalRecord;
+        let basis = reduction_buffer(record.value());
+        let mut output = owner(65536);
+        let mut record = record
+            .require_certified(&mut output)
+            .expect("the existing owner admits one retained source");
+        assert!(std::ptr::eq(record.as_ref(), address));
+        assert_eq!(
+            output.output_bytes(),
+            u64::try_from(TerminalValue::retention_bytes()).unwrap()
+        );
+        let TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) =
+            record.value()
+        else {
+            panic!("the policy retains the original proof cause")
+        };
+        assert_eq!(proof.certification(), Certification::Uncertified);
+        let ProofBasis::Reduced { reductions } = proof.basis() else {
+            panic!("original reduced basis")
+        };
+        assert_eq!(reductions.as_ptr(), basis);
+        let lifetime = Arc::downgrade(proof.source());
+        assert_eq!(lifetime.strong_count(), 1);
+        let item = OutcomeItem::from_terminal_using(&mut record, &mut output)
+            .expect("the same owner funds the canonical output");
+        assert_eq!(
+            lifetime.strong_count(),
+            2,
+            "the output retains the same source handle"
+        );
+        drop(record);
+        assert_eq!(lifetime.strong_count(), 1);
+        let wire = serde_json::to_value(&item).expect("native basis serializer");
+        assert_eq!(wire["result"], "inconclusive");
+        assert_eq!(wire["cause"]["kind"], "proof-not-certified");
+        assert_eq!(wire["cause"]["certification"], "uncertified");
+        assert_eq!(
+            wire["cause"]["basis"],
+            serde_json::json!({"type":"reduced","reductions":[{"type":"partial-order","proviso":"breadth-first-revisit"}]})
+        );
+        assert_eq!(reduction_buffer(&lifetime.upgrade().unwrap()), basis);
+        drop(item);
+        assert_eq!(lifetime.strong_count(), 0);
+    }
+
+    #[test]
+    #[trace("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
+    fn certification_policy_reuses_admitted_shared_proof_and_passes_inline_nonproof() {
+        use crate::{BackendId, RequestIndex, TerminalRecord};
+        let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
+        let mut output = owner(charge);
+        let (source, sibling) = uncertified_proof()
+            .try_split_for_retention(&mut output)
+            .expect("one admitted original source");
+        let native = source.native_value() as *const TerminalValue;
+        let record = Box::new(TerminalRecord::with_backend(
+            RequestIndex::new(0),
+            BackendId::new("backend"),
+            source,
+        ));
+        let address = record.as_ref() as *const TerminalRecord;
+        let record = record
+            .require_certified(&mut output)
+            .expect("reuse the exhausted owner's existing source");
+        assert!(std::ptr::eq(record.as_ref(), address));
+        let TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) =
+            record.value()
+        else {
+            panic!("retained proof")
+        };
+        assert!(std::ptr::eq(proof.source().native_value(), native));
+        assert!(std::ptr::eq(
+            proof.source().native_value(),
+            sibling.native_value()
+        ));
+        assert!(!matches!(proof.source().as_ref(), TerminalValue::Shared(_)));
+        assert_eq!(output.output_bytes(), charge);
+
+        let mut empty = owner(0);
+        for value in [
+            TerminalValue::Failed,
+            TerminalValue::Tested,
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Certified,
+            },
+        ] {
+            let original = Box::new(TerminalRecord::with_backend(
+                RequestIndex::new(1),
+                BackendId::new("backend"),
+                value,
+            ));
+            let address = original.as_ref() as *const TerminalRecord;
+            let returned = original
+                .require_certified(&mut empty)
+                .expect("non-withheld records do not allocate");
+            assert!(std::ptr::eq(returned.as_ref(), address));
+        }
+        assert_eq!(empty.output_bytes(), 0);
+    }
 }
