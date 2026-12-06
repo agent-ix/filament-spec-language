@@ -4916,6 +4916,7 @@ pub enum AnalyzeDocumentError {
 }
 
 /// Retain the native error from the request-funded item projection boundary.
+#[implements("FR-286-AC-21")]
 fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDocumentError {
     match error {
         fsl_replay::OutcomeItemError::CauseProjection(original) => {

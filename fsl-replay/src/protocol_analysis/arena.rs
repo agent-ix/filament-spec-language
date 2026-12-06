@@ -434,6 +434,7 @@ impl Seen {
     }
 }
 
+#[implements("FR-571-AC-4")]
 fn observation_nodes_equal(
     left: &CheckedNodeId,
     right: &CheckedNodeId,

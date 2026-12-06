@@ -210,6 +210,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FSpec-FR-806-AC-9")]
 #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 #[ix_trace_rs::string_edge]
+#[implements("FR-286-AC-21", "FR-286-AC-43")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     let (stage, details) = match &error.cause {
         RunCause::Io { path, error } => (

@@ -429,6 +429,7 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
+    #[implements("FR-337-AC-12")]
     fn letters<'s>(
         &'s self,
         node: ClauseSource<'s>,
@@ -517,7 +518,7 @@ impl StatePredicate for Condition<'_> {
 }
 
 impl<'s, 'a> ClauseLetters<'s, 'a> {
-    #[implements("FSpec-FR-803-AC-3")]
+    #[implements("FSpec-FR-803-AC-3", "FR-205-AC-17")]
     fn from_preparation(preparation: Preparation<'s, 'a>) -> Self {
         Self {
             preparation,
@@ -861,6 +862,7 @@ impl ClauseLetters<'_, '_> {
 impl ClauseLetters<'_, '_> {
     /// Frame the original native capture key, preserving step identity presence
     /// after its bound instance is removed.
+    #[implements("FR-338-AC-27")]
     fn capture_key_into(
         &self,
         value: &Value,
@@ -971,6 +973,7 @@ impl ClauseLetters<'_, '_> {
     }
 
     /// `state`, observed once however many reads follow.
+    #[implements("FR-205-AC-17")]
     fn observe(&self, state: &ModelSimState) -> Result<Rc<Observed>, AtomStop> {
         let key = self
             .preparation
@@ -1039,10 +1042,12 @@ fn reading(
 }
 
 impl ModelLetters for ClauseLetters<'_, '_> {
+    #[implements("FR-205-AC-17")]
     fn at_step(&self, position: Option<StepPosition>) {
         *self.step.borrow_mut() = position.map(Arc::new);
     }
 
+    #[implements("FR-205-AC-17")]
     fn step_reads(&self) -> StepReads {
         match self.preparation.node {
             ClauseSource::Source(node) => StepReads::Source(node.step_reads()),
@@ -1215,6 +1220,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             .map(|(reading, _)| reading)
     }
 
+    #[implements("FR-337-AC-12")]
     fn captured_reads(&self) -> Vec<usize> {
         match self.preparation.node {
             ClauseSource::Source(node) => node.captured_reads(),
@@ -1227,6 +1233,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         self.captured_reads().into_iter().min()
     }
 
+    #[implements("FR-337-AC-12")]
     fn capture_values(
         &self,
         instance: &ModelInstance,
@@ -1236,6 +1243,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         self.captures_with_values(instance, state, meter)
     }
 
+    #[implements("FR-337-AC-12")]
     fn atom_under(
         &self,
         atom: FormulaNodeId,
@@ -1247,12 +1255,14 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         self.atom_with_captures(atom, instance, state, captures, meter)
     }
 
+    #[implements("FR-338-AC-27")]
     fn capture_key(&self, value: &Value) -> Result<Vec<u8>, AtomStop> {
         let mut key = Vec::new();
         self.capture_key_into(value, &mut key, false)?;
         Ok(key)
     }
 
+    #[implements("FR-338-AC-27")]
     fn capture_dead_key(&self, index: usize, value: &Value) -> Result<Vec<u8>, AtomStop> {
         let dead = match self.preparation.node {
             ClauseSource::Source(node) => node.dead_capture_reads().contains(&index),
@@ -1263,6 +1273,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         Ok(key)
     }
 
+    #[implements("FR-338-AC-27")]
     fn dead_capture_indices(&self) -> Vec<usize> {
         match self.preparation.node {
             ClauseSource::Source(node) => node.dead_capture_reads(),
@@ -1270,6 +1281,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         }
     }
 
+    #[implements("FR-338-AC-27")]
     fn capture_vector_values(
         &self,
         values: &[Value],

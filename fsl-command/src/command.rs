@@ -1482,6 +1482,7 @@ impl RunCause {
     }
 
     /// Stable catalogued code for this cause, independent of its display message.
+    #[implements("FR-286-AC-21", "FR-286-AC-43")]
     pub fn code(&self) -> Code {
         match self {
             Self::NativeConstruction { .. } => Code::ResourceExhausted,
@@ -1625,6 +1626,7 @@ impl RunCause {
     /// failure at S6a"). Typed codec refusals retain their catalog category;
     /// every other cause takes its code's category.
     #[implements("FSpec-FR-805-AC-13")]
+    #[implements("FR-286-AC-21")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
             Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
@@ -1724,6 +1726,7 @@ impl RunError {
     )]
     #[implements("FR-1037-AC-3", "FR-1037-AC-4")]
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    #[implements("FR-286-AC-21", "FR-286-AC-43")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
