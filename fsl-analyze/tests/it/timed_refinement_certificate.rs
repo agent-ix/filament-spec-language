@@ -66,10 +66,58 @@ fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdi
     ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })
 }
 
+fn assert_zone_verdict_values(
+    actual: ZoneCertificateVerdict,
+    expected: ZoneCertificateVerdict,
+    context: std::fmt::Arguments<'_>,
+) {
+    match (actual, expected) {
+        (ZoneCertificateVerdict::Accepted, ZoneCertificateVerdict::Accepted) => {}
+        (ZoneCertificateVerdict::Rejected(actual), ZoneCertificateVerdict::Rejected(expected)) => {
+            assert_eq!(actual.rule, expected.rule, "{context}");
+            match (actual.at, expected.at) {
+                (
+                    CertificateLocus::ZoneNode { node },
+                    CertificateLocus::ZoneNode {
+                        node: expected_node,
+                    },
+                ) => assert_eq!(node, expected_node, "{context}"),
+                (
+                    CertificateLocus::ZoneEdge {
+                        edge,
+                        verdict: None,
+                    },
+                    CertificateLocus::ZoneEdge {
+                        edge: expected_edge,
+                        verdict: None,
+                    },
+                ) => assert_eq!(edge, expected_edge, "{context}"),
+                (
+                    CertificateLocus::CertificateMember(member),
+                    CertificateLocus::CertificateMember(expected_member),
+                ) => assert_eq!(member, expected_member, "{context}"),
+                (
+                    CertificateLocus::ModelState(state),
+                    CertificateLocus::ModelState(expected_state),
+                ) => assert_eq!(state, expected_state, "{context}"),
+                _ => panic!(
+                    "the refinement rejection must retain the exact expected locus variant and verdict absence: {context}"
+                ),
+            }
+        }
+        _ => panic!(
+            "the refinement checker must return the exact expected verdict variant: {context}"
+        ),
+    }
+}
+
 macro_rules! assert_zone_verdict {
-    ($actual:expr, $expected:expr $(, $context:expr)?) => {{
-        crate::zone_certificate::assert_verdict(&($actual), &($expected));
-    }};
+    ($actual:expr, $expected:expr $(,)?) => {
+        assert_zone_verdict_values($actual, $expected, format_args!(""))
+    };
+    ($actual:expr, $expected:expr, $context:literal $(,)?) => {
+        assert_zone_verdict_values($actual, $expected, format_args!($context))
+    };
 }
 
 /// FR-900-AC-1: two timed model sides with one mapped `send` operation.
@@ -308,7 +356,8 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
     assert!(
         matches!(
             &rejection.at,
-            CertificateLocus::ZoneEdge { edge, verdict: Some(_) } if *edge == at
+            CertificateLocus::ZoneEdge { edge, verdict } if *edge == at
+                && matches!(verdict.as_deref(), Some(fsl_replay::FailedStep::Fails(RefinementFailure::StutterChanged { position })) if *position == at)
         ),
         "{:?}",
         rejection.at
