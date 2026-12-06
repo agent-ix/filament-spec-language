@@ -227,15 +227,13 @@ fn refinement_record(
     replay_settlement: Option<RetainedRefinementTraceSettlement>,
 ) -> RefinementRecord {
     match liveness {
-        Some(liveness) if matches!(safety.value.native_value(), TerminalValue::Proved { .. }) => {
-            RefinementRecord {
-                safety: Some(RefinementHalfValue::Value(safety.into_value())),
-                liveness: Some(RefinementHalfValue::InRecord),
-                fault: None,
-                replay_settlement,
-                record: liveness,
-            }
-        }
+        Some(liveness) if safety.value.proof_view().is_some() => RefinementRecord {
+            safety: Some(RefinementHalfValue::Value(safety.into_value())),
+            liveness: Some(RefinementHalfValue::InRecord),
+            fault: None,
+            replay_settlement,
+            record: liveness,
+        },
         Some(liveness) => RefinementRecord {
             safety: Some(RefinementHalfValue::InRecord),
             liveness: Some(RefinementHalfValue::Value(liveness.into_value())),

@@ -48,6 +48,10 @@ pub enum StepRecordVerdict {
     NoCandidate,
     /// The obligation holds.
     Holds,
+    /// An already settled proof whose effective certification remains capped.
+    /// Retain the complete source so the cap cannot be erased by rebuilding
+    /// a proof from its borrowed basis.
+    RetainedProof(RetainedProofBackendResult),
     /// The backend found a counterexample.
     Counterexample,
     /// The backend settled the obligation neither way (FSpec FR-468 "Other
@@ -63,6 +67,10 @@ pub enum StepRecordVerdict {
 /// `StepRecordVerdict::of_backend`'s classification.
 #[derive(Debug)]
 pub struct SharedOtherBackendResult(Arc<TerminalValue>);
+
+/// A checked proof view retained without replacing its effective certification.
+#[derive(Debug)]
+pub struct RetainedProofBackendResult(TerminalValue);
 
 enum BackendTerminalKind {
     Holds,
@@ -80,12 +88,20 @@ impl StepRecordVerdict {
     /// `operation-contract` obligation.
     #[implements("FSpec-FR-331-AC-87")]
     pub fn of_backend(value: TerminalValue) -> Option<Self> {
+        if matches!(value.native_value(), TerminalValue::ProofView(_)) {
+            // proof_view observes the effective certification while `value`
+            // remains the exact retained source moved into the verdict.
+            let _effective_proof = value
+                .proof_view()
+                .expect("a proof-view terminal has a borrowed proof view");
+            return Some(Self::RetainedProof(RetainedProofBackendResult(value)));
+        }
         let kind = match value.native_value() {
             TerminalValue::Proved { .. } => BackendTerminalKind::Holds,
             TerminalValue::Refuted => BackendTerminalKind::Counterexample,
-            TerminalValue::Tested
-            | TerminalValue::Measured(_)
-            | TerminalValue::Declined { .. } => BackendTerminalKind::NotBackendResult,
+            TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Declined { .. } => {
+                BackendTerminalKind::NotBackendResult
+            }
             TerminalValue::Inconclusive(_)
             | TerminalValue::Incomplete(_)
             | TerminalValue::IncompleteShared(_)
@@ -120,6 +136,7 @@ impl StepRecordVerdict {
                 | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
                 TerminalValue::Proved { .. }
                 | TerminalValue::Refuted
+                | TerminalValue::ProofView(_)
                 | TerminalValue::Tested
                 | TerminalValue::Measured(_)
                 | TerminalValue::Declined { .. } => {
@@ -427,6 +444,11 @@ pub fn settle_step_records(
         .enumerate()
         .map(|(index, verdict)| match verdict {
             StepRecordVerdict::SharedOther(original) => settle_shared_other(original),
+            StepRecordVerdict::RetainedProof(original) => StepSimulationSettlement {
+                value: original.0,
+                basis: SettlementBasis::DecisiveWitness,
+                truth: Truth::Satisfied,
+            },
             verdict => settle_step_simulation(match verdict {
                 StepRecordVerdict::NoCandidate => StepBackendOutcome::NoCandidate,
                 StepRecordVerdict::Holds => StepBackendOutcome::Holds {
@@ -436,6 +458,9 @@ pub fn settle_step_records(
                 StepRecordVerdict::Other(other) => StepBackendOutcome::Other(other),
                 StepRecordVerdict::SharedOther(_) => {
                     unreachable!("shared values are settled before backend conversion")
+                }
+                StepRecordVerdict::RetainedProof(_) => {
+                    unreachable!("retained proofs are settled without reconstructing their source")
                 }
             }),
         })
@@ -460,6 +485,7 @@ fn settle_shared_other(original: SharedOtherBackendResult) -> StepSimulationSett
         | TerminalValue::SpillStorageFailed(_)
         | TerminalValue::ToolFailed(_) => (SettlementBasis::Unavailable, Truth::Unavailable),
         TerminalValue::Proved { .. }
+        | TerminalValue::ProofView(_)
         | TerminalValue::Refuted
         | TerminalValue::Tested
         | TerminalValue::Measured(_)
@@ -506,9 +532,7 @@ fn safety_of(
     Ok(
         match records
             .iter()
-            .position(|record| {
-                !matches!(record.value.native_value(), TerminalValue::Proved { .. })
-            })
+            .position(|record| record.value.proof_view().is_none())
         {
             Some(index) => StepSafety::Record(index),
             None => StepSafety::Settlement(settled(proof_row(records, hypotheses))),
@@ -581,13 +605,9 @@ fn proof_row(records: &[StepSimulationSettlement], hypotheses: &[(NodeKey, Termi
         .map(|record| &record.value)
         .chain(hypotheses.iter().map(|(_, value)| value))
         .all(|value| {
-            matches!(
-                value.native_value(),
-                TerminalValue::Proved {
-                    certification: Certification::Certified,
-                    ..
-                }
-            )
+            value
+                .proof_view()
+                .is_some_and(|(_, certification)| certification == Certification::Certified)
         });
     Row::proof(
         ProofBasis::Inductive {
