@@ -28,7 +28,7 @@ fn report(value: TerminalValue) -> Box<crate::HyperRecord> {
         truth: Truth::Unavailable,
         method: EXPLICIT_STATE,
         depth: Some(7),
-        covers: Some(BoundCovers::Product),
+        covers: Some(BoundCovers::ProductDepth),
         limits: [UsedLimit {
             limit: ModelCheckLimit::MaxStates,
             value: 13,
@@ -52,7 +52,7 @@ fn assert_metadata(report: &crate::HyperRecord) {
     assert_eq!(report.truth, Truth::Unavailable);
     assert_eq!(report.method, EXPLICIT_STATE);
     assert_eq!(report.depth, Some(7));
-    assert!(matches!(report.covers, Some(BoundCovers::Product)));
+    assert!(matches!(report.covers, Some(BoundCovers::ProductDepth)));
     assert!(report
         .limits
         .iter()
