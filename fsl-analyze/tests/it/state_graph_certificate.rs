@@ -36,6 +36,11 @@ use crate::state_graph::{no_samples, reachable, run, system, AB};
 
 macro_rules! assert_certificate_check {
     ($actual:expr, $expected:expr $(,)?) => {{
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut graph_output_owner =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         crate::state_graph::assert_certificate_fields(
             &($actual),
             &($expected),
