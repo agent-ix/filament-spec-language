@@ -2454,3 +2454,148 @@ mod family_incomplete_reader_tests {
         .expect("the native reader validates family incomplete as unavailable");
     }
 }
+
+#[cfg(test)]
+mod shared_family_projection_tests {
+    use super::*;
+    use filament_semantic_value::catalog::projection::{
+        FieldFormatter, ProjectionFailure, ProjectionUnavailable,
+    };
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::incomplete::IncompleteCoded;
+    use filament_semantic_value::value_path::{
+        ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+    };
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_foundation::semantic_incomplete::{IncompleteFields, IncompleteProjectionState};
+    use ix_trace_rs::trace;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    #[derive(Debug)]
+    struct NativeCause {
+        path: RuntimeValuePath,
+        visits: Arc<AtomicUsize>,
+        capable: bool,
+    }
+    impl IncompleteCoded for NativeCause {
+        fn catalog_code(&self) -> CatalogCode {
+            CatalogCode::new("incomplete_population", "unclosed-subtypes")
+        }
+        fn occurrence_index(&self) -> Option<usize> {
+            Some(3)
+        }
+        fn value_path(&self) -> Option<&RuntimeValuePath> {
+            Some(&self.path)
+        }
+        fn project_incomplete_fields(
+            &self,
+            output: &mut FieldFormatter<'_>,
+        ) -> Result<Option<()>, ProjectionFailure> {
+            self.visits.fetch_add(1, Ordering::SeqCst);
+            if !self.capable {
+                return Err(ProjectionUnavailable.into());
+            }
+            output.text("type", "Vehicle")?;
+            Ok(Some(()))
+        }
+    }
+    fn source(
+        visits: &Arc<AtomicUsize>,
+        capable: bool,
+    ) -> fsl_foundation::semantic_incomplete::SemanticIncomplete {
+        fsl_eval::semantic_incomplete::snapshot(Box::new(NativeCause {
+            path: RuntimeValuePath {
+                observation: ObservationIdentity {
+                    authority: "test".into(),
+                    identity: "original".into(),
+                },
+                subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+                    crate::fixture_universe(1),
+                    crate::fixture_effective(2),
+                    filament_exact::ObjectId::new("vehicle").unwrap(),
+                )),
+                steps: vec![
+                    ValuePathStep::Member("values".into()),
+                    ValuePathStep::MapKey(filament_exact::Value::Integer(
+                        filament_exact::Integer::from(7_i64),
+                    )),
+                ],
+            },
+            visits: Arc::clone(visits),
+            capable,
+        }))
+    }
+    fn owner(work_units: u64) -> OutputAdmission {
+        OutputAdmission::new(OutputAdmissionLimits {
+            work_units,
+            output_bytes: 1_000_000,
+        })
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    fn shared_family_projection_preserves_original_wire_and_owner_denial() {
+        let owned_visits = Arc::new(AtomicUsize::new(0));
+        let mut owned = source(&owned_visits, true);
+        let mut owned_owner = owner(1_000_000);
+        owned
+            .project_fields(&mut |request| owned_owner.admit_value_funding(request))
+            .unwrap();
+        let (owned_wire, _) = verdict_wire(
+            &TemporalVerdict::FamilyIncomplete(owned),
+            None,
+            Some(&mut owned_owner),
+        )
+        .unwrap();
+        let shared_visits = Arc::new(AtomicUsize::new(0));
+        let original = Arc::new(source(&shared_visits, true));
+        let original_pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
+        let original_path = original.source_value_path().unwrap() as *const RuntimeValuePath;
+        let mut shared_owner = owner(1_000_000);
+        let verdict = TemporalVerdict::SharedFamilyIncomplete(Arc::clone(&original));
+        let (shared_wire, outcome) = verdict_wire(&verdict, None, Some(&mut shared_owner)).unwrap();
+        assert!(outcome.is_none());
+        let shared_wire = serde_json::to_value(shared_wire).unwrap();
+        assert_eq!(shared_wire, serde_json::to_value(owned_wire).unwrap());
+        assert_eq!(shared_wire["code"], "incomplete_population");
+        assert_eq!(shared_wire["cause"], "unclosed-subtypes");
+        assert_eq!(shared_wire["fields"]["type"], "Vehicle");
+        assert_eq!(shared_wire["occurrence_index"], 3);
+        assert!(shared_wire["value_path"].is_object());
+        assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        assert_eq!(shared_visits.load(Ordering::SeqCst), 1);
+        assert!(std::ptr::eq(
+            original_pointer,
+            original.source.as_deref().unwrap()
+        ));
+        assert_eq!(
+            original_path,
+            original.source_value_path().unwrap() as *const _
+        );
+        assert_eq!(Arc::strong_count(&original), 2);
+        let mut denied = owner(2);
+        assert!(matches!(
+            retained_family_wire(&original, Some(&mut denied)),
+            Err(CauseCodecError::IncompleteProjectionAdmission(
+                OutputAdmissionFailure::Work {
+                    limit: 2,
+                    consumed: 2,
+                    ..
+                }
+            ))
+        ));
+        assert_eq!(denied.work_units(), 2);
+        assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        let unavailable_visits = Arc::new(AtomicUsize::new(0));
+        let unavailable = source(&unavailable_visits, false);
+        assert!(matches!(
+            retained_family_wire(&unavailable, Some(&mut owner(1_000_000))),
+            Err(CauseCodecError::IncompleteProjection(
+                IncompleteProjectionState::Unavailable
+            ))
+        ));
+    }
+}
