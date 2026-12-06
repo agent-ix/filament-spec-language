@@ -4438,6 +4438,12 @@ impl<'a> WorkInputs<'_, 'a> {
                                 incremental: item.options.assessment
                                     == Some(super::super::request::AssessmentMode::Incremental),
                                 replay_limits: self.limits.replay,
+                                compensation_limits: match &item.form {
+                                    Some(ItemForm::Temporal(form)) => {
+                                        form.recording_compensation_limits
+                                    }
+                                    _ => crate::analyze::request::RecordingCompensationLimits::default(),
+                                },
                             },
                         )
                     }
@@ -4559,6 +4565,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         item.request_index,
                         item.claim.clone(),
                         selection,
+                        item.options.max_cases,
                     ),
                 }
             }
@@ -4704,7 +4711,7 @@ impl<'a> WorkInputs<'_, 'a> {
             if candidate.id().as_str() != expected {
                 built.diagnostic_grant_required = false;
                 built.work = Some(super::super::ItemWork::Engine(Box::new(
-                    move |_, _, _, _| {
+                    move |_, _, _, _, _| {
                         super::super::EngineReport::Refused(super::super::Refusal::Unsupported(
                             fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         ))

@@ -270,7 +270,7 @@ fn unread_entry(entry: &Value) -> EngineReport {
                             | TerminalValue::Incomplete(_)
                     ) =>
                 {
-                    report(read.record.value().clone())
+                    report(read.record.into_value())
                 }
                 Ok(_) => invalid("invalid_result", "invalid-value", Some("/result")),
                 Err(refusal) => invalid(

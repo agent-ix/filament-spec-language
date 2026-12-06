@@ -54,7 +54,6 @@ use crate::analyze::{
 
 /// A claim item the composition selection derives or settles (FR-1044),
 /// beside the ordinary [`ResolvedItem::Claim`].
-#[derive(Clone)]
 pub struct CompositionClaim {
     /// The claim item and its candidates.
     pub claim: ResolvedClaim,

@@ -1653,6 +1653,13 @@ impl std::ops::DerefMut for EvaluationMeter<'_> {
         }
     }
 }
+/// The session policy shared by native protocol preparation and diagnostics.
+#[must_use]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub fn native_protocol_session_policy() -> filament_eval::SessionLimits {
+    crate::value::native_protocol_session_policy()
+}
+
 impl ModelSystem<'_> {
     /// Compare ordered findings using this request's persistent output owner.
     ///
@@ -1796,7 +1803,7 @@ impl ModelSystem<'_> {
     #[must_use]
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub fn native_protocol_session_policy(&self) -> filament_eval::SessionLimits {
-        crate::value::native_protocol_session_policy()
+        native_protocol_session_policy()
     }
 
     /// Preserve the first original diagnostic cause by move. A caller without

@@ -1069,9 +1069,10 @@ impl ReplayEnvelope<'_, '_> {
         .inspect_err(|error| capture_replay_stop(accounting, error))
         .map_err(Box::new)?
         {
-            ReplayResult::ModelGraph(replayed) => {
-                Ok(replayed.settlement == GraphReplaySettlement::Reproduced)
-            }
+            ReplayResult::ModelGraph(replayed) => Ok(matches!(
+                replayed.settlement,
+                GraphReplaySettlement::Reproduced
+            )),
             _ => Err(fault("hyper-replay-result")),
         }
     }

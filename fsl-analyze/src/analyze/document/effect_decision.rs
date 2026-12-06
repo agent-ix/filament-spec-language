@@ -730,7 +730,7 @@ impl SettledRun {
             .retain(|found| !failures.contains_key(&found.request_index));
         let records: BTreeMap<_, _> = self
             .records
-            .iter()
+            .iter_mut()
             .map(|record| (record.request_index(), record))
             .collect();
         for item in &mut self.items {
@@ -745,7 +745,8 @@ impl SettledRun {
                 continue;
             }
             let record = records
-                .get(&index)
+                .get_mut(&index)
+                .map(|record| &mut **record)
                 .ok_or(super::AnalyzeDocumentError::Fault)?;
             let claim_name = item["claim_name"].as_str().map(str::to_owned);
             let request = item["request"].clone();
@@ -769,6 +770,7 @@ impl SettledRun {
                     disposed: true,
                     smt_cross_check_disagreement: None,
                 },
+                None,
             )?;
         }
         self.document["items"] = Value::Array(self.items.clone());

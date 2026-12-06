@@ -676,13 +676,7 @@ pub fn settle_protocol_item_retaining_native(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal> {
     let applicable = super::diagnostics::uses_ra(&item.request.subject.memory);
-    let session = item
-        .request
-        .subject
-        .model
-        .simulation
-        .input
-        .native_protocol_session_policy();
+    let session = fsl_eval::simulation::model::native_protocol_session_policy();
     let (request, retained, finish) = protocol_settlement_parts(item, cancel, false);
     let (index, kind, engine, claim) = context;
     let mut finalizer = NativeProtocolSettlement {
@@ -1071,7 +1065,7 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                             cancel,
                         )
                     },
-                    |payload| allocation.capture(replay(payload)),
+                    |payload| allocation.capture(replay(payload, cancel)),
                 ) {
                     Ok(record) => record,
                     Err(refusal) => return Ok(EngineReport::Refused(zone_refusal(refusal)?)),
