@@ -75,7 +75,7 @@ fn late_refusal<'a>(system: ProtocolSystem<'a, Sc>, subject: &'a ProtocolSubject
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
 #[test]
 fn actual_source_and_bare_constructor_keep_their_model_and_reached_program_together() {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

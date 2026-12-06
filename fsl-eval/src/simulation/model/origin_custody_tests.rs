@@ -31,7 +31,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
 };
 
 pub(super) fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

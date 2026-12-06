@@ -78,7 +78,7 @@ fn fixture(run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>)) {
     }});
     document["populations"].as_array_mut().unwrap().push(second);
     let bytes = serde_json::to_vec(&document).expect("authored native model document");
-    let models = fsl_semantics::model::intake::package_input([bytes.as_slice()])
+    let models = fsl_model_intake::package_input([bytes.as_slice()])
         .expect("native IR admission of the actual subtype");
     let snapshot = serde_json::to_vec(&serde_json::json!({
         "format": "filament.state.snapshot/v1",

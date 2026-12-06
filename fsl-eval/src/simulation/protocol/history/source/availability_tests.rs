@@ -107,7 +107,7 @@ fn source_and_strict_bare_function_local_does_not_read_a_shadowed_unavailable_ro
     };
     use fsl_package::{BarePackage, BareSupply, V2ReadLimits};
 
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(concat!(
+    let models = fsl_model_intake::package_input([include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../examples/config-version/model.semantic-ir.json"
     ))

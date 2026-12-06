@@ -145,7 +145,7 @@ fn with_models(input: Input, mut run: impl FnMut(&str, ModelSystem<'_>)) {
                     run(route, model);
                 }
                 Input::Product => {
-                    let packages = fsl_semantics::model::intake::package_input([include_bytes!(
+                    let packages = fsl_model_intake::package_input([include_bytes!(
                         "../../../../../examples/config-version/model.semantic-ir.json"
                     )
                     .as_slice()])

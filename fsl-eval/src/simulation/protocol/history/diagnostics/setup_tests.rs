@@ -13,7 +13,7 @@ use super::super::producer::Producers;
 use super::PreparedDataRoots;
 
 fn with_body(run: impl FnOnce(&fsl_semantics::CheckedBody)) {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

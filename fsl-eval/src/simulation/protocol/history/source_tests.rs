@@ -62,7 +62,7 @@ pub(super) fn assert_values_equal(actual: &[Value], expected: &[Value]) {
 }
 
 pub(super) fn with_fixture(run: impl FnOnce(&CheckedPackage, Value, ReferenceOrigins)) {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -112,7 +112,7 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
 /// original native setup. This creates no public evaluator/production port.
 pub(super) fn with_source(
     text: &str,
-    models: &fsl_semantics::model::intake::PackageInput,
+    models: &fsl_semantics::model::intake::ModelPackageInput,
     run: impl FnOnce(&CheckedPackage, &fsl_semantics::model::state::StateModel),
 ) {
     let parser = fsl_cst::ParserContext::new();

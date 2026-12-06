@@ -28,7 +28,7 @@ use super::{run_group, verdict, ClauseHost, ClauseSetEntry, Verdict};
 use crate::value::{CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
 
 fn fixture(run: impl FnOnce(&CheckedPackage, &[(QualifiedName, AdmittedObservations)])) {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
