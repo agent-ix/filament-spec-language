@@ -405,7 +405,10 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
     )
     .expect("the actual source request settles");
     assert_eq!(settled.exit_code, 10, "{}", settled.document);
-    assert_eq!(settled.records[0].value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        &(settled.records[0].value()),
+        TerminalValue::Refuted
+    ));
     let Counterexample::Probabilistic(reproduced) = &settled.counterexamples[0].counterexample
     else {
         panic!("the actual source request retains a reproduced probabilistic witness");
@@ -767,13 +770,13 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record
+    assert!(matches!(
+        &(record
             .terminal()
             .expect("the negative source settles")
-            .value(),
-        &TerminalValue::Refuted
-    );
+            .value()),
+        TerminalValue::Refuted
+    ));
     let found = record
         .probabilistic_counterexample
         .expect("the negative source carries independently replayed evidence");
