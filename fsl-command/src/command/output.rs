@@ -247,7 +247,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 )),
             )
         }
-        RunCause::PlanOutputAdmission(_) => (types::Stage::Request, types::Details::Empty {}),
+        RunCause::PlanOutputAdmission(_) | RunCause::AnalyzeAccounting(_) => {
+            (types::Stage::Request, types::Details::Empty {})
+        }
         RunCause::Json(error) => (
             types::Stage::Request,
             types::Details::Json {
@@ -1357,10 +1359,11 @@ fn spine_run_document(
 ) -> super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
-    let lifecycle = fsl_replay::OutcomeDocument::from_call(&mut outcome, output_admission.as_deref_mut())
-        .map_err(|error| {
-            RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
-        })?;
+    let lifecycle =
+        fsl_replay::OutcomeDocument::from_call(&mut outcome, output_admission.as_deref_mut())
+            .map_err(|error| {
+                RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(error))
+            })?;
     // FR-963: the run's category is the most severe of the call's and
     // every settled item's, the call's on a tie.
     let category = settled.as_ref().map_or(call_category, |settled| {
