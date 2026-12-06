@@ -182,6 +182,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+    use crate::certificate::CertificateLocus;
 
     fn proved(certification: Certification) -> TerminalValue {
         TerminalValue::Proved {
@@ -233,22 +234,33 @@ mod tests {
     #[trace("TC-551", "FR-146-AC-7")]
     #[test]
     fn a_rejected_certificate_settles_inconclusive_never_proved() {
-        let at = CertificateLocus::Query {
+        let locus = CertificateLocus::Query {
             part: crate::certificate::QueryPart::Step { row: None },
         };
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1,
+                output_bytes: u64::try_from(SharedCertificateLocus::retained_bytes())
+                    .expect("the shared locus layout fits the test owner"),
+            },
+        );
+        let at = SharedCertificateLocus::try_new(locus, &mut owner)
+            .expect("the test owner admits the shared locus");
         let settled = settle_step_simulation(StepBackendOutcome::Holds {
             certificate: BackendCertificate::Rejected {
                 rule: CertificateRule::QueryMismatch,
                 at: at.clone(),
             },
         });
-        assert_eq!(
-            settled.value,
-            TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                rule: CertificateRule::QueryMismatch,
-                at,
-            })
-        );
+        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+            rule,
+            at: actual,
+        }) = &settled.value
+        else {
+            panic!("a rejected certificate settles inconclusive");
+        };
+        assert_eq!(*rule, CertificateRule::QueryMismatch);
+        assert!(std::ptr::eq(actual.as_locus(), at.as_locus()));
         assert_eq!(settled.basis, SettlementBasis::Unsettled);
         assert_eq!(settled.truth, Truth::Pending);
     }

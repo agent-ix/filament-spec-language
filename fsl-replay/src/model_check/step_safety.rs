@@ -36,6 +36,7 @@ use crate::proof_result::{
     SharedCertificateLocus, TerminalValue,
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use ix_trace_rs::implements;
 use std::sync::Arc;
 
 /// What the SMT backend returned for one per-step simulation record, before
@@ -108,6 +109,7 @@ pub enum StepCertificationError {
 impl StepCertification {
     /// The certification of `check`, the result of checking a refinement's
     /// certificate against `rows` step rows; `None` when no certificate came.
+    #[implements("FR-146-AC-7", "FR-146-AC-8")]
     pub fn of_check(
         check: Option<Result<SmtProofCheck, CertificateRejection>>,
         rows: usize,
