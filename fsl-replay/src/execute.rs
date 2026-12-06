@@ -244,6 +244,9 @@ pub enum ReplayRefusal {
     /// The request's output owner refused exact typed path comparison.
     #[error("runtime value path comparison refused: {0:?}")]
     RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
+    /// The protocol witness cause codec refused while reading or retaining its typed payload.
+    #[error(transparent)]
+    WitnessCodec(#[from] crate::CauseCodecError),
     /// The request output owner refused retaining a hybrid certificate rejection.
     #[error("hybrid certificate rejection {rejection:?} retention refused: {failure:?}")]
     CertificateRetention {
@@ -837,6 +840,7 @@ impl ReplayRefusal {
             Self::OutputAdmission(failure) | Self::CertificateRetention { failure, .. } => {
                 Some(failure)
             }
+            Self::WitnessCodec(error) => error.output_admission_failure(),
             _ => None,
         }
     }
@@ -845,6 +849,7 @@ impl ReplayRefusal {
     /// Transport admission records retain their separate typed payloads.
     pub fn native_allocation_requested(&self) -> Option<usize> {
         match self {
+            Self::WitnessCodec(error) => error.native_requested_bytes(),
             Self::Admission(failure) => failure.allocation_requested(),
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
                 .allocation_stop()
@@ -880,6 +885,7 @@ impl ReplayRefusal {
             Self::RuntimeValuePathComparison(failure) => {
                 runtime_value_path_comparison_catalog(failure).0
             }
+            Self::WitnessCodec(error) => error.catalog().0,
             Self::CertificateRetention { failure, .. } => output_admission_catalog(failure).0,
             Self::OutputAdmission(failure) => output_admission_catalog(failure).0,
             Self::ReplayMaterializationHostAllocationFailed { .. } => {
@@ -1149,6 +1155,7 @@ impl ReplayRefusal {
             Self::RuntimeValuePathComparison(failure) => {
                 Some(runtime_value_path_comparison_catalog(failure).1)
             }
+            Self::WitnessCodec(error) => Some(error.catalog().1),
             Self::CertificateRetention { failure, .. } => Some(output_admission_catalog(failure).1),
             Self::OutputAdmission(failure) => Some(output_admission_catalog(failure).1),
             Self::ReplayMaterializationHostAllocationFailed { .. } => {
