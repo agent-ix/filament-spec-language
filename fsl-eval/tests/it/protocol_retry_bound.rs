@@ -606,7 +606,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
             .controls
             .controls
             .iter()
-            .all(|control| control.node.index() != absent.index()),
+            .all(|control| control.node.0 != absent.index()),
         "the negative target is genuinely absent"
     );
     for target in [
