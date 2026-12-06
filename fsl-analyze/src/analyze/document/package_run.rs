@@ -1664,6 +1664,7 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
@@ -2080,6 +2081,7 @@ fn resolve_names<'s>(
     Ok(named)
 }
 
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn recording_activation(
     view: &BarePackage<'_>,
     name: &str,
@@ -4242,6 +4244,7 @@ fn state_clause_tie(
 }
 
 /// FR-620's item options of `selection`.
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>) -> ItemOptions {
     ItemOptions {
         required: selection.required.unwrap_or(true),

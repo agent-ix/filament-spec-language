@@ -6,6 +6,7 @@
 
 use filament_canonical::{AuthorityIdentity, FixedShape};
 use fsl_foundation::WorkflowInstanceKey;
+use ix_trace_rs::implements;
 use serde::{de, Deserialize, Deserializer, Serialize};
 
 const MAX_JSON_INTEGER: u64 = (1_u64 << 53) - 1;
@@ -55,6 +56,7 @@ impl RecordingWorkflowBindings {
     /// # Errors
     /// Refuses an empty expected authority. Entry/key authority equality is
     /// checked later with recording evidence by the original assessment owner.
+    #[implements("FSpec-FR-520-AC-23")]
     pub fn try_new(
         authority: AuthorityIdentity,
         entries: Vec<RecordingWorkflowBinding>,
@@ -81,6 +83,7 @@ impl RecordingWorkflowBinding {
     ///
     /// # Errors
     /// Refuses selectors outside the exactly representable JSON integer range.
+    #[implements("FSpec-FR-520-AC-23")]
     pub fn try_new(
         observation: usize,
         instance: WorkflowInstanceKey,
@@ -130,6 +133,7 @@ fn selector<'de, D: Deserializer<'de>>(decoder: D) -> Result<usize, D::Error> {
 }
 
 impl<'de> Deserialize<'de> for RecordingWorkflowBindings {
+    #[implements("FSpec-FR-520-AC-23")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
