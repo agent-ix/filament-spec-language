@@ -83,16 +83,16 @@ fn scripted_orbits(
         let expansion = system.successors(&initial[0]).expect("expands");
         expansion.successors[0].0.clone()
     };
-    let evaluation = std::rc::Rc::new(std::cell::RefCell::new(Some(evaluation)));
+    let evaluation = std::sync::Arc::new(evaluation);
     let refuses = move |clause: &str| {
         Script::Finding(ModelFinding::ContractUndetermined {
             transition: transition.clone(),
             candidate: None,
             clause: clause.to_owned(),
-            evaluation: evaluation
-                .borrow_mut()
-                .take()
-                .expect("the scripted refusal is evaluated once"),
+            evaluation: fsl_eval::simulation::model::SharedClauseOutcome::from_shared(
+                clause.to_owned(),
+                std::sync::Arc::clone(&evaluation),
+            ),
         })
     };
     let script = Scripted::install(move |state| {
