@@ -1530,13 +1530,9 @@ fn timed_detour_scheduler_tampering_is_refused() {
         .remove(0)
     };
     let refusal = |record: fsl_analyze::analyze::AnalyzeRecord| {
-        assert_eq!(
-            record.terminal().expect("terminal result").value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+        assert!(matches!((record.terminal().expect("terminal result").value()).native_value(), TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                 fsl_foundation::diagnostic::Code::InvalidRuntimeInput
-            )),
-            "tampered scheduler action must be refused: {record:#?}"
-        );
+            ))), "tampered scheduler action must be refused: {record:#?}");
         assert!(record.probabilistic_counterexample.is_none());
     };
     fn scheduler(
@@ -1824,13 +1820,9 @@ fn a_witness_row_naming_b_alone_refuses() {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert_eq!(
-        refused.terminal().expect("terminal result").value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
+    assert!(matches!((refused.terminal().expect("terminal result").value()).native_value(), fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
             fsl_foundation::diagnostic::Code::InvalidRuntimeInput
-        )),
-        "omitting C from the witness row must be refused: {refused:#?}"
-    );
+        ))), "omitting C from the witness row must be refused: {refused:#?}");
 }
 
 /// FR-204-AC-12 (TC-642 step 8): over `Loop` the maximum's witness entry is
