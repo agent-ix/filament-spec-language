@@ -22,6 +22,9 @@ use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};
 /// Why the arena could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ArenaError {
+    /// A retained observation's native value could not be copied under its request owner.
+    #[error("protocol observation value copy refused: {0:?}")]
+    ValueCopy(filament_exact::ValueFundingError<OutputAdmissionFailure>),
     /// The request owner refused funded comparison of the retained witness.
     #[error(transparent)]
     WitnessComparison(#[from] crate::ReplayRefusal),
@@ -190,9 +193,8 @@ pub struct RoleStep {
 /// What a play has shown its roles: each started instance's captures, as
 /// bound when the play first reached the instance live, by ordinal, and
 /// each role's own sends and receives with their records, in step order.
-#[derive(Clone)]
 pub struct Seen {
-    captures: BTreeMap<u64, Vec<u8>>,
+    captures: Vec<(u64, Vec<u8>)>,
     steps: Vec<ObservationClass>,
 }
 
@@ -201,12 +203,29 @@ impl Seen {
     #[must_use]
     pub fn new(roles: usize) -> Self {
         Self {
-            captures: BTreeMap::new(),
+            captures: Vec::new(),
             steps: vec![Vec::new(); roles],
         }
     }
 
+    fn bind_capture(&mut self, instance: u64, payload: Vec<u8>) {
+        if let Err(index) = self
+            .captures
+            .binary_search_by_key(&instance, |(held, _)| *held)
+        {
+            self.captures.insert(index, (instance, payload));
+        }
+    }
+
     /// This play extended by `step`, when a role takes it.
+    /// Every retained prefix buffer is admitted before it is copied. A refusal
+    /// leaves this original history unchanged and keeps the owner's admitted work.
+    ///
+    /// # Errors
+    /// Returns the original request admission or native value-copy failure.
+    ///
+    /// # Panics
+    /// `step` must name an existing role, as every step classified by the arena does.
     #[must_use]
     pub fn extended(
         &self,
@@ -216,11 +235,35 @@ impl Seen {
         if let Some(step) = step {
             charge_observation_work(&step.observed, owner)?;
         }
-        let mut next = self.clone();
-        if let Some(step) = step {
-            next.steps[step.role].extend(step.observed.iter().cloned());
+        let mut captures = observation_storage(self.captures.len(), owner)?;
+        for (instance, payload) in &self.captures {
+            owner.admit_work(observation_work_bytes(payload.len()).saturating_add(1))?;
+            captures.push((*instance, copy_observation_payload(payload, owner)?));
         }
-        Ok(next)
+        let mut steps = observation_storage(self.steps.len(), owner)?;
+        for (role, prefix) in self.steps.iter().enumerate() {
+            charge_observation_work(prefix, owner)?;
+            let appended = step.filter(|step| step.role == role);
+            let count = prefix
+                .len()
+                .checked_add(appended.map_or(0, |step| step.observed.len()))
+                .ok_or_else(|| observation_capacity(usize::MAX))?;
+            let mut copied = observation_storage(count, owner)?;
+            for observation in prefix
+                .iter()
+                .chain(appended.into_iter().flat_map(|step| step.observed.iter()))
+            {
+                copied.push(copy_observation(observation, owner)?);
+            }
+            steps.push(copied);
+        }
+        if let Some(step) = step {
+            assert!(
+                step.role < steps.len(),
+                "an arena-classified step names an existing role"
+            );
+        }
+        Ok(Self { captures, steps })
     }
 
     /// Whether some role's own steps exceed `max_history`.
@@ -241,7 +284,7 @@ impl Seen {
         owner: &mut OutputAdmission,
     ) -> Result<Vec<ObservationClass>, ArenaError> {
         for observations in &self.steps {
-            let capture_work = self.captures.values().fold(0u64, |total, payload| {
+            let capture_work = self.captures.iter().fold(0u64, |total, (_, payload)| {
                 total.saturating_add(observation_work_bytes(payload.len()))
             });
             owner.admit_work(capture_work)?;
@@ -306,6 +349,73 @@ impl Seen {
             }
         }
         Ok(true)
+    }
+}
+
+fn observation_capacity(requested: usize) -> ArenaError {
+    ArenaError::ValueCopy(filament_exact::ValueFundingError::Capacity { requested })
+}
+
+fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, ArenaError> {
+    owner.admit_work(1)?;
+    let bytes = count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(|| observation_capacity(usize::MAX))?;
+    std::alloc::Layout::array::<T>(count).map_err(|_| observation_capacity(bytes))?;
+    owner.admit_output_materialization(bytes)?;
+    let mut storage = Vec::new();
+    storage.try_reserve_exact(count).map_err(|_| {
+        ArenaError::ValueCopy(filament_exact::ValueFundingError::Allocation { requested: bytes })
+    })?;
+    Ok(storage)
+}
+
+fn copy_observation_payload(
+    payload: &[u8],
+    owner: &mut OutputAdmission,
+) -> Result<Vec<u8>, ArenaError> {
+    let mut copied = observation_storage(payload.len(), owner)?;
+    copied.extend_from_slice(payload);
+    Ok(copied)
+}
+
+fn copy_observation_node(
+    node: &CheckedNodeId,
+    owner: &mut OutputAdmission,
+) -> Result<CheckedNodeId, ArenaError> {
+    let mut path = observation_storage(node.path.len(), owner)?;
+    for segment in &node.path {
+        owner.admit_work(1)?;
+        path.push(segment.clone());
+    }
+    Ok(CheckedNodeId {
+        package: node.package.clone(),
+        path,
+        ordinal: node.ordinal,
+    })
+}
+
+fn copy_observation(
+    observation: &Observed,
+    owner: &mut OutputAdmission,
+) -> Result<Observed, ArenaError> {
+    match observation {
+        Observed::ActingInstance { object } => object
+            .try_clone_with_funding(&mut |request| owner.admit_value_funding(request))
+            .map(|object| Observed::ActingInstance { object })
+            .map_err(ArenaError::ValueCopy),
+        Observed::Captures { instance, payload } => Ok(Observed::Captures {
+            instance: *instance,
+            payload: copy_observation_payload(payload, owner)?,
+        }),
+        Observed::Sent { node, payload } => Ok(Observed::Sent {
+            node: copy_observation_node(node, owner)?,
+            payload: copy_observation_payload(payload, owner)?,
+        }),
+        Observed::Received { node, payload } => Ok(Observed::Received {
+            node: copy_observation_node(node, owner)?,
+            payload: copy_observation_payload(payload, owner)?,
+        }),
     }
 }
 
@@ -452,8 +562,295 @@ impl Arena<'_, '_> {
     ) -> Result<Seen, ArenaError> {
         for (instance, payload) in self.system.capture_bytes(state)? {
             owner.admit_output_bytes(payload.len())?;
-            seen.captures.entry(instance).or_insert(payload);
+            seen.bind_capture(instance, payload);
         }
         Ok(seen)
+    }
+}
+
+#[cfg(test)]
+mod retained_prefix_tests {
+    use super::*;
+    use filament_contract_model::CheckedNodePathSegment;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    fn node(name: &str) -> CheckedNodeId {
+        CheckedNodeId {
+            package: "arena-fixture".into(),
+            path: vec![CheckedNodePathSegment::Name(name.into())],
+            ordinal: 7,
+        }
+    }
+
+    fn history() -> Seen {
+        let mut seen = Seen::new(2);
+        seen.bind_capture(9, vec![9, 8]);
+        seen.bind_capture(2, vec![2]);
+        seen.bind_capture(9, vec![0]);
+        seen.steps[0].push(Observed::Sent {
+            node: node("sent"),
+            payload: vec![3, 4, 5],
+        });
+        seen.steps[1].push(Observed::Received {
+            node: node("received"),
+            payload: vec![6, 7],
+        });
+        seen
+    }
+
+    /// Observation-preservation component control; this does not run the strategy game.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn prefix_denial_precedes_all_retained_copy_allocations() {
+        let seen = history();
+        let step = RoleStep {
+            role: 1,
+            action: StrategyAction::End,
+            observed: vec![Observed::Captures {
+                instance: 11,
+                payload: vec![1, 2, 3],
+            }],
+        };
+        let capture_pointer = seen.captures[0].1.as_ptr();
+        let prefix_pointer = seen.steps[0].as_ptr();
+        let _ = allocation_counter::measure(|| {});
+        for appended in [None, Some(&step)] {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 0,
+            });
+            let mut result = None;
+            let measured = allocation_counter::measure(|| {
+                result = Some(seen.extended(appended, &mut owner));
+            });
+            assert_eq!(
+                measured.count_total, 0,
+                "denial must precede every native prefix copy"
+            );
+            let Some(Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
+                limit: 0,
+                consumed: 0,
+                requested,
+            }))) = result
+            else {
+                panic!(
+                    "the original output owner must deny the first public capture-slot reservation"
+                );
+            };
+            assert_eq!(
+                requested,
+                u64::try_from(2 * std::mem::size_of::<(u64, Vec<u8>)>()).unwrap()
+            );
+            assert_eq!(owner.output_bytes(), 0);
+            let appended_work = if appended.is_some() {
+                u64::try_from(std::mem::size_of::<Observed>() + 3).unwrap()
+            } else {
+                0
+            };
+            assert_eq!(owner.work_units(), appended_work + 1);
+            assert_eq!(seen.captures, [(2, vec![2]), (9, vec![9, 8])]);
+            assert_eq!(seen.captures[0].1.as_ptr(), capture_pointer);
+            assert_eq!(seen.steps[0].as_ptr(), prefix_pointer);
+            assert_eq!(seen.steps.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+        }
+    }
+
+    /// Checks exact storage and both roles' original ordered observation prefixes.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn prefix_exact_storage_preserves_capture_order_and_shared_node_sources() {
+        let mut seen = history();
+        let structural = Arc::new(node("structural"));
+        let Observed::Sent { node: original, .. } = &mut seen.steps[0][0] else {
+            panic!("the fixture starts with a sent observation");
+        };
+        original.path.push(CheckedNodePathSegment::Node(structural));
+        let step = RoleStep {
+            role: 1,
+            action: StrategyAction::End,
+            observed: vec![Observed::Sent {
+                node: node("next"),
+                payload: vec![8, 9],
+            }],
+        };
+        let exact = 2 * std::mem::size_of::<(u64, Vec<u8>)>()
+            + 3
+            + 2 * std::mem::size_of::<ObservationClass>()
+            + 3 * std::mem::size_of::<Observed>()
+            + 4 * std::mem::size_of::<CheckedNodePathSegment>()
+            + 7;
+        let exact = u64::try_from(exact).unwrap();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: exact,
+        });
+        let next = seen
+            .extended(Some(&step), &mut owner)
+            .expect("the complete public prefix footprint fits exactly");
+        assert_eq!(owner.output_bytes(), exact);
+        assert_eq!(next.captures, [(2, vec![2]), (9, vec![9, 8])]);
+        assert_eq!(next.steps.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2]);
+        let (
+            Observed::Sent {
+                node: original_node,
+                payload: original_payload,
+            },
+            Observed::Sent {
+                node: copied_node,
+                payload: copied_payload,
+            },
+        ) = (&seen.steps[0][0], &next.steps[0][0])
+        else {
+            panic!("the other role retains its original sent observation");
+        };
+        assert_eq!(copied_payload, &[3, 4, 5]);
+        assert_ne!(copied_payload.as_ptr(), original_payload.as_ptr());
+        assert!(Arc::ptr_eq(&copied_node.package, &original_node.package));
+        assert_eq!(copied_node.ordinal, original_node.ordinal);
+        let (
+            [CheckedNodePathSegment::Name(original_name), CheckedNodePathSegment::Node(original_child)],
+            [CheckedNodePathSegment::Name(copied_name), CheckedNodePathSegment::Node(copied_child)],
+        ) = (original_node.path.as_slice(), copied_node.path.as_slice())
+        else {
+            panic!("the exact original node path is retained");
+        };
+        assert!(Arc::ptr_eq(copied_name, original_name));
+        assert!(Arc::ptr_eq(copied_child, original_child));
+        assert_ne!(copied_node.path.as_ptr(), original_node.path.as_ptr());
+        assert!(
+            matches!(&next.steps[1][0], Observed::Received { node, payload } if node.package.as_ref() == "arena-fixture" && node.ordinal == 7 && matches!(node.path.as_slice(), [CheckedNodePathSegment::Name(name)] if name.as_ref() == "received") && payload == &[6, 7])
+        );
+        assert!(
+            matches!(&next.steps[1][1], Observed::Sent { node, payload } if node.package.as_ref() == "arena-fixture" && node.ordinal == 7 && matches!(node.path.as_slice(), [CheckedNodePathSegment::Name(name)] if name.as_ref() == "next") && payload == &[8, 9])
+        );
+        let observations = next
+            .observations(&mut owner)
+            .expect("the same owner funds class inspection");
+        for own in &observations {
+            assert!(
+                matches!(own.as_slice(), [Observed::Captures { instance: 2, payload: first }, Observed::Captures { instance: 9, payload: second }, ..] if first == &[2] && second == &[9, 8])
+            );
+        }
+        let mut denied = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: exact - 1,
+        });
+        let Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
+            limit,
+            consumed,
+            requested,
+        })) = seen.extended(Some(&step), &mut denied)
+        else {
+            panic!("one byte below the exact prefix must refuse without changing its source");
+        };
+        assert_eq!(limit, exact - 1);
+        assert_eq!(consumed, denied.output_bytes());
+        assert!(consumed + requested > limit);
+        assert_eq!(seen.captures, [(2, vec![2]), (9, vec![9, 8])]);
+        assert_eq!(seen.steps.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+    }
+
+    /// A denied descendant keeps its already admitted ancestor and request counters.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn successive_prefixes_reuse_the_original_cumulative_owner() {
+        let step = RoleStep {
+            role: 0,
+            action: StrategyAction::End,
+            observed: vec![Observed::Captures {
+                instance: 4,
+                payload: vec![42],
+            }],
+        };
+        let bytes = u64::try_from(
+            std::mem::size_of::<ObservationClass>() + std::mem::size_of::<Observed>() + 1,
+        )
+        .unwrap();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 2 * bytes - 1,
+        });
+        let first = Seen::new(1)
+            .extended(Some(&step), &mut owner)
+            .expect("the first prefix fits");
+        assert_eq!(owner.output_bytes(), bytes);
+        let work_before = owner.work_units();
+        let Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
+            limit,
+            consumed,
+            requested: 1,
+        })) = first.extended(None, &mut owner)
+        else {
+            panic!("the second prefix must use the first prefix's remaining allowance");
+        };
+        assert_eq!(limit, 2 * bytes - 1);
+        assert_eq!(consumed, 2 * bytes - 1);
+        assert_eq!(owner.output_bytes(), consumed);
+        assert!(owner.work_units() > work_before);
+        assert!(
+            matches!(first.steps[0].as_slice(), [Observed::Captures { instance: 4, payload }] if payload == &[42])
+        );
+    }
+
+    /// The original kernel identity copier owns the actor leaf's policy refusal.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn actor_prefix_preserves_the_original_kernel_copy_denial() {
+        let object = filament_exact::ObjectReference::new(
+            crate::fixture_universe(1),
+            crate::fixture_effective(2),
+            filament_exact::ObjectId::new("actor").expect("the original actor id"),
+        );
+        let mut seen = Seen::new(1);
+        seen.steps[0].push(Observed::ActingInstance { object });
+        let before_kernel = 3 + u64::try_from(std::mem::size_of::<Observed>()).unwrap();
+        let mut denied = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: before_kernel,
+            output_bytes: 1_048_576,
+        });
+        let Err(ArenaError::ValueCopy(filament_exact::ValueFundingError::Policy(
+            OutputAdmissionFailure::Work {
+                limit,
+                consumed,
+                requested: 1,
+            },
+        ))) = seen.extended(None, &mut denied)
+        else {
+            panic!("the kernel copy must retain the actual originating work denial");
+        };
+        assert_eq!(limit, before_kernel);
+        assert_eq!(consumed, before_kernel);
+        assert_eq!(denied.work_units(), before_kernel);
+        assert_eq!(
+            denied.output_bytes(),
+            u64::try_from(
+                std::mem::size_of::<ObservationClass>() + std::mem::size_of::<Observed>()
+            )
+            .unwrap()
+        );
+        let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_048_576,
+        });
+        let copied = seen
+            .extended(None, &mut admitted)
+            .expect("the finite original request admits the actor copy");
+        let (
+            Observed::ActingInstance { object: original },
+            Observed::ActingInstance { object: copied },
+        ) = (&seen.steps[0][0], &copied.steps[0][0])
+        else {
+            panic!("the complete typed actor reference survives the prefix copy");
+        };
+        assert_eq!(original.object().as_str(), "actor");
+        assert_eq!(
+            copied
+                .compare_with_funding(original, &mut |request| admitted
+                    .admit_value_funding(request))
+                .expect("the same request funds the exact identity comparison"),
+            std::cmp::Ordering::Equal
+        );
     }
 }
