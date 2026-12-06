@@ -128,10 +128,8 @@ fn assert_same_terminal_record(
         actual.protocol_analysis_key(),
         expected.protocol_analysis_key()
     );
-    assert_eq!(
-        actual.protocol_analysis_root(),
-        expected.protocol_analysis_root()
-    );
+    assert!(actual.protocol_analysis_root().is_none());
+    assert!(expected.protocol_analysis_root().is_none());
     assert_eq!(
         actual.exact_certificate_document(),
         expected.exact_certificate_document()
