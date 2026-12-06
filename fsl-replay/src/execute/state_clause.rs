@@ -604,7 +604,7 @@ fn compare_witness(
     }
 }
 
-fn separating_records_equal_with_funding(
+pub(crate) fn separating_records_equal_with_funding(
     left: &SeparatingWitnessRecord,
     right: &SeparatingWitnessRecord,
     owner: &mut OutputAdmission,
