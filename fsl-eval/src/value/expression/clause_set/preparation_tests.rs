@@ -41,7 +41,7 @@ fn fixture(run: impl FnOnce(&CheckedPackage, &[(QualifiedName, AdmittedObservati
         br#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 model M = "example/config-version";
-invariant AlphaFalse using v on M::ConfigVersion at current { false }
+invariant AlphaFalse using v on M::ConfigVersion at current { self.versionNumber < 0 }
 invariant BetaTrue using v on M::ConfigVersion at current { true }
 "#,
         fsl_cst::Limits::default(),
@@ -288,7 +288,11 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
             );
             assert!(host.first.borrow().is_none());
             if stopped {
-                assert!(seen[0] == ClauseSetOutcome::Incomplete);
+                assert_eq!(
+                    seen[0],
+                    ClauseSetOutcome::Incomplete,
+                    "native set outcome for stopped={stopped}"
+                );
                 assert!(
                     matches!(&results[0].evaluation.evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Incomplete(original)) if original.limit_kind == filament_exact::LimitKind::WorkUnits && original.limit == 0 && original.consumed == 0)
                 );
