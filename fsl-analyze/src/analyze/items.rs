@@ -1759,6 +1759,10 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 #[implements("FSpec-FR-331-AC-87")]
 pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, AnalyzeRefusal> {
     Ok(match refusal {
+        ZoneCheckRefusal::ReplayMaterialization(original) => {
+            return Err(AnalyzeRefusal::ReplayMaterialization(original))
+        }
+
         ZoneCheckRefusal::SourceKey { original, code } => {
             return Err(AnalyzeRefusal::ZoneSourceKey { original, code })
         }
@@ -2966,6 +2970,9 @@ pub(crate) fn model_settlement_refusal(
 pub(super) fn product_settlement_refusal(
     original: fsl_replay::ProductClosureRefusal,
 ) -> Result<Refusal, AnalyzeRefusal> {
+    if let fsl_replay::ProductClosureRefusal::Settlement(original) = original {
+        return model_settlement_refusal(original);
+    }
     if let fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } = original {
         return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
     }

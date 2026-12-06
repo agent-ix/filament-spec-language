@@ -283,6 +283,11 @@ impl<'a> PackageHyperSubject<'a> {
                         Err(cause) => EngineReport::Refused(cause),
                     }
                 }
+                Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
+                    return Ok(EngineReport::Refused(
+                        super::items::model_settlement_refusal(original)?,
+                    ));
+                }
                 Err(fsl_replay::HyperSettleRefusal::CertificateRetention {
                     rejection,
                     failure,

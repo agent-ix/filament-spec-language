@@ -649,6 +649,9 @@ pub fn concretise_timed_state_graph_path(
 /// Why EN-6 does not take the request.
 #[derive(Debug, thiserror::Error)]
 pub enum ZoneCheckRefusal {
+    /// Replay materialization stopped with its original native output or reservation refusal.
+    #[error(transparent)]
+    ReplayMaterialization(fsl_replay::ReplayRefusal),
     /// The original native constructor stopped before a value existed.
     #[error("native construction stopped: {0:?}")]
     NativeConstruction(ExpansionStop),
