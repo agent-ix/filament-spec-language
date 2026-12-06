@@ -122,11 +122,14 @@ impl NotStatisticalRequest {
 }
 
 /// A refusal FR-192 settles with no terminal record.
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum UnsettledRefusal {
     /// The original native resource failure has no statistical verdict row.
     #[error("native model construction stopped: {0:?}")]
     NativeConstruction(ExpansionStop),
+    /// An original owned predicate stop has no statistical verdict row.
+    #[error("predicate construction stopped: {0:?}")]
+    PredicateRefused(ClauseOutcome),
     /// An original shared predicate stop has no statistical verdict row.
     #[error("shared predicate construction stopped: {0:?}")]
     PredicateShared(std::sync::Arc<ClauseOutcome>),
@@ -150,6 +153,38 @@ pub enum UnsettledRefusal {
     /// request is invalid, so the refusal is the caller's to report.
     #[error("a symmetry declaration is malformed")]
     Symmetry,
+}
+
+impl UnsettledRefusal {
+    /// Borrow the original physical request and available evaluation location.
+    /// Non-allocation refusals have no allocation metadata.
+    #[implements("FR-192-AC-7", "FSpec-FR-331-AC-74")]
+    pub fn allocation(
+        &self,
+    ) -> Option<(
+        usize,
+        Option<&filament_semantic_value::location::ExpressionLocation>,
+    )> {
+        let outcome = match self {
+            Self::NativeConstruction(stop) => {
+                return stop.allocation_requested.map(|requested| (requested, None));
+            }
+            Self::PredicateRefused(outcome) => outcome,
+            Self::PredicateShared(outcome) => outcome.as_ref(),
+            Self::Workers
+            | Self::NotStatistical(_)
+            | Self::RequiresBound
+            | Self::Admission
+            | Self::Symmetry => return None,
+        };
+        match outcome {
+            ClauseOutcome::Allocation {
+                requested,
+                location,
+            } => Some((*requested, location.as_ref())),
+            _ => None,
+        }
+    }
 }
 
 /// FR-192: settle `outcome` as one terminal record. `subject` supplies the
@@ -398,9 +433,9 @@ fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, Unsett
         return Ok(record);
     }
     match outcome {
-        ClauseOutcome::Allocation { requested, .. } => Err(UnsettledRefusal::NativeConstruction(
-            fsl_eval::simulation::ExpansionStop::allocation(requested),
-        )),
+        outcome @ ClauseOutcome::Allocation { .. } => {
+            Err(UnsettledRefusal::PredicateRefused(outcome))
+        }
         ClauseOutcome::FamilyIncomplete(cause) => Ok(StatisticalRecord::of(
             TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(cause))),
         )),
@@ -1038,6 +1073,15 @@ mod tests {
         let refusal =
             settle_statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)))
                 .expect_err("a physical allocation failure has no statistical verdict");
+        let (requested, location) = refusal.allocation().expect("original allocation metadata");
+        assert_eq!(requested, 37);
+        let ClauseOutcome::Allocation {
+            location: original, ..
+        } = source.as_ref()
+        else {
+            unreachable!("the fixture retains an allocation source");
+        };
+        assert!(std::ptr::eq(location.unwrap(), original.as_ref().unwrap()));
         let UnsettledRefusal::PredicateShared(actual) = refusal else {
             panic!("the original shared allocation source must be returned");
         };
@@ -1060,6 +1104,46 @@ mod tests {
             location.as_ref().unwrap(),
             original.as_ref().unwrap()
         ));
+    }
+
+    #[trace("FR-192-AC-7", "FSpec-FR-331-AC-74")]
+    #[test]
+    fn allocation_accessor_borrows_owned_native_metadata_and_refuses_other_stops() {
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        let location = ExpressionLocation::at(ExpressionOwner::Expression, &[5, 2]);
+        let original_chain = location.chain_address();
+        let refusal = settle_statistical_refusal(StatisticalRefusal::PredicateRefused(
+            ClauseOutcome::Allocation {
+                requested: 41,
+                location: Some(location),
+            },
+        ))
+        .expect_err("an owned physical allocation also has no statistical verdict");
+        let (requested, location) = refusal.allocation().unwrap();
+        assert_eq!(requested, 41);
+        let location = location.unwrap();
+        assert_eq!(location.chain_address(), original_chain);
+        assert_eq!(location.origin, ExpressionOwner::Expression);
+        assert_eq!(location.depth(), 2);
+        assert_eq!(location.last_index(), Some(2));
+        assert!(matches!(refusal, UnsettledRefusal::PredicateRefused(_)));
+
+        let native = UnsettledRefusal::NativeConstruction(ExpansionStop::allocation(43));
+        let (requested, location) = native.allocation().unwrap();
+        assert_eq!(requested, 43);
+        assert!(location.is_none());
+        for refusal in [
+            UnsettledRefusal::Workers,
+            UnsettledRefusal::NativeConstruction(ExpansionStop {
+                allocation_requested: None,
+                cause: BROKEN,
+                limit: None,
+            }),
+            UnsettledRefusal::PredicateRefused(ClauseOutcome::NotBoolean),
+            UnsettledRefusal::PredicateShared(std::sync::Arc::new(ClauseOutcome::NotBoolean)),
+        ] {
+            assert!(refusal.allocation().is_none());
+        }
     }
 
     #[trace("FR-192-AC-7")]
