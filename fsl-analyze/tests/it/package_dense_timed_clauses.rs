@@ -181,6 +181,8 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
             limits.accounting = request.meter;
             limits.emit = request.emit;
+            let mut output_owner =
+                crate::analyze_cli_support::output_admission_for_limits(&limits);
             let subject = PackageClauseSubject::new(
                 &input,
                 emission.package().bytes(),
@@ -198,7 +200,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             .expect("package subject");
             assert!(matches!(
                 subject
-                    .replay_counterexample(&counterexample, &cancel)
+                    .replay_counterexample(&counterexample, &cancel, &mut output_owner)
                     .expect("native timed package replay")
                     .settlement,
                 fsl_replay::ModelTraceSettlement::Reproduced {
@@ -211,7 +213,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 filament_exact::Integer::zero(),
             ));
             let Err(fsl_replay::ReplayRefusal::ModelTrace(refusal)) =
-                subject.replay_counterexample(&altered, &cancel)
+                subject.replay_counterexample(&altered, &cancel, &mut output_owner)
             else {
                 panic!("a formula witness cannot carry a final delay");
             };
@@ -316,10 +318,10 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     &cancel,
                 )
             };
-            assert_eq!(
-                check(claim.clone(), &certificate).expect("package proof checked"),
-                fsl_replay::ZoneCertificateVerdict::Accepted
-            );
+            assert!(matches!(
+                check(claim.clone(), &certificate),
+                Ok(fsl_replay::ZoneCertificateVerdict::Accepted)
+            ));
             let foreign = filament_semantic_value::provenance::OccurrenceKey::new(
                 claim.node().clone(),
                 filament_exact::Origin::new(
