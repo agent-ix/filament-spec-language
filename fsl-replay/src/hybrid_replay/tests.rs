@@ -851,9 +851,16 @@ mod settlement {
         result: &SolverResult,
         work_units: u64,
     ) -> Result<crate::hybrid::HybridSettlement, HybridReplayRefusal> {
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
         result.settle(
             &unit.graph,
             claim(unit, name),
+            &mut output_owner,
             &mut HybridReplayMeter::new(work_units),
         )
     }
