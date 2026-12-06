@@ -546,19 +546,21 @@ fn a_retained_instance_entry_changes_the_result_identity() {
     let seeded = |trigger: &str| {
         call(&env, &subject, &each_request(&env, p, trigger))
             .expect("a seeding result")
+            .result()
             .ledger
+            .clone()
     };
     let (left, right) = (seeded("t0"), seeded("t9"));
     assert_ne!(left, right, "the two seeds retain different instances");
     let with = |ledger| {
         let mut asked = each_request(&env, p, "t1");
         asked.ledger = Some(ledger);
-        format!(
-            "{:?}",
-            call(&env, &subject, &asked)
-                .expect("a result")
-                .result_identity
-        )
+        call(&env, &subject, &asked)
+            .expect("a result")
+            .result()
+            .result_identity
+            .as_bytes()
+            .to_vec()
     };
     assert_ne!(with(left), with(right));
 }
@@ -576,20 +578,23 @@ fn a_progress_ledger_entry_changes_the_result_identity() {
         asked.decision_progress = Some(watermark);
         call(&env, &subject, &asked)
             .expect("a seeding result")
+            .result()
             .progress_ledger
+            .as_ref()
             .expect("the call returns the ledger it was given")
+            .clone()
     };
     let (left, right) = (seeded(100), seeded(90));
     assert_ne!(left, right, "the two seeds retain different watermarks");
     let with = |ledger| {
         let mut asked = each_request(&env, p, "t1");
         asked.progress_ledger = Some(ledger);
-        format!(
-            "{:?}",
-            call(&env, &subject, &asked)
-                .expect("a result")
-                .result_identity
-        )
+        call(&env, &subject, &asked)
+            .expect("a result")
+            .result()
+            .result_identity
+            .as_bytes()
+            .to_vec()
     };
     assert_ne!(with(left), with(right));
 }
