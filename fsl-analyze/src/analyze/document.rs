@@ -3616,7 +3616,13 @@ fn invalid_member_cause(
 /// FSL FR-1033 and FR-730: a protocol freedom or loop-proof item whose
 /// `claim` names the scoped control path is decided over that protocol.
 /// `None` when the selection names no eligible control.
-#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+#[implements(
+    "FR-1048-AC-5",
+    "FR-1048-AC-6",
+    "FSpec-FR-785-AC-3",
+    "FSpec-FR-336-AC-20",
+    "FSpec-FR-368-AC-14"
+)]
 fn resolve_protocol_freedom(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3705,18 +3711,16 @@ fn resolve_protocol_freedom(
     ) {
         return Some(refused);
     }
-    let declaration = OccurrenceKey::declaration(node);
     let claim = match repeat {
-        Some(repeat) => fsl_route::deadlock::ProtocolTemporalItem {
-            occurrence: &declaration,
-            subject: &binding,
-            protocol: checked,
-            models: &binding.effective,
-            non_atomic_access: false,
+        Some(repeat) => {
+            let repeat_node = package
+                .graph()
+                .protocol_node_keys(owner)?
+                .nodes
+                .get(&repeat)?;
+            OccurrenceKey::declaration(repeat_node.clone())
         }
-        .reading()
-        .protocol_loop_anchor(repeat)?,
-        None => declaration,
+        None => OccurrenceKey::declaration(node),
     };
     let candidates = registry.restrict_to_timing(
         registry.candidates(Capability::TemporalSatisfaction, named.as_ref()),
@@ -4352,6 +4356,7 @@ fn derived_items_for_selections(
                 item,
                 (RequestIndex::new(first + offset), timed),
                 None,
+                None,
             )
         })
         .collect()
@@ -4368,6 +4373,7 @@ fn derived_claim(
     item: &fsl_route::request::RequestItem,
     (index, timed): (RequestIndex, bool),
     protocol: Option<&super::request::ProtocolBinding>,
+    claim: Option<OccurrenceKey>,
 ) -> ResolvedItem {
     let candidates = registry.restrict_to_timing(
         item.candidates()
@@ -4383,7 +4389,7 @@ fn derived_claim(
     ResolvedItem::Claim(Box::new(ResolvedClaim {
         item: ClaimItem {
             request_index: index,
-            claim: item.occurrence().clone(),
+            claim: claim.unwrap_or_else(|| item.occurrence().clone()),
             kind: item.kind(),
             extent: item.extent(),
             backend: None,
@@ -4420,6 +4426,7 @@ fn derived_claim(
 /// subject `subject` binds, written beside the authored items of `authored`
 /// that are decided over it: a `deadlock-freedom` item, and, when a resolved
 /// model is weak and an access is non-atomic, a `race-freedom` item.
+#[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
 fn protocol_derived_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -4491,6 +4498,23 @@ fn protocol_derived_items(
         })
         .enumerate()
         .map(|(offset, item)| {
+            let claim = match item.item_kind() {
+                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination) => {
+                    let repeat = usize::try_from(item.occurrence().origin().ordinal())
+                        .ok()
+                        .map(fsl_semantics::check::ProtocolNodeId);
+                    let node = repeat
+                        .and_then(|repeat| {
+                            graph
+                                .protocol_node_keys(&binding.protocol)?
+                                .nodes
+                                .get(&repeat)
+                        })
+                        .expect("checked protocol loop proof has a keyed repeat node");
+                    Some(OccurrenceKey::declaration(node.clone()))
+                }
+                _ => None,
+            };
             derived_claim(
                 package,
                 subject,
@@ -4498,6 +4522,7 @@ fn protocol_derived_items(
                 item,
                 (RequestIndex::new(first + offset), timed(package)),
                 Some(&binding),
+                claim,
             )
         })
         .collect()

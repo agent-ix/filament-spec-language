@@ -166,6 +166,7 @@ pub(super) fn has_non_atomic_access(
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-128-AC-20")]
 #[implements("FR-621-AC-37")]
+#[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -190,17 +191,22 @@ pub(super) fn protocol_clause_item<'a>(
         };
     let loop_repeat = match form.item_kind {
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
-            if claim.origin().role().as_str() != "repeat" {
+            if claim.origin().role().as_str() != "declaration" || claim.origin().ordinal() != 0 {
                 return None;
             }
-            let repeat = usize::try_from(claim.origin().ordinal()).ok()?;
+            let repeat = package
+                .graph()
+                .protocol_node_keys(&protocol.protocol)?
+                .nodes
+                .iter()
+                .find_map(|(repeat, node)| (node == claim.node()).then_some(*repeat))?;
             let checked = package.graph().protocol(&protocol.protocol)?;
             checked
                 .slots
                 .repeats
                 .iter()
-                .any(|candidate| candidate.node.0 == repeat && candidate.loop_proof.is_some())
-                .then_some(fsl_semantics::check::ProtocolNodeId(repeat))
+                .any(|candidate| candidate.node == repeat && candidate.loop_proof.is_some())
+                .then_some(repeat)
         }
         _ => None,
     };

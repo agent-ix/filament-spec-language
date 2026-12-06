@@ -652,7 +652,13 @@ fn undecided_guards_preserve_initial_and_post_body_loop_proof_failures() {
 
 /// FR-730's source-backed request document resolves both loop kinds to
 /// the repeat and evaluates them through the source checker.
-#[trace("TC-2022", "FR-730-AC-5", "FR-730-AC-6")]
+#[trace(
+    "TC-2022",
+    "FR-730-AC-5",
+    "FR-730-AC-6",
+    "FSpec-FR-336-AC-20",
+    "FSpec-FR-368-AC-14"
+)]
 #[test]
 fn source_loop_proof_documents_settle_both_item_kinds() {
     use crate::analyze_cli_support::{analyze, label, request_over, Run, Workspace};
@@ -690,6 +696,24 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
     let run = analyze(&path);
     assert_eq!(run.exit, 0, "{}", run.document());
     assert_eq!(run.document()["items"].as_array().expect("items").len(), 2);
+    let checked = crate::fill::package_with(crate::fill::PROTOCOL_PROFILE, &body);
+    let protocol = checked.graph().protocol("P").expect("P");
+    let repeat = protocol
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.name == "Retry")
+        .expect("Retry repeat");
+    let repeat_key = checked
+        .graph()
+        .protocol_node_keys("P")
+        .and_then(|keys| keys.nodes.get(&repeat.node))
+        .expect("keyed repeat node");
+    let mut expected_claim = fsl_replay::claim_locus_wire(
+        &filament_semantic_value::provenance::OccurrenceKey::declaration(repeat_key.clone()),
+    )
+    .expect("repeat declaration claim wire");
+    expected_claim["node"]["package"] = json!("analyze-unit");
     for (index, kind) in ["loop-invariant", "loop-termination"]
         .into_iter()
         .enumerate()
@@ -697,6 +721,7 @@ fn source_loop_proof_documents_settle_both_item_kinds() {
         let item = item_with_record(&run, index, "unbounded");
         assert_eq!(label(&item), "proved", "{item}");
         assert_eq!(item["request"]["temporal"]["item_kind"], kind, "{item}");
+        assert_eq!(item["request"]["claim"], expected_claim, "{item}");
         assert!(
             item["request"]["temporal"].get("max_depth").is_none(),
             "{item}"
