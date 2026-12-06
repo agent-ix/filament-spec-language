@@ -151,13 +151,18 @@ enum HintPath<'d> {
     Index(usize),
 }
 struct NumberHints<'d> {
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     current: Option<&'d Value>,
     parents: Vec<Option<&'d Value>>,
     path: Vec<HintPath<'d>>,
 }
 impl<'d> NumberHints<'d> {
-    fn new(original: &'d Value) -> Self {
+    fn new(
+        original: &'d Value,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Self {
         Self {
+            identity,
             current: Some(original),
             parents: Vec::new(),
             path: Vec::new(),
@@ -301,6 +306,17 @@ impl<'d> NumberHints<'d> {
             if owned == raw {
                 return admission.json_number_clone(original).map_err(Into::into);
             }
+            if let Some(owned) = admission.json_canonical_hint(original, raw, self.identity)? {
+                return Ok(owned);
+            }
+        }
+        // Hinted result bytes follow NativeResult's stricter integer bound;
+        // the legacy trusted-writer route retains its inclusive 2^53 contract.
+        admission.work(1)?;
+        if number.value().abs() > 9_007_199_254_740_991.0 {
+            return Err(RecordingJsonBuildError::NumberHintMismatch {
+                pointer: self.pointer(admission)?,
+            });
         }
         match admission.json_written_integer(number) {
             Ok(value) => Ok(value),
@@ -480,12 +496,13 @@ impl Admission<'_> {
         &self,
         document: &'d filament_canonical::Document,
         original: &'d Value,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<Value, RecordingJsonBuildError> {
         self.build_json(
             Input::Parsed(document.root()),
             usize::MAX,
             NumberPolicy::TrustedWrittenInteger,
-            Some(NumberHints::new(original)),
+            Some(NumberHints::new(original, identity)),
         )
     }
 
@@ -642,5 +659,132 @@ impl Admission<'_> {
             .0
             .take()
             .ok_or_else(|| ModelKeyError::Unsupported(MALFORMED).into())
+    }
+}
+
+/// Only the new owned-hint scalar route pays typed canonical writer events.
+/// Legacy/Trusted materialization keeps its original reservation owner.
+struct HintNumberProvision<'s, 'a>(&'s Admission<'a>);
+impl filament_canonical::Reservation for HintNumberProvision<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        self.0.reserve(bytes).map_err(|error| {
+            self.0.denied(error);
+            filament_canonical::ReservationDenied
+        })
+    }
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        let result = match request {
+            filament_canonical::ReservationRequest::Work { units, .. } => self.0.work(units),
+            filament_canonical::ReservationRequest::Capacity { bytes }
+            | filament_canonical::ReservationRequest::Initialized { bytes, .. } => {
+                self.0.reserve(bytes)
+            }
+            _ => Err(ModelKeyError::Unsupported(
+                "canonical number admission event",
+            )),
+        };
+        result.map_err(|error| {
+            self.0.denied(error);
+            filament_canonical::ReservationDenied
+        })
+    }
+}
+
+impl Admission<'_> {
+    /// Compare exactly the original NativeResult scalar writer's bytes. Its
+    /// public Number getters inspect the original owned token; no candidate
+    /// numeric value participates in the comparison.
+    fn json_canonical_hint(
+        &self,
+        original: &serde_json::Number,
+        candidate: &str,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<Option<serde_json::Number>, ModelKeyError> {
+        let bytes = original.as_str().len();
+        // Same integer refusal as foundation::canonical_json::encode_value.
+        self.work(bytes)?;
+        if let Some(integer) = original.as_i64() {
+            if integer.unsigned_abs() > 9_007_199_254_740_991 {
+                return Ok(None);
+            }
+        } else {
+            self.work(bytes)?;
+            if let Some(integer) = original.as_u64() {
+                if integer > 9_007_199_254_740_991 {
+                    return Ok(None);
+                }
+            } else {
+                // Pinned is_f64 scans the token and parses only decimal/exponent
+                // forms. Wide integers/nonfinite floats never enter Encode's
+                // allocating diagnostic branch.
+                self.work(bytes.checked_mul(2).ok_or(ModelKeyError::SizeOverflow)?)?;
+                if !original.is_f64() {
+                    return Ok(None);
+                }
+            }
+        }
+        let scalar = Value::Number(self.json_number_clone(original)?);
+        // Pinned Value::encode_number invokes at most as_i64, as_u64, is_f64
+        // (token scan plus conversion) and as_f64: five bounded token scans.
+        // Writer's own work/storage events are separately admitted below.
+        self.work(bytes.checked_mul(5).ok_or(ModelKeyError::SizeOverflow)?)?;
+        let encoded = self.encode_hint_scalar(&scalar, identity)?;
+        self.work(
+            encoded
+                .len()
+                .min(candidate.len())
+                .checked_add(1)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )?;
+        if encoded == candidate.as_bytes() {
+            let Value::Number(number) = scalar else {
+                unreachable!("the scalar owns one original Number")
+            };
+            Ok(Some(number))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn encode_hint_scalar(
+        &self,
+        scalar: &Value,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        self.poll()?;
+        let mut output = super::Output {
+            admission: self,
+            bytes: Vec::new(),
+        };
+        let mut provision = HintNumberProvision(self);
+        let mut writer = filament_canonical::Writer::with_reservation(
+            &mut output,
+            filament_canonical::Limits::new(identity.input_bytes),
+            &mut provision,
+        );
+        let encoded = filament_canonical::Encode::encode_into(scalar, &mut writer)
+            .and_then(|()| writer.finish().map(|_| ()));
+        if let Some(error) = self.failure.borrow_mut().take() {
+            return Err(error);
+        }
+        match encoded {
+            Ok(()) => {
+                self.poll()?;
+                Ok(output.bytes)
+            }
+            Err(
+                error @ (filament_canonical::Error::Limit(_)
+                | filament_canonical::Error::Allocation { .. }),
+            ) => Err(ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::of(&error, identity),
+            )),
+            Err(filament_canonical::Error::ReservationDenied { .. }) => Err(ModelKeyError::Denied),
+            Err(_) => Err(ModelKeyError::Unsupported(
+                "the original native scalar number writer",
+            )),
+        }
     }
 }

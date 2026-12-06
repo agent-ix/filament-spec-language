@@ -4363,9 +4363,10 @@ pub(crate) fn materialize_recording_document_with_budget(
     original: &Value,
     budget: &mut dyn IntegerDecimalBudget,
     cancel: &Cancel,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<Value, RecordingJsonBuildError> {
     let admission = Admission::new(budget, cancel, None);
-    let result = admission.recording_json_document(document, original);
+    let result = admission.recording_json_document(document, original, identity);
     if let Some(error) = admission.failure.into_inner() {
         return Err(RecordingJsonBuildError::Key(error));
     }
