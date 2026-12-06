@@ -244,10 +244,10 @@ pub enum ReplayRefusal {
     #[error("runtime value path comparison refused: {0:?}")]
     RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
     /// The request output owner refused retaining a hybrid certificate rejection.
-    #[error("hybrid certificate rejection retention refused: {failure:?}")]
+    #[error("hybrid certificate rejection {rejection:?} retention refused: {failure:?}")]
     CertificateRetention {
-        /// The original certificate pointer returned by admission.
-        at: String,
+        /// The original rejected certificate rule and pointer.
+        rejection: crate::hybrid_replay::Rejection,
         /// The exact request-owner refusal, including its counters.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
@@ -2290,10 +2290,7 @@ fn hybrid_runtime_refusal(refusal: HybridReplayRefusal) -> ReplayRefusal {
             "hybrid-resource-exhaustion-settles-incomplete",
         )),
         HybridReplayRefusal::CertificateRetention { rejection, failure } => {
-            ReplayRefusal::CertificateRetention {
-                at: rejection.at,
-                failure,
-            }
+            ReplayRefusal::CertificateRetention { rejection, failure }
         }
     }
 }
