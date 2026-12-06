@@ -2218,7 +2218,115 @@ pub struct TerminalRecord<D = crate::RecordedDiagnosticStream> {
     backend_basis: Option<crate::ReferenceOutput>,
 }
 
+/// The non-value fields of a terminal record, moved out without copying its
+/// diagnostic, warning, replay, or certificate owners.
+#[derive(Debug)]
+pub struct TerminalRecordParts<D = crate::RecordedDiagnosticStream> {
+    request_index: RequestIndex,
+    backend: Option<BackendId>,
+    cross_check: Option<CrossCheckRun>,
+    warnings: warning_retention::TerminalWarnings,
+    load_buffering_diagnostics: Option<D>,
+    verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
+    replay: Option<ReplayResult>,
+    protocol_analysis_key: Option<crate::protocol_analysis::ProtocolAnalysisKey>,
+    protocol_analysis_root: Option<crate::RuntimeValuePath>,
+    diagnostic: Option<CatalogCode>,
+    exact_certificate: Option<Box<crate::ExactProbabilityCertificate>>,
+    exact_certificate_document: Option<Box<[u8]>>,
+    exact_counterpart_document: Option<Box<[u8]>>,
+    disposition_detail: Option<serde_json::Map<String, serde_json::Value>>,
+    disposed: bool,
+    diagnostic_detail: Option<serde_json::Map<String, serde_json::Value>>,
+    backend_transition: Option<crate::ReferenceOutput>,
+    backend_verdict: Option<crate::ReferenceOutput>,
+    backend_basis: Option<crate::ReferenceOutput>,
+}
+
+impl<D> TerminalRecordParts<D> {
+    /// Put a transformed terminal value back with every original record field.
+    #[implements("FR-226-AC-16")]
+    #[must_use]
+    pub fn with_value(self, value: TerminalValue) -> TerminalRecord<D> {
+        TerminalRecord {
+            request_index: self.request_index,
+            backend: self.backend,
+            value,
+            cross_check: self.cross_check,
+            warnings: self.warnings,
+            load_buffering_diagnostics: self.load_buffering_diagnostics,
+            verdict_cancellation: self.verdict_cancellation,
+            replay: self.replay,
+            protocol_analysis_key: self.protocol_analysis_key,
+            protocol_analysis_root: self.protocol_analysis_root,
+            diagnostic: self.diagnostic,
+            exact_certificate: self.exact_certificate,
+            exact_certificate_document: self.exact_certificate_document,
+            exact_counterpart_document: self.exact_counterpart_document,
+            disposition_detail: self.disposition_detail,
+            disposed: self.disposed,
+            diagnostic_detail: self.diagnostic_detail,
+            backend_transition: self.backend_transition,
+            backend_verdict: self.backend_verdict,
+            backend_basis: self.backend_basis,
+        }
+    }
+}
+
 impl<D> TerminalRecord<D> {
+    /// Consume this record into its terminal value and the untouched fields
+    /// that preserve its request identity, warnings, diagnostics and evidence.
+    #[implements("FR-226-AC-16")]
+    #[must_use]
+    pub fn into_parts(self) -> (TerminalRecordParts<D>, TerminalValue) {
+        let Self {
+            request_index,
+            backend,
+            value,
+            cross_check,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            replay,
+            protocol_analysis_key,
+            protocol_analysis_root,
+            diagnostic,
+            exact_certificate,
+            exact_certificate_document,
+            exact_counterpart_document,
+            disposition_detail,
+            disposed,
+            diagnostic_detail,
+            backend_transition,
+            backend_verdict,
+            backend_basis,
+        } = self;
+        (
+            TerminalRecordParts {
+                request_index,
+                backend,
+                cross_check,
+                warnings,
+                load_buffering_diagnostics,
+                verdict_cancellation,
+                replay,
+                protocol_analysis_key,
+                protocol_analysis_root,
+                diagnostic,
+                exact_certificate,
+                exact_certificate_document,
+                exact_counterpart_document,
+                disposition_detail,
+                disposed,
+                diagnostic_detail,
+                backend_transition,
+                backend_verdict,
+                backend_basis,
+            },
+            value,
+        )
+    }
+
     /// Move this diagnostic field into an already prepared outcome item.
     /// Return this terminal record with the field absent, the target owning the
     /// original field, and the target's previous field. All verdict and evidence

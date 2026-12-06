@@ -677,7 +677,8 @@ pub use proof_result::{
     RecordedWarningView,
     SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool, SpillStorageFailure, StaleIdentity,
     StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
-    SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue, ToolFailure,
+    SymmetryRefusal, TerminalRecord, TerminalRecordParts, TerminalRecordRefusal, TerminalValue,
+    ToolFailure,
     TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
