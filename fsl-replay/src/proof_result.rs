@@ -2066,6 +2066,7 @@ impl TerminalValue {
     }
 
     /// Borrow the original proof basis through storage-only sharing.
+    #[implements("FR-069-AC-1")]
     pub fn proof_basis(&self) -> Option<&ProofBasis> {
         match self.native_value() {
             Self::Proved { basis, .. } => Some(basis),
@@ -2074,6 +2075,7 @@ impl TerminalValue {
     }
 
     /// Read the original proof certification through storage-only sharing.
+    #[implements("FR-069-AC-1")]
     pub fn certification(&self) -> Option<Certification> {
         match self.native_value() {
             Self::Proved { certification, .. } => Some(*certification),
@@ -3314,6 +3316,7 @@ impl TerminalRecord {
         }
     }
 
+    #[implements("FR-286-AC-1")]
     pub(crate) fn with_backend(
         request_index: RequestIndex,
         backend: BackendId,
