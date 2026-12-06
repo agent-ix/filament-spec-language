@@ -26,6 +26,21 @@ use std::collections::BTreeMap;
 
 const OPERATIONS: &[&str] = &["noop"];
 
+// These paired fixtures contain metadata verdicts; native causes require their
+// own funded source assertions rather than an equality implementation.
+fn assert_temporal_metadata(actual: &TemporalVerdict, expected: &TemporalVerdict) {
+    use TemporalVerdict::*;
+    match (actual, expected) {
+        (Inactive, Inactive) | (Holds, Holds) | (Pending, Pending) => {},
+        (Violated { at: a }, Violated { at: b }) |
+        (PendingNextEvent { at: a }, PendingNextEvent { at: b }) => assert_eq!(a, b),
+        (PendingWindow { at: a, deadline: ad }, PendingWindow { at: b, deadline: bd }) => assert_eq!((a, ad), (b, bd)),
+        (Indeterminate { at: a, reason: ar }, Indeterminate { at: b, reason: br }) => assert_eq!((a, ar), (b, br)),
+        (Undefined { at: a, cause: ac }, Undefined { at: b, cause: bc }) => assert_eq!((a, ac), (b, bc)),
+        (actual, expected) => panic!("metadata verdicts differ or require a funded native assertion: actual={actual:?}, expected={expected:?}"),
+    }
+}
+
 /// The helper whose `mod` divides by zero where `n` is 2, appended to a unit
 /// that calls it and compiled under `Kernel`: S3 refuses that `mod` written in
 /// a declared clause (FR-337-AC-7).
@@ -1245,9 +1260,9 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         };
         *cause = fsl_eval::temporal::UndefinedCause::Kernel(filament_exact::Undefined::NoneValue);
     });
-    let replayed = replay_observed(wrong_cause, crate::ReplayLimits::default())
+    let replay = replay_observed(wrong_cause, crate::ReplayLimits::default())
         .expect("the mismatched undefined packet is admissible");
-    let crate::ReplayResult::ObservedTemporal(replayed) = replayed else {
+    let crate::ReplayResult::ObservedTemporal(replayed) = &replay else {
         panic!("the replay returns its observed-temporal arm");
     };
     assert_eq!(
@@ -1329,7 +1344,7 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
     let settled = crate::ObservedTemporalResult::settle(
         crate::ObservedTemporalKind::Formula,
         fsl_eval::temporal::TemporalPosition::new(0),
-        insufficient.clone(),
+        insufficient,
         None,
         replayed.charges(),
     );
@@ -1337,7 +1352,16 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         settled.settlement(),
         crate::ObservedTemporalSettlement::Inconclusive
     );
-    assert_eq!(settled.outcome(), &insufficient);
+    let fsl_eval::temporal::TemporalOutcome::InsufficientData(actual) = settled.outcome() else {
+        panic!("the original insufficient-data outcome is retained");
+    };
+    assert_eq!(actual.at.index(), 0);
+    assert_eq!(
+        actual.atom.index(),
+        replayed.undefined_locus().unwrap().index()
+    );
+    assert_eq!(actual.data.count, 1);
+    assert_eq!(actual.data.min_count, 2);
 
     let wrong_locus = observed_replay_request(
         "Undefined",
@@ -1748,7 +1772,12 @@ fn rewrite_observed_packet(
 fn a_bounded_clause_over_a_finite_trace_violates_at_its_position() {
     let report = report(finite(Unit::Bounded, "Bounded", &[0, 1, 2]));
     assert_eq!(report.disposition.stage(), ClauseRunStage::Evaluate);
-    assert_eq!(outcome(&report), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&report) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(report.disposition.category(), Category::Violation);
     assert_eq!(exit_code(&report), 10);
 }
@@ -1822,22 +1851,27 @@ fn a_window_aggregate_over_a_model_subject_is_refused_at_compile() {
 #[test]
 fn an_infinite_trace_clause_settles_a_good_prefix_pends_the_rest_and_reads_a_lasso_exactly() {
     let good = report(finite(Unit::Infinite, "Reaches", &[0, 1, 2]));
-    assert_eq!(outcome(&good), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&good), TemporalVerdict::Holds));
     assert_eq!(good.disposition.category(), Category::Success);
     assert_eq!(exit_code(&good), 0);
     assert_eq!(good.disposition.truth(), Some(true));
 
     let pending = report(finite(Unit::Infinite, "Reaches", &[0, 1]));
-    assert_eq!(outcome(&pending), &TemporalVerdict::Pending);
+    assert!(matches!(outcome(&pending), TemporalVerdict::Pending));
     assert_eq!(pending.disposition.category(), Category::Pending);
     assert_eq!(exit_code(&pending), 0);
     assert_eq!(pending.disposition.truth(), None);
 
     let violated = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1]));
-    assert_eq!(outcome(&violated), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&violated) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 
     let holds = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]));
-    assert_eq!(outcome(&holds), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&holds), TemporalVerdict::Holds));
     assert_eq!(holds.disposition.category(), Category::Success);
     assert_eq!(exit_code(&holds), 0);
     assert_eq!(holds.disposition.truth(), Some(true));
@@ -1964,7 +1998,7 @@ fn a_clause_run_over_a_trace_settles_no_item() {
     // FR-266's Temporal row: the verdict is decided over the whole trace
     // (`closed-scope`), and no separating witness is derived.
     let held = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]));
-    assert_eq!(outcome(&held), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&held), TemporalVerdict::Holds));
     assert_eq!(held.basis, SettlementBasis::ClosedScope);
     assert!(held.witness.is_none());
 
@@ -2002,17 +2036,22 @@ fn a_temporal_refusal_takes_its_category_from_its_catalog_code() {
 fn timestamped_windows_use_ticks_and_close_without_false_extension() {
     let outside = report(timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5)));
     assert_eq!(outside.disposition.stage(), ClauseRunStage::Evaluate);
-    assert_eq!(outcome(&outside), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&outside), TemporalVerdict::Holds));
     assert_eq!(outside.usage.temporal_visits, 7);
 
     let boundary = report(timestamped(&[0, 5], &[0, 1], 5, Some(5)));
-    assert_eq!(outcome(&boundary), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&boundary), TemporalVerdict::Holds));
 
     let sparse = report(timestamped(&[0], &[1], 1, Some(1)));
-    assert_eq!(outcome(&sparse), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&sparse), TemporalVerdict::Holds));
 
     let excluded = report(timestamped(&[0, 6], &[0, 1], 6, Some(6)));
-    assert_eq!(outcome(&excluded), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&excluded) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 
     let bound_one = report(timestamped_with(
         Unit::TimestampedOne,
@@ -2021,7 +2060,12 @@ fn timestamped_windows_use_ticks_and_close_without_false_extension() {
         2,
         Some(2),
     ));
-    assert_eq!(outcome(&bound_one), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&bound_one) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 
     let bound_two = report(timestamped_with(
         Unit::TimestampedTwo,
@@ -2030,7 +2074,7 @@ fn timestamped_windows_use_ticks_and_close_without_false_extension() {
         2,
         Some(2),
     ));
-    assert_eq!(outcome(&bound_two), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&bound_two), TemporalVerdict::Holds));
 
     let empty_exists = report(timestamped_with(
         Unit::TimestampedLaterEventually,
@@ -2039,7 +2083,12 @@ fn timestamped_windows_use_ticks_and_close_without_false_extension() {
         3,
         Some(3),
     ));
-    assert_eq!(outcome(&empty_exists), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&empty_exists) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 
     let empty_forall = report(timestamped_with(
         Unit::TimestampedLaterAlways,
@@ -2048,7 +2097,7 @@ fn timestamped_windows_use_ticks_and_close_without_false_extension() {
         3,
         Some(3),
     ));
-    assert_eq!(outcome(&empty_forall), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&empty_forall), TemporalVerdict::Holds));
 }
 
 /// FR-501-AC-3 (TC-1295): an open future window remains pending until its
@@ -2057,26 +2106,43 @@ fn timestamped_windows_use_ticks_and_close_without_false_extension() {
 #[test]
 fn timestamped_windows_pending_and_decisive_witnesses() {
     let pending = report(timestamped(&[0, 1], &[0, 0], 1, Some(1)));
-    assert_eq!(
-        outcome(&pending),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 5 }
-    );
+    match outcome(&pending) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(5));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
     assert_eq!(pending.category_label(), "pending");
 
     let settled = report(timestamped(&[0, 1], &[0, 0], 5, Some(5)));
-    assert_eq!(outcome(&settled), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&settled) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 
     let witness = report(timestamped(&[0, 1], &[0, 1], 1, Some(1)));
-    assert_eq!(outcome(&witness), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&witness), TemporalVerdict::Holds));
 
     let incomplete = report(timestamped(&[0, 1], &[0, 0], 5, None));
-    assert_eq!(
-        outcome(&incomplete),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::IncompleteInput,
+    match outcome(&incomplete) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+            );
         }
-    );
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
     assert_eq!(incomplete.category_label(), "indeterminate");
 
     let incomplete_universal = report(timestamped_with(
@@ -2086,13 +2152,19 @@ fn timestamped_windows_pending_and_decisive_witnesses() {
         5,
         None,
     ));
-    assert_eq!(
-        outcome(&incomplete_universal),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::IncompleteInput,
+    match outcome(&incomplete_universal) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+            );
         }
-    );
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
 
     let short_completeness = report(timestamped_with(
         Unit::TimestampedLaterEventually,
@@ -2101,13 +2173,19 @@ fn timestamped_windows_pending_and_decisive_witnesses() {
         3,
         Some(2),
     ));
-    assert_eq!(
-        outcome(&short_completeness),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::IncompleteInput,
+    match outcome(&short_completeness) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+            );
         }
-    );
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
 
     let on_each_false_then_pending = report(timestamped_with(
         Unit::TimestampedEach,
@@ -2116,10 +2194,12 @@ fn timestamped_windows_pending_and_decisive_witnesses() {
         10,
         Some(10),
     ));
-    assert_eq!(
-        outcome(&on_each_false_then_pending),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+    match outcome(&on_each_false_then_pending) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 
     let on_each_pending = report(timestamped_with(
         Unit::TimestampedEach,
@@ -2128,13 +2208,16 @@ fn timestamped_windows_pending_and_decisive_witnesses() {
         10,
         Some(10),
     ));
-    assert_eq!(
-        outcome(&on_each_pending),
-        &TemporalVerdict::PendingWindow {
-            at: 1,
-            deadline: 12,
+    match outcome(&on_each_pending) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(1));
+            assert_eq!(actual_deadline, &(12));
         }
-    );
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
 }
 
 /// FR-330-AC-9 (TC-1295): only the finite-window profile reads timestamped
@@ -2215,7 +2298,7 @@ fn finite_window_report_preserves_pending_and_indeterminate_exit_classes() {
     assert_eq!(indeterminate.category_label(), "indeterminate");
     assert_eq!(exit_code(&indeterminate), 11);
 
-    let indeterminate = TemporalVerdict::Indeterminate {
+    let indeterminate = || TemporalVerdict::Indeterminate {
         at: 0,
         reason: crate::spine::TemporalIndeterminateReason::MissingValuation {
             position: 1,
@@ -2224,9 +2307,9 @@ fn finite_window_report_preserves_pending_and_indeterminate_exit_classes() {
             also_held_by: Vec::new(),
         },
     };
-    let outcomes = [indeterminate.clone(), TemporalVerdict::Violated { at: 0 }];
+    let outcomes = [indeterminate(), TemporalVerdict::Violated { at: 0 }];
     assert_eq!(crate::spine::temporal_batch_exit_code(&outcomes), 10);
-    let outcomes = [indeterminate, TemporalVerdict::Holds];
+    let outcomes = [indeterminate(), TemporalVerdict::Holds];
     assert_eq!(crate::spine::temporal_batch_exit_code(&outcomes), 11);
 }
 
@@ -2301,40 +2384,56 @@ fn timestamped_counter_cover_uses_half_open_boundary_rules() {
         request
     }
 
-    assert_eq!(
+    assert!(matches!(
         outcome(&report(request(2_998, counter0))),
-        &TemporalVerdict::Holds
-    );
-    assert_eq!(
-        outcome(&report(request(3_000, counter0))),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::StraddlesBound,
+        TemporalVerdict::Holds
+    ));
+    match outcome(&report(request(3_000, counter0))) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::StraddlesBound)
+            );
         }
-    );
-    assert_eq!(
-        outcome(&report(request(3_001, counter0))),
-        &TemporalVerdict::Violated { at: 0 }
-    );
-    assert_eq!(
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
+    match outcome(&report(request(3_001, counter0))) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
+    assert!(matches!(
         outcome(&report(request(3_000, exact))),
-        &TemporalVerdict::Holds
-    );
-    assert_eq!(
+        TemporalVerdict::Holds
+    ));
+    assert!(matches!(
         outcome(&report(request(2_997, counter1))),
-        &TemporalVerdict::Holds
-    );
-    assert_eq!(
-        outcome(&report(request(2_998, counter1))),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::StraddlesBound,
+        TemporalVerdict::Holds
+    ));
+    match outcome(&report(request(2_998, counter1))) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::StraddlesBound)
+            );
         }
-    );
-    assert_eq!(
-        outcome(&report(request(3_003, counter1))),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
+    match outcome(&report(request(3_003, counter1))) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// FR-501-AC-4 (TC-1295): an unresolved atom reading is a possibility, a
@@ -2357,23 +2456,38 @@ fn timestamped_missing_and_conflicting_atom_readings_are_indeterminate() {
     }
 
     let missing_closed = missing(&[0, 2, 0], 5);
-    assert_eq!(
-        outcome(&missing_closed),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::MissingValuation {
-                position: 1,
-                atom: "holds(c.value > 0)".to_owned(),
-                instance: None,
-                also_held_by: Vec::new(),
-            },
+    match outcome(&missing_closed) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::MissingValuation {
+                    position: 1,
+                    atom: "holds(c.value > 0)".to_owned(),
+                    instance: None,
+                    also_held_by: Vec::new(),
+                })
+            );
         }
-    );
-    assert_eq!(
-        outcome(&missing(&[0, 2, 0], 3)),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 5 }
-    );
-    assert_eq!(outcome(&missing(&[0, 2, 1], 5)), &TemporalVerdict::Holds);
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
+    match outcome(&missing(&[0, 2, 0], 3)) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(5));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
+    assert!(matches!(
+        outcome(&missing(&[0, 2, 1], 5)),
+        TemporalVerdict::Holds
+    ));
 
     // Observations that share a stamp are readings of one instant: differing
     // readings of the atom are a conflict, named at the lowest canonical
@@ -2386,19 +2500,19 @@ fn timestamped_missing_and_conflicting_atom_readings_are_indeterminate() {
             atom: "holds(c.value > 0)".to_owned(),
         },
     };
-    assert_eq!(outcome(&conflicting), &conflict);
+    assert_temporal_metadata(outcome(&conflicting), &conflict);
     let reversed = report(listed_in(
         timestamped(&[0, 2, 2, 5], &[0, 1, 0, 0], 5, Some(5)),
         &[3, 2, 1, 0],
     ));
-    assert_eq!(outcome(&reversed), &conflict);
+    assert_temporal_metadata(outcome(&reversed), &conflict);
     assert_eq!(
         window_report(&reversed).identity,
         window_report(&conflicting).identity
     );
     // A later witness settles around the conflict.
     let later_witness = report(timestamped(&[0, 2, 2, 5], &[0, 1, 0, 1], 5, Some(5)));
-    assert_eq!(outcome(&later_witness), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&later_witness), TemporalVerdict::Holds));
 }
 
 /// FR-501-AC-23 (TC-1295 row 37): equal readings at one stamp are not a
@@ -2407,7 +2521,7 @@ fn timestamped_missing_and_conflicting_atom_readings_are_indeterminate() {
 #[test]
 fn timestamped_equal_readings_at_one_stamp_are_not_a_conflict() {
     let report = report(timestamped(&[0, 2, 2, 5], &[0, 1, 1, 0], 5, Some(5)));
-    assert_eq!(outcome(&report), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&report), TemporalVerdict::Holds));
 }
 
 /// FR-501-AC-22, AC-24, AC-25 (TC-1295 rows 36, 38, 39): the cover comes from
@@ -2430,30 +2544,40 @@ fn timestamped_cover_and_execution_come_from_the_trace_input() {
         }))
     };
     // AC-22: no cover is `Exact`.
-    assert_eq!(
+    assert!(matches!(
         outcome(&handshake(2_998, 3_001, 3_001, None)),
-        &TemporalVerdict::Holds
-    );
-    assert_eq!(
+        TemporalVerdict::Holds
+    ));
+    assert!(matches!(
         outcome(&handshake(3_000, 3_001, 3_001, None)),
-        &TemporalVerdict::Holds
-    );
-    assert_eq!(
-        outcome(&handshake(3_001, 3_001, 3_001, None)),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+        TemporalVerdict::Holds
+    ));
+    match outcome(&handshake(3_001, 3_001, 3_001, None)) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     // AC-24: a supplied cover is the one used.
     let counter = Some(ClockCover::Counter { uncertainty: 1 });
     let supplied = handshake(3_500, 3_001, 3_002, counter);
     let exact = handshake(3_500, 3_001, 3_002, Some(ClockCover::Exact));
-    assert_eq!(
-        outcome(&supplied),
-        &TemporalVerdict::PendingWindow {
-            at: 0,
-            deadline: 3_002
+    match outcome(&supplied) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(3_002));
         }
-    );
-    assert_eq!(outcome(&exact), &TemporalVerdict::Violated { at: 0 });
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
+    match outcome(&exact) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_ne!(
         window_report(&supplied).identity,
         window_report(&exact).identity
@@ -2464,7 +2588,7 @@ fn timestamped_cover_and_execution_come_from_the_trace_input() {
         timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5)),
         |trace| trace.progress.execution = crate::spine::ProgressClosure::Open,
     ));
-    assert_eq!(outcome(&open), outcome(&closed));
+    assert_temporal_metadata(outcome(&open), outcome(&closed));
     assert_eq!(window_report(&closed).premises.execution, Closure::Closed);
     assert_eq!(window_report(&open).premises.execution, Closure::Open);
 }
@@ -2475,7 +2599,7 @@ fn timestamped_cover_and_execution_come_from_the_trace_input() {
 #[test]
 fn timestamped_window_charges_exact_visits_and_stops_on_the_denied_visit() {
     let full = report(timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5)));
-    assert_eq!(outcome(&full), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&full), TemporalVerdict::Holds));
     assert_eq!(full.usage.temporal_visits, 7);
     let work = full
         .usage
@@ -2506,7 +2630,7 @@ fn timestamped_window_charges_exact_visits_and_stops_on_the_denied_visit() {
     let mut seven = timestamped(&[0, 2, 5], &[0, 1, 0], 5, Some(5));
     seven.accounting.work_units = work;
     let seven = report(seven);
-    assert_eq!(outcome(&seven), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&seven), TemporalVerdict::Holds));
     assert_eq!(seven.usage.temporal_visits, 7);
 
     let full_siblings = report(timestamped_with(
@@ -2516,10 +2640,12 @@ fn timestamped_window_charges_exact_visits_and_stops_on_the_denied_visit() {
         12,
         Some(12),
     ));
-    assert_eq!(
-        outcome(&full_siblings),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+    match outcome(&full_siblings) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     let total_work = full_siblings
         .usage
         .evaluation_consumed
@@ -2532,7 +2658,7 @@ fn timestamped_window_charges_exact_visits_and_stops_on_the_denied_visit() {
         let mut request = timestamped_with(Unit::TimestampedEach, &[0, 10], &[0, 0], 12, Some(12));
         request.accounting.work_units = ceiling;
         let partial = report(request);
-        if outcome(&partial) == &(TemporalVerdict::Violated { at: 0 })
+        if matches!(outcome(&partial), TemporalVerdict::Violated { at: 0 })
             && partial.usage.temporal_visits < full_siblings.usage.temporal_visits
         {
             preserved_first = true;
@@ -2593,7 +2719,7 @@ fn order_sensitive_equal_stamps_require_one_authority_and_sort_by_key() {
     let trace = timestamped_trace_mut(&mut reversed);
     trace.positions.swap(1, 2);
     let reversed = report(reversed);
-    assert_eq!(outcome(&ordered), outcome(&reversed));
+    assert_temporal_metadata(outcome(&ordered), outcome(&reversed));
 
     let mut incomparable = until_request(&[1, 0, 2]);
     set_keys(
@@ -2621,18 +2747,29 @@ fn timestamped_past_windows_respect_history_cutoff() {
     }
 
     let cutoff = once(&[0, 0], false);
-    assert_eq!(
-        outcome(&cutoff),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::MissingHistory,
+    match outcome(&cutoff) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::MissingHistory)
+            );
         }
-    );
-    assert_eq!(
-        outcome(&once(&[0, 0], true)),
-        &TemporalVerdict::Violated { at: 0 }
-    );
-    assert_eq!(outcome(&once(&[1, 0], false)), &TemporalVerdict::Holds);
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
+    match outcome(&once(&[0, 0], true)) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
+    assert!(matches!(
+        outcome(&once(&[1, 0], false)),
+        TemporalVerdict::Holds
+    ));
 }
 
 /// FR-501-AC-10 (TC-1295): guarded finite-window activations run only where
@@ -2655,11 +2792,16 @@ fn timestamped_guarded_on_each_activations_are_evaluated() {
 
     // Every guard is false over a closed, complete scope: no activation exists
     // (FR-044-AC-7), so the clause is inactive, not a true obligation.
-    assert_eq!(outcome(&guarded(&[0, 0])), &TemporalVerdict::Inactive);
-    assert_eq!(
-        outcome(&guarded(&[1, 0])),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+    assert!(matches!(
+        outcome(&guarded(&[0, 0])),
+        TemporalVerdict::Inactive
+    ));
+    match outcome(&guarded(&[1, 0])) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// FR-337 and FR-330: an `on each ... when (g)` clause over a finite trace
@@ -2677,7 +2819,12 @@ fn a_guarded_on_each_clause_over_a_finite_trace_is_evaluated_at_its_guard() {
         report.disposition
     );
     let report = self::report(finite(Unit::Guarded, "Guarded", &[0, 1, 1]));
-    assert_eq!(outcome(&report), &TemporalVerdict::Violated { at: 1 });
+    match outcome(&report) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(1));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// The program source bytes of `request`, which these tests rewrite.
@@ -2845,25 +2992,32 @@ fn timestamped_counter_margin_delays_establishment() {
         }))
     }
     let counter = fsl_eval::temporal::ClockCover::Counter { uncertainty: 1 };
-    assert_eq!(
-        outcome(&handshake(3_001, 3_002, counter)),
-        &TemporalVerdict::PendingWindow {
-            at: 0,
-            deadline: 3_002
+    match outcome(&handshake(3_001, 3_002, counter)) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(3_002));
         }
-    );
-    assert_eq!(
-        outcome(&handshake(3_002, 3_002, counter)),
-        &TemporalVerdict::Violated { at: 0 }
-    );
-    assert_eq!(
-        outcome(&handshake(
-            3_000,
-            3_000,
-            fsl_eval::temporal::ClockCover::Exact
-        )),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
+    match outcome(&handshake(3_002, 3_002, counter)) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
+    match outcome(&handshake(
+        3_000,
+        3_000,
+        fsl_eval::temporal::ClockCover::Exact,
+    )) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// FR-501-AC-14 (TC-1295 row 28): the basis, verdict and decision support
@@ -2884,7 +3038,12 @@ fn timestamped_report_gives_basis_and_decision_support() {
         ))
     };
     let closed = always(true);
-    assert_eq!(outcome(&closed), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&closed) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(window_report(&closed).basis, SettlementBasis::ClosedScope);
     let support: Vec<u64> = window_report(&closed)
         .support
@@ -2893,7 +3052,12 @@ fn timestamped_report_gives_basis_and_decision_support() {
         .collect();
     assert_eq!(support, vec![1]);
     let open = always(false);
-    assert_eq!(outcome(&open), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&open) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_eq!(
         window_report(&open).basis,
         SettlementBasis::DecisiveCounterexample
@@ -2901,7 +3065,7 @@ fn timestamped_report_gives_basis_and_decision_support() {
     assert_eq!(window_report(&open).support, window_report(&closed).support);
 
     let witnessed = report(timestamped(&[0, 2, 5], &[0, 0, 1], 5, Some(5)));
-    assert_eq!(outcome(&witnessed), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&witnessed), TemporalVerdict::Holds));
     assert_eq!(
         window_report(&witnessed).basis,
         SettlementBasis::ClosedScope
@@ -2943,7 +3107,7 @@ fn timestamped_report_keeps_four_independent_dimensions() {
     let open = report(timestamped_changed(base(), |trace| {
         trace.progress.scope = crate::spine::ProgressClosure::Open
     }));
-    assert_eq!(outcome(&open), outcome(&closed));
+    assert_temporal_metadata(outcome(&open), outcome(&closed));
     assert_eq!(window_report(&open).support, window_report(&closed).support);
     assert_ne!(window_report(&open).basis, window_report(&closed).basis);
     assert_eq!(window_report(&open).premises.scope, Closure::Open);
@@ -2961,7 +3125,7 @@ fn timestamped_report_keeps_four_independent_dimensions() {
     }));
     assert_eq!(window_report(&moved).premises.execution, Closure::Open);
     assert_eq!(window_report(&moved).premises.scope, Closure::Closed);
-    assert_eq!(outcome(&moved), outcome(&closed));
+    assert_temporal_metadata(outcome(&moved), outcome(&closed));
     assert_eq!(window_report(&moved).basis, window_report(&closed).basis);
 
     assert_eq!(
@@ -2981,13 +3145,19 @@ fn timestamped_report_keeps_four_independent_dimensions() {
         timestamped_with(Unit::TimestampedAlwaysFive, &[0, 2, 5], &[1, 1, 1], 5, None),
         |_| {},
     ));
-    assert_eq!(
-        outcome(&incomplete),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::IncompleteInput,
+    match outcome(&incomplete) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+            );
         }
-    );
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
     assert_eq!(
         window_report(&incomplete).premises.completeness,
         Completeness::Incomplete
@@ -3159,12 +3329,23 @@ fn timestamped_result_identity_follows_every_input() {
 #[test]
 fn timestamped_completeness_may_run_ahead_and_an_empty_trace_is_refused() {
     let ahead = report(timestamped(&[0, 2, 5], &[0, 0, 0], 5, Some(9)));
-    assert_eq!(outcome(&ahead), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&ahead) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     let short = report(timestamped(&[0, 2, 5], &[0, 0, 0], 3, Some(9)));
-    assert_eq!(
-        outcome(&short),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 5 }
-    );
+    match outcome(&short) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(5));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
     let refused = report(timestamped(&[], &[], 5, Some(5)));
     assert_eq!(refused.disposition.stage(), ClauseRunStage::Admit);
     let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &refused.disposition else {
@@ -3177,7 +3358,12 @@ fn timestamped_completeness_may_run_ahead_and_an_empty_trace_is_refused() {
     assert_eq!(record.catalog.cause(), "invalid-value");
     assert_eq!(refused.usage.temporal_visits, 0);
     let decreasing = report(timestamped(&[0, 5, 2], &[0, 0, 0], 5, Some(5)));
-    assert_eq!(outcome(&decreasing), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&decreasing) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 /// `request` with the positions of its timestamped trace listed in `order`.
@@ -3205,7 +3391,7 @@ fn timestamped_listing_order_changes_neither_outcome_support_nor_identity() {
     let canonical = report(base());
     for order in [[2, 0, 1], [1, 2, 0], [2, 1, 0], [1, 0, 2]] {
         let listed = report(listed_in(base(), &order));
-        assert_eq!(outcome(&listed), outcome(&canonical), "{order:?}");
+        assert_temporal_metadata(outcome(&listed), outcome(&canonical));
         assert_eq!(
             window_report(&listed),
             window_report(&canonical),
@@ -3229,7 +3415,12 @@ fn timestamped_positions_are_canonical_indices() {
         ),
         &[2, 0, 1],
     ));
-    assert_eq!(outcome(&listed), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&listed) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     let support: Vec<u64> = window_report(&listed)
         .support
         .iter()
@@ -3264,7 +3455,7 @@ fn timestamped_until_over_one_authority_is_the_same_reversed() {
     };
     let forward = report(until());
     let backward = report(listed_in(until(), &[2, 1, 0]));
-    assert_eq!(outcome(&forward), outcome(&backward));
+    assert_temporal_metadata(outcome(&forward), outcome(&backward));
     assert_eq!(window_report(&forward), window_report(&backward));
 }
 
@@ -3330,7 +3521,7 @@ fn timestamped_mixed_authorities_have_one_canonical_order() {
     );
     for order in [[3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]] {
         let listed = run(&order);
-        assert_eq!(outcome(&listed), outcome(&canonical), "{order:?}");
+        assert_temporal_metadata(outcome(&listed), outcome(&canonical));
         assert_eq!(
             window_report(&listed),
             window_report(&canonical),
@@ -3428,7 +3619,7 @@ fn timestamped_binding_is_required_and_authenticated() {
         Some("timestamped_event")
     );
     // An agreeing binding runs.
-    assert_eq!(outcome(&report(base())), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&report(base())), TemporalVerdict::Holds));
 }
 
 /// The successful checked-spine run strictly reads its emitted package and
@@ -3698,7 +3889,10 @@ fn timestamped_possibility_lift_settles_independent_of_an_absent_valuation() {
                 atom: 1,
             });
     });
-    assert_eq!(outcome(&report(tautology)), &TemporalVerdict::Holds);
+    assert!(matches!(
+        outcome(&report(tautology)),
+        TemporalVerdict::Holds
+    ));
 
     let historically = |values: &[i64]| {
         timestamped_changed(
@@ -3709,17 +3903,25 @@ fn timestamped_possibility_lift_settles_independent_of_an_absent_valuation() {
             |trace| trace.window.authoritative_origin = false,
         )
     };
-    assert_eq!(
-        outcome(&report(historically(&[0, 1]))),
-        &TemporalVerdict::Violated { at: 0 }
-    );
-    assert_eq!(
-        outcome(&report(historically(&[1, 1]))),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::MissingHistory,
+    match outcome(&report(historically(&[0, 1]))) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
         }
-    );
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
+    match outcome(&report(historically(&[1, 1]))) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::MissingHistory)
+            );
+        }
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
 }
 
 /// FR-285-AC-10 and AC-12 (TC-769), FR-501-AC-11 (TC-1295 row 24): the
@@ -3829,7 +4031,7 @@ fn timestamped_requests_run_twice_give_equal_reports() {
     for make in requests {
         let first = report(make());
         let second = report(make());
-        assert_eq!(outcome(&first), outcome(&second));
+        assert_temporal_metadata(outcome(&first), outcome(&second));
         assert_eq!(
             first.finite_window.as_ref().map(snapshot_window_report),
             second.finite_window.as_ref().map(snapshot_window_report)
@@ -3844,20 +4046,37 @@ fn timestamped_requests_run_twice_give_equal_reports() {
 #[test]
 fn timestamped_watermark_at_the_deadline_settles() {
     let at_deadline = report(timestamped(&[0, 1], &[0, 0], 5, Some(5)));
-    assert_eq!(outcome(&at_deadline), &TemporalVerdict::Violated { at: 0 });
-    let before = report(timestamped(&[0, 1], &[0, 0], 4, Some(5)));
-    assert_eq!(
-        outcome(&before),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 5 }
-    );
-    let incomplete = report(timestamped(&[0, 1], &[0, 0], 5, Some(4)));
-    assert_eq!(
-        outcome(&incomplete),
-        &TemporalVerdict::Indeterminate {
-            at: 0,
-            reason: crate::spine::TemporalIndeterminateReason::IncompleteInput,
+    match outcome(&at_deadline) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
         }
-    );
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
+    let before = report(timestamped(&[0, 1], &[0, 0], 4, Some(5)));
+    match outcome(&before) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(5));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
+    let incomplete = report(timestamped(&[0, 1], &[0, 0], 5, Some(4)));
+    match outcome(&incomplete) {
+        TemporalVerdict::Indeterminate {
+            at: actual_at,
+            reason: actual_reason,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(
+                actual_reason,
+                &(crate::spine::TemporalIndeterminateReason::IncompleteInput)
+            );
+        }
+        actual => panic!("expected Indeterminate, got {actual:?}"),
+    };
 }
 
 fn with_progress(
@@ -3982,7 +4201,12 @@ fn a_ledger_with_an_infinite_trace_clause_is_refused_at_admit_and_returned_uncha
 fn a_request_without_a_ledger_evaluates_its_trace_and_returns_none() {
     let report = report(finite(Unit::Bounded, "Bounded", &[0, 1, 2]));
     assert_eq!(report.ledger, None);
-    assert_eq!(outcome(&report), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&report) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
 }
 
 #[trace("FR-502-AC-1", "FR-502-AC-6", "FR-330-AC-9", "TC-1296", "FR-043-AC-12")]
@@ -3998,7 +4222,12 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
     // and returns its ledger; it is never `ProfileNotEvaluated`. The clause
     // `eventually[0,1] holds(c.value = 2)` over 0, 1, 2 is false at origin.
     assert_eq!(first.disposition.stage(), ClauseRunStage::Evaluate);
-    assert_eq!(outcome(&first), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&first) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     let ledger = first
         .ledger
         .expect("the accepted run returns its updated ledger");
@@ -4237,10 +4466,12 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
 #[test]
 fn a_finite_trace_and_a_lasso_report_no_authenticated_selection() {
     let finite_report = report(finite(Unit::Bounded, "Bounded", &[0, 1, 2]));
-    assert_eq!(
-        outcome(&finite_report),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+    match outcome(&finite_report) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert!(finite_report.authenticated_temporal_selection.is_none());
 
     let lasso_report = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]));
@@ -4274,7 +4505,7 @@ fn timestamped_incomplete_guard_scope_remains_unknown() {
         )
         .into_bytes();
     let report = report(request);
-    assert_eq!(outcome(&report), &TemporalVerdict::Pending);
+    assert!(matches!(outcome(&report), TemporalVerdict::Pending));
     assert_eq!(report.disposition.truth(), None);
 }
 
@@ -4304,10 +4535,10 @@ fn timestamped_guarded_by(guard: &str, values: &[i64], closed: bool) -> ClauseRu
 #[test]
 fn a_finite_window_scope_with_every_guard_false_matches_the_batch_inactive_result() {
     let batch = report(finite(Unit::Guarded, "Guarded", &[0, 0, 0]));
-    assert_eq!(outcome(&batch), &TemporalVerdict::Inactive);
+    assert!(matches!(outcome(&batch), TemporalVerdict::Inactive));
 
     let closed = timestamped_guarded_by("q.value = 1", &[0, 0], true);
-    assert_eq!(outcome(&closed), outcome(&batch));
+    assert_temporal_metadata(outcome(&closed), outcome(&batch));
     assert_eq!(closed.category_label(), batch.category_label());
     assert_eq!(closed.disposition.truth(), None);
     assert_eq!(closed.axes().activation, crate::ActivationAxis::Inactive);
@@ -4330,7 +4561,7 @@ fn a_finite_window_scope_with_every_guard_false_matches_the_batch_inactive_resul
 #[test]
 fn a_finite_window_open_scope_with_every_guard_false_is_not_decided() {
     let open = timestamped_guarded_by("q.value = 1", &[0, 0], false);
-    assert_eq!(outcome(&open), &TemporalVerdict::Pending);
+    assert!(matches!(outcome(&open), TemporalVerdict::Pending));
     assert_eq!(open.disposition.truth(), None);
     assert_eq!(open.axes().activation, crate::ActivationAxis::Unknown);
     assert_eq!(open.axes().truth, Some(crate::TruthAxis::Pending));
@@ -4362,16 +4593,22 @@ fn a_finite_window_undefined_on_each_guard_retains_its_cause_and_locus() {
         let window = report(timestamped_changed(request, |trace| {
             trace.progress.scope = closure(closed);
         }));
-        assert_eq!(
-            outcome(&window),
-            &TemporalVerdict::Undefined {
-                at: 0,
-                cause: crate::spine::TemporalUndefinedCause::Kernel(
-                    filament_exact::Undefined::DivisionByZero,
-                ),
-            },
-            "closed={closed}",
-        );
+        match outcome(&window) {
+            TemporalVerdict::Undefined {
+                at: actual_at,
+                cause: actual_cause,
+            } => {
+                assert_eq!(actual_at, &(0), "closed={closed}");
+                assert_eq!(
+                    actual_cause,
+                    &(crate::spine::TemporalUndefinedCause::Kernel(
+                        filament_exact::Undefined::DivisionByZero,
+                    )),
+                    "closed={closed}"
+                );
+            }
+            actual => panic!("expected Undefined, got {actual:?}"),
+        };
         assert_eq!(window.disposition.exit_code(), 10);
         assert_eq!(window.disposition.truth(), None);
         let crate::ClauseRunCounterexample::Observed(counterexample) = window
@@ -4416,7 +4653,7 @@ fn timestamped_progress_is_admitted_into_the_ledger() {
         100,
         &crate::spine::ProgressLedger::new(),
     ));
-    assert_eq!(outcome(&first), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&first), TemporalVerdict::Holds));
     let retained = first
         .ledger
         .expect("an accepted request returns its updated ledger");
@@ -4950,10 +5187,10 @@ fn a_violation_without_its_counterexample_is_a_record_error() {
 #[test]
 fn valid_temporal_reports_have_no_witness_item_member() {
     let held = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]));
-    assert_eq!(outcome(&held), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&held), TemporalVerdict::Holds));
 
     let pending = report(finite(Unit::Infinite, "Reaches", &[0, 1]));
-    assert_eq!(outcome(&pending), &TemporalVerdict::Pending);
+    assert!(matches!(outcome(&pending), TemporalVerdict::Pending));
 
     let pending_window = report(timestamped(&[0], &[0], 1, Some(1)));
     assert!(matches!(
@@ -4999,7 +5236,12 @@ fn valid_temporal_reports_have_no_witness_item_member() {
 fn a_temporal_violation_carries_its_decisive_information() {
     use crate::{ValuePathStep, ValuePathSubject};
     let forall = report(finite(Unit::Decisive, "Decisive", &[1, 1, 0]));
-    assert_eq!(outcome(&forall), &TemporalVerdict::Violated { at: 2 });
+    match outcome(&forall) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(2));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert!(forall.witness.is_none());
     let decisive = forall.decisive.as_ref().expect("a decisive record");
     let quantifier = decisive.quantifier.as_ref().expect("the forall decides");
@@ -5012,7 +5254,10 @@ fn a_temporal_violation_carries_its_decisive_information() {
         decisive.value_path.subject,
         ValuePathSubject::Built(_)
     ));
-    assert_eq!(decisive.value_path.steps, vec![ValuePathStep::Index(1)]);
+    assert!(matches!(
+        decisive.value_path.steps.as_slice(),
+        [ValuePathStep::Index(1)]
+    ));
     assert_eq!(
         forall
             .counterexample
@@ -5043,7 +5288,12 @@ fn a_temporal_violation_carries_its_decisive_information() {
     assert!(item["decisive"].get("element").is_some());
 
     let plain = report(finite(Unit::Decisive, "Plain", &[1, 1, 0]));
-    assert_eq!(outcome(&plain), &TemporalVerdict::Violated { at: 2 });
+    match outcome(&plain) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(2));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     let decisive = plain.decisive.as_ref().expect("a decisive record");
     assert_eq!(decisive.quantifier, None);
     assert_eq!(decisive.index, None);
@@ -5070,7 +5320,7 @@ fn a_temporal_violation_carries_its_decisive_information() {
     );
 
     let held = report(finite(Unit::Decisive, "Decisive", &[1, 1, 1]));
-    assert_eq!(outcome(&held), &TemporalVerdict::Holds);
+    assert!(matches!(outcome(&held), TemporalVerdict::Holds));
     assert!(held.decisive.is_none());
     assert!(item_json("Decisive", &held).get("decisive").is_none());
 
@@ -5096,12 +5346,11 @@ fn a_temporal_violation_carries_its_decisive_information() {
         panic!("a violated temporal result");
     };
     assert_eq!(*position, 2);
-    assert_eq!(
-        record
-            .temporal()
-            .and_then(crate::spine::TemporalRecord::verdict),
-        Some(outcome(&forall).clone())
-    );
+    let decoded_verdict = record
+        .temporal()
+        .and_then(crate::spine::TemporalRecord::verdict)
+        .expect("the violated record retains its verdict");
+    assert_temporal_metadata(&decoded_verdict, outcome(&forall));
     let Some(crate::spine::TemporalRecord::Violated { counterexample, .. }) = record.temporal()
     else {
         unreachable!("the temporal result was checked above");
@@ -5180,11 +5429,16 @@ fn assert_undecided(report: &ClauseRunReport, identity: &str, position: u64) {
 #[test]
 fn only_a_temporal_violation_carries_decisive_information() {
     let bounded = report(finite(Unit::Bounded, "Bounded", &[0, 1, 2]));
-    assert_eq!(outcome(&bounded), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&bounded) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&bounded, "counter-0", 0);
 
     let pending = report(finite(Unit::Infinite, "Reaches", &[0, 1]));
-    assert_eq!(outcome(&pending), &TemporalVerdict::Pending);
+    assert!(matches!(outcome(&pending), TemporalVerdict::Pending));
     assert!(pending.decisive.is_none());
 
     let undefined = report(finite(Unit::Undefined, "Undefined", &[0, 1, 2]));
@@ -5203,12 +5457,22 @@ fn only_a_temporal_violation_carries_decisive_information() {
 #[test]
 fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
     let looped = report(lasso(Unit::Infinite, "Reaches", 0, &[0, 1]));
-    assert_eq!(outcome(&looped), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&looped) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&looped, "counter-0", 0);
 
     // AC-14: prefix 0 and loop 1, 2, `always holds(c.value <= 1)`.
     let wrapped = report(lasso(Unit::Safety, "Safety", 1, &[0, 1, 2]));
-    assert_eq!(outcome(&wrapped), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&wrapped) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&wrapped, "counter-2", 2);
 
     let progressed = report(with_progress(
@@ -5217,7 +5481,12 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
         crate::spine::ProgressCompleteness::Complete { through: 100 },
         &crate::spine::ProgressLedger::new(),
     ));
-    assert_eq!(outcome(&progressed), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&progressed) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&progressed, "counter-0", 0);
 
     let progressed_each = report(with_progress(
@@ -5226,14 +5495,21 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
         crate::spine::ProgressCompleteness::Complete { through: 100 },
         &crate::spine::ProgressLedger::new(),
     ));
-    assert_eq!(
-        outcome(&progressed_each),
-        &TemporalVerdict::Violated { at: 0 }
-    );
+    match outcome(&progressed_each) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&progressed_each, "counter-2", 2);
 
     let timestamped = report(timestamped(&[0, 1], &[0, 0], 5, Some(5)));
-    assert_eq!(outcome(&timestamped), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&timestamped) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert!(timestamped.decisive.is_none());
 }
 
@@ -5244,7 +5520,12 @@ fn every_trace_shape_reads_decisive_information_at_its_decisive_observation() {
 #[test]
 fn a_violation_reports_the_decisive_position_not_the_activation() {
     let safety = report(finite(Unit::Safety, "Safety", &[0, 1, 2]));
-    assert_eq!(outcome(&safety), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&safety) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&safety, "counter-2", 2);
 }
 
@@ -5255,24 +5536,35 @@ fn a_violation_reports_the_decisive_position_not_the_activation() {
 fn the_decisive_atom_descends_by_operator() {
     let trace = [0, 1, 2];
     let implies = report(finite(Unit::Descent, "Implies", &trace));
-    assert_eq!(outcome(&implies), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&implies) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&implies, "counter-1", 1);
 
     // An unbounded `until` is outside FR-328's safety fragment, so a finite
     // prefix leaves it pending; a lasso settles it.
     let pending = report(finite(Unit::Descent, "Until", &trace));
-    assert_eq!(outcome(&pending), &TemporalVerdict::Pending);
+    assert!(matches!(outcome(&pending), TemporalVerdict::Pending));
     let until = report(lasso(Unit::Descent, "Until", 1, &trace));
-    assert_eq!(outcome(&until), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&until) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&until, "counter-2", 2);
 
     for clause in ["Past", "Negated"] {
         let none = report(finite(Unit::Descent, clause, &trace));
-        assert_eq!(
-            outcome(&none),
-            &TemporalVerdict::Violated { at: 0 },
-            "{clause}"
-        );
+        match outcome(&none) {
+            TemporalVerdict::Violated { at: actual_at } => {
+                assert_eq!(actual_at, &(0), "{clause}");
+            }
+            actual => panic!("expected Violated, got {actual:?}"),
+        };
         assert!(none.decisive.is_none(), "{clause}");
     }
 }
@@ -5285,7 +5577,12 @@ fn the_decisive_atom_descends_by_operator() {
 #[test]
 fn a_lasso_decisive_position_is_the_in_trace_position() {
     let wrapped = report(lasso(Unit::Descent, "Wrap", 0, &[0, 1]));
-    assert_eq!(outcome(&wrapped), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&wrapped) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&wrapped, "counter-0", 0);
 }
 
@@ -5297,11 +5594,21 @@ fn a_lasso_decisive_position_is_the_in_trace_position() {
 fn a_false_extension_position_is_no_decisive_atom() {
     let trace = [0, 1, 2];
     let past_end = report(finite(Unit::DescentBounded, "PastEnd", &trace));
-    assert_eq!(outcome(&past_end), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&past_end) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert!(past_end.decisive.is_none());
 
     let between = report(finite(Unit::DescentBounded, "Between", &trace));
-    assert_eq!(outcome(&between), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&between) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     assert_undecided(&between, "counter-2", 2);
 }
 
