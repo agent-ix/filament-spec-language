@@ -1186,7 +1186,7 @@ fn refuse_repeated_identity(
 /// under distinct identities, naming both, after checking repeated identities.
 /// Runs before any operation is read so the
 /// name refusal precedes every refusal inside the later operation.
-#[implements("FR-512-AC-4", "FR-512-AC-5")]
+#[implements("FR-512-AC-5")]
 fn refuse_repeated_operation_name(
     package: &str,
     operations: &[Value],
@@ -1662,6 +1662,7 @@ fn read_contract_clauses(
 /// normal operation records for signature checking.
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-208-AC-7")]
+#[implements("FR-512-AC-4")]
 pub(super) fn read_persistence_interface(
     package: &str,
     node: &str,
@@ -2340,6 +2341,7 @@ fn read_field_member(
 /// per declared field/operation and one [`RelationshipRecord`] per declared
 /// inline relationship, appending all of them to `records` in the type's
 /// own field-then-operation-then-relationship order.
+#[implements("FR-056-AC-30", "FR-512-AC-4")]
 pub(super) fn read_object_type(
     package: &str,
     type_value: &Value,
@@ -2441,6 +2443,7 @@ pub(super) fn read_object_type(
     clippy::too_many_arguments,
     reason = "record intake shares the document's identity context and distinct output collections"
 )]
+#[implements("FR-512-AC-4")]
 pub(super) fn read_record_value_type(
     package: &str,
     type_value: &Value,
