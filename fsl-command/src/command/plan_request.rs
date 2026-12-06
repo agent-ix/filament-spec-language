@@ -962,6 +962,26 @@ mod tests {
     #[test]
     #[ix_trace_rs::trace("FR-090-AC-27")]
     fn family_incomplete_plan_stop_preserves_owned_snapshot() {
+        #[derive(Debug)]
+        struct DynamicFields;
+
+        impl filament_semantic_value::incomplete::IncompleteCoded for DynamicFields {
+            fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "unavailable_observation",
+                    "missing-required-valuation",
+                )
+            }
+
+            fn project_incomplete_fields(
+                &self,
+                output: &mut filament_semantic_value::catalog::projection::FieldFormatter<'_>,
+            ) -> Result<Option<()>, filament_semantic_value::catalog::projection::ProjectionFailure>
+            {
+                output.text("dynamic-key", "field-value")?;
+                Ok(Some(()))
+            }
+        }
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: 256,
@@ -973,10 +993,10 @@ mod tests {
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
                     code: "unavailable_observation".to_owned(),
                     cause: "missing-required-valuation".to_owned(),
-                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected,
                     occurrence_index: Some(2),
                     value_path: None,
-                    source: None,
+                    source: Some(Box::new(DynamicFields)),
                 },
             ),
             Some(&mut owner),
