@@ -231,7 +231,7 @@ impl EvaluationOutcome {
 
 /// What `check_step` gave an edge it did not pass: FR-149's locus
 /// `verdict` for `StepFails`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum FailedStep {
     /// The refinement does not hold at the edge.
     Fails(RefinementFailure),
@@ -251,7 +251,7 @@ pub enum FailedStep {
 /// An `Undetermined` verdict with the evaluation outcome that caused it. The
 /// outcome is derived from the cause, so the pair is always one the checker
 /// can produce.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct UndeterminedStep {
     cause: Undetermined,
     evaluation: EvaluationOutcome,
