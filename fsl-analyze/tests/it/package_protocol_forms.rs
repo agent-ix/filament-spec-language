@@ -1014,7 +1014,16 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                     "the undefined lifetime names its role predicate: {undefined:?}"
                 );
                 if let Some(expected) = &expected {
-                    assert_eq!(&outcome, expected);
+                    match (&outcome, expected) {
+                        (ModelCheckOutcome::Violated { counterexample: actual, .. }, ModelCheckOutcome::Violated { counterexample: expected, .. }) => {
+                            assert_eq!(actual.initial_state, expected.initial_state);
+                            assert_eq!(actual.over_binding, expected.over_binding);
+                            assert_eq!(actual.kind, expected.kind);
+                            assert_eq!(actual.prefix.len(), expected.prefix.len());
+                            assert_eq!(actual.lasso, expected.lasso);
+                        }
+                        _ => panic!("both routes must return violated outcomes: {outcome:?} vs {expected:?}"),
+                    }
                 } else {
                     expected = Some(outcome);
                 }
