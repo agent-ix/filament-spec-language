@@ -215,7 +215,6 @@ fn run(
         // the abstract image of each of its positions.
         let mut steps = None;
         let mut output = Ok(None);
-        let mut replay_settlement = None;
         let replay = |payload: &TemporalCounterexample| {
             let settled = replay_refinement_trace(&replay_request, payload)?;
             if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
@@ -252,7 +251,6 @@ fn run(
                     },
                 ).map_err(|_| reopen())??;
             }
-            replay_settlement = Some(settled.clone());
             Ok(settled)
         };
         let settled = match settle_refinement(
@@ -270,9 +268,12 @@ fn run(
             super::accounting::model_parameters(core, &settled.record)
         });
         Ok(match output {
-            Ok(output) => {
-                EngineReport::Refinement(Box::new(settled.record), steps, output, replay_settlement)
-            }
+            Ok(output) => EngineReport::Refinement(
+                Box::new(settled.record),
+                steps,
+                output,
+                settled.replay_settlement,
+            ),
             Err(cause) => EngineReport::Refused(cause),
         })
     })();

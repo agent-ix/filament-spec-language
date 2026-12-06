@@ -112,6 +112,7 @@ impl ZoneCheckRecord {
             | IncompleteCause::Cancelled { .. }
             | IncompleteCause::FamilySemanticIncomplete(_)
             | IncompleteCause::RetainedFamilySemanticIncomplete(_)
+            | IncompleteCause::SharedFamilySemanticIncomplete(_)
             | IncompleteCause::ResourceExhausted
             | IncompleteCause::UnresolvedDynamics
             | IncompleteCause::CertificateUnchecked
@@ -569,5 +570,47 @@ fn timed_stopped(cause: TimedRefinementStop, cancel: &Cancel) -> ZoneCheckRecord
                 required: None,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay::{CertificateLocus, CertificateRule};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn certificate_locus_retention_denial_returns_the_original_rejection() {
+        let key = fsl_eval::simulation::StateKey::from_canonical_bytes(b"{\"state\":7}".to_vec());
+        let original_bytes = key.as_bytes().as_ptr();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 16,
+            output_bytes: 0,
+        });
+        let refusal = certified::<()>(
+            Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
+                rule: CertificateRule::ShapeMismatch,
+                at: CertificateLocus::ModelKey(key),
+            })),
+            None,
+            &mut owner,
+        )
+        .expect_err("the actual output owner denies retaining this locus");
+        let ZoneCheckRefusal::CertificateRetention { rejection, failure } = refusal else {
+            panic!("the original rejection accompanies its admission denial: {refusal:?}");
+        };
+        assert_eq!(rejection.rule, CertificateRule::ShapeMismatch);
+        let CertificateLocus::ModelKey(key) = rejection.at else {
+            panic!("the original typed model-key locus is preserved");
+        };
+        assert!(std::ptr::eq(key.as_bytes().as_ptr(), original_bytes));
+        assert_eq!(key.as_bytes(), b"{\"state\":7}");
+        assert!(matches!(failure,
+            OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested }
+                if requested > 0));
+        assert_eq!(owner.output_bytes(), 0);
+        assert_eq!(owner.work_units(), 0);
     }
 }

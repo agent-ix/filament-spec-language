@@ -922,8 +922,10 @@ pub fn statistical_item<'a>(
                     match settled {
                         Ok(record) => EngineReport::Statistical(Box::new(record), transition)
                             .with_accounting(accounting),
-                        Err(stop) => EngineReport::Refused(unsettled_statistical_refusal(stop))
-                            .with_accounting(accounting),
+                        Err(original) => {
+                            EngineReport::Refused(unsettled_statistical_refusal(original))
+                                .with_accounting(accounting)
+                        }
                     }
                 }
                 Err(StatisticalOutputRefusal::Statistical(
@@ -1997,6 +1999,9 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         location: None,
     };
     match refusal {
+        ModelCheckRefusal::GraphStopRetention { original, failure } => {
+            Refusal::GraphStopRetention { original, failure }
+        }
         ModelCheckRefusal::RefinementSubject(ref refusal) => refinement_owner_refusal(refusal),
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(ref stop)) => {
             native_construction(*stop)
@@ -2301,13 +2306,9 @@ pub(super) fn statistical_refusal(
 ) -> EngineReport {
     use fsl_replay::statistical::StatisticalRefusal as R;
     EngineReport::Refused(match refusal {
-        R::NativeConstruction(stop) => match stop.allocation_requested {
-            Some(requested) => Refusal::Allocation {
-                requested,
-                location: None,
-            },
-            None => Refusal::Failed(stop.cause),
-        },
+        R::NativeConstruction(stop) => unsettled_statistical_refusal(
+            fsl_replay::statistical::UnsettledRefusal::NativeConstruction(stop),
+        ),
         R::Admission(failure) => admission(&failure),
         R::Symmetry(_) => symmetry(),
         R::Workers => named_decline(INVALID_VALUE, "workers", "0".to_owned()),
@@ -2317,26 +2318,21 @@ pub(super) fn statistical_refusal(
         // rows (its own code, or `incomplete`/`limit-reached`).
         settled => match settle_statistical_refusal(settled) {
             Ok(record) => return EngineReport::Statistical(Box::new(record), Default::default()),
-            Err(stop) => unsettled_statistical_refusal(stop),
+            Err(original) => unsettled_statistical_refusal(original),
         },
     })
 }
 
-/// Preserve the complete unsettled source when it carries physical allocation
-/// evidence; otherwise retain the existing non-allocation classification.
-fn unsettled_statistical_refusal(stop: fsl_replay::statistical::UnsettledRefusal) -> Refusal {
-    if stop.allocation().is_some() {
-        Refusal::NativeStatistical(stop)
-    } else {
-        match stop {
-            fsl_replay::statistical::UnsettledRefusal::NativeConstruction(stop) => {
-                Refusal::Failed(stop.cause)
-            }
-            fsl_replay::statistical::UnsettledRefusal::PredicateRefused(_)
-            | fsl_replay::statistical::UnsettledRefusal::PredicateShared(_) => {
-                Refusal::Failed(BROKEN)
-            }
+/// Preserve physical allocation sources, including their original native location.
+fn unsettled_statistical_refusal(original: fsl_replay::statistical::UnsettledRefusal) -> Refusal {
+    if original.allocation().is_some() {
+        return Refusal::NativeStatistical(original);
+    }
+    match original {
+        fsl_replay::statistical::UnsettledRefusal::NativeConstruction(stop) => {
+            Refusal::Failed(stop.cause)
         }
+        _ => Refusal::Failed(BROKEN),
     }
 }
 
@@ -2943,6 +2939,7 @@ pub(crate) fn model_settlement_refusal(
         fsl_replay::ModelCheckSettlementError::OutputAdmission { rejection, failure } => {
             Err(AnalyzeRefusal::CertificateRetention { rejection, failure })
         }
+        refusal => Err(AnalyzeRefusal::ModelSettlement(refusal)),
     }
 }
 

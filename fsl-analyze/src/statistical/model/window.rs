@@ -465,7 +465,7 @@ impl Shared<'_, '_, '_> {
                     })));
                 }
                 PredicateReading::Refused(outcome) => {
-                    return Err(SampleHalt::PredicateRefused(outcome));
+                    return Err(SampleHalt::PredicateShared(outcome));
                 }
             }
         }
@@ -689,7 +689,7 @@ impl Shared<'_, '_, '_> {
                 });
             }
             PredicateReading::Refused(outcome) => {
-                return Err(SampleHalt::PredicateRefused(outcome));
+                return Err(SampleHalt::PredicateShared(outcome));
             }
         };
         match settled_over(judge, activated, measure_horizon) {
@@ -1076,7 +1076,7 @@ impl Shared<'_, '_, '_> {
                     AtomReading::Undefined(cause)
                 }
                 Some(PredicateReading::Refused(outcome)) => {
-                    failure = Some(SampleHalt::PredicateRefused(outcome));
+                    failure = Some(SampleHalt::PredicateShared(outcome));
                     unread()
                 }
                 None => {

@@ -409,6 +409,14 @@ pub enum ModelCheckRefusal {
     /// as an incomplete terminal cause rather than converting it to refusal.
     #[error("a `holds` evaluation has a family semantic incomplete cause")]
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The request refused retaining the original graph stop for its sibling outcomes.
+    #[error("graph stop retention refused: {failure:?}")]
+    GraphStopRetention {
+        /// The original stop, with its untouched native cause and limit.
+        original: fsl_replay::RunEnd,
+        /// The actual originating request admission refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// A state the check reached cannot be observed, so its `holds` atoms
     /// have no reading (QSL-1039).
     #[error("a state cannot be observed: {0:?}")]

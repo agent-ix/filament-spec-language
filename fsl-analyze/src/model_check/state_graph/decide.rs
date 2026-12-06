@@ -238,16 +238,16 @@ impl<'g> Reader<'g> {
     }
 
     fn complete(&self) -> bool {
-        self.graph.end == RunEnd::Completed
+        matches!(self.graph.end, RunEnd::Completed)
             && self.graph.open.is_empty()
             && !self.refused.contains(&true)
     }
 
-    fn no_decision(&self) -> StateGraphOutcome {
-        StateGraphOutcome::NoDecision {
-            end: self.graph.end.clone(),
+    fn no_decision(&self) -> Result<StateGraphOutcome, ModelCheckRefusal> {
+        Ok(StateGraphOutcome::NoDecision {
+            end: super::retained_end(&self.graph.end)?,
             open: self.open_causes(),
-        }
+        })
     }
 
     fn step(&self, edge: usize) -> Result<ModelStep, ModelCheckRefusal> {
@@ -294,7 +294,7 @@ impl<'g> Reader<'g> {
         // graph with none is a run that stopped before inserting them: it
         // has no node to hold a witness for each initial state.
         if self.graph.initial.is_empty() {
-            return Ok(self.no_decision());
+            return self.no_decision();
         }
         let targets = self.nodes_where(PredicateRole::Target);
         let mut reaching = targets.clone();
@@ -334,7 +334,7 @@ impl<'g> Reader<'g> {
                 }),
                 None => Ok(StateGraphOutcome::WitnessedUnchecked {
                     paths: witnesses,
-                    end: self.graph.end.clone(),
+                    end: super::retained_end(&self.graph.end)?,
                     open: self.open_causes(),
                 }),
             };
@@ -349,7 +349,7 @@ impl<'g> Reader<'g> {
                 })
             }
             (_, Some((node, undefined))) => self.undefined(node, undefined),
-            (_, None) => Ok(self.no_decision()),
+            (_, None) => self.no_decision(),
         }
     }
 
@@ -719,7 +719,7 @@ impl<'g> Reader<'g> {
                 certificate: certificate()?,
             }
         } else {
-            self.no_decision()
+            self.no_decision()?
         })
     }
 }

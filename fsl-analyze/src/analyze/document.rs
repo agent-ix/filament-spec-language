@@ -7215,8 +7215,11 @@ fn item_document(
         .and_then(|detail| detail.refinement_replay.as_ref());
     if let Some(replay) = refinement_replay {
         let name = claim_name.as_deref().ok_or(AnalyzeDocumentError::Fault)?;
-        let replay = fsl_replay::outcome::RefinementReplayOutput::from_settlement(name, replay)
-            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        let replay = fsl_replay::outcome::RefinementReplayOutput::from_settlement(
+            name,
+            replay.borrowed_settlement(),
+        )
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
         item.insert(
             "replay".to_owned(),
             serde_json::to_value(replay).map_err(|_| AnalyzeDocumentError::Fault)?,

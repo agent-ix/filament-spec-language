@@ -1195,40 +1195,40 @@ impl<'a> PackageClauseSubject<'a> {
 
         let claim = self.occurrence.clone();
         let request_index = index;
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             CLAUSE_FAMILY,
             Mode::Bounded,
             en6::BACKEND_ID,
-            move |cancel| {
+            move |cancel, _engine, request_claim, _diagnostic, output_owner| {
                 let subject = &self;
                 let Some(binding) = subject.source_clause.time_binding() else {
-                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let form = subject.temporal.clone().unwrap_or_default();
                 let simulation = subject.simulation();
                 let system = match owned_model(simulation.clone(), Some(&form), &subject.limits) {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
-                    Err(failure) => return EngineReport::Refused(admission(&failure)),
+                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
                 let timed = match TimedSystem::with_max_clocks(&system, &binding.model, max_clocks)
                 {
                     Ok(timed) => timed,
-                    Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+                    Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
                 let Ok(letters) = system.package_clause_letters_for_use_with_identity(
                     &subject.source_clause,
                     &subject.occurrence,
                     system.identity_limits(),
                 ) else {
-                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let Some(certificate_subject) =
                     fsl_replay::checked_subject(&simulation, Vec::new())
                 else {
-                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let report = settle_zone_item_with_claim(
                     request_index,
@@ -1260,15 +1260,16 @@ impl<'a> PackageClauseSubject<'a> {
                             subject.replay_with_timing(payload, subject.replay_timing(), cancel)
                         }),
                     },
+                    output_owner,
                     cancel,
-                    Some(&subject.occurrence),
-                );
-                match letters.take_use_failure() {
+                    request_claim,
+                )?;
+                Ok(match letters.take_use_failure() {
                     Some(failure) => {
                         super::reference_output::consuming_use(report, failure, &subject.occurrence)
                     }
                     None => report,
-                }
+                })
             },
         )
         .claimed(claim)

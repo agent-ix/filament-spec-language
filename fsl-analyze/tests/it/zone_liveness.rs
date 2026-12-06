@@ -477,10 +477,14 @@ fn a_drifting_violation_has_no_periodic_counterexample() {
 
 /// FR-235-AC-7's settled record of `world`'s claim, through the core
 /// checker and FR-237's replay, in its `Debug` spelling.
-fn settled_non_zeno(world: &World) -> String {
+fn settled_non_zeno(
+    world: &World,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> String {
     let outcome = decide(world);
     let record = fsl_analyze::zone_check::settle_zone_check(
         fsl_analyze::zone_check::ZoneItem::Outcome(&outcome),
+        output_admission,
         &Cancel::new(),
         |certificate| {
             crate::zone_search::check(
@@ -508,6 +512,11 @@ fn settled_non_zeno(world: &World) -> String {
 #[trace("FSpec-TC-2041", "FSpec-FR-416-AC-10")]
 #[test]
 fn a_liveness_record_states_its_non_zeno_premise() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let cases = [
         (response(4, ""), "non_zeno: Some(NotRequired)"),
         (rpc_reply_loop(), "non_zeno: Some(Assumed)"),
@@ -525,7 +534,7 @@ fn a_liveness_record_states_its_non_zeno_premise() {
         (crate::zone_search::ticker(false), "non_zeno: None"),
     ];
     for (world, expected) in cases {
-        let record = settled_non_zeno(&world);
+        let record = settled_non_zeno(&world, &mut output_admission);
         assert!(record.contains(expected), "{expected}: {record}");
     }
 }

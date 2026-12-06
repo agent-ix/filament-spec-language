@@ -273,6 +273,8 @@ pub enum SampleHalt {
     },
     /// A claim predicate's read was refused with no value undefined.
     PredicateRefused(ClauseOutcome),
+    /// The same original predicate outcome retained by a native reading.
+    PredicateShared(std::sync::Arc<ClauseOutcome>),
     /// FR-254: a free-delay identity raced in a timed sample.
     NotStochastic {
         /// The state of the first unsupported race.
@@ -694,6 +696,9 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
         }
         SampleHalt::PredicateRefused(outcome) => {
             return Err(StatisticalRefusal::PredicateRefused(outcome));
+        }
+        SampleHalt::PredicateShared(outcome) => {
+            return Err(StatisticalRefusal::PredicateShared(outcome));
         }
         SampleHalt::NotStochastic { state, identity } => {
             TestEnd::Unsupported(StatisticalUnsupported::NotStochastic { state, identity })

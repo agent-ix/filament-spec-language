@@ -335,18 +335,15 @@ fn recording_result(
                 index,
                 fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
                 InconclusiveCause::from_replay_refusal(&fsl_replay::ReplayRefusal::Request(
-                    fsl_replay::ReplayRequestRefusal::BoundExceeded(refused_replay.unwrap_or(
-                        fsl_replay::BoundExceeded {
-                            bound: replay_limits.input_bytes,
-                            actual: 0,
-                        },
-                    )),
+                    fsl_replay::ReplayRequestRefusal::BoundExceeded(
+                        refused_replay.expect("the replay refusal guard retains the bound"),
+                    ),
                 )),
             ),
             "proved" => TerminalRecord::of_protocol_analysis(
                 index,
                 fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-                &ProtocolAnalysisSettlement {
+                ProtocolAnalysisSettlement {
                     value: TerminalValue::Proved {
                         basis: ProofBasis::Exhaustive,
                         certification: Certification::Uncertified,
@@ -362,7 +359,7 @@ fn recording_result(
             "refuted" => TerminalRecord::of_protocol_analysis(
                 index,
                 fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
-                &ProtocolAnalysisSettlement {
+                ProtocolAnalysisSettlement {
                     value: TerminalValue::Refuted,
                     label: ResultLabel::Refuted,
                     basis: SettlementBasis::DecisiveCounterexample,
@@ -477,21 +474,21 @@ pub(crate) fn package_global_behavior_item<'a>(
     form: crate::analyze::TemporalItem,
 ) -> crate::analyze::AnalyzeItem<'a> {
     let temporal = form.clone();
-    crate::analyze::AnalyzeItem::new(
+    crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
         Some(fsl_semantics::check::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
-        move |cancel| {
+        move |cancel, _engine, _claim, _diagnostic, output_owner| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
                 let Some(package_form) = input.evaluator.package_protocol(&protocol) else {
-                    return internal_fault();
+                    return Ok(internal_fault());
                 };
                 if let Some(selected) = temporal.protocol.as_ref() {
                     if selected.protocol != protocol {
-                        return wrong_protocol_subject(index, &selected.protocol);
+                        return Ok(wrong_protocol_subject(index, &selected.protocol));
                     }
                 }
                 let selected_protocol = temporal.protocol.as_ref();
@@ -502,7 +499,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                     selected_memory,
                 ) {
                     Ok(memory) => memory,
-                    Err(_) => return internal_fault(),
+                    Err(_) => return Ok(internal_fault()),
                 };
                 let program =
                     match fsl_eval::simulation::protocol::PackageProtocolProgram::with_memory(
@@ -512,14 +509,14 @@ pub(crate) fn package_global_behavior_item<'a>(
                     ) {
                         Ok(program) => program,
                         Err(_) => {
-                            return crate::analyze::EngineReport::Refused(
+                            return Ok(crate::analyze::EngineReport::Refused(
                                 crate::analyze::Refusal::Unsupported(
                                     filament_semantic_value::catalog::CatalogCode::new(
                                         "unsupported_construct",
                                         "not-yet-implemented",
                                     ),
                                 ),
-                            );
+                            ));
                         }
                     };
                 // The source route's bound: the item's own `max_candidates`
@@ -542,16 +539,18 @@ pub(crate) fn package_global_behavior_item<'a>(
                 let model = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
                     Ok(model) => model,
                     Err(failure) => {
-                        return crate::analyze::EngineReport::Refused(crate::analyze::admission(
-                            &failure,
+                        return Ok(crate::analyze::EngineReport::Refused(
+                            crate::analyze::admission(&failure),
                         ));
                     }
                 };
                 let metadata = match super::recording_input::Protocol::package(&input, &protocol) {
                     Ok(Some(metadata)) => metadata,
-                    Ok(None) => return unsupported_global_protocol(),
+                    Ok(None) => return Ok(unsupported_global_protocol()),
                     Err(refusal) => {
-                        return crate::analyze::EngineReport::Refused(engine_refusal(&refusal))
+                        return Ok(crate::analyze::EngineReport::Refused(engine_refusal(
+                            &refusal,
+                        )))
                     }
                 };
                 let over_type = program.over_type.clone();
@@ -560,22 +559,22 @@ pub(crate) fn package_global_behavior_item<'a>(
                 if !matches!(over_type, filament_exact::ValueType::Reference(_))
                     && input.model_selections.len() > 1
                 {
-                    return unsupported_global_protocol();
+                    return Ok(unsupported_global_protocol());
                 }
                 if !matches!(over_type, filament_exact::ValueType::Reference(_))
                     && binding.initial.is_empty()
                 {
-                    return empty_population_report(
+                    return Ok(empty_population_report(
                         index,
                         fsl_replay::InconclusiveCause::NoInitialState,
-                    );
+                    ));
                 }
                 if let Some(role) = missing_package_role(&program, &binding) {
-                    return missing_role_report(index, &role);
+                    return Ok(missing_role_report(index, &role));
                 }
                 let instances = match claim_over_instances(index, &model, &over_type) {
                     Ok(instances) => instances,
-                    Err(report) => return *report,
+                    Err(report) => return Ok(*report),
                 };
                 let role_bindings = package_role_bindings(&program, &binding, selected_protocol);
                 let instances = if let Some(over) =
@@ -583,7 +582,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                 {
                     let selected = crate::analyze::protocol_item::over_instance(&binding, over);
                     if !instances.contains(&selected) {
-                        return wrong_over_subject();
+                        return Ok(wrong_over_subject());
                     }
                     vec![selected]
                 } else {
@@ -617,10 +616,11 @@ pub(crate) fn package_global_behavior_item<'a>(
                         limits.replay,
                         temporal.limits,
                         &mut accounting,
+                        output_owner,
                         cancel,
-                    );
+                    )?;
                     let crate::analyze::EngineReport::GlobalConformance(report) = report else {
-                        return report;
+                        return Ok(report);
                     };
                     consume_run_stats(&mut remaining.limits, report.stats);
                     if matches!(
@@ -628,7 +628,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         fsl_replay::TerminalValue::Incomplete(_)
                             | fsl_replay::TerminalValue::Failed
                     ) {
-                        return crate::analyze::EngineReport::GlobalConformance(report);
+                        return Ok(crate::analyze::EngineReport::GlobalConformance(report));
                     }
                     let refuted =
                         matches!(report.terminal.value(), fsl_replay::TerminalValue::Refuted);
@@ -637,9 +637,9 @@ pub(crate) fn package_global_behavior_item<'a>(
                         break;
                     }
                 }
-                select_global_report(reports)
+                Ok(select_global_report(reports))
             })();
-            report.with_accounting(accounting)
+            Ok(report?.with_accounting(accounting))
         },
     )
 }
@@ -661,35 +661,37 @@ fn global_recording_item_in<'a>(
     replay_limits: ReplayLimits,
     compensation_limits: crate::analyze::request::RecordingCompensationLimits,
 ) -> crate::analyze::AnalyzeItem<'a> {
-    crate::analyze::AnalyzeItem::new(
+    crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
         Some(fsl_semantics::check::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
-        move |cancel| match recording {
-            Some(recording) => recording_result(
-                index,
-                &package,
-                &selected_protocol,
-                subject.as_ref(),
-                &capacities,
-                recording_identity.as_ref(),
-                recording,
-                population,
-                incremental,
-                replay_limits,
-                compensation_limits,
-                cancel,
-            ),
-            None => crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
-                fsl_replay::ProofRefusalCause::InvalidInput,
-                fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                filament_semantic_value::catalog::CatalogCode::new(
-                    "invalid_runtime_input",
-                    "missing-member",
+        move |cancel, _engine, _claim, _diagnostic, _output_owner| {
+            Ok(match recording {
+                Some(recording) => recording_result(
+                    index,
+                    &package,
+                    &selected_protocol,
+                    subject.as_ref(),
+                    &capacities,
+                    recording_identity.as_ref(),
+                    recording,
+                    population,
+                    incremental,
+                    replay_limits,
+                    compensation_limits,
+                    cancel,
                 ),
-            )),
+                None => crate::analyze::EngineReport::Refused(crate::analyze::Refusal::Declined(
+                    fsl_replay::ProofRefusalCause::InvalidInput,
+                    fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                    filament_semantic_value::catalog::CatalogCode::new(
+                        "invalid_runtime_input",
+                        "missing-member",
+                    ),
+                )),
+            })
         },
     )
 }
@@ -701,13 +703,15 @@ pub(crate) fn missing_role_item(
     role: &str,
 ) -> crate::analyze::AnalyzeItem<'static> {
     let role = role.to_owned();
-    crate::analyze::AnalyzeItem::new(
+    crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
         Some(fsl_semantics::check::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
-        move |_| missing_role_report(index, &role),
+        move |_cancel, _engine, _claim, _diagnostic, _output_owner| {
+            Ok(missing_role_report(index, &role))
+        },
     )
 }
 
@@ -746,13 +750,13 @@ pub(crate) fn global_behavior_item<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     let form = form.clone();
     let input = input.clone();
-    crate::analyze::AnalyzeItem::new(
+    crate::analyze::AnalyzeItem::new_with_output_admission(
         index,
         fsl_semantics::check::Capability::GlobalConformance,
         Some(fsl_semantics::check::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
-        move |cancel| {
+        move |cancel, _engine, _claim, _diagnostic, output_owner| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
                 let subject_builder = super::finite_replay::ReplaySubject {
@@ -764,12 +768,12 @@ pub(crate) fn global_behavior_item<'a>(
                 };
                 if let Some(selected) = form.protocol.as_ref() {
                     if selected.protocol != protocol.name {
-                        return wrong_protocol_subject(index, &selected.protocol);
+                        return Ok(wrong_protocol_subject(index, &selected.protocol));
                     }
                 }
                 let model = match ModelSystem::new(subject_builder.simulation()) {
                     Ok(model) => model,
-                    Err(_) => return internal_fault(),
+                    Err(_) => return Ok(internal_fault()),
                 };
                 let Some(over_type) = protocol
                     .slots
@@ -778,26 +782,26 @@ pub(crate) fn global_behavior_item<'a>(
                     .filter(|binder| binder.node.is_none())
                     .map(|binder| binder.value_type.clone())
                 else {
-                    return internal_fault();
+                    return Ok(internal_fault());
                 };
                 // FR-882-AC-3: a scalar `over` is observed through the one model
                 // the request selects; several selections are not yet admitted.
                 if !matches!(over_type, filament_exact::ValueType::Reference(_))
                     && input.model_selections.len() > 1
                 {
-                    return unsupported_global_protocol();
+                    return Ok(unsupported_global_protocol());
                 }
                 if !matches!(over_type, filament_exact::ValueType::Reference(_))
                     && binding.initial.is_empty()
                 {
-                    return empty_population_report(
+                    return Ok(empty_population_report(
                         index,
                         fsl_replay::InconclusiveCause::NoInitialState,
-                    );
+                    ));
                 }
                 let instances = match claim_over_instances(index, &model, &over_type) {
                     Ok(instances) => instances,
-                    Err(report) => return *report,
+                    Err(report) => return Ok(*report),
                 };
                 let selected_over = form
                     .protocol
@@ -806,7 +810,7 @@ pub(crate) fn global_behavior_item<'a>(
                 let instances = if let Some(over) = selected_over {
                     let selected = crate::analyze::protocol_item::over_instance(&binding, over);
                     if !instances.contains(&selected) {
-                        return wrong_over_subject();
+                        return Ok(wrong_over_subject());
                     }
                     vec![selected]
                 } else {
@@ -815,7 +819,9 @@ pub(crate) fn global_behavior_item<'a>(
                 let metadata = match super::recording_input::Protocol::source(protocol, package) {
                     Ok(metadata) => metadata,
                     Err(refusal) => {
-                        return crate::analyze::EngineReport::Refused(engine_refusal(&refusal))
+                        return Ok(crate::analyze::EngineReport::Refused(engine_refusal(
+                            &refusal,
+                        )))
                     }
                 };
                 let mut reports = Vec::with_capacity(instances.len());
@@ -834,21 +840,21 @@ pub(crate) fn global_behavior_item<'a>(
                             Err(crate::protocol_analysis::SubjectRefusal::UnknownProtocol(
                                 name,
                             )) => {
-                                return wrong_protocol_subject(index, &name);
+                                return Ok(wrong_protocol_subject(index, &name));
                             }
                             Err(crate::protocol_analysis::SubjectRefusal::Memory(_)) => {
-                                return wrong_over_subject();
+                                return Ok(wrong_over_subject());
                             }
                         }
                     } else {
                         match subject_builder.subject(over) {
                             Ok(subject) => subject,
                             Err(super::finite_replay::ReplayFault::UnboundCapacity) => {
-                                return crate::analyze::EngineReport::Refused(
+                                return Ok(crate::analyze::EngineReport::Refused(
                                     crate::analyze::Refusal::RequiresBound,
-                                );
+                                ));
                             }
-                            Err(_) => return internal_fault(),
+                            Err(_) => return Ok(internal_fault()),
                         }
                     };
                     let replay_subject = clone_protocol_subject(&subject);
@@ -865,10 +871,11 @@ pub(crate) fn global_behavior_item<'a>(
                         limits.replay,
                         form.limits,
                         &mut accounting,
+                        output_owner,
                         cancel,
-                    ) {
+                    )? {
                         crate::analyze::EngineReport::GlobalConformance(report) => report,
-                        other => return other,
+                        other => return Ok(other),
                     };
                     consume_run_stats(&mut remaining.limits, report.stats);
                     if matches!(
@@ -876,7 +883,7 @@ pub(crate) fn global_behavior_item<'a>(
                         fsl_replay::TerminalValue::Incomplete(_)
                             | fsl_replay::TerminalValue::Failed
                     ) {
-                        return crate::analyze::EngineReport::GlobalConformance(report);
+                        return Ok(crate::analyze::EngineReport::GlobalConformance(report));
                     }
                     let refuted =
                         matches!(report.terminal.value(), fsl_replay::TerminalValue::Refuted);
@@ -885,9 +892,9 @@ pub(crate) fn global_behavior_item<'a>(
                         break;
                     }
                 }
-                select_global_report(reports)
+                Ok(select_global_report(reports))
             })();
-            report.with_accounting(accounting)
+            Ok(report?.with_accounting(accounting))
         },
     )
 }
@@ -1136,7 +1143,7 @@ fn behavior_report(
         reported_counterexample.unwrap_or_else(|| serde_json::json!({"kind": "deadlock"}))
     });
     let terminal = record
-        .to_terminal(
+        .into_terminal(
             index,
             fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
         )
@@ -1425,8 +1432,9 @@ fn every_behavior_result(
     replay_limits: ReplayLimits,
     item_limits: fsl_replay::ModelCheckLimits,
     accounting: &mut AccountingCapture,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
-) -> crate::analyze::EngineReport {
+) -> Result<crate::analyze::EngineReport, crate::analyze::AnalyzeRefusal> {
     let wire_simulation = subject.model.simulation.clone();
     let on_each = wire_simulation
         .input
@@ -1470,7 +1478,7 @@ fn every_behavior_result(
         form.max_live_instances,
         None,
     ) else {
-        return internal_fault();
+        return Ok(internal_fault());
     };
     crate::analyze::accounting::update(accounting, |record| {
         record.set_limit(
@@ -1509,10 +1517,9 @@ fn every_behavior_result(
         None => outcome,
     };
     let replay = |counterexample: &TemporalCounterexample<ProtocolTransition>| {
-        let payload = ConformanceCounterexample::Protocol(Box::new(counterexample.clone()));
-        match replay_counterexample_in(
+        match replay_protocol_counterexample_in(
             &replay_subject,
-            &payload,
+            counterexample,
             form.max_live_instances,
             replay_limits,
             cancel,
@@ -1528,13 +1535,9 @@ fn every_behavior_result(
             }),
             Err(refusal) if refusal.bound.is_some() => Err(fsl_replay::ReplayRefusal::Request(
                 fsl_replay::ReplayRequestRefusal::BoundExceeded(
-                    refusal
+                    *refusal
                         .bound
-                        .map(|bound| *bound)
-                        .unwrap_or(fsl_replay::BoundExceeded {
-                            bound: replay_limits.input_bytes,
-                            actual: 0,
-                        }),
+                        .expect("the replay refusal guard retains the bound"),
                 ),
             )),
             _ => {
@@ -1557,14 +1560,15 @@ fn every_behavior_result(
         outcome,
         &form.limits,
         &certificate,
+        output_owner,
         cancel,
         replay,
     ) {
         Ok(record) => record,
         Err(stop) => {
-            return crate::analyze::EngineReport::Refused(
-                crate::analyze::items::native_construction(stop),
-            )
+            return Ok(crate::analyze::EngineReport::Refused(
+                crate::analyze::model_settlement_refusal(stop)?,
+            ))
         }
     };
     crate::analyze::accounting::update(accounting, |accounting| {
@@ -1599,14 +1603,14 @@ fn every_behavior_result(
         };
         fsl_replay::protocol_temporal_wire(counterexample, &subject, None).ok()
     });
-    behavior_report(
+    Ok(behavior_report(
         index,
         protocol,
         record,
         counterexample,
         form.max_messages,
         run_stats,
-    )
+    ))
 }
 
 /// A global-conformance counterexample that can be replayed from a checked subject.
@@ -1736,6 +1740,59 @@ pub fn replay_counterexample(
     )
 }
 
+fn replay_protocol_counterexample_in(
+    subject: &ProtocolSubject<'_>,
+    counterexample: &TemporalCounterexample<ProtocolTransition>,
+    max_live_instances: Option<u64>,
+    limits: ReplayLimits,
+    cancel: &Cancel,
+    capture: &mut dyn FnMut(bool),
+) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
+    let bytes = counterexample.measured_bytes();
+    replay_byte_limit(bytes, limits, capture).map_err(ConformanceReplayRefusal::limit)?;
+    match SubjectMemory::of(&subject.memory, None, None) {
+        SubjectMemory::Sc => {
+            let model = ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
+                ConformanceReplayRefusal::invalid(format!("model admission: {error:?}"), None)
+            })?;
+            let system = conformance_system(model, subject, Sc)
+                .map_err(protocol_refusal)?
+                .with_max_live_instances(live_instance_bound(max_live_instances));
+            if replay_pending_finish(&system, counterexample) {
+                Ok(ConformanceReplay::Reproduced)
+            } else {
+                replay_protocol(&system, counterexample, cancel)
+            }
+        }
+        SubjectMemory::Tso(memory) => {
+            let model = ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
+                ConformanceReplayRefusal::invalid(format!("model admission: {error:?}"), None)
+            })?;
+            let system = conformance_system(model, subject, memory)
+                .map_err(protocol_refusal)?
+                .with_max_live_instances(live_instance_bound(max_live_instances));
+            if replay_pending_finish(&system, counterexample) {
+                Ok(ConformanceReplay::Reproduced)
+            } else {
+                replay_protocol(&system, counterexample, cancel)
+            }
+        }
+        SubjectMemory::Ra(memory) => {
+            let model = ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
+                ConformanceReplayRefusal::invalid(format!("model admission: {error:?}"), None)
+            })?;
+            let system = conformance_system(model, subject, memory)
+                .map_err(protocol_refusal)?
+                .with_max_live_instances(live_instance_bound(max_live_instances));
+            if replay_pending_finish(&system, counterexample) {
+                Ok(ConformanceReplay::Reproduced)
+            } else {
+                replay_protocol(&system, counterexample, cancel)
+            }
+        }
+    }
+}
+
 fn replay_counterexample_in(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
@@ -1745,63 +1802,14 @@ fn replay_counterexample_in(
     capture: &mut dyn FnMut(bool),
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match counterexample {
-        ConformanceCounterexample::Protocol(counterexample) => {
-            let bytes = counterexample.measured_bytes();
-            replay_byte_limit(bytes, limits, capture).map_err(ConformanceReplayRefusal::limit)?;
-            match SubjectMemory::of(&subject.memory, None, None) {
-                SubjectMemory::Sc => {
-                    let model =
-                        ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
-                            ConformanceReplayRefusal::invalid(
-                                format!("model admission: {error:?}"),
-                                None,
-                            )
-                        })?;
-                    let system = conformance_system(model, subject, Sc)
-                        .map_err(protocol_refusal)?
-                        .with_max_live_instances(live_instance_bound(max_live_instances));
-                    if replay_pending_finish(&system, counterexample) {
-                        Ok(ConformanceReplay::Reproduced)
-                    } else {
-                        replay_protocol(&system, counterexample, cancel)
-                    }
-                }
-                SubjectMemory::Tso(memory) => {
-                    let model =
-                        ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
-                            ConformanceReplayRefusal::invalid(
-                                format!("model admission: {error:?}"),
-                                None,
-                            )
-                        })?;
-                    let system = conformance_system(model, subject, memory)
-                        .map_err(protocol_refusal)?
-                        .with_max_live_instances(live_instance_bound(max_live_instances));
-                    if replay_pending_finish(&system, counterexample) {
-                        Ok(ConformanceReplay::Reproduced)
-                    } else {
-                        replay_protocol(&system, counterexample, cancel)
-                    }
-                }
-                SubjectMemory::Ra(memory) => {
-                    let model =
-                        ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
-                            ConformanceReplayRefusal::invalid(
-                                format!("model admission: {error:?}"),
-                                None,
-                            )
-                        })?;
-                    let system = conformance_system(model, subject, memory)
-                        .map_err(protocol_refusal)?
-                        .with_max_live_instances(live_instance_bound(max_live_instances));
-                    if replay_pending_finish(&system, counterexample) {
-                        Ok(ConformanceReplay::Reproduced)
-                    } else {
-                        replay_protocol(&system, counterexample, cancel)
-                    }
-                }
-            }
-        }
+        ConformanceCounterexample::Protocol(counterexample) => replay_protocol_counterexample_in(
+            subject,
+            counterexample,
+            max_live_instances,
+            limits,
+            cancel,
+            capture,
+        ),
         ConformanceCounterexample::Recording {
             recording,
             trace_position,

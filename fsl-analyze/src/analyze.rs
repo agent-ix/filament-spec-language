@@ -1626,7 +1626,7 @@ impl std::fmt::Debug for DocumentGraphs {
 #[derive(Debug)]
 pub struct ItemDetail {
     /// The actual refinement replay, retained independently of the verdict label.
-    pub refinement_replay: Option<fsl_replay::RefinementTraceSettlement>,
+    pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
     /// The item's request index.
     pub request_index: RequestIndex,
     /// The actual non-diagnostic accounting captured before route settlement.
@@ -1786,6 +1786,9 @@ pub enum AnalyzeRefusal {
         /// The original native accounting established before retention was requested.
         accounting: fsl_replay::outcome::accounting::ItemAccounting,
     },
+    /// An original provider settlement refusal retained without changing its native source.
+    #[error(transparent)]
+    ModelSettlement(fsl_replay::ModelCheckSettlementError),
     /// The request owner refused retaining an original core certificate rejection.
     #[error("certificate rejection retention refused: {failure:?}")]
     CertificateRetention {
@@ -1800,6 +1803,22 @@ pub enum AnalyzeRefusal {
         /// The original native rule and pointer, moved from the provider refusal.
         rejection: fsl_replay::HybridCertificateRejection,
         /// The real cumulative request-owner denial.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// A request owner refused state-graph settlement; the original native instance survives.
+    #[error("state-graph admission refused: {refusal}")]
+    StateGraphAdmission {
+        /// The untouched failing native instance.
+        original: fsl_replay::StateGraphInstanceOutcome,
+        /// The complete original provider refusal, including its retained native source.
+        refusal: fsl_replay::ModelCheckSettlementError,
+    },
+    /// A request owner refused retaining the original graph stop.
+    #[error("graph stop retention refused: {failure:?}")]
+    GraphStopRetention {
+        /// The untouched native stop, including its original cause and named limit.
+        original: fsl_replay::RunEnd,
+        /// The actual originating request admission refusal.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// The caller-supplied invocation reference has an empty label.
@@ -2077,7 +2096,8 @@ impl AnalyzeRefusal {
                     .with_details(Some(details))])
             }
             Self::TaskProofRetention { failure, .. }
-            | Self::CertificateRetention { failure, .. } => {
+            | Self::CertificateRetention { failure, .. }
+            | Self::GraphStopRetention { failure, .. } => {
                 let (code, cause) = fsl_replay::output_admission_catalog(failure);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -2086,6 +2106,38 @@ impl AnalyzeRefusal {
                         None,
                         self.to_string(),
                     )])
+            }
+            Self::StateGraphAdmission { refusal, .. } | Self::ModelSettlement(refusal) => {
+                match refusal {
+                    fsl_replay::ModelCheckSettlementError::OutputAdmission { failure, .. }
+                    | fsl_replay::ModelCheckSettlementError::RunEndAdmission { failure }
+                    | fsl_replay::ModelCheckSettlementError::ReplayRetention { failure, .. } => {
+                        let (code, cause) = fsl_replay::output_admission_catalog(failure);
+                        OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                                Some(cause),
+                                code.as_str(),
+                                None,
+                                self.to_string(),
+                            )])
+                    }
+                    fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
+                        let catalog = if stop.allocation_requested.is_some() {
+                            fsl_foundation::diagnostic::ALLOCATION_FAILED
+                        } else {
+                            stop.cause
+                        };
+                        let category = fsl_foundation::Code::from_code(catalog.code())
+                            .map_or(Category::InternalFailure, |code| code.category());
+                        OutcomeDocument::new(operation, Some(OutcomeStage::S6c), category)
+                            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                                Some(catalog.cause()),
+                                catalog.code(),
+                                None,
+                                self.to_string(),
+                            )])
+                    }
+                }
             }
             Self::EffectDecision(refusal) => {
                 OutcomeDocument::new(operation, None, Category::Refusal)
@@ -2869,7 +2921,7 @@ pub(crate) enum EngineReport {
         Box<ModelCheckRecord>,
         Option<serde_json::Value>,
         Option<fsl_replay::ReferenceOutput>,
-        Option<fsl_replay::RefinementTraceSettlement>,
+        Option<fsl_replay::RetainedRefinementTraceSettlement>,
     ),
     /// EN-1's record over a protocol subject, settled by
     /// `settle_protocol_check`.
@@ -2982,8 +3034,23 @@ pub(crate) enum Refusal {
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// The original owned or shared exact-product physical failure source.
     NativeExactBuild(fsl_replay::ExactProbBuildIssue),
-    /// The original owned or shared statistical settlement failure source.
+    /// A graph stop whose original source survived refused request admission.
+    GraphStopRetention {
+        original: fsl_replay::RunEnd,
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// The original physical predicate-construction source returned by statistical settlement.
     NativeStatistical(fsl_replay::statistical::UnsettledRefusal),
+    /// A physical graph construction refusal and its original failing native instance.
+    NativeGraphConstruction {
+        original: fsl_replay::StateGraphInstanceOutcome,
+        stop: fsl_eval::simulation::ExpansionStop,
+    },
+    /// A graph replay allocation diagnostic and its original failing native instance.
+    NativeGraphAllocation {
+        original: fsl_replay::StateGraphInstanceOutcome,
+        record: Box<fsl_semantics::model::observation::AdmissionRecord>,
+    },
     /// Original physical allocation evidence, with its producer-owned point when available.
     Allocation {
         /// Original physical request in bytes.
@@ -3553,7 +3620,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     /// the FR-146 step records.
     pub refinement_steps: Option<serde_json::Value>,
     /// The settlement returned by this invocation's actual refinement replay.
-    pub refinement_replay: Option<fsl_replay::RefinementTraceSettlement>,
+    pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
     /// The protocol subject an EN-1 protocol counterexample was found over
     /// (FSpec FR-433's `subject`).
     pub protocol_subject: Option<fsl_replay::ProtocolWire>,
@@ -5598,6 +5665,32 @@ fn settle(
                 None,
             ),
         },
+        EngineReport::Refused(Refusal::GraphStopRetention { original, failure }) => {
+            return Err(AnalyzeRefusal::GraphStopRetention { original, failure });
+        }
+        EngineReport::Refused(Refusal::NativeGraphConstruction {
+            original: _original,
+            stop,
+        }) => settle(
+            index,
+            kind,
+            engine,
+            EngineReport::Refused(items::native_construction(stop)),
+            output_admission,
+        )?,
+        EngineReport::Refused(Refusal::NativeGraphAllocation {
+            original: _original,
+            record: allocation,
+        }) => {
+            let refusal = document::effect_decision::allocation_refusal(&allocation);
+            settle(
+                index,
+                kind,
+                engine,
+                EngineReport::Refused(refusal),
+                output_admission,
+            )?
+        }
         EngineReport::Refused(Refusal::NativeStatistical(issue)) => match issue.allocation() {
             Some((requested, location)) => record(
                 terminal(TerminalRecord::allocation_failed_with_location(

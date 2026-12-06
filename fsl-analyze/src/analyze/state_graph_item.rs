@@ -275,13 +275,34 @@ fn run_with_accounting(
         request, owner, cancel, replay, accounting,
     ) {
         Ok(settled) => settled,
+        Err(StateGraphPipelineRefusal::Engine(
+            crate::model_check::ModelCheckRefusal::GraphStopRetention { original, failure },
+        )) => {
+            return Err(super::AnalyzeRefusal::GraphStopRetention { original, failure });
+        }
         Err(StateGraphPipelineRefusal::Engine(refusal)) => {
             return Ok(EngineReport::Refused(model_refusal(refusal)));
         }
-        Err(StateGraphPipelineRefusal::Settlement(error)) => {
-            return Ok(EngineReport::Refused(
-                super::items::model_settlement_refusal(error)?,
-            ));
+        Err(StateGraphPipelineRefusal::Settlement {
+            original,
+            refusal,
+            allocation,
+        }) => {
+            return match refusal {
+                fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
+                    Ok(EngineReport::Refused(match allocation {
+                        Some(record) => Refusal::NativeGraphAllocation { original, record },
+                        None => Refusal::NativeGraphConstruction { original, stop },
+                    }))
+                }
+                refusal => Err(super::AnalyzeRefusal::StateGraphAdmission { original, refusal }),
+            };
+        }
+        Err(StateGraphPipelineRefusal::ReplayAllocation { original, record }) => {
+            return Ok(EngineReport::Refused(Refusal::NativeGraphAllocation {
+                original,
+                record,
+            }));
         }
         Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
             return Ok(EngineReport::Refused(Refusal::Declined(

@@ -1489,7 +1489,7 @@ impl Shared<'_, '_, '_> {
                 }
                 // As EN-5 returns it (FR-196 `PredicateRefused`).
                 PredicateReading::Refused(outcome) => {
-                    return Err(SampleHalt::PredicateRefused(outcome));
+                    return Err(SampleHalt::PredicateShared(outcome));
                 }
             }
         }
@@ -2228,7 +2228,7 @@ impl ModelWalk<'_, '_, '_> {
                 let PredicateReading::Refused(outcome) = readings.remove(0) else {
                     unreachable!("the first reading was refused")
                 };
-                return Err(SampleHalt::PredicateRefused(outcome).into());
+                return Err(SampleHalt::PredicateShared(outcome).into());
             }
         };
         if let Some(cause) = cancel.cause() {
@@ -2490,6 +2490,9 @@ impl From<SampleHalt> for WitnessReadStop {
             }
             SampleHalt::PredicateRefused(outcome) => {
                 return Self::PredicateRefused(Box::new(outcome));
+            }
+            SampleHalt::PredicateShared(outcome) => {
+                return Self::PredicateShared(outcome);
             }
             SampleHalt::NotStochastic { .. }
             | SampleHalt::NotStochasticIdleTail { .. }
