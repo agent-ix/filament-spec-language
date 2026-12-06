@@ -128,6 +128,7 @@ fn visit_kind<'input, S: ReaderStorageSink<'input>>(
         // They hold no independent native NodeKey/std-descriptor/enum root.
         | NodeKind::ReferenceLiteral { .. }
         | NodeKind::Coerce(..)
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Local(..)
         | NodeKind::Let { .. }
         | NodeKind::If { .. }
