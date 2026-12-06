@@ -2031,6 +2031,7 @@ pub fn repeat_decision_reads(
 ///
 /// [`ViewRefusal`] naming `operator` when `node` is not a repeat, or `owner`
 /// when its original admitted owner is absent or is not a reference.
+#[implements("FR-990-AC-12")]
 pub fn repeat_owner(node: &CheckedSemanticNodeV2) -> Result<&CheckedNodeId, ViewRefusal> {
     if control_operation(node)? != ControlOperation::Repeat {
         return Err(malformed(&node.node_id, "operator"));
