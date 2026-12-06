@@ -197,7 +197,7 @@ fn settle_existential_read(
     let mut replay = |candidate: GraphEvidence,
                       decided: Row,
                       contract_name: Option<&str>|
-     -> Result<Row, fsl_eval::simulation::ExpansionStop> {
+     -> Result<Row, ProductClosureRefusal> {
         let replayed = super::graph_hyper::replay_evidence(
             &system,
             request.evaluator(),
