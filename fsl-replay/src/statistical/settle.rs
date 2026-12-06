@@ -277,6 +277,7 @@ fn expansion_stop(
 ///
 /// [`UnsettledRefusal`] for a `NotStatistical`, `RequiresBound`,
 /// `Admission`, `Symmetry` or `Workers` refusal, which settles no terminal record.
+#[implements("FR-192-AC-1", "FR-875-AC-5")]
 pub fn settle_statistical_refusal(
     refusal: StatisticalRefusal,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {

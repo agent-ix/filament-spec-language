@@ -840,6 +840,7 @@ fn whole_or_lower_part(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-1043-AC-7")]
 fn enumerate(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -3009,6 +3010,7 @@ impl MeasurePayoffKind {
     /// # Errors
     /// Unsupported shape, undefined/refused predicates, or actual caller stops.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-1043-AC-7")]
     pub fn initial_control(
         self,
         system: &ModelSystem<'_>,

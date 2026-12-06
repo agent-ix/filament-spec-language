@@ -1545,6 +1545,7 @@ fn key_of(
     ProbabilityProductKey::for_model_state_with_limits(binding, &bytes, limits.document, cancel)
         .map_err(bounded::document_error)
 }
+#[implements("FR-202-AC-22")]
 fn observes(
     system: &ModelSystem<'_>,
     predicate: &impl StatePredicate,

@@ -500,6 +500,7 @@ fn instances_of(
         .collect()
 }
 
+#[implements("FR-875-AC-9", "FR-875-AC-10")]
 fn holds<P: StatePredicate>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,

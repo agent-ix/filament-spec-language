@@ -4361,38 +4361,48 @@ mod tests {
                 "insufficient-next-charge",
             )),
         ] {
+            let evaluation = std::sync::Arc::new(evaluation);
             for finding in [
                 ModelFinding::ProtocolExpressionUndetermined {
                     node: "Main/guard".into(),
-                    evaluation: evaluation.clone(),
+                    evaluation: std::sync::Arc::clone(&evaluation),
                 },
                 ModelFinding::ContractUndetermined {
                     transition: transition.clone(),
                     candidate: None,
                     clause: "Main/pre".into(),
-                    evaluation: evaluation.clone(),
+                    evaluation: fsl_eval::simulation::model::SharedClauseOutcome::from_shared(
+                        "Main/pre".into(),
+                        std::sync::Arc::clone(&evaluation),
+                    ),
                 },
             ] {
-                assert_eq!(finding.refused_evaluation(), Some(&evaluation));
-                assert_eq!(
-                    refused_finding(&finding, &Cancel::new()),
-                    ProbabilityDocumentError::Build(Box::new(
-                        crate::ExactProbBuildIssue::PredicateShared(std::sync::Arc::clone(evaluation))
-                    ))
-                );
+                let retained = finding.retained_refused_evaluation().unwrap();
+                assert!(std::sync::Arc::ptr_eq(&retained, &evaluation));
+                let ProbabilityDocumentError::Build(issue) =
+                    refused_finding(&finding, &Cancel::new())
+                else {
+                    panic!("the original refused evaluation must be retained");
+                };
+                let crate::ExactProbBuildIssue::PredicateShared(retained) = *issue else {
+                    panic!("the predicate cause must remain shared");
+                };
+                assert!(std::sync::Arc::ptr_eq(&retained, &evaluation));
                 let cancel = Cancel::new();
                 cancel.cancel(CancelCause::Deadline);
-                assert_eq!(
+                assert!(matches!(
                     refused_finding(&finding, &cancel),
                     ProbabilityDocumentError::Cancelled(CancelCause::Deadline)
-                );
+                ));
             }
         }
         let undefined = ModelFinding::ProtocolExpressionUndetermined {
             node: "Main/guard".into(),
-            evaluation: ClauseOutcome::KernelUndefined(filament_exact::Undefined::DivisionByZero),
+            evaluation: std::sync::Arc::new(ClauseOutcome::KernelUndefined(
+                filament_exact::Undefined::DivisionByZero,
+            )),
         };
-        assert_eq!(undefined.refused_evaluation(), None);
+        assert!(undefined.retained_refused_evaluation().is_none());
     }
 
     #[trace("FR-187-AC-7")]

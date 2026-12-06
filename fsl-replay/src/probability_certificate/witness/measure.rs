@@ -14,6 +14,7 @@ fn limits_of(system: &ModelSystem<'_>, limits: &ExactProbLimits) -> ProbabilityD
 fn measure_error(error: MeasureError) -> ProbabilityWitnessError {
     bounded::document_error(ProbabilityDocumentError::from(error))
 }
+#[implements("FR-203-AC-32")]
 fn read(
     system: &ModelSystem<'_>,
     predicates: &[&fsl_semantics::check::CheckedPredicate],

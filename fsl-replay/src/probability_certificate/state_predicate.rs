@@ -134,6 +134,7 @@ pub(super) fn enumerate(
 
 /// Direct infinite-trace first-state outcome and explicit predicate-failure label.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-202-AC-22")]
 pub(super) fn outcome(
     system: &ModelSystem<'_>,
     target: &ReachTarget,
