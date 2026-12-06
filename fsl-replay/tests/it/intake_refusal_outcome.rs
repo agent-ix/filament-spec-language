@@ -27,6 +27,33 @@ fn check(text: &str, packages: &ModelPackageInput) -> spine::FrontEndFailure {
     )
     .expect("the source parses")
     .into_value();
+    for selection in &parsed.unit().selections().models {
+        let Some(document) = packages.get(&selection.identity) else {
+            continue;
+        };
+        if let Err(refusals) = fsl_model_intake::parse_document_with_causes(
+            &document.to_json_bytes(),
+            limits.model.intake,
+        ) {
+            let region = fsl_foundation::source::provenance::SourceRegion::new(
+                parsed.source().reference().clone(),
+                u64::try_from(selection.span.start).expect("fixture offset fits u64"),
+                u64::try_from(selection.span.end).expect("fixture offset fits u64"),
+            )
+            .expect("the parsed model declaration has a valid region");
+            return fsl_foundation::diagnostic::StageFailure::Refused(Box::new(
+                CompileRefusal::Intake {
+                    refusal: fsl_semantics::model::intake::UnitIntakeRefusal {
+                        alias: selection.alias.clone(),
+                        identity: selection.identity.clone(),
+                        span: selection.span,
+                        cause: fsl_semantics::model::intake::UnitIntakeCause::Refused(refusals),
+                    },
+                    region: Some(region),
+                },
+            ));
+        }
+    }
     let models = match spine::select(&parsed, packages, limits.model, &cancel) {
         Ok(models) => models.into_value(),
         Err(failure) => return failure,

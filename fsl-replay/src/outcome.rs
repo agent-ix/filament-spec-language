@@ -6716,6 +6716,8 @@ mod tests {
             serde_json::to_value(item).expect("serializes"),
             json!({
                 "request_index": 0,
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 0, "settled_by": "result"},
                 "result": "inconclusive",
                 "cause": {"kind": "bound-reached", "depth": 1},
                 "instance": {"type": "instance", "parameter": "c", "key": {
@@ -6896,9 +6898,9 @@ mod tests {
         let expected = concat!(
             r#"{"artifacts":[],"category":"unsupported","diagnostics":[],"#,
             r#""format":"filament-outcome/1","items":["#,
-            r#"{"category":"unsupported","cause":{"kind":"solver-absent"},"request_index":0,"result":"unsupported"},"#,
-            r#"{"basis":{"checks":3,"type":"bounded-proof"},"category":"success","cause":null,"certification":"certified","request_index":1,"result":"proved"},"#,
-            r#"{"category":"violation","cause":null,"request_index":2,"result":"refuted"}"#,
+            r#"{"accounting":{"request_index":0,"settled_by":"result"},"category":"unsupported","cause":{"kind":"solver-absent"},"record":{"settled_by":"result"},"request_index":0,"result":"unsupported"},"#,
+            r#"{"accounting":{"request_index":1,"settled_by":"result"},"basis":{"checks":3,"type":"bounded-proof"},"category":"success","cause":null,"certification":"certified","record":{"settled_by":"result"},"request_index":1,"result":"proved"},"#,
+            r#"{"accounting":{"request_index":2,"settled_by":"result"},"category":"violation","cause":null,"record":{"settled_by":"result"},"request_index":2,"result":"refuted"}"#,
             r#"],"last_stage":"S6c","operation":"analyze","result":null}"#
         );
         assert_eq!(text_of(&document), expected);
@@ -6927,6 +6929,8 @@ mod tests {
             item,
             json!({
                 "request_index": 4,
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 4, "settled_by": "result"},
                 "result": "inconclusive",
                 "cause": {"kind": "kani-vacuous-proof"},
                 "category": "inconclusive",
@@ -6946,6 +6950,8 @@ mod tests {
             item,
             json!({
                 "request_index": 5,
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 5, "settled_by": "result"},
                 "result": "inconclusive",
                 "cause": {"kind": "kani-vacuous-proof"},
                 "category": "inconclusive",
@@ -6993,6 +6999,8 @@ mod tests {
                     written["items"],
                     json!([{
                         "request_index": 6,
+                        "record": {"settled_by": "result"},
+                        "accounting": {"request_index": 6, "settled_by": "result"},
                         "result": "proved",
                         "cause": null,
                         "basis": expected_basis,
@@ -7155,6 +7163,8 @@ mod tests {
                 written,
                 json!({
                     "request_index": 3,
+                    "record": {"settled_by": "result"},
+                    "accounting": {"request_index": 3, "settled_by": "result"},
                     "result": category,
                     "cause": cause,
                     "category": category,
@@ -7434,6 +7444,8 @@ mod tests {
                         "category": "inconclusive",
                         "items": [{
                             "request_index": 0,
+                            "record": {"settled_by": "result"},
+                            "accounting": {"request_index": 0, "settled_by": "result"},
                             "result": "proved",
                             "cause": null,
                             "basis": {"type": "exhaustive"},
@@ -7441,11 +7453,15 @@ mod tests {
                             "category": "success",
                         }, {
                             "request_index": 1,
+                            "record": {"settled_by": "result"},
+                            "accounting": {"request_index": 1, "settled_by": "result"},
                             "result": "inconclusive",
                             "cause": {"kind": "bound-reached", "depth": 9},
                             "category": "inconclusive",
                         }, {
                             "request_index": 2,
+                            "record": {"settled_by": "result"},
+                            "accounting": {"request_index": 2, "settled_by": "result"},
                             "result": "inconclusive",
                             "cause": {"kind": "certificate-rejected", "rule": expected_rule, "at": expected_part},
                             "category": "inconclusive",
@@ -7526,6 +7542,8 @@ mod tests {
                         "category": "inconclusive",
                         "items": [{
                             "request_index": 0,
+                            "record": {"settled_by": "result"},
+                            "accounting": {"request_index": 0, "settled_by": "result"},
                             "result": "proved",
                             "cause": null,
                             "basis": {"type": "exhaustive"},
@@ -7533,11 +7551,15 @@ mod tests {
                             "category": "success",
                         }, {
                             "request_index": 1,
+                            "record": {"settled_by": "result"},
+                            "accounting": {"request_index": 1, "settled_by": "result"},
                             "result": "inconclusive",
                             "cause": {"kind": "bound-reached", "depth": 9},
                             "category": "inconclusive",
                         }, {
                             "request_index": 2,
+                            "record": {"settled_by": "result"},
+                            "accounting": {"request_index": 2, "settled_by": "result"},
                             "result": "inconclusive",
                             "cause": {
                                 "kind": "certificate-rejected",
@@ -7589,6 +7611,8 @@ mod tests {
             written,
             json!({
                 "request_index": 0,
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 0, "settled_by": "result"},
                 "result": "inconclusive",
                 "cause": {"kind": "replay-parity", "parity": {
                     "reason": "verdicts", "proved": "violation", "replayed": "success",
@@ -7734,6 +7758,8 @@ mod tests {
         ];
         for (value, mut expected) in cases {
             expected["request_index"] = json!(1);
+            expected["record"] = json!({"settled_by": "result"});
+            expected["accounting"] = json!({"request_index": 1, "settled_by": "result"});
             assert_eq!(
                 serde_json::to_value(record(1, value.clone())).expect("serializes"),
                 expected,
@@ -7812,6 +7838,8 @@ mod tests {
             wire_value_of(&document)["items"][0],
             json!({
                 "request_index": 0,
+                "record": {"settled_by": "result"},
+                "accounting": {"request_index": 0, "settled_by": "result"},
                 "result": "incomplete",
                 "cause": {
                     "kind": "precision-budget",
@@ -7857,6 +7885,8 @@ mod tests {
                     "category": "violation",
                     "items": [{
                         "request_index": 0,
+                        "record": {"settled_by": "result"},
+                        "accounting": {"request_index": 0, "settled_by": "result"},
                         "result": "refuted",
                         "cause": {
                             "kind": "undefined-evaluation",

@@ -1305,6 +1305,7 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
                 "value_occurrences": charges.value_occurrences.to_string(),
                 "work_units": charges.work_units.to_string(),
                 "result_units": charges.result_units.to_string(),
+                "projection_bytes": charges.projection_bytes.to_string(),
             },
         }),
         "undefined-evaluation parity row"

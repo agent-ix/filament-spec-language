@@ -324,11 +324,20 @@ fn package_has_object_type(packages: &ModelPackageInput, package_identity: &str,
                     .get("identity")
                     .and_then(serde_json::Value::as_str)
                     == Some(expected.as_str())
-                    && definition
-                        .get("kind")
-                        .and_then(|kind| kind.get("name"))
-                        .and_then(serde_json::Value::as_str)
-                        == Some("object_type")
+                    && document
+                        .tree()
+                        .get("constructs")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|constructs| {
+                            constructs.iter().any(|construct| {
+                                construct.get("kind") == definition.get("kind")
+                                    && construct
+                                        .get("construct")
+                                        .and_then(|construct| construct.get("meaning"))
+                                        .and_then(serde_json::Value::as_str)
+                                        == Some(fsl_semantics::model::intake::meaning::OBJECT_TYPE)
+                            })
+                        })
             })
         })
 }

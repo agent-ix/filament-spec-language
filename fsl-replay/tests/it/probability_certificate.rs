@@ -537,7 +537,11 @@ fn source_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_s
                     expected_source: &expected_source,
                     package_name: "source-probe",
                     provision: &provision,
-                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    packages: &fsl_model_intake::package_input([include_bytes!(
+                        "../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
+                    )
+                    .as_slice()])
+                    .expect("the source check receives its supplied model"),
                     item: &item,
                     initial: vec![DocumentRef {
                         authority: "test".to_owned(),

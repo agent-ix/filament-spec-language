@@ -7,6 +7,7 @@ pub use agent_ix_extraction_frontend::ArtifactInput;
 use fsl_forms::cst::ParserContext;
 pub use fsl_foundation::IntakeLimits;
 pub use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
+use fsl_semantics::model::normalize::Refusals;
 pub use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use ix_trace_rs::implements;
 
@@ -61,9 +62,35 @@ pub fn parse_document(
     bytes: &[u8],
     limits: IntakeLimits,
 ) -> Result<ModelPackageDocument, ModelRefusal> {
+    read_document(bytes, limits).map_err(|(summary, _)| summary)
+}
+
+/// Parses a package while retaining every typed reader refusal in source order.
+/// Diagnostics on a member with a duplicate identity remain detail of that
+/// member's one conflicting-binding refusal (FR-056).
+///
+/// # Errors
+/// Returns the nonempty reader refusal list, or one byte/collection-limit refusal.
+#[implements("FR-056-AC-19", "FR-056-AC-73")]
+pub fn parse_document_with_causes(
+    bytes: &[u8],
+    limits: IntakeLimits,
+) -> Result<ModelPackageDocument, Refusals> {
+    read_document(bytes, limits).map_err(|(_, causes)| causes)
+}
+
+fn single_refusal(refusal: ModelRefusal) -> (ModelRefusal, Refusals) {
+    (refusal.clone(), Refusals::new(refusal, Vec::new()))
+}
+
+#[implements("FR-260-AC-2", "FR-260-AC-6", "FR-506-AC-2")]
+fn read_document(
+    bytes: &[u8],
+    limits: IntakeLimits,
+) -> Result<ModelPackageDocument, (ModelRefusal, Refusals)> {
     let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if actual > limits.input_bytes {
-        return Err(ModelRefusal {
+        return Err(single_refusal(ModelRefusal {
             code: fsl_foundation::Code::ResourceExhausted,
             cause: ModelRefusalCause::IntakeLimitExceeded {
                 limit: fsl_semantics::model::normalize::IntakeLimit::InputBytes,
@@ -74,11 +101,13 @@ pub fn parse_document(
                 "package document is {actual} bytes; limit is {}",
                 limits.input_bytes
             ),
-        });
+        }));
     }
     let value = parse_and_validate(bytes)?;
     let document = ModelPackageDocument::from_value(value);
-    document.check_collection_maxima(limits.sequence_maximum)?;
+    document
+        .check_collection_maxima(limits.sequence_maximum)
+        .map_err(single_refusal)?;
     Ok(document)
 }
 
@@ -164,8 +193,9 @@ fn refusal(detail: impl Into<String>) -> ModelRefusal {
 }
 
 #[implements("FR-260-AC-2", "FR-056-AC-19", "FR-056-AC-13", "FR-056-AC-14")]
-fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
-    let text = std::str::from_utf8(bytes).map_err(|error| refusal(error.to_string()))?;
+fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, Refusals)> {
+    let text =
+        std::str::from_utf8(bytes).map_err(|error| single_refusal(refusal(error.to_string())))?;
     let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
         text,
         agent_ix_semantic_ir::json::ReadLimits {
@@ -185,9 +215,12 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
                 error.offset, error.message
             )),
         }
-    })?;
+    })
+    .map_err(single_refusal)?;
     if let Some((pointer, inexact, lexeme)) = first_inexact_number(&parsed) {
-        return Err(noncanonical_number(pointer, inexact, lexeme));
+        return Err(single_refusal(noncanonical_number(
+            pointer, inexact, lexeme,
+        )));
     }
     let envelope = agent_ix_semantic_ir::json::Json::Object(vec![("ir".to_owned(), parsed)]);
 
@@ -221,7 +254,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        return Err(refusal);
+        return Err((refusal, grouped_reader_refusals(&envelope, &diagnostics)));
     }
     let agent_ix_semantic_ir::json::Json::Object(members) = &envelope else {
         unreachable!("the validation envelope is an object")
@@ -230,7 +263,47 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
         .iter()
         .find_map(|(key, value)| (key == "ir").then_some(value))
         .expect("the validation envelope contains ir");
-    value_from_json(ir).map_err(|error| refusal(error))
+    value_from_json(ir).map_err(|error| single_refusal(refusal(error)))
+}
+
+#[implements("FR-056-AC-19", "FR-056-AC-73")]
+fn grouped_reader_refusals(
+    document: &agent_ix_semantic_ir::json::Json,
+    diagnostics: &[agent_ix_semantic_ir::diag::Located],
+) -> Refusals {
+    let parent = |pointer: &str| {
+        pointer
+            .rsplit_once('/')
+            .map(|(member, _)| member.to_owned())
+    };
+    let mut entries = diagnostics.iter().filter_map(|diagnostic| {
+        let conflicting_identity = diagnostics.iter().find(|candidate| {
+            candidate.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+                && parent(&candidate.pointer) == parent(&diagnostic.pointer)
+        });
+        if conflicting_identity.is_some()
+            && diagnostic.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+        {
+            return None;
+        }
+        let mut refusal = fcd_refusal(document, diagnostic);
+        if let Some(identity) = conflicting_identity {
+            for detail in diagnostics.iter().filter(|detail| {
+                detail.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+                    && parent(&detail.pointer) == parent(&identity.pointer)
+            }) {
+                refusal.detail.push('\n');
+                refusal
+                    .detail
+                    .push_str(&fcd_refusal(document, detail).detail);
+            }
+        }
+        Some(refusal)
+    });
+    let first = entries
+        .next()
+        .expect("reader rejection has an error diagnostic");
+    Refusals::new(first, entries.collect())
 }
 
 /// Inspect the producer tree in source order before schema validation or

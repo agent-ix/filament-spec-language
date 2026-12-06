@@ -68,6 +68,7 @@ fn charges_json() -> Value {
         "value_occurrences": "0",
         "work_units": "3",
         "result_units": "0",
+        "projection_bytes": "0",
     })
 }
 
