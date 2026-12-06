@@ -6820,7 +6820,7 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
         let record = run("Unused", &unlimited, budget, &Cancel::new());
         let cause = stopped(&record, &format!("work {budget}"));
         assert!(
-            matches!(cause, IncompleteCause::LimitReached { value, .. } if value == budget),
+            matches!(cause, IncompleteCause::LimitReached { value, .. } if *value == budget),
             "work {budget}: {cause:?}"
         );
     }
