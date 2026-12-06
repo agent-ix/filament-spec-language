@@ -101,6 +101,7 @@ struct Request {
     limits: Limits,
 }
 
+#[implements("FR-201-AC-90")]
 fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
     if request.undefined_witness {
         return check_undefined(request, cancel);
