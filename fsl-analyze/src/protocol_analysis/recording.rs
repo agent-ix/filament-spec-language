@@ -1350,6 +1350,7 @@ fn assess_prefixes<R>(
     Ok(assessments)
 }
 
+#[implements("FSpec-FR-520-AC-22", "FSpec-FR-737-AC-4")]
 fn admit_workflow_identity(
     protocol: &CheckedProtocol<'_>,
     document: &mut RecordingDocument,

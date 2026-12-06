@@ -2376,9 +2376,11 @@ impl RecordingHeaderStorage {
 
     /// Format an original typed value into its already funded field buffer.
     /// Capacity denial never grows the buffer or publishes a partial member.
+    #[implements("FR-621-AC-42")]
     pub fn set_display(&mut self, field: &str, value: impl std::fmt::Display) -> bool {
         struct BoundedText<'a>(&'a mut String);
         impl std::fmt::Write for BoundedText<'_> {
+            #[implements("FR-621-AC-42")]
             fn write_str(&mut self, text: &str) -> std::fmt::Result {
                 if text.len() > self.0.capacity().saturating_sub(self.0.len()) {
                     return Err(std::fmt::Error);

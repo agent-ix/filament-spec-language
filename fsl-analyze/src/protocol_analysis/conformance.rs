@@ -118,7 +118,7 @@ mod recording_payload_tests {
 /// Preserve the typed recording owner's ordinary input, assessment-bound or
 /// evaluator-fault classification. Retained lifecycle evidence is projected
 /// separately from its admitted assessment.
-#[implements("FR-531-AC-30")]
+#[implements("FR-531-AC-30", "FSpec-FR-737-AC-4", "FSpec-FR-737-AC-14")]
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
     if refusal.is_recording_input() {
         return crate::analyze::Refusal::declined_with_detail(
