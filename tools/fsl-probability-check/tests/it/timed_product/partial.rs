@@ -57,7 +57,7 @@ fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) ->
     limits.model.limits.max_states = states;
     let (requests, settlement) =
         requests_with_mode(source, &snapshot(), limits, &no_operation_domain(), false);
-    let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
+    let fsl_analyze::analyze::Settlement::Terminal(mut record) = settlement else {
         panic!("the MeanTime lower settles terminal: {settlement:?}");
     };
     assert!(
@@ -81,7 +81,7 @@ fn assert_partial_mean_time_lower(source: &str, expected: i64, states: usize) ->
     let doc = document(request);
     assert_eq!(doc["kind"], "lower");
     assert_eq!(doc["objective"]["optimization"], "minimum");
-    let value = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&record)).unwrap();
+    let value = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&mut record)).unwrap();
     // FR-741 adds native per-initial entries to FR-331's provider-core basis.
     // Preserve and check the real entry separately; only that native extension
     // is absent from the provider component, as in the untimed AC-11 controls.
@@ -284,7 +284,7 @@ fn the_cap_two_mean_time_lower_replays_and_passes_a_fresh_checker() {
     let fsl_analyze::analyze::Settlement::Terminal(record) = &settlement else {
         panic!("the finite lower must settle a refutation: {settlement:?}");
     };
-    assert_eq!(record.value(), &fsl_replay::TerminalValue::Refuted);
+    assert!(matches!(record.value(), fsl_replay::TerminalValue::Refuted));
     let request = request.expect("a replayed finite lower subsystem, with no infinite ExactValue");
     let doc = document(&request);
     assert_eq!(doc["kind"], "lower");
@@ -609,11 +609,13 @@ fn a_delay_only_original_policy_is_rejected_without_a_replay_token() {
     };
     assert!(
         matches!(record.value(), fsl_replay::TerminalValue::Inconclusive(
-        fsl_replay::InconclusiveCause::CertificateRejected {
-            rule: fsl_replay::CertificateRule::Malformed,
-            at: fsl_replay::CertificateLocus::CertificateMember(member),
-        }
-    ) if member.as_str() == "policy"),
+            fsl_replay::InconclusiveCause::CertificateRejected { rule, at }
+        ) if *rule == fsl_replay::CertificateRule::Malformed
+            && matches!(
+                at.as_locus(),
+                fsl_replay::CertificateLocus::CertificateMember(member)
+                    if member.as_str() == "policy"
+            )),
         "an inadmissible delay-only policy has no replay token: {record:?}"
     );
 }
