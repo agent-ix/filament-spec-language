@@ -12,8 +12,8 @@
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::model_check::settle::Truth;
 use crate::proof_result::{
-    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalRecord,
-    TerminalValue, UnavailabilityCause,
+    Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis,
+    SharedCertificateLocus, TerminalRecord, TerminalValue, UnavailabilityCause,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use std::sync::Arc;
@@ -35,8 +35,8 @@ pub enum BackendCertificate {
     Rejected {
         /// The check rule that failed.
         rule: CertificateRule,
-        /// Where the rule failed.
-        at: CertificateLocus,
+        /// The original typed locus shared with aggregate rejection output.
+        at: SharedCertificateLocus,
     },
     /// A request-funded cause shared by repeated stopped records.
     StoppedShared(Arc<IncompleteCause>),
