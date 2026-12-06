@@ -159,6 +159,7 @@ mod scalar;
 pub mod shared_wire;
 pub use shared_wire::{
     DiagnosticItemContext, DiagnosticProjectionError, DiagnosticReadContext, DiagnosticReadError,
+    DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticCause,
     RecordedDiagnosticStream,
 };
 pub mod source_inventory;
