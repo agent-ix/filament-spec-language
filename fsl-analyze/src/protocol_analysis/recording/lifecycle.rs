@@ -258,7 +258,7 @@ fn token(value: &str) -> String {
     value.replace('~', "~0").replace('/', "~1")
 }
 
-fn replay_identity(observation: &Observation) -> Option<(&'static str, &Value)> {
+pub(super) fn replay_identity(observation: &Observation) -> Option<(&'static str, &Value)> {
     let key = match observation.kind {
         ObservationKind::Send => "message",
         ObservationKind::Receive => "delivery",
@@ -273,7 +273,7 @@ fn replay_identity(observation: &Observation) -> Option<(&'static str, &Value)> 
 
 /// Equal complete-key facts alone nominate replay; the native match still proves its action.
 #[implements("FSpec-FR-737-AC-14")]
-fn replay(left: &Observation, right: &Observation) -> bool {
+pub(super) fn replay(left: &Observation, right: &Observation) -> bool {
     left.kind == right.kind
         && left.instance == right.instance
         && left.compensation_definition == right.compensation_definition
@@ -284,7 +284,7 @@ fn replay(left: &Observation, right: &Observation) -> bool {
                 | ObservationKind::Recovery
         ) || left.keys.get("registration") == right.keys.get("registration"))
         && replay_identity(left).is_some_and(|identity| replay_identity(right) == Some(identity))
-        && first_difference(left, right).is_none()
+        && binding_difference(left, right).is_none()
 }
 
 #[implements("FSpec-FR-737-AC-7")]
@@ -436,6 +436,17 @@ pub(super) fn preserve_causality(
 /// First unequal admitted binding member in FR-737's declared diagnostic order.
 #[implements("FSpec-FR-737-AC-14")]
 pub(super) fn first_difference(left: &Observation, right: &Observation) -> Option<String> {
+    binding_difference(left, right).map(|(member, key)| match key {
+        Some(key) => format!("{member}/{}", token(key)),
+        None => member.to_owned(),
+    })
+}
+
+/// Borrow the exact first different member; equality never formats a diagnostic.
+fn binding_difference<'a>(
+    left: &'a Observation,
+    right: &'a Observation,
+) -> Option<(&'static str, Option<&'a str>)> {
     for (name, differs) in [
         ("kind", left.kind != right.kind),
         ("node", left.node != right.node),
@@ -444,7 +455,7 @@ pub(super) fn first_difference(left: &Observation, right: &Observation) -> Optio
         ("role_instance", left.role_instance != right.role_instance),
     ] {
         if differs {
-            return Some(name.to_owned());
+            return Some((name, None));
         }
     }
     if let Some(key) = left
@@ -454,14 +465,14 @@ pub(super) fn first_difference(left: &Observation, right: &Observation) -> Optio
         .filter(|key| left.keys.get(*key) != right.keys.get(*key))
         .min()
     {
-        return Some(format!("keys/{}", token(key)));
+        return Some(("keys", Some(key)));
     }
     for (name, differs) in [
         ("record", left.record != right.record),
         ("outcome", left.outcome != right.outcome),
     ] {
         if differs {
-            return Some(name.to_owned());
+            return Some((name, None));
         }
     }
     if let Some(key) = left
@@ -471,14 +482,14 @@ pub(super) fn first_difference(left: &Observation, right: &Observation) -> Optio
         .filter(|key| left.clocks.get(*key) != right.clocks.get(*key))
         .min()
     {
-        return Some(format!("clocks/{}", token(key)));
+        return Some(("clocks", Some(key)));
     }
     match (&left.occurrence, &right.occurrence) {
-        (Some(a), Some(b)) if a.path != b.path => return Some("occurrence/path".to_owned()),
+        (Some(a), Some(b)) if a.path != b.path => return Some(("occurrence/path", None)),
         (Some(a), Some(b)) if a.ordinal != b.ordinal => {
-            return Some("occurrence/ordinal".to_owned());
+            return Some(("occurrence/ordinal", None));
         }
-        (None, Some(_)) | (Some(_), None) => return Some("occurrence".to_owned()),
+        (None, Some(_)) | (Some(_), None) => return Some(("occurrence", None)),
         _ => {}
     }
     if left.kind == ObservationKind::CompensationAttempt
@@ -496,7 +507,7 @@ pub(super) fn first_difference(left: &Observation, right: &Observation) -> Optio
             (Some(Value::Object(a)), Some(Value::Object(b))) => {
                 for field in ["definition", "trigger", "checkpoint"] {
                     if a.get(field) != b.get(field) {
-                        return Some(format!("evidence/{field}"));
+                        return Some(("evidence", Some(field)));
                     }
                 }
                 if let Some(key) = a
@@ -505,10 +516,10 @@ pub(super) fn first_difference(left: &Observation, right: &Observation) -> Optio
                     .filter(|key| a.get(*key) != b.get(*key))
                     .min()
                 {
-                    return Some(format!("evidence/{}", token(key)));
+                    return Some(("evidence", Some(key)));
                 }
             }
-            _ => return Some("evidence".to_owned()),
+            _ => return Some(("evidence", None)),
         }
     }
     None
@@ -1157,7 +1168,7 @@ fn ordinary_failure(cause: &'static str, pointer: String, original: usize) -> Re
 }
 
 /// The original Exact owner performs and funds its own structural traversal.
-fn same_definition(
+pub(super) fn same_definition(
     left: &NodeKey,
     right: &NodeKey,
     charge: &mut MetadataCharge<'_>,
@@ -3234,16 +3245,32 @@ fn retain_selected<M: MemoryModel>(
 
 /// Borrow the original decisive checked subject while its actual facade is live.
 /// Absence of an aggregate binding grants no substitute witness identity.
-fn deciding_key<'a>(
+pub(super) fn deciding_key<'a>(
     assessment: &'a super::RecordingAssessment,
     protocol: &'a super::CheckedProtocol<'_>,
     charge: &mut MetadataCharge<'_>,
 ) -> Result<Option<&'a NodeKey>, RecordingRefusal> {
-    use super::Subject;
     let Some(decisive) = assessment.decisive_obligation() else {
         return Ok(None);
     };
     charge(NativeJoinChargeKind::Work, 1)?;
+    if matches!(decisive.publication_key.subject, super::Subject::Closure) {
+        charge(
+            NativeJoinChargeKind::Work,
+            protocol.order_keys.control_subjects().len() as u128 + 1,
+        )?;
+    }
+    Ok(deciding_key_legacy(assessment, protocol))
+}
+
+/// The allocation-free borrowed lookup used by legacy raw source evaluation.
+/// This does not claim native funding or native recording authority.
+pub(super) fn deciding_key_legacy<'a>(
+    assessment: &'a super::RecordingAssessment,
+    protocol: &'a super::CheckedProtocol<'_>,
+) -> Option<&'a NodeKey> {
+    use super::Subject;
+    let decisive = assessment.decisive_obligation()?;
     let key = match &decisive.publication_key.subject {
         Subject::Communication { target, .. } | Subject::CompiledEdge { target, .. } => {
             &target.anchor
@@ -3256,17 +3283,16 @@ fn deciding_key<'a>(
         Subject::Channel(key) | Subject::Requirement(key) | Subject::ClosureFact(key) => key,
         Subject::Closure => {
             let Some((finish, _)) = protocol.finish.as_ref() else {
-                return Ok(None);
+                return None;
             };
             let controls = protocol.order_keys.control_subjects();
-            charge(NativeJoinChargeKind::Work, controls.len() as u128 + 1)?;
             let Some(subject) = controls.get(finish) else {
-                return Ok(None);
+                return None;
             };
             &subject.anchor
         }
     };
-    Ok(Some(key))
+    Some(key)
 }
 
 /// Remap original assessment references in place once, before its funded safe view.

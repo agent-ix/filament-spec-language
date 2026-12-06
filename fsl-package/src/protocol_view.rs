@@ -2025,6 +2025,19 @@ pub fn repeat_decision_reads(
     reads_from(&Index::new(package), &node.node_id, "visible", &visible)
 }
 
+/// The original checked role that owns a repeat decision.
+///
+/// # Errors
+///
+/// [`ViewRefusal`] naming `operator` when `node` is not a repeat, or `owner`
+/// when its original admitted owner is absent or is not a reference.
+pub fn repeat_owner(node: &CheckedSemanticNodeV2) -> Result<&CheckedNodeId, ViewRefusal> {
+    if control_operation(node)? != ControlOperation::Repeat {
+        return Err(malformed(&node.node_id, "operator"));
+    }
+    single(node, "owner")
+}
+
 /// Whether the FIFO key of the channel node `channel` reads the message
 /// binder: when it does not, every message of the channel carries an equal
 /// key value.

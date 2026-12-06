@@ -890,3 +890,204 @@ fn genuine_source_and_package_incremental_preserves_permuted_original_indices() 
         }
     });
 }
+
+#[test]
+#[trace(
+    "FSpec-FR-737-AC-14",
+    "FSpec-FR-737-AC-11",
+    "FR-895-AC-62",
+    "FR-991-AC-4"
+)]
+fn genuine_source_and_package_equal_effect_replay_preserves_closed_scope_and_native_coverage() {
+    with_fixture_routes(|route, _, system, budget, cancel, definition| {
+        let mut recording = authored_checkpoint(
+            system,
+            budget,
+            cancel,
+            definition,
+            FinalCheckpoint::Recovered,
+        );
+        recording["closure"] = serde_json::json!({"state":"closed","premises":[
+            {"kind":"execution","node":"Pay::Done"},
+            {"kind":"workflow","node":"Pay::Main::Paid"}]});
+        let baseline = assess_declared_checkpoint(system, budget, cancel, &recording).expect(route);
+        let original_prefix = recording["lifecycle"]["prefix"].clone();
+        let equal_effect = recording["observations"][1].clone();
+        recording["observations"]
+            .as_array_mut()
+            .unwrap()
+            .insert(2, equal_effect);
+        recording["observations"][4]["evidence"]["trigger"] = serde_json::json!(3);
+        recording["local_order"]["w"] = serde_json::json!([0, 1, 2, 3, 4, 5, 6]);
+        let bindings = recording["lifecycle"]["bindings"].as_array_mut().unwrap();
+        for binding in bindings.iter_mut() {
+            let position = binding["observation"].as_u64().unwrap();
+            if position >= 2 {
+                binding["observation"] = serde_json::json!(position + 1);
+            }
+        }
+        bindings.insert(2, serde_json::json!({"observation":2,"transition":1}));
+        recording["lifecycle"]["horizon"]["observations"] = serde_json::json!(7);
+        assert_eq!(
+            recording["lifecycle"]["prefix"], original_prefix,
+            "one actual physical BEO is replayed"
+        );
+        let replayed = assess_declared_checkpoint(system, budget, cancel, &recording).expect(route);
+        for assessment in [&baseline, &replayed] {
+            assert!(
+                assessment
+                    .obligations
+                    .iter()
+                    .filter(|row| row.obligation.kind == "enabledness")
+                    .all(|row| row.verdict
+                        == fsl_analyze::protocol_analysis::recording::RecordingVerdict::Satisfied),
+                "{route}: metadata and equal replay are not extra forward executions"
+            );
+            let closure = assessment
+                .obligations
+                .iter()
+                .find(|row| row.obligation.kind == "closure")
+                .unwrap();
+            assert_eq!(
+                closure.verdict,
+                fsl_analyze::protocol_analysis::recording::RecordingVerdict::Violated,
+                "{route}: one complete workflow scope still lacks observed Finish"
+            );
+            assert_eq!(
+                closure.cause,
+                Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
+            );
+            assert!(closure.witness.is_empty());
+            let native = assessment.native_facts().unwrap();
+            assert!(
+                native.evidence_refusal().is_none(),
+                "{route}: {}",
+                diagnostic(native)
+            );
+            assert!(
+                native.owner_refusal().is_none(),
+                "{route}: {}",
+                diagnostic(native)
+            );
+            assert_eq!(
+                native
+                    .instance_recovery()
+                    .unwrap_or_else(|| panic!("{route}: {}", diagnostic(native)))[0]
+                    .outcome,
+                ConformanceRecoveryOutcome::Recovered
+            );
+        }
+        let compensation = replayed
+            .obligations
+            .iter()
+            .find(|row| row.obligation.kind == "compensation")
+            .unwrap();
+        assert_eq!(
+            compensation.witness,
+            [1, 5, 6],
+            "equal replay adds no logical registration or witness member: {route}"
+        );
+    });
+}
+
+#[test]
+#[trace("FR-895-AC-1", "FR-990-AC-12")]
+fn genuine_source_and_package_repeat_uses_original_maximum_for_distinct_forward_actions() {
+    use super::{with_fixture_routes_and_subject_for, FixtureModel};
+    use fsl_analyze::protocol_analysis::recording::{
+        recording_assessment_decision, RecordingCause, RecordingVerdict,
+    };
+    use serde_json::json;
+    const REPEATED: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile pp = "filament.protocol.finite-global/v1";
+model M = "test/fill";
+protocol Count using pp over (k: M::Cell) on origin {
+role w on M::Cell;
+run sequence Main {
+repeat Loop by w visible () max 2 while { true } sequence Body {
+event Work by w as (r: Boolean) { r };
+} exhausted sequence Out { }
+}
+finish Done as (d: Boolean) { d };
+}
+"#;
+    with_fixture_routes_and_subject_for(
+        REPEATED,
+        "Count",
+        FixtureModel::Fill,
+        None,
+        |route, _, _, _, _, _, subject, original| {
+            let protocol = original
+                .graph()
+                .protocol("Count")
+                .expect("authored protocol");
+            let finish = &original
+                .graph()
+                .protocol_node_keys("Count")
+                .expect("original checked identities")
+                .nodes[&protocol.finish.as_ref().unwrap().0];
+            let execution =
+                WorkflowInstanceKey::try_new("test/repeat".to_owned(), b"separate-origin".to_vec())
+                    .unwrap();
+            for count in [2usize, 3] {
+                let recording = json!({
+                    "format":"filament.protocol-recording/1", "protocol":"Count",
+                    "execution_instance":execution,
+                    "observations":(0..count).map(|_| json!({
+                        "kind":"event", "node":"Count::Main::Loop::Body::Work",
+                        "role":"w", "record":true, "keys":{}
+                    })).collect::<Vec<_>>(),
+                    "local_order":{"w":(0..count).collect::<Vec<_>>()},
+                    "correlations":[], "closure":{"state":"open","premises":[]}
+                });
+                let (assessment, _, _) = recording_assessment_decision(
+                    &subject.model.simulation.input,
+                    "Count",
+                    &serde_json::to_vec(&recording).unwrap(),
+                    None,
+                    &subject.capacities,
+                    &Default::default(),
+                    Some(&execution),
+                    None,
+                    finish,
+                )
+                .unwrap_or_else(|error| panic!("{route}, count={count}: {error}"));
+                assert!(
+                    !assessment.obligations.iter().any(|row| {
+                        row.obligation.kind == "constraint"
+                            && row.obligation.node.as_deref() == Some("Count::Main::Loop")
+                    }),
+                    "{route}: a Repeat guard is not an observation-required constraint"
+                );
+                let row = assessment
+                    .obligations
+                    .iter()
+                    .find(|row| {
+                        row.obligation.kind == "control"
+                            && row.obligation.node.as_deref() == Some("Count::Main::Loop")
+                    })
+                    .expect("actual Repeat obligation");
+                assert_eq!(
+                    row.verdict,
+                    if count == 2 {
+                        RecordingVerdict::Satisfied
+                    } else {
+                        RecordingVerdict::Violated
+                    },
+                    "{route}, count={count}"
+                );
+                assert_eq!(
+                    row.cause,
+                    (count == 3).then_some(RecordingCause::Duplicated)
+                );
+                assert_eq!(row.witness, (0..count).collect::<Vec<_>>(), "{route}");
+                let unexpected = assessment.obligations.iter().any(|row| {
+                    row.obligation.kind == "enabledness"
+                        && row.cause == Some(RecordingCause::Unexpected)
+                });
+                assert_eq!(unexpected, count == 3, "{route}, count={count}");
+            }
+        },
+    );
+}

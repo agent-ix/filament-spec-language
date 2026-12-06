@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-991: replay evidence carried by a global-conformance result.
 
+
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_eval::model_subject::ProtocolSubject;
@@ -1820,8 +1821,10 @@ pub enum ConformanceCounterexample {
     Recording {
         /// The FSpec FR-737 recording document bytes.
         recording: Vec<u8>,
-        /// Index of the first violating observation in causal order.
-        trace_position: usize,
+        /// Actual compact observation-array position, absent only for eligible closed absence.
+        trace_position: Option<usize>,
+        /// Actual checked deciding target; raw replay compares it with its own checked owner.
+        deciding_node: filament_exact::NodeKey,
     },
 }
 
@@ -2072,35 +2075,37 @@ fn replay_counterexample_in(
         ConformanceCounterexample::Recording {
             recording,
             trace_position,
+            deciding_node,
         } => {
             replay_byte_limit(recording.len(), limits, capture)
                 .map_err(ConformanceReplayRefusal::limit)?;
             let input = &subject.model.simulation.input;
-            let package = match input.source_package() {
-                Some(package) => super::recording_input::Input::Source(package),
-                None => super::recording_input::Input::Package(Box::new(input.clone())),
-            };
             let compensation_limits =
                 crate::analyze::request::RecordingCompensationLimits::default();
-            let assessment = super::recording::assess_selected_recording(
-                &package,
-                &subject.protocol,
-                recording,
-                None,
-                &subject.capacities,
-                &compensation_limits,
-                selected_execution_instance,
-                selected_workflow_bindings,
-            )
-            .map_err(ConformanceReplayRefusal::recording)?;
+            let (assessment, same_deciding_node) =
+                super::recording::assess_selected_recording_against_decision(
+                    input,
+                    &subject.protocol,
+                    recording,
+                    None,
+                    &subject.capacities,
+                    &compensation_limits,
+                    selected_execution_instance,
+                    selected_workflow_bindings,
+                    deciding_node,
+                )
+                .map_err(ConformanceReplayRefusal::recording)?;
+            let eligible_absence = assessment.absence_is_eligible();
             if assessment.global.label == "refuted"
-                && assessment.trace_position == Some(*trace_position)
+                && assessment.trace_position == *trace_position
+                && same_deciding_node
+                && (trace_position.is_some() || eligible_absence)
             {
                 Ok(ConformanceReplay::Reproduced)
             } else {
                 Ok(ConformanceReplay::ReplayParity {
                     detail: format!(
-                        "recording assessment was {} at {:?}, expected refuted at {}",
+                        "recording assessment was {} at {:?}, expected refuted at {:?} with the same checked target",
                         assessment.global.label, assessment.trace_position, trace_position
                     ),
                 })
@@ -2801,6 +2806,8 @@ mod tests {
                 },
                 trace_position: Some(3),
                 decisive_obligation: None,
+                closure_scope_complete: false,
+                decisive_finish_absence: false,
                 native: None,
                 safe_output: None,
             },

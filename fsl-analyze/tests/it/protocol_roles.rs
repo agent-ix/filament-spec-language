@@ -3032,6 +3032,11 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         &[0],
     );
     let subject = world.subject();
+    assert!(subject.model.simulation.input.source_package().is_some());
+    assert!(
+        subject.model.simulation.input.reference_budget().is_none(),
+        "raw source replay preserves its explicit legacy admission mode"
+    );
     let selected_instance =
         fsl_foundation::WorkflowInstanceKey::try_new("test-runtime".to_owned(), vec![0, 255, 128])
             .expect("original explicitly selected workflow");
@@ -3046,9 +3051,29 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
     });
     let bytes = serde_json::to_vec(&recording).expect("the valid recording bytes");
     let actual = u64::try_from(bytes.len()).expect("the fixture fits u64");
+    let checked = world
+        .checked
+        .graph()
+        .protocol("R")
+        .expect("original checked protocol");
+    let work = checked
+        .controls
+        .controls
+        .iter()
+        .find(|node| node.name == "Work")
+        .expect("authored checked Work")
+        .node;
+    let deciding_node = world
+        .checked
+        .graph()
+        .protocol_node_keys("R")
+        .expect("original checked identities")
+        .nodes[&work]
+        .clone();
     let payload = ConformanceCounterexample::Recording {
         recording: bytes,
-        trace_position: 0,
+        trace_position: Some(0),
+        deciding_node: deciding_node.clone(),
     };
     let replay = |payload: &ConformanceCounterexample, bound| {
         replay_counterexample(
@@ -3065,6 +3090,21 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         replay(&payload, actual).expect("the recording fits its exact byte length"),
         ConformanceReplay::Reproduced
     );
+    let wrong_target = ConformanceCounterexample::Recording {
+        recording: serde_json::to_vec(&recording).expect("valid original recording"),
+        trace_position: Some(0),
+        deciding_node: world
+            .checked
+            .graph()
+            .protocol_node_keys("R")
+            .expect("original checked keys")
+            .nodes[&checked.finish.as_ref().expect("declared Finish").0]
+            .clone(),
+    };
+    assert!(matches!(
+        replay(&wrong_target, actual).expect("different admitted target is parity"),
+        ConformanceReplay::ReplayParity { .. }
+    ));
     let refused = replay(&payload, actual - 1)
         .expect_err("the real recording exceeds the supplied positive bound");
     assert_eq!(
@@ -3079,7 +3119,8 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
     undeclared_role["local_order"] = serde_json::json!({"Courier": [0]});
     let malformed = ConformanceCounterexample::Recording {
         recording: serde_json::to_vec(&undeclared_role).expect("recording JSON"),
-        trace_position: 0,
+        trace_position: Some(0),
+        deciding_node: deciding_node.clone(),
     };
     let refusal = replay(&malformed, fsl_replay::DEFAULT_REPLAY_INPUT_BYTES)
         .expect_err("an unknown role remains an admission defect");
@@ -3088,6 +3129,84 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         "invalid_runtime_input/missing-name"
     );
     assert_eq!(refusal.position(), Some(0));
+}
+
+/// Raw source replay preserves legacy admission and checks the actual missing
+/// target, independently of its refuted label and absent observation position.
+#[trace("FR-991-AC-4", "FR-895-AC-60")]
+#[test]
+fn recording_replay_closed_absence_compares_its_actual_checked_target_without_native_budget() {
+    use fsl_analyze::protocol_analysis::conformance::{
+        replay_counterexample, ConformanceCounterexample, ConformanceReplay,
+    };
+    let world = World::new(
+        &unit(
+            ORIGIN,
+            "",
+            "",
+            "sequence Main { event Work by w as (worked: Boolean) { worked }; }",
+        ),
+        &["c"],
+        &[0],
+    );
+    let subject = world.subject();
+    assert!(subject.model.simulation.input.reference_budget().is_none());
+    let checked = world
+        .checked
+        .graph()
+        .protocol("R")
+        .expect("original checked protocol");
+    let keys = world
+        .checked
+        .graph()
+        .protocol_node_keys("R")
+        .expect("original checked identities");
+    let finish = keys.nodes[&checked.finish.as_ref().expect("declared Finish").0].clone();
+    let work = checked
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.name == "Work")
+        .expect("original Work")
+        .node;
+    let selected_instance =
+        fsl_foundation::WorkflowInstanceKey::try_new("test-runtime".to_owned(), vec![0, 255, 128])
+            .expect("original selected workflow");
+    let recording = serde_json::json!({
+        "format":"filament.protocol-recording/1", "protocol":"R", "execution_instance":selected_instance,
+        "observations":[{"kind":"event","node":"R::Main::Work","role":"w","record":true}],
+        "local_order":{"w":[0]}, "correlations":[],
+        "closure":{"state":"closed","premises":[{"kind":"execution","node":"R::Done"}]}
+    });
+    let replay = |recording: &Json, deciding_node| {
+        replay_counterexample(
+            &subject,
+            &ConformanceCounterexample::Recording {
+                recording: serde_json::to_vec(recording).expect("original recording"),
+                trace_position: None,
+                deciding_node,
+            },
+            None,
+            ReplayLimits::default(),
+            &Cancel::new(),
+            Some(&selected_instance),
+            None,
+        )
+    };
+    assert_eq!(
+        replay(&recording, finish.clone()).expect("eligible closed absence"),
+        ConformanceReplay::Reproduced
+    );
+    assert!(matches!(
+        replay(&recording, keys.nodes[&work].clone()).expect("different checked target"),
+        ConformanceReplay::ReplayParity { .. }
+    ));
+    let mut open = recording;
+    open["closure"] = serde_json::json!({"state":"open","premises":[]});
+    assert!(matches!(
+        replay(&open, finish).expect("open absence remains pending"),
+        ConformanceReplay::ReplayParity { .. }
+    ));
 }
 
 /// FR-217-AC-11: the FR-433 document of a native protocol deadlock refutation
