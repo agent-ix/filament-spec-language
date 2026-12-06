@@ -44,14 +44,15 @@ fn round_trips(report: &ClauseRunReport) -> Value {
     let temporal = record.temporal().expect("a temporal row");
     match &report.disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_)) => {
-            assert_eq!(temporal.verdict(), None);
+            assert!(temporal.verdict().is_none());
         }
         ClauseDisposition::Temporal(verdict) => {
-            assert_eq!(temporal.verdict().as_ref(), Some(verdict));
+            let decoded = temporal.verdict().expect("the row restores its verdict");
+            assert_temporal_metadata(&decoded, verdict);
         }
         ClauseDisposition::TemporalRefusal(refusal) => {
             assert_eq!(temporal.trace_refusal().as_ref(), Some(refusal));
-            assert_eq!(temporal.verdict(), None);
+            assert!(temporal.verdict().is_none());
         }
         ClauseDisposition::ProgressContradiction(refusal) => {
             assert_eq!(
@@ -789,10 +790,16 @@ fn with_disposition(disposition: ClauseDisposition) -> ClauseRunReport {
 #[test]
 fn finite_window_rows_round_trip_and_each_edit_refuses() {
     let pending = missing_valuation(3);
-    assert_eq!(
-        outcome(&pending),
-        &TemporalVerdict::PendingWindow { at: 0, deadline: 5 }
-    );
+    match outcome(&pending) {
+        TemporalVerdict::PendingWindow {
+            at: actual_at,
+            deadline: actual_deadline,
+        } => {
+            assert_eq!(actual_at, &(0));
+            assert_eq!(actual_deadline, &(5));
+        }
+        actual => panic!("expected PendingWindow, got {actual:?}"),
+    };
     let pending = round_trips(&pending);
     assert_eq!(
         temporal(&pending),
@@ -1153,7 +1160,12 @@ fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
     // FR-328-AC-1: a bad prefix of an infinite-trace clause with no bounded
     // operator.
     let safety = report(finite(Unit::Safety, "Safety", &[0, 1, 2]));
-    assert_eq!(outcome(&safety), &TemporalVerdict::Violated { at: 0 });
+    match outcome(&safety) {
+        TemporalVerdict::Violated { at: actual_at } => {
+            assert_eq!(actual_at, &(0));
+        }
+        actual => panic!("expected Violated, got {actual:?}"),
+    };
     let safety = round_trips(&safety);
     assert_eq!(temporal(&safety)["position"], 0);
     let counterexample = &temporal(&safety)["counterexample"];
