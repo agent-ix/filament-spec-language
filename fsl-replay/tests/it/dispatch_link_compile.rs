@@ -1656,6 +1656,10 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             revision_namespace: "commits".to_owned(),
             revision: "a1".to_owned(),
         },
+        filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "selected-observation".to_owned(),
+        },
     );
     let graph = checked.package().graph();
     let (synthesized, inc): (Vec<_>, Vec<_>) = graph
