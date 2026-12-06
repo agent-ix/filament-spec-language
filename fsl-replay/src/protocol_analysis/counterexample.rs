@@ -20,7 +20,7 @@ mod key;
 use key::KeyWire;
 
 /// The native decisive evidence of a protocol-analysis refutation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ProtocolAnalysisCounterexample {
     /// The realizability arena's refuting evidence.
     Realizability(Box<RealizabilityCounterexample>),
