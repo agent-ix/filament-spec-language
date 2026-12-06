@@ -336,6 +336,7 @@ fn compile_native_request(
 }
 
 /// Stage a public product request with only its explicitly listed dependencies.
+#[implements("FR-350-AC-26", "FR-350-AC-27", "FR-350-AC-73")]
 fn listed_request_directory(
     inputs: &Inputs<'_>,
     request_file: &InputFile,
