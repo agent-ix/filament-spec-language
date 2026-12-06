@@ -89,11 +89,19 @@ fn run(
         limits.spine.model.intake.input_bytes,
         cancel,
     )
-    .map_err(|failure| {
-        fsl_foundation::diagnostic::StageFailure::Refused(FilamentFenceCheckCause::Intake {
-            code: fsl_foundation::Code::InvalidModelBinding,
-            detail: failure.to_string(),
-        })
+    .map_err(|failure| match failure {
+        fsl_model_intake::InventoryPackageFailure::InputLimit(limit) => {
+            fsl_foundation::diagnostic::StageFailure::Limit(limit)
+        }
+        fsl_model_intake::InventoryPackageFailure::Cancelled(cause) => {
+            fsl_foundation::diagnostic::StageFailure::Cancelled(cause)
+        }
+        failure => {
+            fsl_foundation::diagnostic::StageFailure::Refused(FilamentFenceCheckCause::Intake {
+                code: fsl_foundation::Code::InvalidModelBinding,
+                detail: failure.to_string(),
+            })
+        }
     })?;
     let metadata = admitted
         .artifacts

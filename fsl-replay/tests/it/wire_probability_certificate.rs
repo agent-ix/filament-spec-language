@@ -497,7 +497,9 @@ fn wire_facade_preserves_conflicting_identity_refusal() {
     let certificate =
         fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
             .expect("the certificate document is well formed");
-    let packages = package_input([MODEL]).expect("the model package admits");
+    let packages =
+        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
+            .expect("the conflict fixture supplies its own test/timed model");
     let result = check_probability_certificate(
         wire,
         &packages,
@@ -507,12 +509,15 @@ fn wire_facade_preserves_conflicting_identity_refusal() {
         limits(),
         &cancel,
     );
-    assert!(matches!(
-        result,
-        Err(ProbabilityCertificateWireError::Check(
-            ProbabilitySourceError::Document(ProbabilityDocumentError::Graph(
-                ExactProbabilityGraphError::ConflictingIdentity
+    assert!(
+        matches!(
+            result,
+            Err(ProbabilityCertificateWireError::Check(
+                ProbabilitySourceError::Document(ProbabilityDocumentError::Graph(
+                    ExactProbabilityGraphError::ConflictingIdentity
+                ))
             ))
-        ))
-    ));
+        ),
+        "unexpected conflict result: {result:?}"
+    );
 }

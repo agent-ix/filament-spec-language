@@ -1303,6 +1303,7 @@ fn push_model_type(
 
 /// FR-710 projects shared FR-154 refusals of the newly linked non-object
 /// clauses back to their authored declaration, before publishing a document.
+#[implements("FR-710-AC-4")]
 fn validate_nonobject_links(
     tree: &Value,
     encoded: &[u8],
@@ -1331,7 +1332,7 @@ fn validate_nonobject_links(
     }
     super::parse_and_validate(encoded)
         .map(|_| ())
-        .map_err(|refusal| vec![project_link_refusal(parsed, changed[0].0.span, &refusal)])
+        .map_err(|(refusal, _)| vec![project_link_refusal(parsed, changed[0].0.span, &refusal)])
 }
 
 fn project_link_refusal(

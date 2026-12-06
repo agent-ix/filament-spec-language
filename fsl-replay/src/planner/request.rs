@@ -1037,6 +1037,7 @@ fn declare(
 }
 
 #[implements("FSpec-FR-491-AC-9")]
+#[implements("FSpec-FR-492-AC-2")]
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn admit_parsed(
@@ -1069,12 +1070,14 @@ fn admit_parsed(
     let resolved;
     let slots = match held {
         Some(scope) => {
-            resolved = resolve_held_slots(scope, slots, context)?;
+            resolved = resolve_held_slots(scope, declaration, slots, context)?;
             &resolved
         }
-        None => slots,
+        None => {
+            admit_slot_keys(declaration, slots)?;
+            slots
+        }
     };
-    admit_slot_keys(declaration, slots)?;
 
     // Step 4: which slots are filled.
     admit_fill(declaration, slots)?;
@@ -1354,26 +1357,37 @@ fn admit_limits(top: &Map<String, Value>) -> Result<Option<u64>, Fault> {
     count(require(members, "max_work", "/limits")?, "/limits/max_work").map(Some)
 }
 
+#[implements("FSpec-FR-492-AC-2")]
 fn admit_slot_keys(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), Fault> {
     for (index, (slot, derived)) in slots.iter().zip(&declaration.slots).enumerate() {
-        let pointer = format!("/slots/{index}");
-        let members = object(slot, &pointer)?;
-        let role = string(
-            require(members, "role", &pointer)?,
-            &child(&pointer, "role"),
-        )?;
-        let identity = require(members, "identity", &pointer)?;
-        let derived_identity = derived
-            .key
-            .to_wire()
-            .map_err(|_| Fault::invalid(pointer.clone()))?;
-        if role != derived.role.as_str()
-            || super::json::canonical_text(identity)
-                != super::json::canonical_text(&derived_identity)
-        {
-            return Err(Fault::invalid(pointer));
-        }
+        admit_slot_key(index, slot, derived)?;
     }
+    admit_slot_count(declaration, slots)
+}
+
+#[implements("FSpec-FR-492-AC-2")]
+fn admit_slot_key(index: usize, slot: &Value, derived: &DerivedSlot) -> Result<(), Fault> {
+    let pointer = format!("/slots/{index}");
+    let members = object(slot, &pointer)?;
+    let role = string(
+        require(members, "role", &pointer)?,
+        &child(&pointer, "role"),
+    )?;
+    let identity = require(members, "identity", &pointer)?;
+    let derived_identity = derived
+        .key
+        .to_wire()
+        .map_err(|_| Fault::invalid(pointer.clone()))?;
+    if role != derived.role.as_str()
+        || super::json::canonical_text(identity) != super::json::canonical_text(&derived_identity)
+    {
+        return Err(Fault::invalid(pointer));
+    }
+    Ok(())
+}
+
+#[implements("FSpec-FR-492-AC-2")]
+fn admit_slot_count(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), Fault> {
     match slots.len().cmp(&declaration.slots.len()) {
         std::cmp::Ordering::Less => Err(Fault::invalid(format!("/slots/{}", slots.len()))),
         std::cmp::Ordering::Greater => Err(Fault::invalid(format!(
@@ -2196,8 +2210,10 @@ fn held_scope<'a>(
 /// resolve in it.
 #[implements("FR-530-AC-8", "FR-530-AC-10")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+#[implements("FSpec-FR-492-AC-2")]
 fn resolve_held_slots(
     scope: &HeldScope<'_>,
+    declaration: &PlannerDeclaration,
     slots: &[Value],
     context: Option<&super::accounting::Context>,
 ) -> Result<Vec<Value>, RequestRefusal> {
@@ -2215,6 +2231,9 @@ fn resolve_held_slots(
             context.json(slot, "planner_held_slot")?;
         }
         let Some(derived) = scope.slots.get(at) else {
+            if let Some(derived) = declaration.slots.get(at) {
+                admit_slot_key(at, slot, derived)?;
+            }
             continue;
         };
         let expected = if derived.role == fsl_semantics::check::SlotRole::ComponentGuarantee {
@@ -2226,49 +2245,51 @@ fn resolve_held_slots(
         } else {
             None
         };
-        let Some(identity) = slot
+        if let Some(identity) = slot
             .as_object_mut()
             .filter(|slot| {
                 slot.get("role").and_then(Value::as_str)
                     == Some(SlotRole::ComponentGuarantee.as_str())
             })
             .and_then(|slot| slot.get_mut("identity"))
-        else {
-            continue;
-        };
-        let package = derived
-            .guarantee
-            .as_ref()
-            .and_then(|clause| scope.packages.of_component(&clause.component));
-        check_component_key_package(package, identity)
-            .map_err(|_| Fault::invalid(pointer.clone()))?;
-        let Some(package) = package else {
-            return Err(Fault::invalid(pointer).into());
-        };
-        if !key_holds_index_segment(identity) {
-            continue;
+        {
+            let package = derived
+                .guarantee
+                .as_ref()
+                .and_then(|clause| scope.packages.of_component(&clause.component));
+            check_component_key_package(package, identity)
+                .map_err(|_| Fault::invalid(pointer.clone()))?;
+            let Some(package) = package else {
+                return Err(Fault::invalid(pointer).into());
+            };
+            if key_holds_index_segment(identity) {
+                let graph = scope
+                    .graphs
+                    .get(package)
+                    .ok_or_else(|| Fault::invalid(pointer.clone()))?;
+                *identity = match context {
+                    Some(context) => context.component_key(
+                        graph,
+                        Some(package),
+                        identity,
+                        expected.map_or(&[], Vec::as_slice),
+                        &pointer,
+                    )?,
+                    None => component_key_structural(
+                        graph,
+                        Some(package),
+                        identity,
+                        expected.map_or(&[], Vec::as_slice),
+                    )
+                    .map_err(|_| Fault::invalid(pointer))?,
+                };
+            }
         }
-        let graph = scope
-            .graphs
-            .get(package)
-            .ok_or_else(|| Fault::invalid(pointer.clone()))?;
-        *identity = match context {
-            Some(context) => context.component_key(
-                graph,
-                Some(package),
-                identity,
-                expected.map_or(&[], Vec::as_slice),
-                &pointer,
-            )?,
-            None => component_key_structural(
-                graph,
-                Some(package),
-                identity,
-                expected.map_or(&[], Vec::as_slice),
-            )
-            .map_err(|_| Fault::invalid(pointer))?,
-        };
+        if let Some(derived) = declaration.slots.get(at) {
+            admit_slot_key(at, slot, derived)?;
+        }
     }
+    admit_slot_count(declaration, &resolved)?;
     Ok(resolved)
 }
 
@@ -3023,6 +3044,7 @@ mod held_slot_tests {
     /// FR-492 "Admission" 3: a foreign identity in an earlier slot is the
     /// first defect, ahead of a later slot's wrong identity.
     #[trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
+    #[trace("FSpec-FR-492-AC-2")]
     #[test]
     fn the_first_differing_slot_is_named() {
         let (declaration, graphs) = (declaration(), graphs());

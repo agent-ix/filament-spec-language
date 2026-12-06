@@ -1284,6 +1284,7 @@ pub enum DependencySelectionsCause {
 /// #     value_occurrences: u64::MAX,
 /// #     work_units: u64::MAX,
 /// #     result_units: u64::MAX,
+/// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
 /// let wire = ReplayRequestWire {
@@ -1320,7 +1321,7 @@ pub enum DependencySelectionsCause {
 /// #   documents: vec![],
 ///     // ...every other member names the proved package and its input.
 /// };
-/// assert!(replay(wire, ReplayLimits::default()).is_ok());
+/// assert!(replay(wire, &fsl_semantics::model::intake::ModelPackageInput::new(), ReplayLimits::default()).is_ok());
 /// ```
 ///
 /// The same request selecting `small` by its `QualifiedName` compiles and
@@ -1354,6 +1355,7 @@ pub enum DependencySelectionsCause {
 /// #     value_occurrences: u64::MAX,
 /// #     work_units: u64::MAX,
 /// #     result_units: u64::MAX,
+/// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
 /// let wire = ReplayRequestWire {
@@ -1390,7 +1392,7 @@ pub enum DependencySelectionsCause {
 /// #   documents: vec![],
 ///     // ...every other member names the proved package and its input.
 /// };
-/// assert!(replay(wire, ReplayLimits::default()).is_ok());
+/// assert!(replay(wire, &fsl_semantics::model::intake::ModelPackageInput::new(), ReplayLimits::default()).is_ok());
 /// ```
 fn replay_observed_temporal(
     request: ReplayRequest,
