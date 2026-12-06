@@ -830,6 +830,92 @@ pub struct NativeProtocolPrefixView<'p, M: MemoryModel> {
     scope: &'p NativeProtocolPrefixScope<'p>,
 }
 impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
+    /// Compare a genuine native codec value with an admitted typed value under
+    /// this original scope. Codec equality supplies no independent provenance.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn supplied_value_matches<
+        T: fsl_eval::simulation::protocol::ProtocolWireEncode + ?Sized,
+    >(
+        &self,
+        actual: &T,
+        supplied: &filament_exact::Value,
+    ) -> Result<bool, NativeProtocolPrefixRefusal> {
+        let actual = self.scope.native_wire_bytes(actual)?;
+        let supplied = self.supplied_value_bytes(supplied)?;
+        self.scope
+            .work(actual.len().min(supplied.len()).saturating_add(1))?;
+        Ok(actual == supplied)
+    }
+
+    /// Compare only an actual matched binder value. Genuine absence remains None.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn bound_supplied_value_matches(
+        &self,
+        step: usize,
+        supplied: &filament_exact::Value,
+    ) -> Result<Option<bool>, NativeProtocolPrefixRefusal> {
+        self.scope.work(1)?;
+        let Some(transition) = self.transitions.get(step) else {
+            return Ok(None);
+        };
+        let Some(actual) = self.scope.remember(self.scope.key(
+            self.system.recording_bound_record_bytes_with_budget(
+                transition,
+                self.scope.original.1,
+                &mut NativeProtocolPrefixModelBudget(self.scope),
+                self.scope.cancel,
+            ),
+        ))?
+        else {
+            return Ok(None);
+        };
+        let supplied = self.supplied_value_bytes(supplied)?;
+        self.scope
+            .work(actual.len().min(supplied.len()).saturating_add(1))?;
+        Ok(Some(actual == supplied))
+    }
+
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    fn supplied_value_bytes(
+        &self,
+        supplied: &filament_exact::Value,
+    ) -> Result<Vec<u8>, NativeProtocolPrefixRefusal> {
+        self.scope.encoded(|writer| {
+            self.scope
+                .remember(self.scope.key(self.system.model().write_value_with_budget(
+                    supplied,
+                    self.scope.original.1,
+                    &mut NativeProtocolPrefixModelBudget(self.scope),
+                    self.scope.cancel,
+                    writer,
+                )))
+                .map_err(|_| filament_canonical::Error::ReservationDenied { requested: 0 })
+        })
+    }
+
+    /// Resolve a member through this original model's admitted populations and
+    /// identities. Raw labels alone never construct a new identity.
+    #[implements("FR-895-AC-56", "FR-895-AC-57")]
+    pub fn recording_reference(
+        &self,
+        population: &str,
+        key: &str,
+        declared: &filament_exact::EffectiveId,
+    ) -> Result<Option<filament_exact::ObjectReference>, NativeProtocolPrefixRefusal> {
+        self.scope.poll()?;
+        self.scope.remember(
+            self.scope
+                .key(self.system.model().recording_reference_with_budget(
+                    population,
+                    key,
+                    declared,
+                    self.scope.original.1,
+                    &mut NativeProtocolPrefixModelBudget(self.scope),
+                    self.scope.cancel,
+                )),
+        )
+    }
+
     /// Compare an actual matched binder record through the original native
     /// typing owner. None preserves genuine absence, including unread CEnd.
     #[implements("FR-895-AC-56", "FR-895-AC-57")]
@@ -1691,7 +1777,6 @@ fn verify_native_protocol_owner<M: MemoryModel>(
 /// Admit a pre-prefix native read/retention charge on the genuine original
 /// operation. This does not select an initial state or establish provenance.
 /// The real caller locus is retained unchanged on the first unpaid charge.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn admit_native_protocol_charge<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1709,7 +1794,6 @@ pub fn admit_native_protocol_charge<M: MemoryModel>(
 /// Callers retain responsibility for using actual plain derived output owners.
 /// Numeric values use the original writer's exact integral magnitude bound
 /// through 2^53 inclusive; other numeric representations are unavailable here.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn project_native_protocol_output<
     M: MemoryModel,
     T: filament_canonical::FixedShape + ?Sized,
@@ -1740,7 +1824,6 @@ pub fn project_native_protocol_output<
 
 /// Read an original structural node definition directly from its original text.
 /// No JSON serialization, source compilation or identity authority is introduced.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn read_native_protocol_node_key<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1888,7 +1971,6 @@ pub fn admit_native_protocol_json_ownership<M: MemoryModel>(
 /// by the private original read session/completion owner. The caller retains
 /// that association proof; this function grants no native or codec authority.
 /// No system, initial state, alternate allowance or context is constructed.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn admit_recording_read_charge(
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,

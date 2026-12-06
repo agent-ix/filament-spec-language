@@ -376,6 +376,7 @@ pub(super) struct Protocol<'a> {
     pub on_each: bool,
     pub obligations: Obligations<'a>,
     pub controls: CheckedControlTree,
+    pub package_control_nodes: Option<std::collections::BTreeMap<ProtocolNodeId, ProtocolNodeId>>,
     pub roles: Vec<Role>,
     pub owners: Vec<check::CheckedOwner>,
     pub vias: Vec<check::CheckedVia>,
@@ -411,6 +412,7 @@ impl<'a> Protocol<'a> {
                 package: None,
             },
             controls: source.controls.clone(),
+            package_control_nodes: None,
             roles: source
                 .roles
                 .iter()
@@ -964,6 +966,7 @@ impl<'a> Protocol<'a> {
                 name: name.to_owned(),
                 on_each: program.recording_on_each(),
                 controls: CheckedControlTree { controls },
+                package_control_nodes: Some(ids),
                 roles: program
                     .roles
                     .iter()
@@ -1088,16 +1091,29 @@ fn member<'a>(
     })
 }
 
-pub(super) enum Input<'a> {
+pub(super) enum Input<'a, 'input> {
     Source(&'a fsl_package::CheckedPackage),
     Package(Box<ModelCheckInput<'a>>),
+    PackageBorrowed(&'input ModelCheckInput<'a>),
 }
 
-impl Input<'_> {
+impl<'a> Input<'a, '_> {
     pub fn types(&self) -> &filament_semantic_value::declaration::TypeEnvironment {
         match self {
             Self::Source(package) => package.graph().scope().types(),
             Self::Package(input) => input.types,
+            Self::PackageBorrowed(input) => input.types,
+        }
+    }
+}
+
+impl<'a> Input<'a, '_> {
+    /// The same original evaluator and admitted package tables, without cloning vectors.
+    pub fn package_input(&self) -> Option<&ModelCheckInput<'a>> {
+        match self {
+            Self::Source(_) => None,
+            Self::Package(input) => Some(input),
+            Self::PackageBorrowed(input) => Some(input),
         }
     }
 }

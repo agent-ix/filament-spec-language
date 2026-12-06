@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine compiler/package inputs for origin recording lifecycle fixtures.
 
+mod lifecycle;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -71,7 +73,7 @@ fn original_controls() -> (ReferenceBudget, Cancel) {
     )
 }
 
-fn with_fixture_routes(
+pub(super) fn with_fixture_routes(
     inspect: impl Fn(&str, &Workspace, &ProtocolSystem<'_, Sc>, &ReferenceBudget, &Cancel, &NodeKey),
 ) {
     let ws = Workspace::new("recording-origin-handoff");
@@ -289,13 +291,21 @@ fn origin_compensation_path_is_enumerated_on_source_and_package() {
 }
 
 #[derive(Clone, Copy)]
-enum FinalCheckpoint {
+pub(super) enum FinalCheckpoint {
     Activated,
     Recovered,
     Unrecovered,
 }
 
 impl FinalCheckpoint {
+    fn summary(self) -> &'static str {
+        match self {
+            Self::Activated => "pending",
+            Self::Recovered => "recovered",
+            Self::Unrecovered => "unrecovered",
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Activated => "activated-live",
@@ -379,15 +389,13 @@ fn copy_inputs(from: &Path, to: &Path) {
     }
 }
 
-fn export_checkpoint(
-    route: &str,
-    ws: &Workspace,
+pub(super) fn authored_checkpoint(
     system: &ProtocolSystem<'_, Sc>,
     budget: &ReferenceBudget,
     cancel: &Cancel,
     definition: &NodeKey,
     final_checkpoint: FinalCheckpoint,
-) {
+) -> Value {
     let (selector, mut state) = system
         .initial_iter()
         .enumerate()
@@ -530,11 +538,7 @@ fn export_checkpoint(
         FinalCheckpoint::Recovered => Status::Recovered,
         FinalCheckpoint::Unrecovered => Status::Unrecovered,
     };
-    let expected_summary = match final_checkpoint {
-        FinalCheckpoint::Activated => "pending",
-        FinalCheckpoint::Recovered => "recovered",
-        FinalCheckpoint::Unrecovered => "unrecovered",
-    };
+    let expected_summary = final_checkpoint.summary();
     let definition = fsl_replay::with_native_protocol_prefix(
         system,
         budget,
@@ -584,13 +588,26 @@ fn export_checkpoint(
 
     let n = observations.len();
     let l = prefix.len();
-    let recording = json!({"format": "filament.protocol-recording/1", "protocol": "Pay",
+    json!({"format": "filament.protocol-recording/1", "protocol": "Pay",
         "identity": {"authority": "test", "identity": "recording"},
         "execution_instance": {"authority": "test/workflow", "kind": "workflow-instance", "identity": EXECUTION_INSTANCE},
         "observations": observations, "local_order": {"w": (0..n).collect::<Vec<_>>()},
         "correlations": [], "closure": {"state": "open", "premises": []},
         "lifecycle": {"initial_state": selector, "prefix": prefix, "bindings": bindings,
-            "horizon": {"observations": n, "checkpoint": l}}});
+            "horizon": {"observations": n, "checkpoint": l}}})
+}
+
+fn export_checkpoint(
+    route: &str,
+    ws: &Workspace,
+    system: &ProtocolSystem<'_, Sc>,
+    budget: &ReferenceBudget,
+    cancel: &Cancel,
+    definition: &NodeKey,
+    final_checkpoint: FinalCheckpoint,
+) {
+    let recording = authored_checkpoint(system, budget, cancel, definition, final_checkpoint);
+    let expected_summary = final_checkpoint.summary();
     let destination = Path::new("/tmp/qsl4282-genuine-fixtures")
         .join(final_checkpoint.name())
         .join(route);

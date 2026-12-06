@@ -1474,3 +1474,190 @@ fn native_prefix_recording_read_clone_preserves_owned_numeric_families_and_contr
         ))
     ));
 }
+
+#[test]
+#[trace("FR-895-AC-56", "FR-895-AC-57")]
+fn native_prefix_supplied_value_bridge_compares_typed_native_records() {
+    let body = pay_by_role("scope").replace(
+        "effect Paid of Main::C",
+        "event Numeric by w as (number: M::Level) { number = 2 }; effect Paid of Main::C",
+    );
+    let world = World::new(&body, &["c"], &[0]);
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let (raw, _) = raw_path_to_business_effect(&system);
+    let steps = raw.iter().map(read).collect::<Vec<_>>();
+    with_native_protocol_prefix(&system, &allowance, 0, &steps, &cancel, |prefix| {
+        let index = (0..prefix.len())
+            .find(|&index| {
+                prefix
+                    .transition(index)
+                    .is_some_and(|transition| transition.node() == Some("Main/Numeric"))
+            })
+            .expect("authored numeric event");
+        let actual = prefix
+            .transition(index)
+            .expect("matched event")
+            .record_encoding()
+            .expect("genuine retained record");
+        let two = filament_exact::Value::Integer(filament_exact::Integer::from(2_i64));
+        let three = filament_exact::Value::Integer(filament_exact::Integer::from(3_i64));
+        assert!(prefix
+            .supplied_value_matches(actual, &two)
+            .expect("same typed integer"));
+        assert!(!prefix
+            .supplied_value_matches(actual, &three)
+            .expect("different mathematical value"));
+        assert!(!prefix
+            .supplied_value_matches(actual, &filament_exact::Value::Boolean(true))
+            .expect("typed distinction"));
+        assert_eq!(
+            prefix
+                .bound_supplied_value_matches(index, &two)
+                .expect("actual original binder"),
+            Some(true)
+        );
+        assert_eq!(
+            prefix
+                .bound_supplied_value_matches(index, &three)
+                .expect("different binder value"),
+            Some(false)
+        );
+        assert_eq!(
+            prefix
+                .bound_supplied_value_matches(prefix.len(), &two)
+                .expect("no invented binder"),
+            None
+        );
+    })
+    .expect("original typed bridge");
+}
+
+#[test]
+#[trace("FR-895-AC-56", "FR-895-AC-57")]
+fn native_prefix_supplied_value_reference_resolves_authentic_members_and_rejects_spoofs() {
+    let world = world();
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let model = system.model().reference_model();
+    let declared = model
+        .type_identity(&crate::fill::key("Cell"))
+        .expect("original Cell");
+    let unrelated = model
+        .type_identity(&crate::fill::key("Idle"))
+        .expect("original unrelated Idle universe");
+    let expected = model
+        .object_reference(&crate::fill::key("Cell"), "c")
+        .expect("original authored member oracle");
+    with_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
+        assert_eq!(
+            prefix
+                .recording_reference("ix://test/fill/cells", "c", &declared)
+                .expect("original membership"),
+            Some(expected)
+        );
+        for (population, key, object_type) in [
+            ("cells", "c", &declared),
+            ("ix://foreign/cells", "c", &declared),
+            ("ix://test/fill/cells", "foreign", &declared),
+            ("ix://test/fill/cells", "c", &unrelated),
+            ("ix://test/fill/idles", "c", &declared),
+        ] {
+            assert_eq!(
+                prefix
+                    .recording_reference(population, key, object_type)
+                    .expect("typed nonmembership"),
+                None
+            );
+        }
+    })
+    .expect("authentic model resolver");
+}
+
+#[test]
+#[trace("FR-895-AC-56", "FR-895-AC-57", "FR-895-AC-58")]
+fn native_prefix_supplied_value_bridge_keeps_original_work_storage_and_cancel() {
+    let world = world();
+    for reference in [false, true] {
+        for stop in 0..4 {
+            let allowance = budget(WORK, STORAGE);
+            let cancel = Cancel::new();
+            let system = original(&world, Some(&allowance), Some(&cancel));
+            let declared = system
+                .model()
+                .reference_model()
+                .type_identity(&crate::fill::key("Cell"))
+                .expect("original type");
+            let result =
+                with_native_protocol_prefix(&system, &allowance, 0, &[], &cancel, |prefix| {
+                    if stop < 2 {
+                        let mut ledger = allowance.0.lock().expect("released original ledger");
+                        let consumed = ledger.consumed();
+                        let (kind, remaining) = if stop == 0 {
+                            (NativeJoinChargeKind::Work, WORK - consumed.work)
+                        } else {
+                            (NativeJoinChargeKind::Storage, STORAGE - consumed.storage)
+                        };
+                        ledger
+                            .accounted_charge(
+                                kind,
+                                u128::from(remaining),
+                                NativeJoinLocus {
+                                    source: NativeJoinLocusSource::AdapterRow(4),
+                                    form: "actual-supplied-value-callback-spend",
+                                },
+                            )
+                            .expect("spend actual remaining allowance");
+                    } else {
+                        cancel.cancel(if stop == 2 {
+                            CancelCause::Requested
+                        } else {
+                            CancelCause::Deadline
+                        });
+                    }
+                    if reference {
+                        assert!(prefix
+                            .recording_reference("ix://test/fill/cells", "c", &declared)
+                            .is_err());
+                    } else {
+                        // NodeKey supplies an original funded native Encode owner;
+                        // denial must happen before constructing supplied Value bytes.
+                        let node = world
+                            .checked
+                            .graph()
+                            .protocol_node_keys("R")
+                            .expect("original keys")
+                            .nodes
+                            .values()
+                            .next()
+                            .expect("held original node");
+                        assert!(prefix
+                            .supplied_value_matches(node, &filament_exact::Value::Boolean(true))
+                            .is_err());
+                    }
+                });
+            match stop {
+                0 => assert!(
+                    matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == NativeJoinChargeKind::Work)
+                ),
+                1 => assert!(
+                    matches!(result, Err(NativeProtocolPrefixRefusal::Budget { denied, .. }) if denied.kind == NativeJoinChargeKind::Storage)
+                ),
+                2 => assert!(matches!(
+                    result,
+                    Err(NativeProtocolPrefixRefusal::Cancelled(
+                        CancelCause::Requested
+                    ))
+                )),
+                _ => assert!(matches!(
+                    result,
+                    Err(NativeProtocolPrefixRefusal::Cancelled(
+                        CancelCause::Deadline
+                    ))
+                )),
+            }
+        }
+    }
+}
