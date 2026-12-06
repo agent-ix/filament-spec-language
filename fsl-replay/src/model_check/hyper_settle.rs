@@ -171,6 +171,7 @@ pub enum HyperSettleRefusal {
 
 impl HyperSettleRefusal {
     /// The original physical request retained before hyper verdict reduction.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn allocation_requested(&self) -> Option<usize> {
         match self {
             Self::Settlement(error) => error.native_allocation_requested(),

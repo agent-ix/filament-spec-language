@@ -499,6 +499,7 @@ impl Certified<'_, '_> {
 
 /// The row of a replay `result`: `reproduced`'s when it reproduced the
 /// evidence.
+#[implements("FSpec-FR-331-AC-87")]
 fn replayed(
     result: Result<GraphReplayResult, ReplayRefusal>,
     reproduced: impl FnOnce() -> Row,
