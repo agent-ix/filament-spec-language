@@ -1231,8 +1231,8 @@ mod checked {
         ))
         .unwrap();
         let only = |result: Result<CheckedPackage, Vec<SemanticCheckRefusal>>| match result {
-            Err(refusals) => match refusals.as_slice() {
-                [refusal] => refusal.cause.as_ref().clone(),
+            Err(mut refusals) => match refusals.len() {
+                1 => *refusals.remove(0).cause,
                 other => panic!("one refusal, not {other:?}"),
             },
             Ok(_) => panic!("a refusal, not an admitted package"),
