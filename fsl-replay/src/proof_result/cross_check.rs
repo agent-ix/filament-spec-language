@@ -287,7 +287,7 @@ impl TerminalRecord {
             }
         };
         if matches!(
-            &self.value,
+            self.value.native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
         ) {
             if check.verdict != CrossCheckVerdict::Proved {
@@ -295,7 +295,8 @@ impl TerminalRecord {
             }
             return Ok(self);
         }
-        let primary = match &self.value {
+        let primary = match self.value.native_value() {
+            TerminalValue::Shared(_) => unreachable!("native_value resolves shared storage"),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. },
                 certification: Certification::Certified | Certification::Uncertified,
@@ -328,7 +329,7 @@ impl TerminalRecord {
             }
         };
         let certified = matches!(
-            self.value,
+            self.value.native_value(),
             TerminalValue::Proved {
                 certification: Certification::Certified,
                 ..
@@ -378,6 +379,115 @@ impl TerminalRecord {
                 tool.len()
             }
             None => 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod shared_value_tests {
+    use super::*;
+    use crate::proof_result::SharedCertificateLocus;
+    use crate::{CertificateLocus, CertificateRule, QueryPart, Verdict};
+    use filament_semantic_value::catalog::Category;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[trace("FR-290-AC-16", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn shared_replay_parity_keeps_its_native_source_beside_every_verdict() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 64,
+            output_bytes: 65_536,
+        });
+        owner.admit_work(3).unwrap();
+        for verdict in [
+            CrossCheckVerdict::Proved,
+            CrossCheckVerdict::Refuted,
+            CrossCheckVerdict::Inconclusive,
+        ] {
+            let native = TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
+                crate::DisagreementCause::NoValue {
+                    proved: Verdict::from_category(Category::Violation),
+                    replayed: Verdict::from_category(Category::Inconclusive),
+                },
+            ));
+            let (original, value) = native.try_split_for_retention(&mut owner).unwrap();
+            let TerminalValue::Shared(original) = original else {
+                panic!("the fixture must exercise admitted shared native storage");
+            };
+            let prefix = (owner.work_units(), owner.output_bytes());
+            let record =
+                TerminalRecord::with_backend(RequestIndex::new(7), BackendId::new("cvc5"), value)
+                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                        tool: "z3".into(),
+                        verdict,
+                    }))
+                    .unwrap();
+            let TerminalValue::Shared(actual) = &record.value else {
+                panic!("replay parity must keep the original retained storage");
+            };
+            assert!(Arc::ptr_eq(actual, &original));
+            assert!(std::ptr::eq(record.value(), original.native_value()));
+            assert!(matches!(
+                record.value(),
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+            ));
+            assert_eq!(record.request_index(), RequestIndex::new(7));
+            assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
+            assert!(record.cross_check().is_none());
+            assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
+        }
+    }
+
+    #[trace("FR-290-AC-16", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn shared_certificate_rejection_keeps_its_native_table_row() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 64,
+            output_bytes: 65_536,
+        });
+        owner.admit_work(3).unwrap();
+        for verdict in [
+            CrossCheckVerdict::Proved,
+            CrossCheckVerdict::Refuted,
+            CrossCheckVerdict::Inconclusive,
+        ] {
+            let at = SharedCertificateLocus::try_new(
+                CertificateLocus::Query {
+                    part: QueryPart::Unrolling,
+                },
+                &mut owner,
+            )
+            .unwrap();
+            let native = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                rule: CertificateRule::ShapeMismatch,
+                at,
+            });
+            let (original, value) = native.try_split_for_retention(&mut owner).unwrap();
+            let TerminalValue::Shared(original) = original else {
+                panic!("the fixture must exercise admitted shared native storage");
+            };
+            let prefix = (owner.work_units(), owner.output_bytes());
+            let record =
+                TerminalRecord::with_backend(RequestIndex::new(9), BackendId::new("cvc5"), value)
+                    .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                        tool: "z3".into(),
+                        verdict,
+                    }))
+                    .unwrap();
+            let TerminalValue::Shared(actual) = &record.value else {
+                panic!("certificate rejection must keep the original retained storage");
+            };
+            assert!(Arc::ptr_eq(actual, &original));
+            assert!(std::ptr::eq(record.value(), original.native_value()));
+            assert_eq!(record.request_index(), RequestIndex::new(9));
+            assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
+            assert_eq!(
+                record.cross_check().map(|check| check.verdict),
+                (verdict != CrossCheckVerdict::Proved).then_some(verdict)
+            );
+            assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
         }
     }
 }
