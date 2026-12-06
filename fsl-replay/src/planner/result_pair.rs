@@ -298,27 +298,38 @@ fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResu
             }));
         }
     }
-    let certification_is_valid = result
-        .get("certification")
-        .is_none_or(|certification| {
-            matches!(
-                certification.as_str(),
-                Some("certified" | "uncertified" | "trusted")
-            )
-        });
+    let certification_is_valid = result.get("certification").is_none_or(|certification| {
+        matches!(
+            certification.as_str(),
+            Some("certified" | "uncertified" | "trusted")
+        )
+    });
     if !certification_is_valid {
         return Err(PlannerResultPairError::Invalid("/result/certification"));
+    }
+    if let Some(cause) = result.get("cause") {
+        if !has_nonempty_tag(cause) || !validate_cause_shape(cause) {
+            return Err(PlannerResultPairError::Invalid("/result/cause"));
+        }
+    }
+    if let Some(diagnostic) = result.get("diagnostic") {
+        if !has_nonempty_tag(diagnostic) || !diagnostic.is_object() {
+            return Err(PlannerResultPairError::Invalid("/result/diagnostic"));
+        }
+    }
+    if value == "refuted" {
+        validate_mismatch(
+            result
+                .get("mismatch")
+                .ok_or(PlannerResultPairError::Invalid("/result/mismatch"))?,
+        )?;
     }
     if value != "proved" && (has("certification") || has("conclusion")) {
         return Err(PlannerResultPairError::Invalid("/result"));
     }
     let valid = match value {
         "proved" => !has("cause") && !has("diagnostic") && !has("mismatch"),
-        "refuted" => {
-            has("mismatch")
-                && !has("cause")
-                && !has("diagnostic")
-        }
+        "refuted" => has("mismatch") && !has("cause") && !has("diagnostic"),
         "incomplete" => has("cause") && !has("diagnostic") && !has("mismatch"),
         "unsupported" => (has("cause") ^ has("diagnostic")) && !has("mismatch"),
         "inconclusive" => has("cause") && !has("diagnostic") && !has("mismatch"),
@@ -326,6 +337,69 @@ fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResu
     };
     if !valid {
         return Err(PlannerResultPairError::Invalid("/result"));
+    }
+    Ok(())
+}
+
+fn has_nonempty_tag(value: &Value) -> bool {
+    ["type", "code"].iter().any(|member| {
+        value
+            .get(*member)
+            .and_then(Value::as_str)
+            .is_some_and(|tag| !tag.is_empty())
+    })
+}
+
+fn validate_cause_shape(cause: &Value) -> bool {
+    let Some(cause_type) = cause.get("type").and_then(Value::as_str) else {
+        return false;
+    };
+    match cause_type {
+        "limit-reached" => {
+            cause.get("limit").and_then(Value::as_str).is_some()
+                && cause.get("value").and_then(Value::as_u64).is_some()
+                && cause.get("setting").and_then(Value::as_str).is_some()
+        }
+        "premise-unproved" => {
+            cause.get("premise").and_then(Value::as_u64).is_some()
+                && cause.get("result").and_then(Value::as_str).is_some()
+        }
+        "transfer-not-preserving" => cause
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|reason| !reason.is_empty()),
+        "proof-not-certified" => cause
+            .get("certification")
+            .and_then(Value::as_str)
+            .is_some_and(|certification| {
+                matches!(certification, "certified" | "uncertified" | "trusted")
+            }),
+        _ => true,
+    }
+}
+
+#[implements("FR-530-AC-16")]
+fn validate_mismatch(mismatch: &Value) -> Result<(), PlannerResultPairError> {
+    let mismatch = object(mismatch, "/result/mismatch")?;
+    exact_members(
+        mismatch,
+        &["component", "interface", "premise", "reason"],
+        "/result/mismatch",
+    )?;
+    if !mismatch
+        .get("component")
+        .and_then(Value::as_str)
+        .is_some_and(|component| !component.is_empty())
+        || !mismatch.get("interface").is_some_and(|interface| {
+            fsl_foundation::node_wire::node_key_from_json(interface).is_ok()
+        })
+        || !mismatch.get("premise").is_some_and(Value::is_u64)
+        || !matches!(
+            mismatch.get("reason").and_then(Value::as_str),
+            Some("absent" | "weaker")
+        )
+    {
+        return Err(PlannerResultPairError::Invalid("/result/mismatch"));
     }
     Ok(())
 }
@@ -352,6 +426,13 @@ fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), Plann
         .and_then(Value::as_array)
         .ok_or(PlannerResultPairError::Invalid("/request/slots"))?;
     let mut seen_result_slots = BTreeSet::new();
+    let emitted_slots = result
+        .get("slots")
+        .and_then(Value::as_array)
+        .ok_or(PlannerResultPairError::Invalid("/result/slots"))?
+        .iter()
+        .filter_map(|entry| entry.get("slot").and_then(Value::as_u64))
+        .collect::<BTreeSet<_>>();
     for entry in result_entries {
         let pointer = "/result/discharge/discharges";
         let entry = object(entry, pointer)?;
@@ -359,7 +440,7 @@ fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), Plann
             .get("slot")
             .and_then(Value::as_u64)
             .ok_or(PlannerResultPairError::Invalid(pointer))?;
-        if !seen_result_slots.insert(slot) {
+        if !seen_result_slots.insert(slot) || !emitted_slots.contains(&slot) {
             return Err(PlannerResultPairError::Invalid(pointer));
         }
         let Some(by) = entry.get("by") else {

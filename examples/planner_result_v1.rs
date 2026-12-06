@@ -425,6 +425,46 @@ pub fn produce_unsupported() -> Result<Value, Box<dyn std::error::Error>> {
     Ok(pair.to_wire())
 }
 
+/// Emit a genuine work-limited result with a nonempty visited-slot prefix.
+pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>> {
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let original: Value = serde_json::from_slice(&request_bytes)?;
+    let request_slot_count = original["slots"]
+        .as_array()
+        .map(Vec::len)
+        .ok_or("planner request has no slots array")?;
+    for max_work in 1..=64 {
+        let mut request = original.clone();
+        request["limits"] = json!({"max_work": max_work});
+        let request_bytes = serde_json::to_vec(&request)?;
+        let Ok(pair) = PlannerResultPair::settle_pair(
+            &package,
+            &dependencies,
+            &request_bytes,
+            &ReadLimits::default(),
+            Budget::default(),
+            CertificationPolicy::AdmitAny,
+        ) else {
+            continue;
+        };
+        let document = pair.to_wire();
+        let slots = document["result"]["slots"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or_default();
+        let has_discharge_rows = document["result"]["discharge"]["discharges"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty());
+        if document["result"]["value"] == "incomplete"
+            && slots < request_slot_count
+            && has_discharge_rows
+        {
+            return Ok(document);
+        }
+    }
+    Err("no work limit produced a nonempty incomplete prefix with discharges".into())
+}
+
 /// Emit a refuted composition with its real interface counterexample and an
 /// independently settled FR-492 result for preservation assertions.
 pub fn produce_refuted_with_reference() -> Result<(Value, Value), Box<dyn std::error::Error>> {

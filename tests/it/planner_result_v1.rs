@@ -97,27 +97,69 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     refuted_without_mismatch["result"]["value"] = json!("refuted");
     refuted_without_mismatch["result"]["basis"] = json!("decisive-counterexample");
     assert!(PlannerResultPair::read(refuted_without_mismatch).is_err());
+
+    let (mut empty_mismatch, _) = runtime_example::produce_refuted_with_reference()
+        .expect("the producer emits a real refutation");
+    empty_mismatch["result"]["mismatch"] = json!({});
+    assert!(PlannerResultPair::read(empty_mismatch).is_err());
+
+    let mut untyped_cause = pair_document();
+    untyped_cause["result"]["value"] = json!("incomplete");
+    untyped_cause["result"]["basis"] = json!("unavailable");
+    untyped_cause["result"]["cause"] = json!({});
+    assert!(PlannerResultPair::read(untyped_cause).is_err());
+    let mut incomplete_limit_without_fields = pair_document();
+    incomplete_limit_without_fields["result"]["value"] = json!("incomplete");
+    incomplete_limit_without_fields["result"]["basis"] = json!("unavailable");
+    incomplete_limit_without_fields["result"]["cause"] = json!({"type": "limit-reached"});
+    assert!(PlannerResultPair::read(incomplete_limit_without_fields).is_err());
 }
 
 #[trace("FR-530-AC-16", "FR-530-AC-18")]
 #[test]
 fn incomplete_result_slots_may_be_a_contiguous_visited_prefix() {
-    let mut prefix = pair_document();
-    prefix["result"]["value"] = json!("incomplete");
-    prefix["result"]["basis"] = json!("unavailable");
-    prefix["result"]["cause"] = json!({
-        "type": "limit-reached",
-        "limit": "max_work",
-        "value": 0,
-        "setting": "planner.max_work"
-    });
-    prefix["result"]["slots"] = json!([]);
-    assert!(PlannerResultPair::read(prefix.clone()).is_ok());
+    let prefix = runtime_example::produce_work_limited_prefix()
+        .expect("a real planner work limit emits an incomplete prefix");
+    let pair = PlannerResultPair::read(prefix.clone()).expect("the genuine prefix is valid");
+    assert_eq!(pair.result()["value"], "incomplete");
+    assert!(pair.result().get("certification").is_none());
+    let visited = pair.result()["slots"]
+        .as_array()
+        .expect("result slots")
+        .len();
+    let requested = pair.request()["slots"]
+        .as_array()
+        .expect("request slots")
+        .len();
+    assert!(visited > 0 && visited < requested);
+    let rows = pair.result()["discharge"]["discharges"]
+        .as_array()
+        .expect("work-limited discharge rows");
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row["slot"]
+        .as_u64()
+        .is_some_and(|slot| slot < visited as u64)));
+    runtime_example::validate_pair(prefix.clone())
+        .expect("the current request admits its matching work-limited result");
 
-    prefix["result"]["slots"] = json!([{"slot": 0, "value": "proved"}]);
-    assert!(PlannerResultPair::read(prefix.clone()).is_ok());
-    prefix["result"]["slots"] = json!([{"slot": 1, "value": "proved"}]);
-    assert!(PlannerResultPair::read(prefix).is_err());
+    let full = pair_document();
+    let unvisited = full["result"]["discharge"]["discharges"]
+        .as_array()
+        .expect("complete result discharge rows")
+        .iter()
+        .find(|row| {
+            row["slot"]
+                .as_u64()
+                .is_some_and(|slot| slot >= visited as u64)
+        })
+        .expect("the complete result has a discharge after the visited prefix")
+        .clone();
+    let mut contradictory = prefix;
+    contradictory["result"]["discharge"]["discharges"]
+        .as_array_mut()
+        .expect("discharge rows")
+        .push(unvisited);
+    assert!(PlannerResultPair::read(contradictory).is_err());
 }
 
 #[trace("FR-530-AC-16")]
