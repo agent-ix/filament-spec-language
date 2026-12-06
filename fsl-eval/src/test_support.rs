@@ -18,3 +18,20 @@ pub(crate) const fn scalar_limits() -> ScalarLimits {
         projection_bytes: 67_108_864,
     }
 }
+
+/// Count physical allocation/reallocation requests through the installed failure allocator.
+/// The observer owns no allocator and leaves failure injection unchanged.
+pub(crate) fn count_allocations(run: impl FnOnce()) -> u64 {
+    struct Scope;
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            let _ = fsv_failing_allocator::end_counting();
+        }
+    }
+    fsv_failing_allocator::begin_counting();
+    let scope = Scope;
+    run();
+    let count = fsv_failing_allocator::end_counting();
+    drop(scope);
+    u64::try_from(count).expect("physical allocation request count fits u64")
+}

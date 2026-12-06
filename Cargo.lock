@@ -1395,7 +1395,6 @@ dependencies = [
 name = "fsl-eval"
 version = "0.1.0"
 dependencies = [
- "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-eval",
@@ -1542,7 +1541,6 @@ dependencies = [
  "filament-checked",
  "filament-exact",
  "filament-semantic-value",
- "filament-specification-qualification",
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",
