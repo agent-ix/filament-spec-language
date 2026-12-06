@@ -846,6 +846,7 @@ impl ItemAccounting {
         Self::from_admitted_terminal(record)
     }
 
+    #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub(super) fn admit_warning_views(
         record: &crate::TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -867,6 +868,7 @@ impl ItemAccounting {
         Ok(())
     }
 
+    #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
     fn from_admitted_terminal(record: &crate::TerminalRecord) -> Result<Self, AccountingError> {
         let settlement = if record.settled_by_disposition() {
             AccountingSettlement::Disposition
@@ -1060,6 +1062,7 @@ impl OutcomeAccounting {
         }
     }
 
+    #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub(super) fn from_admitted_terminal(record: &crate::TerminalRecord) -> Self {
         Self {
             core: ItemAccounting::from_admitted_terminal(record).map(Some),
