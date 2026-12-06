@@ -6,17 +6,19 @@ use ix_trace_rs::trace;
 #[test]
 #[trace("NFR-141-AC-27")]
 fn recursive_depth_failure_is_isolated_in_a_child_process() {
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    // Capture the expected child overflow so it cannot look like a failure of
+    // the parent integration-test process in its stderr.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--ignored",
             "--exact",
             "hybrid_class_recursion::recursive_depth_failure_child_mode",
             "--nocapture",
         ])
-        .status()
+        .output()
         .expect("test binary starts as an isolated child");
     assert!(
-        !status.success(),
+        !output.status.success(),
         "the old recursive walk unexpectedly survived"
     );
 }
