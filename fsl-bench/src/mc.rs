@@ -1191,7 +1191,24 @@ mod tests {
         let exact = check_item_with_options(&world, item, None, None).expect("exact run");
         let spilled = check_item_with_options(&world, item, None, Some(1024)).expect("spill run");
 
-        assert_eq!(spilled, exact);
+        match (&spilled, &exact) {
+            (
+                ModelCheckOutcome::Holds {
+                    certificate: actual_certificate,
+                    stats: actual_stats,
+                },
+                ModelCheckOutcome::Holds {
+                    certificate: expected_certificate,
+                    stats: expected_stats,
+                },
+            ) => {
+                assert_eq!(actual_certificate, expected_certificate);
+                assert_eq!(actual_stats, expected_stats);
+            }
+            _ => panic!(
+                "both exhaustive runs must retain their complete closure certificate and counts"
+            ),
+        }
     }
 
     #[test]
