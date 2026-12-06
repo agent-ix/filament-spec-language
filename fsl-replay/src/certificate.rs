@@ -139,7 +139,7 @@ pub enum CertificateRule {
 /// `u64` index string. A zone node, edge or component locus writes its index
 /// as an integer, FR-331's `Count`.
 #[non_exhaustive]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum CertificateLocus {
     /// The complete canonical hyper product key, including its witness set.
     HyperProductState(StateKey),
