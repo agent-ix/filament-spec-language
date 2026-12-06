@@ -2065,6 +2065,22 @@ impl TerminalValue {
         }
     }
 
+    /// Borrow the original proof basis through storage-only sharing.
+    pub fn proof_basis(&self) -> Option<&ProofBasis> {
+        match self.native_value() {
+            Self::Proved { basis, .. } => Some(basis),
+            _ => None,
+        }
+    }
+
+    /// Read the original proof certification through storage-only sharing.
+    pub fn certification(&self) -> Option<Certification> {
+        match self.native_value() {
+            Self::Proved { certification, .. } => Some(*certification),
+            _ => None,
+        }
+    }
+
     /// ADR-013 C-09's replay-refusal row, for a refusal of a counterexample's
     /// E9 replay (a refusal after a backend run): `Inconclusive` with
     /// `ReplayRefused` carrying the refusal's code, or [`Self::Failed`] when
@@ -3314,7 +3330,7 @@ impl TerminalRecord {
         // diagnostic gets the generic capability diagnostic, never a record
         // with neither `cause` nor `diagnostic`.
         let disposed = matches!(
-            value,
+            value.native_value(),
             TerminalValue::Unsupported(UnavailabilityCause::Disposition)
         );
         Self {

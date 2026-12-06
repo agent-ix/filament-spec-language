@@ -512,4 +512,97 @@ mod tests {
             TerminalValue::Shared(_)
         ));
     }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87", "FR-069-AC-1")]
+    fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
+        use crate::{
+            BackendId, Certification, OutcomeAxes, OutcomeItem, RequestIndex, TerminalRecord,
+            TerminalRecordRefusal,
+        };
+        // Public storage may wrap a scalar even though the splitting policy
+        // keeps it inline. Admit those fixture sources on the same real owner
+        // so normalization is tested independently of that optimization.
+        fn retained(value: TerminalValue, output: &mut OutputAdmission) -> TerminalValue {
+            output
+                .admit_output_materialization(TerminalValue::retention_bytes())
+                .expect("fixture source storage is admitted");
+            TerminalValue::Shared(Arc::new(value))
+        }
+        let mut output = owner(65536);
+        let proof = retained(
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Certified,
+            },
+            &mut output,
+        );
+        assert!(matches!(proof.proof_basis(), Some(ProofBasis::Exhaustive)));
+        assert_eq!(proof.certification(), Some(Certification::Certified));
+        assert_eq!(
+            proof.category(),
+            filament_semantic_value::catalog::Category::Success
+        );
+        assert_eq!(crate::ItemLabel::of(&proof), crate::ItemLabel::Proved);
+        assert_eq!(
+            OutcomeAxes::of_record(&proof, false),
+            OutcomeAxes::of_record(proof.native_value(), false)
+        );
+        let source = TerminalRecord::from_value(RequestIndex::new(0), proof);
+        let wire = OutcomeItem::wire_from_terminal_using(&source, &mut output)
+            .expect("original proof wire");
+        assert_eq!(wire["result"], "proved");
+        assert_eq!(wire["certification"], "certified");
+
+        let record = TerminalRecord::with_backend(
+            RequestIndex::new(1),
+            BackendId::new("backend"),
+            retained(
+                TerminalValue::Unsupported(UnavailabilityCause::Disposition),
+                &mut output,
+            ),
+        );
+        assert!(record.disposed);
+        assert!(
+            record.diagnostic().is_some(),
+            "shared disposition keeps its required diagnostic"
+        );
+        assert!(record.disposition_detail.is_some());
+
+        let refuted = retained(TerminalValue::Refuted, &mut output);
+        assert!(matches!(
+            TerminalRecord::of_hybrid(
+                RequestIndex::new(2),
+                BackendId::new("backend"),
+                refuted,
+                None
+            ),
+            Err(TerminalRecordRefusal::RefutedWithoutCounterexample)
+        ));
+
+        let cancelled = retained(
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested,
+            }),
+            &mut output,
+        );
+        assert!(matches!(
+            cancelled.incomplete_cause(),
+            Some(IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            })
+        ));
+        let observed = output.output_bytes();
+        assert_eq!(
+            cancelled.category(),
+            filament_semantic_value::catalog::Category::Incomplete
+        );
+        assert!(cancelled.proof_basis().is_none());
+        assert!(cancelled.certification().is_none());
+        assert_eq!(
+            output.output_bytes(),
+            observed,
+            "borrowing a source materializes nothing"
+        );
+    }
 }
