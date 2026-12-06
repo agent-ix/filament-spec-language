@@ -134,6 +134,52 @@ key with different binding facts is an FR-737 identity contradiction and
 refuses the recording before any verdict. The registration key and the
 registry's `created` flag are not published.
 
+**Definition-qualified raw identity.** Compensation-attempt evidence, when
+present, SHALL be exactly `{definition}`, using the actual original checked
+compensation declaration identity already carried by activate/recovery. It is
+required when more than one checked definition applies to the observation's
+actual checked forward effect, even if the opaque registration labels differ.
+Omission is permitted only when the original checked owner proves exactly one
+applicable definition; an explicit invalid definition never falls back to it.
+Activate and recovery keep their required existing evidence shapes.
+
+For all three kinds, FSL SHALL admit evidence shape, exact structural definition
+resolution in the actual selected source/package protocol and applicability to
+the actual checked forward effect before any verdict, retained assessment/rows,
+safe projection or native prefix factory. Missing required evidence or definition
+refuses `invalid_runtime_input`/`missing-member` at its actual observation member;
+malformed structural identities retain their exact key-reader descendant locus.
+Foreign, unknown or same-protocol wrong-effect definitions refuse
+`invalid_runtime_input`/`invalid-value` at `/observations/<i>/evidence/definition`;
+extra evidence fields retain closed-shape `invalid-value` at the actual member.
+These ordinary raw refusals retain no assessment/rows. This deliberately moves
+foreign/effect-inapplicable activate/recovery definitions to ordinary admission,
+rather than preserving the former post-raw retained-row boundary.
+
+The raw grouping scope SHALL include the original workflow key, actual admitted
+checked definition, opaque registration label and actual registration/effect
+generation. A compensation attempt retains its supplied attempt key inside that
+same scope; `retry_of` resolves only inside that definition-qualified registration
+lifetime. The one actual business-effect observation applies to all checked
+definitions for its effect without duplication or per-definition relabeling.
+Attempts and recoveries join only their admitted definition and registration
+scope, never a same-effect definition/label cross-product. Equal complete
+qualified keys and equal admitted facts replay once with the first original
+representative; different facts retain the existing first-differing-member
+contradiction, including outcome precedence. The same labels under another actual
+definition are distinct subjects, not replay or a contradiction. A native ordinal,
+last activation, label convention, offered transition or rendered name supplies
+neither declaration qualification nor an actual generation.
+
+After raw qualification, a wrong genuine native template, registration, thread,
+generation, checkpoint, trigger, record or capture SHALL remain the exact
+post-raw lifecycle-evidence refusal with the same actual admitted assessment and
+funded safe rows, not a reassignment to another definition. Original resource,
+allocation, unavailable-owner, poison and cancellation failures retain their
+actual typed owner and phase. Direct raw calls retain ordinary original checked
+admission without acquiring native proof authority; genuine-package resolution
+uses its actual held declaration/template owners, never source reconstruction.
+
 The entry's `witness` contains the registering effect observation, followed
 by that registration's compensation-attempt and recovery observations in
 observation order, followed by its selected commit observation when one was
@@ -463,6 +509,8 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-59 | Sc supplies constant zero dynamic component ownership without invoking its serializer for the footprint, while retaining its original full-key bytes. A memory owner without a funded ownership hook returns the original typed unsupported capability boundary and never executes as Sc. Existing FR-255 retained-byte, engine/model/evaluation and result-admission controls preserve their own units, effective limits, stops and cumulative scopes. | Test |
 | FR-895-AC-60 | Original source and genuine-package recordings with actual complete native coverage of an origin event prefix, no registrations, a declared but unobserved Finish and a closed complete closure scope retain the raw refuted closure obligation with `missing`, witness `[]`, the actual checked Finish node and no separating-witness trace position. The corresponding open recording stays pending. A closed missing window-clock reading retains its actual await/compensation subject and absent position under the window rule without importing the Finish complete-scope prerequisite; an actual evaluated reading retains its actual index. Counterexample and replay preserve the exact deciding checked association, actual closed causal scope and original index associations. An observed violation retains its actual causal prefix; no zero, prefix length, other observation, full-wrapper fallback or invented node supplies missing evidence. Semantic re-encoding preserves admitted facts while original raw duplicate/header/identity defects still refuse. | Test |
 | FR-895-AC-61 | Source and genuine-package observation-decided refutations with original array `[A,B,P,D]`, actual causal order `[2,3,0,1]` and deciding observation D at original index 3 retain the causal prefix with kept-original indices `[2,3]` as compact `[P,D]`: published counterexample and FR-351 position are 1, while original assessment/witness/attempt references to D remain 3. Permuting the same facts to `[D,A,P,B]` and remapping original relationships to causal order `[2,0,1,3]` retains kept indices `[0,2]` as compact `[D,P]` with local order `[1,0]`: original and compact D positions are 0 while its causal rank is 1. Public raw replay reproduces at the compact array position and rejects an incorrect original index or causal rank; original-context reading verifies the actual private kept association and rejects foreign mappings. All projected local-order, correlation, lifecycle and supplied selection/workflow observation references share the compact scope; original result rows stay in original scope and actual checked/native transition identities are unchanged. | Test |
+| FR-895-AC-62 | Source and genuine-package recordings with two actual checked compensation definitions A/B for one business effect, shared opaque registration label and shared attempt label produce exactly two definition-qualified registration rows, each with its own supplied attempt outcome and recovery, without cross-product or merged identity. Equal replay under one qualified key adds no row/attempt/witness and keeps the first original representative; outcome mutation under that key refuses at the later /outcome, while the same labels under another valid definition remain distinct. retry_of stays inside its qualified lifetime. Interleaving A/B observations preserves definition-local outcomes, effect-first/original-index-middle/commit-last witnesses and original decision order without extra native physical steps; reused non-live native ordinals do not merge business-effect generations. Actual covered Recovered/Unrecovered statuses yield PartiallyRecovered, while a third actual Activated registration with a live thread supplies Pending precedence only after full native coverage, never from missing evidence. | Test |
+| FR-895-AC-63 | Source and genuine-package attempt observations with multiple applicable checked definitions require closed evidence `{definition}` even when registration labels differ; genuine unique-definition omission and explicit matching definition produce identical raw rows, with no explicit-invalid fallback. On compensation-attempt, activate and recovery, foreign/unknown/wrong-effect definition and missing/shape failures refuse ordinary recording admission at the exact evidence/definition or failing member before any rows or native factory; old activation/recovery foreign-definition controls now assert no retained rows. Pair those with a raw-admitted A observation bound to a genuine B native transition: the exact post-raw refusal retains the actual A assessment/rows rather than reassigning them. Existing checkpoint, trigger, record and capture native mismatches retain their post-raw boundary; actual budget, allocation, unavailable-owner, poison and cancellation sources retain their own phase and typed cause. | Test |
 
 ## Dependencies
 
