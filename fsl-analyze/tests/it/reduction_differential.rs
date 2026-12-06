@@ -250,7 +250,7 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
             record.basis,
             fsl_replay::SettlementBasis::DecisiveCounterexample
         );
-        assert_eq!(record.counterexample.as_ref(), Some(&counterexample));
+        assert_eq!(record.counterexample.as_deref(), Some(&counterexample));
         counterexample
     };
     let plain = counterexample(Reductions::default());
