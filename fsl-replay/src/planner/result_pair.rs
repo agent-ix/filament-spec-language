@@ -225,31 +225,106 @@ fn validate_result_shape(request: &Value, result: &Value) -> Result<(), PlannerR
     if result.get("item") != request.get("item") {
         return Err(PlannerResultPairError::Invalid("/result/item"));
     }
-    if !result.get("value").is_some_and(Value::is_string)
-        || !result.get("basis").is_some_and(Value::is_string)
-    {
+    let value = result
+        .get("value")
+        .and_then(Value::as_str)
+        .ok_or(PlannerResultPairError::Invalid("/result/value"))?;
+    let basis = result
+        .get("basis")
+        .and_then(Value::as_str)
+        .ok_or(PlannerResultPairError::Invalid("/result/basis"))?;
+    let expected_basis = match value {
+        "proved" => "decisive-witness",
+        "inconclusive" => "unsettled",
+        "unsupported" | "incomplete" => "unavailable",
+        "refuted" => "decisive-counterexample",
+        _ => return Err(PlannerResultPairError::Invalid("/result/value")),
+    };
+    if basis != expected_basis {
         return Err(PlannerResultPairError::Invalid("/result"));
     }
+    validate_outcome_shape(result, value)?;
     let result_slots = result
         .get("slots")
         .and_then(Value::as_array)
         .ok_or(PlannerResultPairError::Invalid("/result/slots"))?;
-    if result_slots.len() != request_slots.len() {
+    if (value != "incomplete" && result_slots.len() != request_slots.len())
+        || result_slots.len() > request_slots.len()
+    {
         return Err(PlannerResultPairError::Invalid("/result/slots"));
     }
-    for (index, (request_slot, result_slot)) in request_slots.iter().zip(result_slots).enumerate() {
-        let request_slot = object(request_slot, "/request/slots")?;
+    for (index, result_slot) in result_slots.iter().enumerate() {
         let result_slot = object(result_slot, "/result/slots")?;
-        let role = request_slot
-            .get("role")
-            .and_then(Value::as_str)
-            .ok_or(PlannerResultPairError::Invalid("/request/slots"))?;
-        if result_slot.get("slot").and_then(Value::as_u64) != u64::try_from(index).ok()
-            || result_slot.get("role").and_then(Value::as_str) != Some(role)
-            || !result_slot.get("value").is_some_and(Value::is_string)
-        {
+        if result_slot.get("slot").and_then(Value::as_u64) != u64::try_from(index).ok() {
             return Err(PlannerResultPairError::Invalid("/result/slots"));
         }
+        let slot_value = result_slot
+            .get("value")
+            .and_then(Value::as_str)
+            .ok_or(PlannerResultPairError::Invalid("/result/slots"))?;
+        if !matches!(
+            slot_value,
+            "proved"
+                | "tested"
+                | "refuted"
+                | "declined"
+                | "unsupported"
+                | "incomplete"
+                | "inconclusive"
+                | "failed"
+                | "measured"
+                | "pending"
+                | "indeterminate"
+                | "undefined"
+                | "supplied"
+                | "absent"
+                | "assumption"
+        ) {
+            return Err(PlannerResultPairError::Invalid("/result/slots"));
+        }
+    }
+    Ok(())
+}
+
+#[implements("FR-530-AC-16")]
+fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResultPairError> {
+    let has = |member: &str| result.get(member).is_some();
+    for member in ["cause", "diagnostic", "mismatch"] {
+        if has(member) && !result.get(member).is_some_and(Value::is_object) {
+            return Err(PlannerResultPairError::Invalid(match member {
+                "cause" => "/result/cause",
+                "diagnostic" => "/result/diagnostic",
+                _ => "/result/mismatch",
+            }));
+        }
+    }
+    let certification_is_valid = result
+        .get("certification")
+        .is_none_or(|certification| {
+            matches!(
+                certification.as_str(),
+                Some("certified" | "uncertified" | "trusted")
+            )
+        });
+    if !certification_is_valid {
+        return Err(PlannerResultPairError::Invalid("/result/certification"));
+    }
+    let valid = match value {
+        "proved" => !has("cause") && !has("diagnostic") && !has("mismatch"),
+        "refuted" => {
+            has("mismatch")
+                && !has("cause")
+                && !has("diagnostic")
+                && !has("certification")
+                && !has("conclusion")
+        }
+        "incomplete" => has("cause") && !has("diagnostic") && !has("mismatch"),
+        "unsupported" => (has("cause") ^ has("diagnostic")) && !has("mismatch"),
+        "inconclusive" => has("cause") && !has("diagnostic") && !has("mismatch"),
+        _ => false,
+    };
+    if !valid {
+        return Err(PlannerResultPairError::Invalid("/result"));
     }
     Ok(())
 }

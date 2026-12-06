@@ -81,6 +81,43 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
         .expect("result object")
         .remove("basis");
     assert!(PlannerResultPair::read(missing_result_member).is_err());
+
+    let mut unknown_value = pair_document();
+    unknown_value["result"]["value"] = json!("almost-proved");
+    assert!(PlannerResultPair::read(unknown_value).is_err());
+    let mut mismatched_basis = pair_document();
+    mismatched_basis["result"]["basis"] = json!("unavailable");
+    assert!(PlannerResultPair::read(mismatched_basis).is_err());
+
+    let mut incomplete_without_cause = pair_document();
+    incomplete_without_cause["result"]["value"] = json!("incomplete");
+    incomplete_without_cause["result"]["basis"] = json!("unavailable");
+    assert!(PlannerResultPair::read(incomplete_without_cause).is_err());
+    let mut refuted_without_mismatch = pair_document();
+    refuted_without_mismatch["result"]["value"] = json!("refuted");
+    refuted_without_mismatch["result"]["basis"] = json!("decisive-counterexample");
+    assert!(PlannerResultPair::read(refuted_without_mismatch).is_err());
+}
+
+#[trace("FR-530-AC-16", "FR-530-AC-18")]
+#[test]
+fn incomplete_result_slots_may_be_a_contiguous_visited_prefix() {
+    let mut prefix = pair_document();
+    prefix["result"]["value"] = json!("incomplete");
+    prefix["result"]["basis"] = json!("unavailable");
+    prefix["result"]["cause"] = json!({
+        "type": "limit-reached",
+        "limit": "max_work",
+        "value": 0,
+        "setting": "planner.max_work"
+    });
+    prefix["result"]["slots"] = json!([]);
+    assert!(PlannerResultPair::read(prefix.clone()).is_ok());
+
+    prefix["result"]["slots"] = json!([{"slot": 0, "value": "proved"}]);
+    assert!(PlannerResultPair::read(prefix.clone()).is_ok());
+    prefix["result"]["slots"] = json!([{"slot": 1, "value": "proved"}]);
+    assert!(PlannerResultPair::read(prefix).is_err());
 }
 
 #[trace("FR-530-AC-16")]
@@ -106,13 +143,37 @@ fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
         .push(first);
     assert!(PlannerResultPair::read(duplicate_slot).is_err());
 
+    let guarantee_row = valid["result"]["discharge"]["discharges"]
+        .as_array()
+        .expect("discharge rows")
+        .iter()
+        .position(|row| row["by"]["guarantee"].is_u64())
+        .expect("at least one row names a guarantee");
+    let original_slot = valid["result"]["discharge"]["discharges"][guarantee_row]["slot"]
+        .as_u64()
+        .expect("guarantee row slot");
+    assert!(matches!(original_slot, 3 | 4));
+    let wrong_slot_index = 0;
     let mut wrong_slot = valid.clone();
-    wrong_slot["result"]["discharge"]["discharges"][0]["slot"] = json!(0);
+    wrong_slot["result"]["discharge"]["discharges"][guarantee_row]["slot"] =
+        json!(wrong_slot_index);
     assert!(PlannerResultPair::read(wrong_slot).is_err());
 
     let original_request = pair.request().clone();
+    let original_guarantee = valid["result"]["discharge"]["discharges"][guarantee_row]["by"]
+        ["guarantee"]
+        .as_u64()
+        .expect("guarantee row reference");
+    let expected_guarantee = match original_slot {
+        3 => 0,
+        4 => 1,
+        _ => unreachable!("the fixture's guarantee rows use slots 3 and 4"),
+    };
+    assert_eq!(original_guarantee, expected_guarantee);
+    let substitute_guarantee = if original_guarantee == 0 { 1 } else { 0 };
     let mut wrong_but_in_range = valid;
-    wrong_but_in_range["result"]["discharge"]["discharges"][0]["by"]["guarantee"] = json!(1);
+    wrong_but_in_range["result"]["discharge"]["discharges"][guarantee_row]["by"]["guarantee"] =
+        json!(substitute_guarantee);
     let forged = PlannerResultPair::read(wrong_but_in_range.clone())
         .expect("the changed reference remains in range");
     assert_eq!(
