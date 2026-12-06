@@ -204,6 +204,10 @@ struct DeclaringCase {
 }
 
 impl ProtocolOrderKeys {
+    pub fn compensation_subjects(&self) -> &BTreeMap<usize, NodeKey> {
+        &self.compensations
+    }
+
     pub fn control_subjects(&self) -> &BTreeMap<ProtocolNodeId, NodeSubject> {
         &self.controls
     }
