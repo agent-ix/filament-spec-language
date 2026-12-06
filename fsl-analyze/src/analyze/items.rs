@@ -932,6 +932,12 @@ pub fn statistical_item<'a>(
                             None => Refusal::Failed(stop.cause),
                         })
                         .with_accounting(accounting),
+                        Err(fsl_replay::statistical::UnsettledRefusal::PredicateShared(
+                            outcome,
+                        )) => statistical_refusal(
+                            fsl_replay::statistical::StatisticalRefusal::PredicateShared(outcome),
+                        )
+                        .with_accounting(accounting),
                         Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN))
                             .with_accounting(accounting),
                     }
