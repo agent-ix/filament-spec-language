@@ -1542,7 +1542,7 @@ fn a_witness_settles_a_not_exact_provider_refutation() {
         &witness(vec![grow_dwell(9)]),
         u64::MAX,
     );
-    assert_eq!(accepted.value, TerminalValue::Refuted);
+    assert!(matches!(accepted.value.native_value(), TerminalValue::Refuted));
     assert_eq!(
         accepted.counterexample.as_ref().map(|found| &found.kind),
         Some(&HybridCounterexampleKind::Formula)
