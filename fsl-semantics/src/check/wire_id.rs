@@ -771,6 +771,9 @@ pub enum WireGraphError {
     /// The original invocation stop handle was observed.
     #[error("identity projection cancelled: {0:?}")]
     Cancelled(CancelCause),
+    /// Original caller-funded key traversal could not be completed.
+    #[error(transparent)]
+    Preparation(#[from] WireGraphPreparationError),
     /// A structural identity exceeded the invocation's identity byte bound.
     #[error(transparent)]
     IdentityLimit(filament_canonical::LimitExceeded),
@@ -1441,10 +1444,32 @@ impl Default for SlotIndex {
 
 impl SlotIndex {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    fn get(&self, id: &CheckedNodeId) -> Option<&Option<usize>> {
+    fn get_accounted(
+        &self,
+        id: &CheckedNodeId,
+        provision: &mut AccountedGraph<'_>,
+    ) -> Result<Option<usize>, WireGraphError> {
         match self {
-            Self::Ordinary(slots) => slots.get(id),
-            Self::Caller(_) => None,
+            Self::Ordinary(slots) => Ok(slots.get(id).copied().flatten()),
+            Self::Caller(slots) => {
+                for (candidate, position) in slots {
+                    provision.work()?;
+                    let mut comparison = AccountedComparison {
+                        owner: provision,
+                        failure: None,
+                    };
+                    let compared = compare_node_ids_with(candidate, id, &mut comparison);
+                    if let Some(failure) = comparison.failure {
+                        return Err(failure);
+                    }
+                    match compared {
+                        Ok(std::cmp::Ordering::Equal) => return Ok(*position),
+                        Ok(_) => {}
+                        Err(error) => return Err(WireGraphError::Preparation(error)),
+                    }
+                }
+                Ok(None)
+            }
         }
     }
 
@@ -1473,6 +1498,42 @@ impl SlotIndex {
                 .iter()
                 .find(|(candidate, _)| candidate == id)
                 .map(|(_, position)| position),
+        }
+    }
+}
+
+/// Bridges native ID comparison through the same invocation budget used by
+/// the accounted graph projection, retaining the original denial cause.
+struct AccountedComparison<'a, 'b> {
+    owner: &'a mut AccountedGraph<'b>,
+    failure: Option<WireGraphError>,
+}
+
+impl filament_exact::Reservation for AccountedComparison<'_, '_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        match self
+            .owner
+            .charge(NativeJoinChargeKind::Storage, bytes as u128)
+        {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.failure = Some(error);
+                Err(filament_exact::ReservationDenied)
+            }
+        }
+    }
+}
+
+impl filament_exact::IntegerDecimalBudget for AccountedComparison<'_, '_> {
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        match self.owner.charge(NativeJoinChargeKind::Work, units as u128) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.failure = Some(error);
+                Err(filament_exact::ReservationDenied)
+            }
         }
     }
 }
@@ -2491,8 +2552,8 @@ impl WireGraph {
         provision: &mut AccountedGraph<'_>,
     ) -> Result<NodeKey, WireGraphError> {
         provision.work()?;
-        if let Some(Some(position)) = self.slots.get(id) {
-            return Ok(self.keys[*position].clone());
+        if let Some(position) = self.slots.get_accounted(id, provision)? {
+            return Ok(self.keys[position].clone());
         }
         admit_id(id, provision)?;
         let held = resolve_held_id(
