@@ -809,7 +809,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
         provision: world.source_provision(),
         items,
         certification: Default::default(),
-        invocation: Some(fsl_foundation::witness::InvocationDocumentRef {
+        invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "analyze".to_owned(),
             revision_namespace: "test".to_owned(),
@@ -829,13 +829,13 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
     assert_eq!(outcome.records.len(), 6);
     for (index, record) in outcome.records[..3].iter().enumerate() {
         assert_eq!(record.request_index(), RequestIndex::new(index));
-        assert_eq!(
+        assert!(matches!(
             record.value(),
-            &TerminalValue::Declined {
+            TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(fsl_foundation::diagnostic::Code::InvalidRequest),
             }
-        );
+        ));
         assert_eq!(
             record.diagnostic(),
             Some(filament_semantic_value::catalog::CatalogCode::new(
@@ -859,13 +859,13 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
     for (offset, (cause, backend)) in temporal_expectations.into_iter().enumerate() {
         let record = &outcome.records[offset + 3];
         assert_eq!(record.request_index(), RequestIndex::new(offset + 3));
-        assert_eq!(
+        assert!(matches!(
             record.value(),
-            &TerminalValue::Declined {
+            TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(fsl_foundation::diagnostic::Code::InvalidRequest),
             }
-        );
+        ));
         assert_eq!(
             record.diagnostic(),
             Some(filament_semantic_value::catalog::CatalogCode::new(
