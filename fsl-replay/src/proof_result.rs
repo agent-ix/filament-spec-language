@@ -6623,8 +6623,9 @@ mod diagnostic_transport_tests {
                     certification: Certification::Uncertified,
                 }
             ));
-            let item =
-                serde_json::to_value(crate::OutcomeItem::from_terminal(&mut terminal)).unwrap();
+            let original_item = crate::OutcomeItem::from_terminal(&mut terminal);
+            assert!(terminal.load_buffering_diagnostics().is_none());
+            let item = serde_json::to_value(&original_item).unwrap();
             let diagnostic = &item["load_buffering_diagnostics"];
             assert_eq!(diagnostic["status"], "incomplete");
             assert_eq!(diagnostic["warnings"], serde_json::json!([]));
@@ -6657,6 +6658,35 @@ mod diagnostic_transport_tests {
             }
             assert!(diagnostic["cause"].get("setting").is_none());
             assert!(diagnostic["cause"].get("limit").is_none());
+            let mut original_stream = None;
+            original_item
+                .try_map_load_buffering_diagnostics::<
+                    crate::RecordedDiagnosticStream,
+                    core::convert::Infallible,
+                >(|stream| {
+                    original_stream = stream;
+                    Ok(None)
+                })
+                .expect("move the original native stream back without reparsing");
+            let stream = original_stream.expect("the original outcome still owns its stream");
+            let DiagnosticWarningStream::Incomplete {
+                warnings,
+                cause: restored,
+                usage,
+            } = stream.native() else {
+                panic!("the same native incomplete stream survives the move");
+            };
+            assert!(warnings.is_empty());
+            assert_eq!(*usage, before);
+            assert!(restored.is_fixed_storage());
+            match (restored.native_stop(), requested) {
+                (Some(DiagnosticStop::Allocation { requested: actual }), Some(expected)) => {
+                    assert_eq!(*actual, expected);
+                }
+                (Some(DiagnosticStop::SizeOverflow), None) => {}
+                _ => panic!("the exact original frame failure survives output and readback"),
+            }
+            terminal = terminal.with_load_buffering_diagnostics(stream);
             let source = source(terminal);
             let facts = [crate::DiagnosticItemContext {
                 request_index: RequestIndex::new(0),
@@ -6667,12 +6697,14 @@ mod diagnostic_transport_tests {
                 grant: Some(&grant),
                 items: &facts,
             };
-            assert!(read_backend_provider_envelope_with_diagnostics(
+            let read = read_backend_provider_envelope_with_diagnostics(
                 &source,
                 ReplayLimits::default(),
                 &context
             )
-            .is_ok());
+            .expect("the original zero-grant native stream must strict-read");
+            assert_eq!(read.len(), 1);
+            assert!(std::ptr::eq(read[0].record(), &source.items[0]));
             assert_eq!(owner.usage(), before);
             assert_eq!(
                 request.charges(),
