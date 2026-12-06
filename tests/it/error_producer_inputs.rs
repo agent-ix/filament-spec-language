@@ -1800,6 +1800,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             .expect("state-clause target has an external FR-323 representation"),
         source: fsl_replay::ReplaySource::Input(Vec::new()),
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: obligation.clone(),
         backend: "original:canonical-input".into(),
