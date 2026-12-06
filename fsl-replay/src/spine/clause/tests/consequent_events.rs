@@ -427,6 +427,12 @@ fn same_usage(actual: &crate::spine::ClauseRunUsage, expected: &crate::spine::Cl
 }
 
 fn run_observed(body: &str) -> ClauseRunReport {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let chain = &[("a", Some("b")), ("b", None)];
     let ordinary = run_clause(request_with_body(body, chain)).expect("ordinary report");
     let report = run_clause_observed(request_with_body(body, chain), observation_limits())
@@ -437,10 +443,11 @@ fn run_observed(body: &str) -> ClauseRunReport {
         "{body}"
     );
     same_usage(&report.usage, &ordinary.usage);
-    assert_eq!(
-        report.witness, ordinary.witness,
-        "observation changes no witness: {body}"
-    );
+    assert!(super::witness::records_equal(
+        (report.witness).as_ref(),
+        (ordinary.witness).as_ref(),
+        &mut comparison_owner
+    ));
     assert_eq!(
         report.binding.as_ref().map(|binding| &binding.package_id),
         ordinary.binding.as_ref().map(|binding| &binding.package_id)
@@ -667,6 +674,12 @@ fn observed_nested_calls_keep_both_actual_parent_frames() {
 #[trace("TC-1269", "FR-109-AC-13", "FR-109-AC-17", "FR-107-AC-23")]
 #[test]
 fn observed_undefined_only_does_not_treat_mapped_false_as_native_boolean() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let body = "only(n in M::all_nodes: true implies true)";
     let chain = &[("a", Some("b")), ("b", None)];
     let ordinary = run_clause(request_with_body(body, chain)).unwrap();
@@ -683,12 +696,22 @@ fn observed_undefined_only_does_not_treat_mapped_false_as_native_boolean() {
         ConsequentSourceEvents::Unavailable
     );
     same_usage(&observed.usage, &ordinary.usage);
-    assert_eq!(observed.witness, ordinary.witness);
+    assert!(super::witness::records_equal(
+        (observed.witness).as_ref(),
+        (ordinary.witness).as_ref(),
+        &mut comparison_owner
+    ));
 }
 
 #[trace("TC-1269", "FR-109-AC-17", "FR-107-AC-23")]
 #[test]
 fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let body = "forall(n in seq(i in 0 .. 3: i): false implies (true implies true))";
     let chain = &[("a", None)];
     let ordinary = run_clause(request_with_body(body, chain)).expect("report");
@@ -713,7 +736,11 @@ fn observed_limits_refuse_whole_expansion_and_preserve_legacy_small_budget() {
         );
         same_usage(&report.usage, &ordinary.usage);
         assert_eq!(report.disposition.truth(), ordinary.disposition.truth());
-        assert_eq!(report.witness, ordinary.witness);
+        assert!(super::witness::records_equal(
+            (report.witness).as_ref(),
+            (ordinary.witness).as_ref(),
+            &mut comparison_owner
+        ));
     }
     let skipped = std::iter::repeat_n("(true implies true)", 100)
         .collect::<Vec<_>>()
@@ -929,6 +956,12 @@ fn observed_imported_bodies_keep_their_own_package_and_source() {
 #[trace("TC-1269", "FR-109-AC-13", "FR-109-AC-17", "FR-107-AC-23")]
 #[test]
 fn observed_native_stops_and_direct_function_selection_remain_unavailable() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let body = "forall(n in seq(i in 0 .. 3: i): true implies true)";
     let ordinary = run_clause(request_with_body(body, &[("a", None)])).unwrap();
     let total = ordinary
@@ -951,7 +984,11 @@ fn observed_native_stops_and_direct_function_selection_remain_unavailable() {
         request.accounting.work_units = work;
         let reference = run_clause(request).unwrap();
         same_usage(&observed.usage, &reference.usage);
-        assert_eq!(observed.witness, reference.witness);
+        assert!(super::witness::records_equal(
+            (observed.witness).as_ref(),
+            (reference.witness).as_ref(),
+            &mut comparison_owner
+        ));
     }
     let (mut request, snapshot) = no_cycle_request(&[("a", None)]);
     request.selection = ClauseRunSelection::Function {
