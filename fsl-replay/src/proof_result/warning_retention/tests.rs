@@ -125,6 +125,17 @@ fn warning_retaining_canonical_wire_matches_owned_and_strict_read() {
         .unwrap()
         .equal_using(&decoded, &mut output)
         .unwrap());
+    let original = retained.warnings().next().unwrap();
+    let RecordedWarning::RetainedLoadBuffering(source) = &original else {
+        panic!("original retained pair")
+    };
+    let (load, store) = source.pair();
+    let borrowed = crate::proof_result::RecordedWarningView::LoadBufferingShape {
+        load: crate::shared_wire::TransitionIdentity::borrowed(load),
+        store: crate::shared_wire::TransitionIdentity::borrowed(store),
+    };
+    assert!(borrowed.equal_using(&decoded, &mut output).unwrap());
+    assert!(decoded.equal_using(&borrowed, &mut output).unwrap());
     let mut malformed = warning_wire;
     malformed
         .as_object_mut()
