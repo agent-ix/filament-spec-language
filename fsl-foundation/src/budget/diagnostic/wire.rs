@@ -481,8 +481,11 @@ fn unique_detail<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 impl CatalogDiagnostic {
-    #[implements("FSpec-FR-331-AC-80")]
+    #[implements("FSpec-FR-331-AC-80", "FSpec-FR-331-AC-87")]
     fn validate(&self) -> Result<(), DiagnosticWireError> {
+        if self.code == "unavailable_observation" && self.cause == "missing-required-valuation" {
+            return Err(DiagnosticWireError::InvalidCause);
+        }
         if catalog_category(&self.code).is_none()
             || !cause_spelling(&self.cause)
             || self.detail.keys().any(String::is_empty)
