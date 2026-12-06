@@ -17,17 +17,26 @@ use ix_trace_rs::trace;
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8")]
 fn facade_caps_byte_read_proof_without_copying_its_source() {
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-    use fsl_replay::{Certification, ProofBasis, OutcomeItem};
+    use fsl_replay::{Certification, OutcomeItem, ProofBasis};
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000, output_bytes: 100_000,
+        work_units: 100_000,
+        output_bytes: 100_000,
     });
     let record = TerminalRecord::proved(RequestIndex::new(23), BackendId::new("core"), 4);
     let capped = record.try_cap_certification_from_bytes(&mut owner).unwrap();
     assert_eq!(capped.value().category(), Category::Success);
-    let Some((ProofBasis::Checks { success_checks: 4 }, Certification::Uncertified)) = capped.value().proof_view()
-    else { panic!("the public byte-read cap retains the same proved basis"); };
-    let TerminalValue::ProofView(view) = capped.value() else { panic!("the original source is retained"); };
-    assert_eq!(view.original_value().certification(), Some(Certification::Certified));
+    let Some((ProofBasis::Checks { success_checks: 4 }, Certification::Uncertified)) =
+        capped.value().proof_view()
+    else {
+        panic!("the public byte-read cap retains the same proved basis");
+    };
+    let TerminalValue::ProofView(view) = capped.value() else {
+        panic!("the original source is retained");
+    };
+    assert_eq!(
+        view.original_value().certification(),
+        Some(Certification::Certified)
+    );
     assert_eq!(capped.request_index(), RequestIndex::new(23));
     assert_eq!(capped.backend().map(BackendId::as_str), Some("core"));
     let wire = OutcomeItem::wire_from_terminal_using(&capped, &mut owner).unwrap();
