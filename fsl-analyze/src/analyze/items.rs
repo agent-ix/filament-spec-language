@@ -922,7 +922,7 @@ pub fn statistical_item<'a>(
                     match settled {
                         Ok(record) => EngineReport::Statistical(Box::new(record), transition)
                             .with_accounting(accounting),
-                        Err(stop) => EngineReport::Refused(Refusal::NativeStatistical(stop))
+                        Err(stop) => EngineReport::Refused(unsettled_statistical_refusal(stop))
                             .with_accounting(accounting),
                     }
                 }
@@ -2317,9 +2317,27 @@ pub(super) fn statistical_refusal(
         // rows (its own code, or `incomplete`/`limit-reached`).
         settled => match settle_statistical_refusal(settled) {
             Ok(record) => return EngineReport::Statistical(Box::new(record), Default::default()),
-            Err(stop) => Refusal::NativeStatistical(stop),
+            Err(stop) => unsettled_statistical_refusal(stop),
         },
     })
+}
+
+/// Preserve the complete unsettled source when it carries physical allocation
+/// evidence; otherwise retain the existing non-allocation classification.
+fn unsettled_statistical_refusal(stop: fsl_replay::statistical::UnsettledRefusal) -> Refusal {
+    if stop.allocation().is_some() {
+        Refusal::NativeStatistical(stop)
+    } else {
+        match stop {
+            fsl_replay::statistical::UnsettledRefusal::NativeConstruction(stop) => {
+                Refusal::Failed(stop.cause)
+            }
+            fsl_replay::statistical::UnsettledRefusal::PredicateRefused(_)
+            | fsl_replay::statistical::UnsettledRefusal::PredicateShared(_) => {
+                Refusal::Failed(BROKEN)
+            }
+        }
+    }
 }
 
 /// FSL FR-1033-AC-5: a protocol binding the request's own input does not admit
