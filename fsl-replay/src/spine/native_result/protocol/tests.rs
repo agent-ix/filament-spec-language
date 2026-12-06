@@ -253,7 +253,10 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
             assert_eq!(back.has_witness(), decisive);
             if decisive {
                 let mut owner = fsl_foundation::budget::OutputAdmission::new(
-                    fsl_foundation::budget::OutputAdmissionLimits::default(),
+                    fsl_foundation::budget::OutputAdmissionLimits {
+                        work_units: 100_000,
+                        output_bytes: 100_000,
+                    },
                 );
                 assert!(back.witness_is(&witness(), &mut owner).unwrap());
                 assert!(written.witness_is(&witness(), &mut owner).unwrap());
