@@ -195,7 +195,7 @@ fn intake_refusals(document: &Value) -> Vec<Refused> {
 mod fixture;
 use fixture::{
     bound, cash_value_type, field_mut, golden, rename_rate_to_amount, type_mut,
-    with_value_alias_construct,
+    with_value_alias_construct, GOLDEN,
 };
 
 /// FR-056-AC-66 (TC-3042 step 1): every field, the parameter `adjust.by` and

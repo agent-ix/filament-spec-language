@@ -68,7 +68,7 @@ fn alias_type(suffix: &str, target: &str) -> Json {
 
 /// FR-356-AC-11 (E18): the argument types a public entry reaches have one
 /// `Option` layer.
-#[trace("TC-902", "FR-356-AC-11", "FR-260-AC-6")]
+#[trace("TC-902", "FR-356-AC-11")]
 #[test]
 fn stack_safe_step_value_has_no_public_route_past_one_layer() {
     let integer = "ix://filament/native/Integer";

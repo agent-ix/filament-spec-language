@@ -162,7 +162,7 @@ mod producer_validation {
         assert!(refusal.detail.contains("ALIAS_CYCLE"), "{refusal:?}");
     }
 
-    #[trace("FR-056-AC-72", "FR-260-AC-6")]
+    #[trace("FR-056-AC-72")]
     #[test]
     fn decimal_policy_defects_refuse_once() {
         valid(&decimal::golden());
@@ -187,7 +187,7 @@ mod producer_validation {
         }
     }
 
-    #[trace("FR-512-AC-1", "FR-260-AC-6")]
+    #[trace("FR-512-AC-1")]
     #[test]
     fn a_population_cannot_acquire_an_operations_member() {
         let mut document = operations(vec![]);
