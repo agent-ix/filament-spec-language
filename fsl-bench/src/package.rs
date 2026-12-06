@@ -669,7 +669,7 @@ mod tests {
                     Err(fsl_replay::ReplayRefusal::Request(
                         fsl_replay::ReplayRequestRefusal::ObservationIdentity {
                             pointer: "/replay/observation",
-                            cause: fsl_replay::InvocationIdentityCause::Missing,
+                            cause: fsl_replay::InvocationIdentityCause::SourceUnavailable,
                         }
                     ))
                 ),
@@ -706,9 +706,9 @@ mod tests {
         );
     }
 
-    #[trace("FR-255-AC-1", "FR-255-AC-17")]
+    #[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
-    fn replay_request_honors_zero_i2_work() {
+    fn replay_request_refuses_missing_source_observation_before_i2_work() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
         let invocation = super::invocation_reference();
@@ -722,17 +722,15 @@ mod tests {
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
         );
-        let Err(fsl_replay::ReplayRefusal::PackageWithIdentity { refusal, .. }) = result else {
-            panic!("zero I2 work must refuse replay package admission: {result:?}");
-        };
-        assert_eq!(refusal.code(), fsl_foundation::Code::StageLimitExceeded);
-        let limit = refusal.limit().expect("typed I2 reader limit");
-        assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
-        assert_eq!(limit.configured_bound(), 0);
-        assert!(
-            limit.actual() > 0,
-            "the first positive work charge is refused"
-        );
+        assert!(matches!(
+            result,
+            Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::ObservationIdentity {
+                    pointer: "/replay/observation",
+                    cause: fsl_replay::InvocationIdentityCause::SourceUnavailable,
+                }
+            ))
+        ));
     }
 
     #[trace("NFR-141-AC-4", "FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
