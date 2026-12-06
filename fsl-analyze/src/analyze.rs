@@ -5540,12 +5540,22 @@ fn settle(
 
 #[cfg(test)]
 mod tests {
+
     use filament_exact::CancelCause;
     use fsl_foundation::bound::DomainKind;
     use fsl_route::descriptor_from_manifest;
     use ix_trace_rs::trace;
 
     use super::*;
+
+    fn output_admission(limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
+        fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.accounting.work_units,
+                output_bytes: limits.emit.output_bytes,
+            },
+        )
+    }
 
     #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]
     #[test]
@@ -5751,6 +5761,8 @@ mod tests {
     #[trace("FR-226-AC-13", "FSpec-FR-520-AC-12")]
     #[test]
     fn diagnostic_request_execution_shares_the_actual_owner_across_items() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let request = Cancel::new();
         let _counting = request.count_charges();
         let grant = DiagnosticGrant {
@@ -5809,6 +5821,7 @@ mod tests {
             &request,
             CertificationPolicy::AdmitAny,
             Some(grant),
+            &mut output_admission,
         )
         .expect("the authored request grant admits before dispatch");
         let observations = observations.into_inner();
@@ -5843,6 +5856,8 @@ mod tests {
     #[trace("FSpec-FR-520-AC-11", "FSpec-FR-331-AC-81")]
     #[test]
     fn diagnostic_request_preflight_uses_actual_dispatch_and_accepts_an_explicit_zero_grant() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let ran = std::cell::Cell::new(false);
         let mut engines = Engines::default();
         engines
@@ -5879,7 +5894,9 @@ mod tests {
             inactive,
             &Cancel::new(),
             CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         assert!(contexts.iter().all(|applicable| !applicable));
         for record in &records {
             let context = record.diagnostic_context();
@@ -5903,7 +5920,9 @@ mod tests {
             active,
             &Cancel::new(),
             CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         assert_eq!(denied.len(), 2);
         assert!(denied.iter().all(|record| matches!(&record.settlement,
             Settlement::Disposed(disposed) if disposed.kind == DispositionKind::InvalidRequest
@@ -5940,6 +5959,7 @@ mod tests {
             &Cancel::new(),
             CertificationPolicy::AdmitAny,
             Some(zero),
+            &mut output_admission,
         )
         .expect("the direct native request supplies its explicit grant");
         assert!(ran.get());
@@ -5999,7 +6019,7 @@ mod tests {
             },
         );
         let document = analyze_document_routed_with_conformance(
-            &[terminal],
+            &mut [terminal],
             &[],
             &std::collections::BTreeMap::new(),
             &[(index, output)].into_iter().collect(),
@@ -6043,6 +6063,8 @@ mod tests {
     #[trace("TC-1302", "FR-507-AC-10")]
     #[test]
     fn inapplicable_claim_kind_overrides_the_handed_disposition_without_running() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let dispositions = [
             (
                 Disposition::Supported(Candidate::new(BackendId::new("test-all"))),
@@ -6090,7 +6112,9 @@ mod tests {
                 vec![item],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
             )
+            .expect("the declared fixture request admits")
             .into_iter()
             .next()
             .expect("one requested item has one result");
@@ -6118,6 +6142,8 @@ mod tests {
     #[trace("TC-1302", "FR-507-AC-1", "FR-057-AC-11")]
     #[test]
     fn every_capability_family_pair_is_admitted_or_refused_before_engine_work() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let families = [
             DeclarationFamily::Value,
             DeclarationFamily::StateModel,
@@ -6163,7 +6189,9 @@ mod tests {
             items,
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         assert_eq!(records.len(), 12 * 7);
         assert_eq!(ran.get(), expected_runs);
@@ -6230,6 +6258,8 @@ mod tests {
     #[trace("TC-1302", "FR-507-AC-5")]
     #[test]
     fn an_inapplicable_required_item_keeps_its_position_and_skips_engine_work() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let calls = std::cell::Cell::new(0);
         let items = aggregate_pair(&calls, true);
         let requirements: Vec<_> = items.iter().map(AnalyzeItem::requirement).collect();
@@ -6241,7 +6271,9 @@ mod tests {
             items,
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].request_index, RequestIndex::new(0));
@@ -6270,6 +6302,8 @@ mod tests {
     #[trace("TC-1302", "FR-507-AC-5")]
     #[test]
     fn an_inapplicable_optional_item_leaves_the_aggregate_attainable() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let calls = std::cell::Cell::new(0);
         let items = aggregate_pair(&calls, false);
         let requirements: Vec<_> = items.iter().map(AnalyzeItem::requirement).collect();
@@ -6281,7 +6315,9 @@ mod tests {
             items,
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         assert_eq!(calls.get(), 1);
         assert_eq!(
@@ -6293,6 +6329,8 @@ mod tests {
     #[trace("TC-1302", "FR-507-AC-5")]
     #[test]
     fn the_aggregate_rejects_duplicate_missing_and_unexpected_indices() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let calls = std::cell::Cell::new(0);
         let items = aggregate_pair(&calls, false);
         let requirements: Vec<_> = items.iter().map(AnalyzeItem::requirement).collect();
@@ -6303,7 +6341,9 @@ mod tests {
             items,
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         let last = records.pop().expect("two records");
 
         assert_eq!(
@@ -6324,6 +6364,8 @@ mod tests {
     #[trace("TC-1302", "FR-507-AC-3")]
     #[test]
     fn protocol_kinds_apply_only_to_protocol_claims() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let protocol_kinds = [
             Capability::FiniteReplay,
             Capability::GlobalConformance,
@@ -6364,7 +6406,9 @@ mod tests {
             items,
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         assert_eq!(records.len(), 7 * 4);
         assert_eq!(calls.get(), 7);
@@ -6386,6 +6430,8 @@ mod tests {
     #[trace("TC-1302", "TC-115", "FR-507-AC-4", "FR-057-AC-11")]
     #[test]
     fn probabilistic_and_schedulability_kinds_apply_only_to_their_claim_families() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let cases = [
             (
                 Capability::ProbabilisticSatisfaction,
@@ -6427,7 +6473,9 @@ mod tests {
             items,
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         assert_eq!(records.len(), cases.len());
         assert_eq!(calls.get(), 2);
@@ -6451,13 +6499,17 @@ mod tests {
     #[trace("TC-1302", "FR-507-AC-9")]
     #[test]
     fn an_unresolved_claim_family_is_inapplicable_for_every_kind() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         for kind in Capability::ALL.iter().copied() {
             let record = analyze_items(
                 &Engines::default(),
                 vec![AnalyzeItem::unadapted(RequestIndex::new(7), kind, None)],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
             )
+            .expect("the declared fixture request admits")
             .remove(0);
             let Settlement::Disposed(disposed) = record.settlement else {
                 panic!("a claim with no resolved family cannot run");
@@ -6550,6 +6602,8 @@ mod tests {
     #[trace("TC-762", "FR-281-AC-10")]
     #[test]
     fn a_duplicate_backend_is_refused_and_the_set_is_unchanged() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::OperationContract))
@@ -6570,7 +6624,9 @@ mod tests {
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         assert!(ran.get());
         assert!(records[0].terminal().is_some());
     }
@@ -6580,6 +6636,8 @@ mod tests {
     #[ix_trace_rs::trace("TC-3240", "FR-1052-AC-15")]
     #[test]
     fn analyze_items_settles_an_uncertified_proof_under_its_policy() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::OperationContract))
@@ -6605,7 +6663,14 @@ mod tests {
                     }))
                 },
             );
-            let records = analyze_items(&engines, vec![item], &Cancel::new(), certification);
+            let records = analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                certification,
+                &mut output_admission,
+            )
+            .expect("the declared fixture request admits");
             let value = records[0].terminal().expect("a terminal record").value();
             assert_eq!(
                 matches!(value, TerminalValue::Proved { .. }),
@@ -6631,6 +6696,8 @@ mod tests {
     #[trace("TC-762", "FR-281-AC-10")]
     #[test]
     fn an_inconsistent_or_unknown_candidate_settles_invalid_request_and_runs_nothing() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::ValueValidity))
@@ -6646,7 +6713,9 @@ mod tests {
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         let settled = disposed(&records);
         assert_eq!(settled.kind, DispositionKind::InvalidRequest);
         let diagnostic = settled.diagnostic.as_ref().expect("a diagnostic");
@@ -6669,7 +6738,9 @@ mod tests {
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         let diagnostic = disposed(&records).diagnostic.clone().expect("a diagnostic");
         assert_eq!(diagnostic.code.cause(), "unknown-backend");
         assert_eq!(
@@ -6685,6 +6756,8 @@ mod tests {
     #[trace("TC-762", "FR-281-AC-8")]
     #[test]
     fn a_disposition_settles_its_item_alone_and_runs_nothing() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::ValueValidity))
@@ -6710,7 +6783,9 @@ mod tests {
             ],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         let settled = disposed(&records);
         assert_eq!(settled.kind, DispositionKind::InvalidRequest);
         assert_eq!(settled.diagnostic.as_ref(), Some(&ambiguous));
@@ -6724,19 +6799,23 @@ mod tests {
     #[trace("TC-763", "FR-281-AC-11")]
     #[test]
     fn dispositions_write_their_diagnostic_detail_into_the_item() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         use serde_json::json;
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
         let ran = std::cell::Cell::new(false);
-        let written = |item: AnalyzeItem<'_>| {
+        let mut written = |item: AnalyzeItem<'_>| {
             let records = analyze_items(
                 &engines,
                 vec![item],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
-            );
+                &mut output_admission,
+            )
+            .expect("the declared fixture request admits");
             let records = terminal_records(records);
             serde_json::to_value(OutcomeItem::from_terminal(&records[0])).expect("serializes")
         };
@@ -6810,28 +6889,38 @@ mod tests {
     #[trace("FSpec-TC-950", "FSpec-FR-290-AC-14", "TC-845", "FR-335-AC-2")]
     #[test]
     fn operation_contract_requires_bound_uses_finite_bound_availability() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         use serde_json::json;
 
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
-        let write = |available| {
+        let mut write = |available| {
             let item = refusing(|| Refusal::RequiresBound).operation_contract_extent(
                 Capability::OperationContract,
                 fsl_route::request::ExtentClassification::Unbounded {
                     finite_bound_available: available,
                 },
             );
-            let mut records = terminal_records(analyze_items(
-                &engines,
-                vec![item],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-            ));
-            let record = records.remove(0);
-            let document = analyze_document(std::slice::from_ref(&record), &[])
-                .expect("the disposed analyzer record serializes");
+            let mut records = terminal_records(
+                analyze_items(
+                    &engines,
+                    vec![item],
+                    &Cancel::new(),
+                    fsl_replay::CertificationPolicy::AdmitAny,
+                    &mut output_admission,
+                )
+                .expect("the declared fixture request admits"),
+            );
+            let mut record = records.remove(0);
+            let document = analyze_document(
+                std::slice::from_mut(&mut record),
+                &[],
+                &mut output_admission,
+            )
+            .expect("the disposed analyzer record serializes");
             let wire: serde_json::Value =
                 serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
                     .expect("the document is JSON");
@@ -6899,6 +6988,8 @@ mod tests {
     #[trace("FSpec-TC-950", "FSpec-FR-290-AC-14")]
     #[test]
     fn operation_contract_preserves_missing_population_disposition() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         use serde_json::json;
 
         let mut engines = Engines::default();
@@ -6913,15 +7004,23 @@ mod tests {
             ))
         })
         .disposed(Disposition::Unsupported, Some(diagnostic));
-        let mut records = terminal_records(analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        ));
-        let record = records.remove(0);
-        let document = analyze_document(std::slice::from_ref(&record), &[])
-            .expect("the negotiated disposition serializes");
+        let mut records = terminal_records(
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared fixture request admits"),
+        );
+        let mut record = records.remove(0);
+        let document = analyze_document(
+            std::slice::from_mut(&mut record),
+            &[],
+            &mut output_admission,
+        )
+        .expect("the negotiated disposition serializes");
         let wire: serde_json::Value =
             serde_json::from_slice(&document.to_bytes().expect("the document encodes"))
                 .expect("the document is JSON");
@@ -6971,6 +7070,8 @@ mod tests {
     #[trace("TC-763", "FR-281-AC-11")]
     #[test]
     fn an_unsupported_refusal_with_detail_names_its_engine() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::OperationContract))
@@ -6983,12 +7084,16 @@ mod tests {
                 detail,
             )
         });
-        let records = terminal_records(analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        ));
+        let records = terminal_records(
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared fixture request admits"),
+        );
         let record = &records[0];
         assert_eq!(record.backend(), Some(&BackendId::new("test-a")));
         let detail = record.disposition_detail().expect("the refusal's detail");
@@ -7001,6 +7106,8 @@ mod tests {
     #[trace("TC-763", "FR-281-AC-11")]
     #[test]
     fn an_engine_set_backend_member_in_the_detail_is_kept() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::OperationContract))
@@ -7013,12 +7120,16 @@ mod tests {
                 detail,
             )
         });
-        let records = terminal_records(analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        ));
+        let records = terminal_records(
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared fixture request admits"),
+        );
         assert_eq!(records[0].backend(), Some(&BackendId::new("test-a")));
         let detail = records[0].disposition_detail().expect("the detail");
         assert_eq!(detail["backend"], "provider-x");
@@ -7030,17 +7141,21 @@ mod tests {
     #[trace("TC-763", "FR-281-AC-11")]
     #[test]
     fn engine_refusals_settle_by_the_refusal_table() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
-        let run = |refusal: fn() -> Refusal| {
+        let mut run = |refusal: fn() -> Refusal| {
             analyze_items(
                 &engines,
                 vec![refusing(refusal)],
                 &Cancel::new(),
                 fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
             )
+            .expect("the declared fixture request admits")
         };
 
         let records = run(|| Refusal::RequiresBound);
@@ -7100,7 +7215,9 @@ mod tests {
             vec![refusing(move || Refusal::Failed(wrong))],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         let terminal = records[0].terminal().expect("a terminal record");
         assert_eq!(terminal.value(), &TerminalValue::Failed);
         assert_eq!(terminal.diagnostic(), Some(wrong));
@@ -7113,6 +7230,8 @@ mod tests {
     #[trace("TC-757", "FR-276-AC-4")]
     #[test]
     fn a_cancel_settles_the_item_still_open_incomplete_and_keeps_the_settled_one() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         fn failed() -> EngineReport {
             EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                 "runtime_invariant",
@@ -7139,7 +7258,9 @@ mod tests {
             vec![item(0, |_| failed())],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         let cancel = Cancel::new();
         let (blocked, wait_for_block) = std::sync::mpsc::channel();
@@ -7177,7 +7298,9 @@ mod tests {
             items,
             &cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         canceller.join().expect("the canceller finished");
 
         let cancelled = Some(&TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -7194,6 +7317,8 @@ mod tests {
     #[trace("FR-621-AC-37")]
     #[test]
     fn a_verdict_phase_cancel_after_a_disposition_refusal_keeps_result_accounting() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines.with(engine_all("test-all")).expect("one engine");
         let item = AnalyzeItem::new(
@@ -7216,7 +7341,9 @@ mod tests {
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         assert_eq!(
             records[0].terminal().map(TerminalRecord::value),
@@ -7236,6 +7363,8 @@ mod tests {
     #[trace("FR-621-AC-37")]
     #[test]
     fn a_verdict_phase_cancel_keeps_the_engine_accounting() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
         engines.with(engine_all("test-all")).expect("one engine");
         let item = AnalyzeItem::new(
@@ -7268,7 +7397,9 @@ mod tests {
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         assert_eq!(
             records[0].terminal().map(TerminalRecord::value),
@@ -7410,6 +7541,8 @@ mod tests {
     #[trace("TC-757", "FR-276-AC-4")]
     #[test]
     fn a_cancel_after_the_last_charge_leaves_the_verdict_standing() {
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
         let failed = || {
             EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                 "runtime_invariant",
@@ -7436,7 +7569,9 @@ mod tests {
             vec![item],
             &cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
 
         assert_eq!(cancel.cause(), Some(CancelCause::Requested));
         assert_eq!(cancel.tripped(), None);
@@ -7452,7 +7587,9 @@ mod tests {
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the declared fixture request admits");
         assert_eq!(records[0].terminal(), expected[0].terminal());
     }
 }
