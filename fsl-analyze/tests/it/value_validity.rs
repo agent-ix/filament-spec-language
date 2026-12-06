@@ -484,7 +484,7 @@ fn terminal(record: &AnalyzeRecord) -> &TerminalValue {
 }
 
 /// The item `record` writes over `package`.
-fn item_of(record: &AnalyzeRecord, package: &CheckedPackage) -> OutcomeItem {
+fn item_of(record: AnalyzeRecord, package: &CheckedPackage) -> OutcomeItem {
     record
         .outcome_item(package)
         .expect("a terminal item")
@@ -492,7 +492,7 @@ fn item_of(record: &AnalyzeRecord, package: &CheckedPackage) -> OutcomeItem {
 }
 
 /// The item's FR-331 result label, as the outcome writer renders it.
-fn label(record: &AnalyzeRecord, package: &CheckedPackage) -> String {
+fn label(record: AnalyzeRecord, package: &CheckedPackage) -> String {
     let item = record
         .outcome_item(package)
         .expect("a terminal item")
@@ -554,16 +554,16 @@ const NATIVE_ZERO_DIVISOR_CAUSE: &str = "division-by-zero";
 fn assert_matches_vector(
     case: &Json,
     model: &Json,
-    record: &AnalyzeRecord,
+    record: AnalyzeRecord,
     package: &CheckedPackage,
     claim_node: &str,
 ) {
     let id = id_of(case);
     let expected = &case["outcome"]["results"][0];
     let result = expected["result"].as_str().unwrap();
-    assert_eq!(label(record, package), result, "{id}: the result");
+    let mut undefined_reason = None;
     let found = violations(model);
-    match terminal(record) {
+    match terminal(&record) {
         TerminalValue::Proved {
             basis,
             certification,
@@ -598,12 +598,7 @@ fn assert_matches_vector(
                         claim_node,
                         "{id}: not the claim"
                     );
-                    let item = serde_json::to_value(item_of(record, package)).unwrap();
-                    assert_eq!(
-                        item["cause"]["kind"], "undefined-evaluation",
-                        "{id}: {item}"
-                    );
-                    assert_eq!(item["cause"]["cause"], at.reason, "{id}");
+                    undefined_reason = Some(at.reason);
                 }
                 None => assert!(undefined.is_none(), "{id}: a false goal names no locus"),
             }
@@ -620,6 +615,15 @@ fn assert_matches_vector(
             assert_eq!(expected["result"], "inconclusive", "{id}");
         }
         other => panic!("{id}: the vector says {result}, the arm settled {other:?}"),
+    }
+    let item = serde_json::to_value(item_of(record, package)).unwrap();
+    assert_eq!(item["result"], result, "{id}: the result");
+    if let Some(reason) = undefined_reason {
+        assert_eq!(
+            item["cause"]["kind"], "undefined-evaluation",
+            "{id}: {item}"
+        );
+        assert_eq!(item["cause"]["cause"], reason, "{id}");
     }
 }
 
@@ -697,7 +701,7 @@ fn the_clause_vectors_settle_as_the_vectors_state() {
                     reported: None,
                 },
             );
-            assert_matches_vector(&case, model, &record, &package, &node);
+            assert_matches_vector(&case, model, record, &package, &node);
         }
         // The vector's candidate reaches the arm as an engine's report, and
         // the native replay settles it.
@@ -712,7 +716,6 @@ fn the_clause_vectors_settle_as_the_vectors_state() {
                     reported: Some(candidate.clone()),
                 },
             );
-            assert_matches_vector(&case, model, &record, &package, &node);
             if candidate_violates {
                 let found = record.value_check.as_ref().unwrap();
                 assert_eq!(found.reproduced.assignment().len(), candidate.len(), "{id}");
@@ -735,6 +738,7 @@ fn the_clause_vectors_settle_as_the_vectors_state() {
                 );
                 assert!(record.value_check.is_none(), "{id}");
             }
+            assert_matches_vector(&case, model, record, &package, &node);
         }
     }
 }
@@ -760,10 +764,8 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
         let package = package_of(&declarations_of(model));
         let key = marked_scalar_key(&package, model);
         let record = run(&package, &key, "subject", None);
-        let outcome = label(&record, &package);
         match id {
             "VV-05" => {
-                assert_eq!(outcome, "refuted");
                 let found = record.value_check.as_ref().unwrap();
                 let at = found.reproduced.violation().undefined.as_ref().unwrap();
                 assert_eq!(at.locus, key, "the locus is the occurrence itself");
@@ -780,16 +782,14 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
                         reported: Some(candidate),
                     },
                 );
-                assert_eq!(label(&replayed, &package), "refuted");
                 let again = replayed.value_check.as_ref().unwrap();
                 assert_eq!(again.reproduced.violation(), found.reproduced.violation());
+                assert_eq!(label(replayed, &package), "refuted");
             }
             "VV-04" | "VV-06" => {
                 assert_eq!(case["outcome"]["results"][0]["result"], "proved");
-                assert_eq!(outcome, "proved", "{id}: reached occurrences are decided");
             }
             "VV-08" => {
-                assert_eq!(outcome, "refuted");
                 let found = record.value_check.as_ref().unwrap();
                 let at = found.reproduced.violation().undefined.as_ref().unwrap();
                 assert_eq!(at.locus, key, "the undefined modulus is the occurrence");
@@ -809,12 +809,11 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
                         reported: Some(candidate),
                     },
                 );
-                assert_eq!(label(&replayed, &package), "refuted");
                 let again = replayed.value_check.as_ref().unwrap();
                 assert_eq!(again.reproduced.violation(), found.reproduced.violation());
+                assert_eq!(label(replayed, &package), "refuted");
             }
             "VV-10" => {
-                assert_eq!(outcome, "inconclusive");
                 assert!(
                     matches!(
                         terminal(&record),
@@ -825,8 +824,17 @@ fn scalar_operation_vectors_use_occurrence_reach_and_undefinedness() {
             }
             "VV-18" => {
                 assert_eq!(case["outcome"]["results"][0]["result"], "proved");
-                assert_eq!(outcome, "proved", "the target narrow's bound is retained");
             }
+            other => panic!("unexpected scalar vector {other}"),
+        }
+        let outcome = label(record, &package);
+        match id {
+            "VV-05" | "VV-08" => assert_eq!(outcome, "refuted"),
+            "VV-04" | "VV-06" => {
+                assert_eq!(outcome, "proved", "{id}: reached occurrences are decided")
+            }
+            "VV-10" => assert_eq!(outcome, "inconclusive"),
+            "VV-18" => assert_eq!(outcome, "proved", "the target narrow's bound is retained"),
             other => panic!("unexpected scalar vector {other}"),
         }
     }
@@ -963,17 +971,19 @@ fn an_undefined_subexpression_is_located_at_its_own_occurrence() {
     assert_eq!(package_location, &expected);
     assert_ne!(at.locus, key);
     assert_eq!(at.reason, NATIVE_ZERO_DIVISOR_CAUSE);
-    let written = serde_json::to_value(item_of(&record, &package))
+    // Capture the actual observed node before the record is consumed for spelling.
+    let observed_node = at.locus.node().to_string();
+    // The assignment is the first violating one in enumeration order.
+    let first = [integer(-1), integer(0)];
+    assert_eq!(found.reproduced.assignment().len(), first.len());
+    assert!(matches!(&found.reproduced.assignment()[1], Value::Integer(b) if b.to_string() == "0"));
+    let written = serde_json::to_value(item_of(record, &package))
         .expect("the item has a wire representation");
     assert_eq!(written["cause"]["kind"], "undefined-evaluation");
     assert_eq!(written["cause"]["cause"], NATIVE_ZERO_DIVISOR_CAUSE);
     assert!(written["cause"]["where"]
         .as_str()
-        .is_some_and(|where_| where_.contains(&at.locus.node().to_string())));
-    // The assignment is the first violating one in enumeration order.
-    let first = [integer(-1), integer(0)];
-    assert_eq!(found.reproduced.assignment().len(), first.len());
-    assert!(matches!(&found.reproduced.assignment()[1], Value::Integer(b) if b.to_string() == "0"));
+        .is_some_and(|where_| where_.contains(&observed_node)));
 }
 
 #[trace("FSpec-TC-973", "FSpec-FR-484-AC-7")]
@@ -1057,7 +1067,7 @@ fn an_unsatisfiable_domain_is_inconclusive_with_the_value_check_vacuity_cause() 
         "{:?}",
         record.settlement
     );
-    let item = serde_json::to_value(item_of(&record, &package)).unwrap();
+    let item = serde_json::to_value(item_of(record, &package)).unwrap();
     assert_eq!(item["result"], "inconclusive", "{item}");
     assert_eq!(item["category"], "inconclusive", "{item}");
     assert_eq!(item["cause"]["kind"], "kani-vacuous-proof", "{item}");
@@ -1203,7 +1213,7 @@ fn a_claim_that_selects_no_form_is_declined_without_a_check() {
         panic!("declined, not {:?}", record.settlement)
     };
     assert_eq!(cause.as_str(), "invalid-input");
-    assert_eq!(label(&record, &package), "declined");
+    assert_eq!(label(record, &package), "declined");
 }
 
 // ---- the budget ----
@@ -1431,7 +1441,7 @@ fn a_parameter_the_arm_does_not_enumerate_is_unsupported_not_proved() {
         "{:?}",
         record.settlement
     );
-    assert_eq!(label(&record, &package), "unsupported");
+    assert_eq!(label(record, &package), "unsupported");
 }
 
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-7")]
@@ -2331,7 +2341,7 @@ fn a_provider_counterexample_that_replays_settles_refuted_and_a_proof_settles_pr
     // The replay reproduced the division by zero at those integers, and the
     // counterexample is written as the canonical assignments.
     assert!(kept.reproduced.violation().undefined.is_some());
-    let item = serde_json::to_value(item_of(&record, &package)).unwrap();
+    let item = serde_json::to_value(item_of(record, &package)).unwrap();
     let wire = &item["counterexample"];
     assert_eq!(wire["type"], "assignments");
     assert_eq!(
@@ -2614,7 +2624,7 @@ fn a_source_enum_parameter_counterexample_is_spelled() {
         "value": {"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
             "member": "red"},
     }]});
-    let item = serde_json::to_value(item_of(&record, &package))
+    let item = serde_json::to_value(item_of(record, &package))
         .expect("the item has a wire representation");
     assert_eq!(item["counterexample"], expected);
 }
