@@ -135,10 +135,10 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     let terminal = record
         .terminal()
         .expect("no initial state settles a terminal record, not a disposition");
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
-    );
+        fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
+    ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.counterexample().is_none());
 }
@@ -174,10 +174,10 @@ fn an_en5_item_over_no_instances_settles_no_instance_without_proof_or_counterexa
     let terminal = record
         .terminal()
         .expect("an empty population settles a terminal record, not a disposition");
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
-    );
+        fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.counterexample().is_none());
 }
@@ -213,7 +213,10 @@ fn the_document_form_called_directly_returns_the_instancing_outcome() {
                 document_limits(),
                 &Cancel::new(),
             );
-            assert_eq!(checked, Ok(expected), "{body}");
+            assert!(
+                matches!(checked, Ok(actual) if actual == expected),
+                "{body}"
+            );
         }
     }
 }
@@ -263,12 +266,12 @@ fn an_unadmitted_form_over_no_initial_state_settles_no_initial_state() {
             "{body}: {admitted:?}"
         );
         let record = settle(&World::with_initials(&model, &[]));
-        assert_eq!(
+        assert!(matches!(
             record.terminal().map(|terminal| terminal.value()),
-            Some(&fsl_replay::TerminalValue::Inconclusive(
+            Some(fsl_replay::TerminalValue::Inconclusive(
                 fsl_replay::InconclusiveCause::NoInitialState
             )),
             "{body}: {record:?}"
-        );
+        ));
     }
 }
