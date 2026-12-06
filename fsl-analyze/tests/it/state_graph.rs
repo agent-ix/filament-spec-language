@@ -831,7 +831,8 @@ fn keyed_model_walks_preserve_the_seeded_trace_and_step_limit() {
             |_, _| false,
         )
         .expect("keyed walk");
-        assert_eq!(keyed, ordinary);
+        assert_eq!(keyed.steps, ordinary.steps);
+        assert_eq!(keyed.provenance, ordinary.provenance);
         assert_eq!(keyed.steps.len(), 12);
         assert_eq!(
             keyed.provenance.as_ref().expect("provenance").stopped,
@@ -891,7 +892,8 @@ fn keyed_model_walks_fall_back_at_storage_limits_and_observe_cancellation() {
         .expect("ordinary walk");
         let keyed = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
             .expect("keyed walk");
-        assert_eq!(keyed, ordinary);
+        assert_eq!(keyed.steps, ordinary.steps);
+        assert_eq!(keyed.provenance, ordinary.provenance);
         assert_eq!(keyed.steps.len(), 12);
         cancel.cancel(CancelCause::Requested);
         let stopped = sample_model_walk_keyed(&system, 0, settings(), &memo, |_, _| false)
@@ -2181,16 +2183,16 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let counter = counter_kernel_world("", "");
     let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid seed");
-    let mut run = |spill_memory_ceiling_bytes, fingerprint| {
+    let run = |spill_memory_ceiling_bytes, fingerprint, output_owner| {
         let mut request = counter.request(&["c"], Vec::new(), no_samples());
         request.deadlock_freedom = true;
         request.spill_memory_ceiling_bytes = spill_memory_ceiling_bytes;
         request.fingerprint = fingerprint;
-        check_state_graph(request, &mut graph_output_owner, &Cancel::new())
+        check_state_graph(request, output_owner, &Cancel::new())
             .expect("the state graph is explored")
     };
-    let exact_memory = run(None, None);
-    let exact_spill = run(Some(1024), None);
+    let exact_memory = run(None, None, &mut graph_output_owner);
+    let exact_spill = run(Some(1024), None, &mut graph_output_owner);
     crate::state_graph::assert_graph_fields(
         &(exact_spill.graph),
         &(exact_memory.graph),
@@ -2211,8 +2213,8 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
         bits: FingerprintBits::Bits64,
         seed,
     });
-    let fingerprint_memory = run(None, fingerprint);
-    let fingerprint_spill = run(Some(1024), fingerprint);
+    let fingerprint_memory = run(None, fingerprint, &mut graph_output_owner);
+    let fingerprint_spill = run(Some(1024), fingerprint, &mut graph_output_owner);
     assert!(
         fingerprint_memory
             .graph
@@ -2245,7 +2247,7 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
         &mut graph_output_owner,
     );
 
-    let too_small = run(Some(1), None);
+    let too_small = run(Some(1), None, &mut graph_output_owner);
     crate::state_graph::assert_end_fields(
         &(too_small.graph.end),
         &(stopped_at(ModelCheckLimit::SpillMemoryBytes, 1)),
@@ -2519,16 +2521,16 @@ fn trace_indices_and_seeds_name_each_walk() {
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
     let world = config_world(REACHES_TWO, &[(0, 0), (1, 1)]);
-    let mut request = |seed| {
+    let request = |seed, output_owner| {
         let mut request = world.request(
             AB,
             vec![world.item("ReachesTwo")],
             ModelCheckLimits::default(),
         );
         request.seed = seed;
-        run(request, &mut graph_output_owner)
+        run(request, output_owner)
     };
-    let unseeded = request(None);
+    let unseeded = request(None, &mut graph_output_owner);
     assert_eq!(unseeded.seed, DEFAULT_WITNESS_SEED);
     for instance in &unseeded.items[0] {
         let paths = witnesses(&instance.outcome);
@@ -2545,10 +2547,10 @@ fn trace_indices_and_seeds_name_each_walk() {
     }
     crate::state_graph::assert_item_fields(
         &(unseeded.items),
-        &(request(None).items),
+        &(request(None, &mut graph_output_owner).items),
         &mut graph_output_owner,
     );
-    let seeded = request(Some(7));
+    let seeded = request(Some(7), &mut graph_output_owner);
     assert_eq!(seeded.seed, 7);
     for instance in &seeded.items[0] {
         for witness in witnesses(&instance.outcome) {
@@ -3613,7 +3615,7 @@ fn settle_undefined(
                 },
                 keys,
                 ReplayLimits::default(),
-                &mut graph_output_owner,
+                replay_owner,
             )
         },
     )
@@ -4002,7 +4004,7 @@ fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
                 witness.path.clone(),
                 witness.source.clone(),
                 &["c"],
-                &mut graph_output_owner,
+                replay_owner,
             ))
         },
     )
@@ -4128,7 +4130,7 @@ fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
                     witness.path.clone(),
                     witness.source.clone(),
                     &["v"],
-                    &mut graph_output_owner,
+                    replay_owner,
                 ))
             },
         )
@@ -4463,7 +4465,7 @@ fn a_state_graph_claim_is_instanced_over_the_subjects_universe() {
     assert!(
         matches!(
             result.items[0].as_slice(),
-            [outcome] if outcome.outcome == StateGraphOutcome::NoInstance
+            [outcome] if matches!(&outcome.outcome, StateGraphOutcome::NoInstance)
         ),
         "no-instance marker: {:?}",
         result.items[0]
@@ -4559,7 +4561,7 @@ fn a_state_graph_envelope_must_name_the_claims_own_occurrence() {
             key: "a".to_owned(),
         }],
     };
-    let replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
+    let mut replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         let document = crate::fixture_ids::evidence_document(
             &world.package,
             world
@@ -4628,7 +4630,7 @@ fn a_hyper_envelope_must_name_the_clauses_own_occurrence() {
         closure: fsl_replay::TrapClosure::StateGraph,
         over: Vec::new(),
     };
-    let replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
+    let mut replay_at = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         let document = crate::fixture_ids::evidence_document(
             &world.package,
             world.subject(&["a"], crate::counter::UNLIMITED).simulation,
