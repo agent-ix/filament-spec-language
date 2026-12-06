@@ -947,6 +947,12 @@ pub enum ProductRefusal {
     /// A claim predicate's evaluation was refused with no value undefined.
     #[error("a predicate was refused: {0:?}")]
     PredicateRefused(ClauseOutcome),
+    /// The predicate's original shared refusal or incomplete source.
+    #[error("a predicate was refused: {0:?}")]
+    PredicateShared(std::sync::Arc<ClauseOutcome>),
+    /// The original build issue whose physical failure prevented settlement.
+    #[error("the native product build failed: {0:?}")]
+    BuildIssue(fsl_replay::ExactProbBuildIssue),
     /// The claim's event does not translate to a monitor.
     #[error("the event has no monitor: {0}")]
     Translation(AutomatonError),

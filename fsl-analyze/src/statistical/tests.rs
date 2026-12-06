@@ -2298,7 +2298,7 @@ fn item(outcome: &StatisticalOutcome, index: usize) -> fsl_replay::OutcomeItem {
         fsl_replay::RequestIndex::new(index),
         fsl_foundation::BackendId::new("en-4"),
     );
-    fsl_replay::OutcomeItem::from_terminal(&record)
+    fsl_replay::OutcomeItem::from_owned_terminal(record)
 }
 
 /// FR-192-AC-2: FR-189-AC-1's Okamoto result at 5 ms settles `measured`,

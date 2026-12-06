@@ -1138,7 +1138,7 @@ fn check_and_settle_state_graph_until(
         state_constraint,
     };
     let mut records = Vec::new();
-    for (claim, instances) in claims.into_iter().zip(&run.items) {
+    for (claim, instances) in claims.into_iter().zip(run.items) {
         let mut settled = Vec::new();
         for instance in instances {
             let mut allocation = None;

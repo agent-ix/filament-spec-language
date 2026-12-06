@@ -178,7 +178,7 @@ pub(super) fn run(
                     Some(PredicateReading::False) => held.push(false),
                     Some(PredicateReading::Refused(outcome)) => {
                         return build_refusal(
-                            ProductRefusal::PredicateRefused(outcome.clone()),
+                            ProductRefusal::PredicateShared(outcome.clone()),
                             subject,
                         )
                     }

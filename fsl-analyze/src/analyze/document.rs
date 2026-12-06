@@ -6469,13 +6469,15 @@ fn write_run(
                 disposed,
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
+            Some(&mut output_admission),
         )?;
         if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
             };
             *record = unavailable_graph_record(index, &cause)?;
-            item = unavailable_graph_item(record, item["claim_name"].clone())?;
+            item =
+                unavailable_graph_item(record, item["claim_name"].clone(), &mut output_admission)?;
             unavailable.insert(index);
         }
         if required
@@ -6502,7 +6504,8 @@ fn write_run(
                 .map(RequestIndex::new)
                 .ok_or(AnalyzeDocumentError::Fault)?;
             let record = unavailable_graph_record(index, &cause)?;
-            item = unavailable_graph_item(&record, item["claim_name"].clone())?;
+            item =
+                unavailable_graph_item(&record, item["claim_name"].clone(), &mut output_admission)?;
             gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
                 "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
             unavailable.insert(index);
@@ -6528,8 +6531,13 @@ fn write_run(
             .filter(|(index, _)| !unavailable.contains(index))
             .map(|(index, route)| (*index, *route))
             .collect();
-        let base = super::analyze_document_routed(&records, &counterexamples, &routes)
-            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        let base = super::analyze_document_routed(
+            &records,
+            &counterexamples,
+            &routes,
+            &mut output_admission,
+        )
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
         category = base.category();
         document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
         document["operation"] =
@@ -6667,9 +6675,15 @@ fn unavailable_graph_record(
 fn unavailable_graph_item(
     record: &TerminalRecord,
     claim_name: Value,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, AnalyzeDocumentError> {
-    let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let base = super::analyze_document_routed(
+        std::slice::from_ref(record),
+        &[],
+        &BTreeMap::new(),
+        output_owner,
+    )
+    .map_err(|_| AnalyzeDocumentError::Fault)?;
     let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
     item_document(
         document["items"][0].clone(),
@@ -6687,6 +6701,7 @@ fn unavailable_graph_item(
             disposed: true,
             smt_cross_check_disagreement: None,
         },
+        None,
     )
 }
 
@@ -7095,7 +7110,11 @@ fn generic_finite_replay_disposition(
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-941-AC-8")]
-fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeDocumentError> {
+fn item_document(
+    written: Value,
+    members: ItemMembers,
+    output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
         accounting,
         claim_name,
@@ -7296,9 +7315,18 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
         .and_then(|detail| detail.finite_replay.as_ref())
     {
         if let Some(evaluation) = &finite.evaluation {
-            if let Ok(disposition) =
-                fsl_replay::temporal_disposition_json(evaluation.as_ref(), spelled.clone())
-            {
+            let owner =
+                output_owner.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
+            let disposition = match fsl_replay::temporal_disposition_json(
+                evaluation.as_ref(),
+                spelled.clone(),
+                owner,
+            ) {
+                Ok(disposition) => Some(disposition),
+                Err(fsl_replay::NativeRunResultError::Witness(error)) => return Err(error.into()),
+                Err(_) => None,
+            };
+            if let Some(disposition) = disposition {
                 if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis"))
                 {
                     axes["settlement"] = basis.clone();
@@ -7410,6 +7438,7 @@ pub fn test_support_prove_item(
             disposed,
             smt_cross_check_disagreement: None,
         },
+        None,
     )?;
     let mut items = [entry];
     project_prove_results(&mut items)?;
@@ -7604,6 +7633,7 @@ mod item_notes_tests {
                 disposed: false,
                 smt_cross_check_disagreement: Some(disagreement.clone()),
             },
+            None,
         )
         .expect("complete item");
 

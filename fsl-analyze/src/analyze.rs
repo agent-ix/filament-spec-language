@@ -2149,7 +2149,9 @@ impl AnalyzeOutcome {
     ///
     /// [`OutcomeItemError`] for a `refuted` record without its counterexample
     /// or whose counterexample has no wire spelling.
-    pub fn document(&self) -> Result<OutcomeDocument, OutcomeItemError> {
+    pub fn document(
+        &self,
+    ) -> Result<OutcomeDocument<&fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         analyze_document_routed_with_conformance(
             &self.records,
@@ -2176,11 +2178,11 @@ impl AnalyzeOutcome {
 /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record with
 /// none in `counterexamples`, and [`OutcomeItemError::Unspelled`] for one
 /// whose counterexample has no wire spelling.
-pub fn analyze_document(
-    records: &[TerminalRecord],
+pub fn analyze_document<'a>(
+    records: &'a [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument, OutcomeItemError> {
+) -> Result<OutcomeDocument<&'a fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
     analyze_document_routed(
         records,
         counterexamples,
@@ -2208,12 +2210,12 @@ pub enum ItemRoute {
 /// # Errors
 ///
 /// As [`analyze_document`].
-pub fn analyze_document_routed(
-    records: &[TerminalRecord],
+pub fn analyze_document_routed<'a>(
+    records: &'a [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument, OutcomeItemError> {
+) -> Result<OutcomeDocument<&'a fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
     analyze_document_routed_with_conformance(
         records,
         counterexamples,
@@ -2224,14 +2226,14 @@ pub fn analyze_document_routed(
     )
 }
 
-fn analyze_document_routed_with_conformance(
-    records: &[TerminalRecord],
+fn analyze_document_routed_with_conformance<'a>(
+    records: &'a [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     conformance: &std::collections::BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeDocument, OutcomeItemError> {
+) -> Result<OutcomeDocument<&'a fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
     let items = records
         .iter()
         .map(|record| {
@@ -2346,11 +2348,11 @@ fn item_stage(
 ///
 /// As [`analyze_document`].
 #[implements("FR-621-AC-24", "FR-628-AC-4")]
-pub fn analyze_item(
-    record: &TerminalRecord,
+pub fn analyze_item<'a>(
+    record: &'a TerminalRecord,
     counterexamples: &[ItemCounterexample],
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<OutcomeItem, OutcomeItemError> {
+) -> Result<OutcomeItem<&'a fsl_replay::RecordedDiagnosticStream>, OutcomeItemError> {
     let found = counterexamples
         .iter()
         .find(|found| found.request_index == record.request_index());
@@ -2378,7 +2380,18 @@ pub fn analyze_item(
         if let Counterexample::ProtocolAnalysis(native) = &found.counterexample {
             if record.backend() != Some(&found.backend)
                 || record.protocol_analysis_key() != Some(native.key())
-                || record.protocol_analysis_root() != Some(&native.separating_witness().value_path)
+            {
+                return Err(OutcomeItemError::CounterexampleAssociation);
+            }
+            let Some(root) = record.protocol_analysis_root() else {
+                return Err(OutcomeItemError::CounterexampleAssociation);
+            };
+            if !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                root,
+                &native.separating_witness().value_path,
+                output_admission,
+            )
+            .map_err(OutcomeItemError::PathComparison)?
             {
                 return Err(OutcomeItemError::CounterexampleAssociation);
             }
@@ -2890,6 +2903,8 @@ pub(crate) enum Refusal {
     Identity(fsl_eval::simulation::EncodingRefusal),
     /// Original typed catalog/codec output refusal, retained through settlement.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    /// The original owned or shared exact-product physical failure source.
+    NativeExactBuild(fsl_replay::ExactProbBuildIssue),
     /// Original physical allocation evidence, with its producer-owned point when available.
     Allocation {
         /// Original physical request in bytes.
@@ -3997,7 +4012,7 @@ impl AnalyzeRecord {
     pub fn outcome_item(
         &self,
         package: &CheckedPackage,
-    ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
+    ) -> Option<Result<OutcomeItem<&fsl_replay::RecordedDiagnosticStream>, OutcomeItemError>> {
         self.outcome_item_using(Some(package))
     }
 
@@ -4005,7 +4020,7 @@ impl AnalyzeRecord {
     fn outcome_item_using(
         &self,
         package: Option<&CheckedPackage>,
-    ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
+    ) -> Option<Result<OutcomeItem<&fsl_replay::RecordedDiagnosticStream>, OutcomeItemError>> {
         let terminal = self.terminal()?;
         let kind = self
             .counterexample()
@@ -5338,6 +5353,18 @@ fn settle(
             )),
             None,
         ),
+        EngineReport::Refused(Refusal::NativeExactBuild(issue)) => match issue.allocation() {
+            Some((requested, location)) => record(
+                terminal(TerminalRecord::allocation_failed_with_location(
+                    index, backend, requested, location,
+                )),
+                None,
+            ),
+            None => record(
+                terminal(TerminalRecord::failed_with(index, backend, items::BROKEN)),
+                None,
+            ),
+        },
         EngineReport::Refused(Refusal::Failed(code)) => record(
             terminal(TerminalRecord::failed_with(index, backend, code)),
             None,
@@ -7273,7 +7300,7 @@ mod tests {
         };
         let request = Cancel::new();
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
-            &ModelCheckOutcome::Stopped {
+            ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
                 limit: None,
                 stats: fsl_replay::RunStats::default(),

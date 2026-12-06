@@ -1086,7 +1086,7 @@ impl Run<'_, '_> {
         };
         let allocation = crate::analyze::document::effect_decision::ReplayAllocation::default();
         let record = settle_protocol_check(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
             &certificate,
             cancel,
@@ -1519,7 +1519,7 @@ impl<'a> PackageFiniteReplay<'a> {
         };
         let allocation = crate::analyze::document::effect_decision::ReplayAllocation::default();
         let record = settle_protocol_check(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
             &certificate,
             cancel,

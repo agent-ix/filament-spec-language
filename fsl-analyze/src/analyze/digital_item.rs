@@ -144,7 +144,7 @@ pub(super) fn digital_clause_item<'a>(
                     smt_encoding: form.smt_encoding.unwrap_or_default(),
                 };
                 let record = settle_model_check(
-                    &outcome.outcome,
+                    outcome.outcome,
                     &form.limits,
                     &certificate,
                     cancel,

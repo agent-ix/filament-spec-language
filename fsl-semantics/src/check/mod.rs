@@ -681,9 +681,9 @@ pub use refusal::{
     KeyFault, MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
     OperandText, PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
     ProtocolConstruct, ProtocolReferenceCause, ProvedInterval, QualifiedCandidate,
-    RefusedProtocolDependency, RelatedEnd, ReservedSlotName, SemanticCheckRefusal,
-    ShadowedDeclaration, SlotKind, SlotTag, StageLimitCause, StateGraphCause, TaskSetDefect,
-    TaskTimeMember, TemporalCause, TimeUnitCause, TimedConstruct, TimedOmission,
+    RefusedProtocolDependency, RelatedEnd, ReservedSlotName, RetainedCheckRefusal,
+    SemanticCheckRefusal, ShadowedDeclaration, SlotKind, SlotTag, StageLimitCause, StateGraphCause,
+    TaskSetDefect, TaskTimeMember, TemporalCause, TimeUnitCause, TimedConstruct, TimedOmission,
     UnwrittenTimedMember,
 };
 pub use state_graph_claim::{
@@ -4751,6 +4751,48 @@ impl FslCheckedGraph {
         self.unit_refusals.as_slice()
     }
 
+    /// Retain each unit refusal's original source, in check order.
+    pub fn retained_unit_refusals(&self) -> impl Iterator<Item = RetainedCheckRefusal> {
+        let source = std::sync::Arc::clone(&self.unit_refusals);
+        (0..source.len()).filter_map(move |index| {
+            RetainedCheckRefusal::unit(std::sync::Arc::clone(&source), index)
+        })
+    }
+
+    /// Retain one protocol's original refusals, in check order.
+    pub fn retained_protocol_refusals(
+        &self,
+        declaration: &str,
+    ) -> impl Iterator<Item = RetainedCheckRefusal> {
+        let source = std::sync::Arc::clone(&self.protocol_refusals);
+        let selected = source
+            .iter()
+            .position(|refusal| refusal.declaration == declaration);
+        selected.into_iter().flat_map(move |protocol| {
+            let source = std::sync::Arc::clone(&source);
+            (0..source[protocol].refusals.len()).filter_map(move |index| {
+                RetainedCheckRefusal::protocol(std::sync::Arc::clone(&source), protocol, index)
+            })
+        })
+    }
+
+    /// Transform unit refusals before any retained source handle escapes.
+    ///
+    /// A shared source returns the unchanged graph without invoking `map`.
+    #[implements("FR-356-AC-14")]
+    pub fn try_map_unit_refusals(
+        mut self,
+        map: impl FnOnce(Vec<SemanticCheckRefusal>) -> (Vec<SemanticCheckRefusal>, Option<SourceRegion>),
+    ) -> Result<Self, Self> {
+        let Some(refusals) = std::sync::Arc::get_mut(&mut self.unit_refusals) else {
+            return Err(self);
+        };
+        let (mapped, region) = map(std::mem::take(refusals));
+        *refusals = mapped;
+        self.unit_refusal_region = region;
+        Ok(self)
+    }
+
     /// The source region of the first unit-level refusal, when the caller
     /// resolved it.
     pub fn unit_refusal_region(&self) -> Option<&SourceRegion> {
@@ -5661,6 +5703,81 @@ mod tests {
             panic!("expected a type admission cause");
         };
         assert_eq!(limit, None);
+    }
+
+    /// Shallow shared-owner control: moving original refusal payloads preserves
+    /// their identity and order, and an escaped owner prevents later mutation.
+    #[trace("FR-356-AC-14")]
+    #[test]
+    fn retained_refusal_sources_move_once_and_reject_mutation_after_sharing() {
+        let graph = declarations(vec![FunctionDeclaration::new(
+            "retained",
+            Vec::new(),
+            fsl_forms::TypeForm::builtin(
+                fsl_forms::BuiltinType::Boolean,
+                fsl_foundation::Span { start: 0, end: 0 },
+            ),
+            None,
+            Expression::boolean(true),
+        )])
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("the actual checked graph");
+        let refusals = ["first", "second"].map(|name| SemanticCheckRefusal {
+            location: filament_semantic_value::location::ExpressionLocation::at(
+                filament_semantic_value::location::ExpressionOwner::Expression,
+                &[],
+            ),
+            cause: Box::new(CheckCause::MissingName(name.to_owned())),
+        });
+        let original_first = refusals[0].cause.as_ref() as *const CheckCause;
+        let original_second = refusals[1].cause.as_ref() as *const CheckCause;
+        let graph = graph.with_unit_refusals(Vec::from(refusals), None);
+        let graph = graph
+            .try_map_unit_refusals(|mut refusals| {
+                refusals.reverse();
+                (refusals, None)
+            })
+            .expect("the fresh graph moves its original payloads");
+        assert!(std::ptr::eq(
+            graph.unit_refusals()[0].cause.as_ref(),
+            original_second
+        ));
+        assert!(std::ptr::eq(
+            graph.unit_refusals()[1].cause.as_ref(),
+            original_first
+        ));
+
+        let retained: Vec<_> = graph.retained_unit_refusals().collect();
+        let called = std::cell::Cell::new(false);
+        let graph = graph
+            .try_map_unit_refusals(|_| {
+                called.set(true);
+                (Vec::new(), None)
+            })
+            .expect_err("an escaped source rejects mutation");
+        assert!(
+            !called.get(),
+            "the rejected transform never receives the causes"
+        );
+        assert_eq!(graph.package_name(), "test-package");
+        assert_eq!(graph.unit_refusals().len(), 2);
+        assert!(std::ptr::eq(
+            graph.unit_refusals()[0].cause.as_ref(),
+            original_second
+        ));
+        drop(graph);
+        assert!(std::ptr::eq(retained[0].cause.as_ref(), original_second));
+        assert!(std::ptr::eq(retained[1].cause.as_ref(), original_first));
+        assert!(
+            matches!(retained[0].cause.as_ref(), CheckCause::MissingName(name) if name == "second")
+        );
+        assert!(
+            matches!(retained[1].cause.as_ref(), CheckCause::MissingName(name) if name == "first")
+        );
     }
 
     fn declarations(functions: Vec<FunctionDeclaration>) -> PackageDeclarations {

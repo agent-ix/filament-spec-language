@@ -1251,7 +1251,7 @@ fn precision_budget(lower: Rational, upper: Rational, subject: SubjectLimits<'_>
 fn settled(issue: ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineReport {
     match fsl_replay::settle_exact_prob_build_issue(issue, subject) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
-        Err(outcome) => EngineReport::Refused(super::items::native_evaluation(outcome)),
+        Err(issue) => EngineReport::Refused(super::items::native_exact_build_issue(issue)),
     }
 }
 
@@ -5771,13 +5771,13 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             ),
         )),
         ProbabilityDocumentError::KeyDenied => broken(),
-        ProbabilityDocumentError::Build(issue) => settled(issue, subject),
+        ProbabilityDocumentError::Build(issue) => settled(*issue, subject),
         ProbabilityDocumentError::BuildOutput { issue, transition } => {
-            match fsl_replay::settle_exact_prob_build_issue(&issue, subject) {
+            match fsl_replay::settle_exact_prob_build_issue(*issue, subject) {
                 Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(
                     record.with_backend_transition(transition),
                 ))),
-                Err(outcome) => EngineReport::Refused(super::items::native_evaluation(outcome)),
+                Err(issue) => EngineReport::Refused(super::items::native_exact_build_issue(issue)),
             }
         }
         ProbabilityDocumentError::ReferenceOutput(cause) => {
@@ -6312,6 +6312,9 @@ fn bounded_monitor_key(
 fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineReport {
     match settle_product_refusal(refusal, subject) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
+        Err(ProductRefusal::BuildIssue(issue)) => {
+            EngineReport::Refused(super::items::native_exact_build_issue(issue))
+        }
         Err(ProductRefusal::ReferenceOutput(cause)) => {
             EngineReport::Refused(Refusal::ReferenceOutput(cause))
         }
@@ -7530,7 +7533,7 @@ fn finish_replay(
         Err(ProbabilityWitnessError::Subject(error)) => {
             build_refusal(ProductRefusal::Admission(*error), subject)
         }
-        Err(ProbabilityWitnessError::Build(issue)) => settled(issue, subject),
+        Err(ProbabilityWitnessError::Build(issue)) => settled(*issue, subject),
         Err(ProbabilityWitnessError::CertificateRejected(rejection)) => checked_report(
             Ok(ExactProbabilityCertificateCheck::Rejected(rejection)),
             ExactProbabilityCertificate { values: Vec::new() },

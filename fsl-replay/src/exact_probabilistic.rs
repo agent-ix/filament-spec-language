@@ -7,6 +7,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, RegionCause};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 use crate::model_check::limits::{meter_bound, ModelCheckLimit};
 use crate::proof_result::{
@@ -68,6 +69,8 @@ pub enum ExactProbBuildIssue {
     Expansion(ExpansionStop),
     /// A claim predicate was refused or incomplete.
     Predicate(ClauseOutcome),
+    /// A claim predicate's original shared outcome, retained without copying it.
+    PredicateShared(Arc<ClauseOutcome>),
     /// An internal product invariant, automaton translation, or evaluator
     /// invariant failed.
     BrokenInvariant,
@@ -78,6 +81,33 @@ pub enum ExactProbBuildIssue {
     /// A timed claim that needs a region process that is not built (ADR-038
     /// RL-3).
     RegionNotBuilt(RegionCause),
+}
+
+impl ExactProbBuildIssue {
+    /// Borrow the physical request and its original predicate location.
+    #[implements("FSpec-FR-331-AC-74")]
+    pub fn allocation(
+        &self,
+    ) -> Option<(
+        usize,
+        Option<&filament_semantic_value::location::ExpressionLocation>,
+    )> {
+        let outcome = match self {
+            Self::Predicate(outcome) => outcome,
+            Self::PredicateShared(outcome) => outcome.as_ref(),
+            Self::Expansion(stop) => {
+                return stop.allocation_requested.map(|requested| (requested, None))
+            }
+            _ => return None,
+        };
+        match outcome {
+            ClauseOutcome::Allocation {
+                requested,
+                location,
+            } => Some((*requested, location.as_ref())),
+            _ => None,
+        }
+    }
 }
 
 /// One settled EN-5 build issue. It is always non-refuted: a counterexample
@@ -146,7 +176,7 @@ impl ExactProbBuildRecord {
 pub fn settle_exact_prob_build_issue(
     issue: ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
-) -> Result<ExactProbBuildRecord, ClauseOutcome> {
+) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
     let incomplete = |limit, value| ExactProbBuildRecord {
         value: TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit,
@@ -164,15 +194,10 @@ pub fn settle_exact_prob_build_issue(
         backend_transition: None,
     };
     Ok(match issue {
-        ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionStop {
-            allocation_requested: Some(requested),
+        issue @ ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionStop {
+            allocation_requested: Some(_),
             ..
-        }) => {
-            return Err(ClauseOutcome::Allocation {
-                requested,
-                location: None,
-            })
-        }
+        }) => return Err(issue),
         ExactProbBuildIssue::Limit { limit, value } => incomplete(limit, value),
         ExactProbBuildIssue::ResourceExhausted => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
@@ -196,7 +221,7 @@ pub fn settle_exact_prob_build_issue(
             backend_transition: None,
         },
         ExactProbBuildIssue::NotMarkov(cause) => ExactProbBuildRecord {
-            value: TerminalValue::Unsupported(UnavailabilityCause::NotMarkov(cause.clone())),
+            value: TerminalValue::Unsupported(UnavailabilityCause::NotMarkov(cause)),
             diagnostic: None,
             region: None,
             backend_transition: None,
@@ -219,7 +244,12 @@ pub fn settle_exact_prob_build_issue(
             None if stop.is_internal_failure() => failed(BROKEN),
             None => failed(stop.cause),
         },
-        ExactProbBuildIssue::Predicate(outcome) => predicate(outcome, incomplete, failed)?,
+        ExactProbBuildIssue::Predicate(outcome) => {
+            predicate(outcome, incomplete, failed).map_err(ExactProbBuildIssue::Predicate)?
+        }
+        ExactProbBuildIssue::PredicateShared(outcome) => {
+            predicate_shared(outcome, incomplete, failed)?
+        }
         ExactProbBuildIssue::BrokenInvariant => failed(BROKEN),
         ExactProbBuildIssue::Failed(diagnostic) => failed(diagnostic),
         // The missing required region MDP is incomplete, not a digital value
@@ -240,6 +270,45 @@ pub fn settle_exact_prob_build_issue(
 }
 
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
+
+#[implements("FR-203-AC-2", "FR-090-AC-27")]
+fn predicate_shared(
+    outcome: Arc<ClauseOutcome>,
+    incomplete: impl Fn(ModelCheckLimit, u64) -> ExactProbBuildRecord,
+    failed: impl Fn(CatalogCode) -> ExactProbBuildRecord,
+) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
+    Ok(match outcome.as_ref() {
+        ClauseOutcome::Allocation { .. } => {
+            return Err(ExactProbBuildIssue::PredicateShared(outcome))
+        }
+        ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
+            (Some(code), Some(cause)) => failed(CatalogCode::new(code, cause)),
+            _ => failed(BROKEN),
+        },
+        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(*code),
+        ClauseOutcome::Incomplete(value) => incomplete(
+            ModelCheckLimit::EvaluationMeter {
+                counter: value.limit_kind,
+            },
+            value.limit,
+        ),
+        ClauseOutcome::FamilyIncomplete(_) => {
+            let cause = crate::proof_result::RetainedClauseSemanticIncomplete::new(outcome)
+                .map_err(ExactProbBuildIssue::PredicateShared)?;
+            ExactProbBuildRecord {
+                value: TerminalValue::Incomplete(
+                    IncompleteCause::RetainedFamilySemanticIncomplete(cause),
+                ),
+                diagnostic: None,
+                region: None,
+                backend_transition: None,
+            }
+        }
+        ClauseOutcome::KernelUndefined(_)
+        | ClauseOutcome::FamilyUndefined(_)
+        | ClauseOutcome::NotBoolean => failed(BROKEN),
+    })
+}
 
 fn predicate(
     outcome: ClauseOutcome,
@@ -279,6 +348,99 @@ mod tests {
     use filament_exact::{Integer, IntegerInterval, ScalarLimits};
     use fsl_eval::simulation::model::ExpansionLimits;
     use ix_trace_rs::trace;
+
+    #[trace("FR-090-AC-27", "FR-203-AC-2")]
+    #[test]
+    fn shared_predicate_settlement_retains_the_original_semantic_cause() {
+        let source = Arc::new(ClauseOutcome::FamilyIncomplete(
+            fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                code: "unavailable_observation".to_owned(),
+                cause: "missing-required-valuation".to_owned(),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                occurrence_index: Some(3),
+                value_path: None,
+                source: None,
+            },
+        ));
+        let ClauseOutcome::FamilyIncomplete(original) = source.as_ref() else {
+            unreachable!("the fixture retains the actual incomplete variant")
+        };
+        let meter = crate::AccountingLimits::default().0;
+        let settled = settle_exact_prob_build_issue(
+            ExactProbBuildIssue::PredicateShared(Arc::clone(&source)),
+            SubjectLimits {
+                expansion: ExpansionLimits { max_candidates: 2 },
+                meter: &meter,
+            },
+        )
+        .expect("retaining the existing source does not construct a native value");
+        let TerminalValue::Incomplete(IncompleteCause::RetainedFamilySemanticIncomplete(retained)) =
+            settled.value()
+        else {
+            panic!("the original shared family incomplete remains typed")
+        };
+        assert!(std::ptr::eq(retained.cause(), original));
+        assert_eq!(retained.cause().occurrence_index, Some(3));
+        assert_eq!(retained.cause().code, "unavailable_observation");
+        assert_eq!(retained.cause().cause, "missing-required-valuation");
+        assert_eq!(settled.diagnostic(), None);
+    }
+
+    #[trace("FSpec-FR-331-AC-74", "FR-203-AC-2")]
+    #[test]
+    fn allocation_settlement_returns_the_original_owned_or_shared_build_issue() {
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        let meter = crate::AccountingLimits::default().0;
+        let subject = SubjectLimits {
+            expansion: ExpansionLimits { max_candidates: 2 },
+            meter: &meter,
+        };
+        let source = Arc::new(ClauseOutcome::Allocation {
+            requested: 37,
+            location: Some(ExpressionLocation::at(ExpressionOwner::Expression, &[2, 4])),
+        });
+        let original = match source.as_ref() {
+            ClauseOutcome::Allocation { location, .. } => {
+                location.as_ref().expect("the original point")
+            }
+            _ => unreachable!("the fixture is an allocation failure"),
+        };
+        let issue = settle_exact_prob_build_issue(
+            ExactProbBuildIssue::PredicateShared(Arc::clone(&source)),
+            subject,
+        )
+        .expect_err("a physical allocation failure has no terminal value");
+        let (requested, location) = issue.allocation().expect("the original physical request");
+        assert_eq!(requested, 37);
+        assert!(std::ptr::eq(
+            location.expect("the point is retained"),
+            original
+        ));
+        assert!(
+            matches!(issue, ExactProbBuildIssue::PredicateShared(actual) if Arc::ptr_eq(&actual, &source))
+        );
+
+        let issue = settle_exact_prob_build_issue(
+            ExactProbBuildIssue::Predicate(ClauseOutcome::Allocation {
+                requested: 41,
+                location: Some(ExpressionLocation::at(ExpressionOwner::Expression, &[5])),
+            }),
+            subject,
+        )
+        .expect_err("the owned physical failure also stays an issue");
+        assert!(
+            matches!(issue, ExactProbBuildIssue::Predicate(ClauseOutcome::Allocation { requested: 41, location: Some(location) }) if location == ExpressionLocation::at(ExpressionOwner::Expression, &[5]))
+        );
+
+        let issue = settle_exact_prob_build_issue(
+            ExactProbBuildIssue::Expansion(ExpansionStop::allocation(43)),
+            subject,
+        )
+        .expect_err("the original expansion carrier is retained");
+        assert!(
+            matches!(issue, ExactProbBuildIssue::Expansion(stop) if stop.allocation_requested == Some(43) && stop.limit.is_none())
+        );
+    }
 
     fn not_markov() -> fsl_eval::simulation::model::NotMarkov {
         let transition = fsl_eval::simulation::model::ScheduledIdentity {
@@ -356,7 +518,10 @@ mod tests {
                 TerminalValue::Unsupported(unsupported),
             );
             for record in [settled, direct, planner] {
-                assert_eq!(record.value(), &TerminalValue::Failed, "count {count}");
+                assert!(
+                    matches!(record.value(), TerminalValue::Failed),
+                    "count {count}"
+                );
                 assert_eq!(record.diagnostic(), Some(BROKEN));
                 let wire = serde_json::to_value(OutcomeItem::from_terminal(&record)).unwrap();
                 assert_eq!(wire["result"], "failed");
@@ -540,7 +705,49 @@ mod tests {
         for (issue, expected, diagnostic) in cases {
             let record = settle_exact_prob_build_issue(issue, subject)
                 .expect("the fixture native construction succeeds");
-            assert_eq!(record.value(), &expected);
+            match (record.value(), expected) {
+                (TerminalValue::Failed, TerminalValue::Failed)
+                | (
+                    TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor),
+                    TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor),
+                ) => {}
+                (TerminalValue::Unsupported(actual), TerminalValue::Unsupported(expected)) => {
+                    assert_eq!(actual, &expected)
+                }
+                (
+                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                        limit,
+                        value,
+                        required,
+                    }),
+                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                        limit: expected_limit,
+                        value: expected_value,
+                        required: expected_required,
+                    }),
+                ) => {
+                    assert_eq!(*limit, expected_limit);
+                    assert_eq!(*value, expected_value);
+                    assert_eq!(required, &expected_required);
+                }
+                (
+                    TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
+                    TerminalValue::Incomplete(IncompleteCause::Cancelled { source: expected }),
+                ) => assert_eq!(*source, expected),
+                (
+                    TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper }),
+                    TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
+                        lower: expected_lower,
+                        upper: expected_upper,
+                    }),
+                ) => {
+                    assert_eq!(lower, &expected_lower);
+                    assert_eq!(upper, &expected_upper);
+                }
+                (actual, expected) => {
+                    panic!("the original terminal map differs: {actual:?}, expected {expected:?}")
+                }
+            }
             assert_eq!(record.diagnostic(), diagnostic);
             assert_ne!(
                 record.value().category(),
@@ -604,10 +811,10 @@ mod tests {
                 subject,
             )
             .expect("the fixture native construction succeeds");
-            assert_eq!(record.value(), &TerminalValue::Unsupported(cause.clone()));
             let TerminalValue::Unsupported(settled) = record.value() else {
                 unreachable!("an unsupported build issue stays unsupported")
             };
+            assert_eq!(settled, &cause);
             assert_eq!(settled.as_str(), wire_name);
         }
     }
