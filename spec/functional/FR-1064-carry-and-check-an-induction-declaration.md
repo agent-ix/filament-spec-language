@@ -136,8 +136,10 @@ Let `T` be the type of the property predicate's one parameter.
 | FR-1064-AC-7 | An `order` function whose result is not an integer type (a `Boolean` predicate, a text-valued function) refuses `invalid_model_binding`/`malformed-declaration`, naming the order as not well-founded, at the order name. | Test (TC-3304) |
 | FR-1064-AC-8 | A property with other than one parameter, a base or order whose parameter list is not one parameter of the property's type, or a step whose parameter list is not two parameters of the property's type, refuses `invalid_model_binding`/`malformed-declaration` naming the member whose shape is wrong, at its name. | Test (TC-3304) |
 | FR-1064-AC-9 | Two induction declarations in one package with the same name refuse `conflicting_declaration`/`duplicate-declaration` at the repeated name. | Test (TC-3304) |
+| FR-1064-AC-10 | Public compile retains every admitted induction as the typed `relation`/`induction` node of FSpec FR-322-AC-667, with its declared name, declaration source region and the exact property/base/step/order references admitted by AC-3. The public package reader exposes all four references unchanged. A missing or malformed induction member still refuses under AC-4 to AC-8 before emission; emission does not turn the declaration into a proved result. | Test (TC-3304) |
 
 ## Dependencies
+
 
 - FSpec FR-347 states the obligation this form carries; FSpec FR-144 and
   FR-143 name the domains it may range over.
