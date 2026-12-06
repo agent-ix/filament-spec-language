@@ -5132,6 +5132,7 @@ enum ClaimTerminalRefusal {
     UnretainedFamilyIncomplete,
 }
 
+#[implements("FR-941-AC-8")]
 fn claim_terminal(
     evaluation: &Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
     index: RequestIndex,
