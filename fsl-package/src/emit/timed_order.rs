@@ -668,6 +668,7 @@ fn literal_token(kind: LiteralKind, value: &filament_contract_model::CheckedJson
     }
 }
 
+#[implements("FSpec-FR-322-AC-265")]
 fn parse_rational(spelled: &str) -> Option<Rational> {
     fsl_foundation::scalar_wire::rational(spelled)
 }

@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Read the existing exact `numerator[/denominator]` scalar spelling.
 /// This preserves the legacy unmetered scalar owner policy.
+#[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]
 pub fn rational(text: &str) -> Option<Rational> {
     let (numerator, denominator) = rational_parts(text);
     Rational::new(
@@ -26,6 +27,7 @@ pub fn rational(text: &str) -> Option<Rational> {
 /// # Errors
 /// Returns the actual reservation or allocator refusal; malformed scalar
 /// spellings and zero denominators return `Ok(None)` without a value.
+#[implements("FR-895-AC-52")]
 pub fn rational_reserved(
     text: &str,
     reservation: &mut (impl Reservation + ?Sized),
@@ -53,6 +55,7 @@ pub fn rational_reserved(
     }
 }
 
+#[implements("FSpec-FR-322-AC-265", "FR-895-AC-52")]
 fn rational_parts(text: &str) -> (&str, &str) {
     text.split_once('/').unwrap_or((text, "1"))
 }

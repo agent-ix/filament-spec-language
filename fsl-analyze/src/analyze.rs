@@ -4304,6 +4304,7 @@ fn terminal_from_settlement(request_index: RequestIndex, settlement: Settlement)
 #[implements("FR-226-AC-13", "FR-276-AC-4")]
 #[implements("FSpec-FR-785-AC-2")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-895-AC-58", "FR-621-AC-42")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
