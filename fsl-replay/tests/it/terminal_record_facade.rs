@@ -122,7 +122,7 @@ fn violating_input_arm_cannot_refute() {
         violation,
         Category::Violation,
         Some(EvaluatedValue::Boolean(false)),
-        &WitnessCheck::Agrees(None),
+        WitnessCheck::Agrees(None),
         Vec::new(),
         fsl_replay::spine::default_accounting(0),
     ));
@@ -283,7 +283,7 @@ fn input_replay(replayed: Category, value: Option<EvaluatedValue>) -> ReplayResu
         Verdict::from_category(replayed),
         replayed,
         value,
-        &WitnessCheck::Agrees(None),
+        WitnessCheck::Agrees(None),
         Vec::new(),
         fsl_replay::spine::default_accounting(0),
     ))
@@ -550,7 +550,7 @@ fn reproduced_non_violation_settles_failed() {
             replayed,
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
-            &WitnessCheck::Agrees(None),
+            WitnessCheck::Agrees(None),
             Vec::new(),
             fsl_replay::spine::default_accounting(0),
         ));
