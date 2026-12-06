@@ -600,7 +600,7 @@ pub enum StatisticalOutcome {
 
 /// FR-875 "Profile boundary": what reading an `on each` claim's instance set
 /// found when statistical evidence was requested. No sample is drawn.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum OnEachRead {
     /// The subject has no initial state: the item settles `no-initial-state`,
     /// before `no-instance` (FR-125 "Instancing").

@@ -3849,12 +3849,10 @@ mod tests {
         raw[3] = Value::String("active".into());
         let foreign =
             ProbabilityProductKey::from_canonical_bytes(canonical(&raw, limits().bytes).unwrap());
-        assert_eq!(
+        assert!(matches!(
             decode_key(&key_text(&foreign), limits()),
-            Err(crate::fault::malformed_probability_document_member(
-                "values"
-            ))
-        );
+            Err(ProbabilityDocumentError::MalformedMember("values"))
+        ));
         document.realization = ResetLongRunRealization::Epsilon(vec![ResetLongRunAnchor {
             scope: ResetLongRunScope::Component(
                 document.certificate.components[0].bias[0].state.clone(),
@@ -3883,8 +3881,9 @@ mod tests {
                 &document,
                 &graph,
                 &mut Context::new(limits(), &cancel, None),
-            ),
-            Ok(None)
+            )
+            .unwrap(),
+            None
         );
         document.certificate.components[0].gain = whole(0);
         assert_eq!(
@@ -3892,8 +3891,9 @@ mod tests {
                 &document,
                 &graph,
                 &mut Context::new(limits(), &cancel, None)
-            ),
-            Ok(failed(&state(0)))
+            )
+            .unwrap(),
+            failed(&state(0))
         );
     }
 
@@ -3906,16 +3906,14 @@ mod tests {
             .values
             .retain(|row| row.state != state(2));
         let cancel = Cancel::new();
-        assert_eq!(
+        assert!(matches!(
             validate_graph(
                 &document,
                 &graph,
                 &mut Context::new(limits(), &cancel, None)
             ),
-            Err(crate::fault::malformed_probability_document_member(
-                "values"
-            ))
-        );
+            Err(ProbabilityDocumentError::MalformedMember("values"))
+        ));
     }
 
     #[trace("FR-921-AC-26", "FR-924-AC-7")]
@@ -3941,8 +3939,9 @@ mod tests {
                 &document,
                 &graph,
                 &mut Context::new(limits(), &cancel, None)
-            ),
-            Ok(failed(&state(0)))
+            )
+            .unwrap(),
+            failed(&state(0))
         );
     }
 
@@ -4006,16 +4005,14 @@ mod tests {
         });
         document.realization = ResetLongRunRealization::Epsilon(vec![component_anchor.clone()]);
         let cancel = Cancel::new();
-        assert_eq!(
+        assert!(matches!(
             realization(
                 &document,
                 &graph,
                 &mut Context::new(limits(), &cancel, None)
             ),
-            Err(crate::fault::malformed_probability_document_member(
-                "anchors"
-            ))
-        );
+            Err(ProbabilityDocumentError::MalformedMember("anchors"))
+        ));
         let transient_anchor = ResetLongRunAnchor {
             scope: ResetLongRunScope::Quotient,
             state: transient,
@@ -4033,16 +4030,14 @@ mod tests {
         if let ResetLongRunRealization::Epsilon(anchors) = &mut document.realization {
             anchors[0].anchor = whole(1);
         }
-        assert_eq!(
+        assert!(matches!(
             realization(
                 &document,
                 &graph,
                 &mut Context::new(limits(), &cancel, None)
             ),
-            Err(crate::fault::malformed_probability_document_member(
-                "anchor"
-            ))
-        );
+            Err(ProbabilityDocumentError::MalformedMember("anchor"))
+        ));
     }
 
     #[trace("FR-920-AC-7", "FR-920-AC-8")]
@@ -4061,16 +4056,14 @@ mod tests {
         )
         .is_err());
         wire["realization"] = serde_json::json!({"kind":"reset-epsilon/v1","anchors":[]});
-        assert_eq!(
+        assert!(matches!(
             read_reset_long_run_probability_certificate(
                 &canonical(&wire, limits().bytes).unwrap(),
                 limits(),
                 &cancel
             ),
-            Err(crate::fault::malformed_probability_document_member(
-                "anchors"
-            ))
-        );
+            Err(ProbabilityDocumentError::MalformedMember("anchors"))
+        ));
     }
 
     #[trace("FR-921-AC-24")]
@@ -4083,14 +4076,14 @@ mod tests {
         let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
         wire["values"][0]["value"]["numerator"] = Value::String("not-an-integer".into());
         let bytes = canonical(&wire, limits().bytes).unwrap();
-        assert_eq!(
+        assert!(matches!(
             read_with_metadata(
                 &bytes,
                 &mut Context::new(limits(), &cancel, None),
                 |_, _, _, _| { Err(ProbabilityDocumentError::ObjectiveMismatch) }
             ),
             Err(ProbabilityDocumentError::ObjectiveMismatch)
-        );
+        ));
     }
 
     #[trace("FR-921-AC-29")]
@@ -4289,22 +4282,27 @@ mod tests {
         use fsl_eval::simulation::model::ProbabilityAdmissionFailure;
         use fsl_semantics::model::observation::AdmissionFailure;
 
-        let failure =
+        let failure = || {
             AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "observation-admission",
                 "retained-original-input",
-            ));
+            ))
+        };
         let cancel = Cancel::new();
-        let error = worker_failure(
-            ProbabilityAdmissionFailure::Admission(failure.clone()),
-            &cancel,
-        );
-        assert_eq!(
-            error,
-            ProbabilityDocumentError::Subject(Box::new(failure.clone()))
-        );
-        assert!(matches!(ProbabilityWitnessError::from(error),
-            ProbabilityWitnessError::Subject(actual) if *actual == failure));
+        let error = worker_failure(ProbabilityAdmissionFailure::Admission(failure()), &cancel);
+        let ProbabilityDocumentError::Subject(actual) = &error else {
+            panic!("the original subject failure must be retained");
+        };
+        let AdmissionFailure::Fault(fault) = actual.as_ref() else {
+            panic!("the admission fault must remain a fault");
+        };
+        assert_eq!(fault.stage(), "observation-admission");
+        assert_eq!(fault.invariant(), "retained-original-input");
+        let original = std::ptr::from_ref(actual.as_ref());
+        let ProbabilityWitnessError::Subject(actual) = ProbabilityWitnessError::from(error) else {
+            panic!("witness conversion must retain the subject failure");
+        };
+        assert_eq!(std::ptr::from_ref(actual.as_ref()), original);
 
         let mut limits = limits();
         limits.accounting.work_units = 0;
@@ -4314,23 +4312,23 @@ mod tests {
                 filament_exact::ChargePoint::GraphEdge,
             ))
             .unwrap_err();
-        assert_eq!(
+        assert!(matches!(
             worker_failure(
                 ProbabilityAdmissionFailure::Evaluation(incomplete.clone()),
                 &cancel
             ),
-            ProbabilityDocumentError::Accounting(Box::new(incomplete))
-        );
+            ProbabilityDocumentError::Accounting(actual) if *actual == incomplete
+        ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert_eq!(
+            assert!(matches!(
                 worker_failure(
-                    ProbabilityAdmissionFailure::Admission(failure.clone()),
+                    ProbabilityAdmissionFailure::Admission(failure()),
                     &cancel
                 ),
-                ProbabilityDocumentError::Cancelled(cause)
-            );
+                ProbabilityDocumentError::Cancelled(actual) if actual == cause
+            ));
         }
     }
 
@@ -4427,12 +4425,12 @@ mod tests {
         ] {
             let finding = ModelFinding::ProtocolExpressionUndetermined {
                 node: "Main/Both".into(),
-                evaluation,
+                evaluation: std::sync::Arc::new(evaluation),
             };
-            assert_eq!(
+            assert!(matches!(
                 timed_stop(TimedStop::Undefined(Box::new(finding))),
-                ProbabilityDocumentError::UndefinedPredicate(cause),
-            );
+                ProbabilityDocumentError::UndefinedPredicate(actual) if actual == cause
+            ));
         }
     }
 
