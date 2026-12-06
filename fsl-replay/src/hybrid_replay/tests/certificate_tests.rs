@@ -1518,8 +1518,8 @@ fn settle_provider(
         claim,
         HybridCounterexample { kind, trace },
         Some(&read),
-        &mut output_owner,
         &mut HybridReplayMeter::new(work),
+        &mut output_owner,
     )
     .expect("the checked model is sound")
 }
@@ -1646,8 +1646,8 @@ fn provider_witness_retention_denial_is_not_relabelled_as_work_exhaustion() {
             trace,
         },
         Some(&certificate),
-        &mut output_owner,
         &mut HybridReplayMeter::new(u64::MAX),
+        &mut output_owner,
     )
     .expect_err("retaining the rejected certificate locus exceeds output funding");
 
