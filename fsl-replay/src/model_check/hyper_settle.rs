@@ -531,9 +531,7 @@ fn settle_hyper_check_with(
                 IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 None,
             ),
-            Ok(ModelTraceSettlement::SharedFamilyIncomplete(cause)) => {
-                Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
-            }
+            Ok(ModelTraceSettlement::FamilyIncompleteShared(cause)) => shared_family_row(cause),
             Ok(ModelTraceSettlement::Stopped {
                 reached,
                 count: held,
@@ -597,6 +595,14 @@ fn is_certified_proof(value: &TerminalValue) -> bool {
     )
 }
 
+/// Move an already retained semantic source directly into its terminal row.
+#[implements("FSpec-FR-331-AC-87")]
+fn shared_family_row(
+    cause: std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+) -> Row {
+    Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
+}
+
 /// Each limit of the run with its value and origin, in member order.
 fn used(limits: &ModelCheckLimits, requested: &[ModelCheckLimit]) -> [UsedLimit; 5] {
     let [states, transitions, automaton] = limits.used();
@@ -640,6 +646,7 @@ fn used(limits: &ModelCheckLimits, requested: &[ModelCheckLimit]) -> [UsedLimit;
 /// product, or carries no identity. An internal fault in computing the
 /// item's identity settles `failed`.
 #[implements("FR-182-AC-11", "FR-182-AC-12")]
+#[implements("FSpec-FR-331-AC-87")]
 pub fn settle_hyper_smt(
     item: &HyperQueryRequest<'_>,
     outcome: &HyperSmtOutcome,
@@ -708,11 +715,8 @@ pub fn settle_hyper_smt(
                             IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                             None,
                         ),
-                        Ok(ModelTraceSettlement::SharedFamilyIncomplete(cause)) => {
-                            Row::stopped_run(
-                                IncompleteCause::SharedFamilySemanticIncomplete(cause),
-                                None,
-                            )
+                        Ok(ModelTraceSettlement::FamilyIncompleteShared(cause)) => {
+                            shared_family_row(cause)
                         }
                         Ok(ModelTraceSettlement::Stopped { reached, count }) => {
                             replay_count = count;
@@ -919,6 +923,56 @@ fn with_hyper_replay<T>(
         cancel,
     };
     Ok(run(&replay))
+}
+
+#[cfg(test)]
+mod shared_family_tests {
+    use super::*;
+    use fsl_eval::temporal::TemporalOutcome;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn temporal_family_source_moves_into_the_terminal_without_another_owner_charge() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 4096,
+        });
+        let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+            code: "semantic_incomplete".to_owned(),
+            cause: "missing-value".to_owned(),
+            fields: IncompleteFields::Projected(None),
+            occurrence_index: Some(2),
+            value_path: None,
+            source: None,
+        })
+        .try_share_family(&mut output)
+        .unwrap();
+        let TemporalOutcome::FamilyIncompleteShared(cause) = outcome else {
+            panic!("the temporal provider retains its original source")
+        };
+        let original = Arc::as_ptr(&cause);
+        let charged = output.output_bytes();
+        assert!(charged > 0);
+        assert_eq!(Arc::strong_count(&cause), 1);
+        let row = shared_family_row(cause);
+        assert_eq!(row.execution, Execution::ResourceIncomplete);
+        assert_eq!(row.limit_reached, None);
+        let TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause)) =
+            row.value.native_value()
+        else {
+            panic!("the canonical terminal retains the authentic family stop")
+        };
+        assert_eq!(Arc::as_ptr(cause), original);
+        assert_eq!(Arc::strong_count(cause), 1);
+        assert_eq!(cause.code, "semantic_incomplete");
+        assert_eq!(cause.cause, "missing-value");
+        assert_eq!(cause.occurrence_index, Some(2));
+        assert_eq!(output.output_bytes(), charged);
+    }
 }
 
 #[cfg(test)]

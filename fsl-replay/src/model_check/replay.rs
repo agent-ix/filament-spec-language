@@ -807,8 +807,8 @@ pub enum ModelTraceSettlement {
     Inconclusive(DisagreementCause),
     /// Replay stopped on a semantic family incomplete result.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// Replay stopped on a retained semantic family incomplete result.
-    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The original semantic family stop already retained by its source owner.
+    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// A limit stopped the replay before it settled (FR-183 "WitnessExhausted"
     /// names `max_witness_set`): no result, which FR-182 settles V-7.
     Stopped {
@@ -2697,6 +2697,7 @@ impl ProtocolReplay<'_> {
         "FR-227-AC-6",
         "FR-227-AC-7"
     )]
+    #[implements("FSpec-FR-331-AC-87")]
     fn settle<M: MemoryModel>(
         &self,
         system: &ProtocolSystem<'_, M>,
@@ -2801,6 +2802,7 @@ impl ProtocolReplay<'_> {
                         Some(formula) => {
                             match undefined_letter(system, payload, &positions, formula)? {
                                 LetterRead::NoValue => return Ok(no_value()),
+                                LetterRead::Settled(settlement) => return Ok(settlement),
                                 LetterRead::Read(first) => ItemReads::Authored(first),
                             }
                         }
@@ -3496,6 +3498,7 @@ fn send_records_in_place(
 }
 
 /// Re-execute the payload's prefix and check what it claims.
+#[implements("FSpec-FR-331-AC-87")]
 fn settle(
     system: &ModelSystem<'_>,
     payload: &TemporalCounterexample,
@@ -3524,6 +3527,7 @@ fn settle(
             let reads = match formula {
                 Some(formula) => match undefined_letter(system, payload, &positions, &formula)? {
                     LetterRead::NoValue => return Ok((no_value(), Vec::new())),
+                    LetterRead::Settled(settlement) => return Ok((settlement, Vec::new())),
                     LetterRead::Read(first) => ItemReads::Authored(first),
                 },
                 None => ItemReads::Deadlock,
@@ -3820,6 +3824,7 @@ pub(super) fn close_loop<S: SubjectSystem>(
     clippy::type_complexity,
     reason = "the loop's states, its stop, or a refusal"
 )]
+#[implements("FSpec-FR-331-AC-87")]
 fn check_formula<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
@@ -3876,7 +3881,8 @@ fn check_formula<S: SubjectSystem>(
             outcome,
             Ok(TemporalOutcome::Violated { .. }
                 | TemporalOutcome::Incomplete(_)
-                | TemporalOutcome::FamilyIncomplete(_))
+                | TemporalOutcome::FamilyIncomplete(_)
+                | TemporalOutcome::FamilyIncompleteShared(_))
         )
     {
         return Err(refused(ModelTraceRefusal::PrefixShort {
@@ -3900,6 +3906,13 @@ fn check_formula<S: SubjectSystem>(
             loop_states,
         ),
         Ok(TemporalOutcome::Holds) => (disagrees(Category::Success), Vec::new()),
+        Ok(TemporalOutcome::FamilyIncomplete(cause)) => {
+            (ModelTraceSettlement::FamilyIncomplete(cause), Vec::new())
+        }
+        Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => (
+            ModelTraceSettlement::FamilyIncompleteShared(cause),
+            Vec::new(),
+        ),
         Ok(_) => (no_value(), Vec::new()),
         Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
             return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
@@ -4042,6 +4055,7 @@ pub(crate) fn claim_instances_for_replay(
 /// reading with the expression it names: the guarded activation's `when`
 /// condition, a capture's initializer, or an atom. The evaluator reports
 /// the position and cause; the letters record the locus.
+#[implements("FSpec-FR-331-AC-87")]
 fn undefined_letter<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
@@ -4093,12 +4107,15 @@ fn undefined_letter<S: SubjectSystem>(
             return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
-        Ok(
-            TemporalOutcome::Incomplete(_)
-            | TemporalOutcome::FamilyIncomplete(_)
-            | TemporalOutcome::WindowLimitReached(_),
-        )
-        | Err(_) => Ok(LetterRead::NoValue),
+        Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
+            ModelTraceSettlement::FamilyIncomplete(cause),
+        )),
+        Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
+            ModelTraceSettlement::FamilyIncompleteShared(cause),
+        )),
+        Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
+            Ok(LetterRead::NoValue)
+        }
         Ok(_) => Ok(LetterRead::Read(None)),
     }
 }
@@ -4513,6 +4530,8 @@ enum LetterRead {
     /// The read completed no value (the meter ran out or the evaluator
     /// refused).
     NoValue,
+    /// A native semantic stop, forwarded without reducing it to no-value.
+    Settled(ModelTraceSettlement),
 }
 
 /// ADR-018 UE-5 and UE-6: the first replayed position at which an

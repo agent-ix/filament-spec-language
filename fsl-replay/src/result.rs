@@ -1333,29 +1333,23 @@ impl ObservedTemporalResult {
 
     #[implements("FR-072-AC-5")]
     fn measured_bytes(&self) -> usize {
+        let family_bytes = |cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete| {
+            std::mem::size_of_val(cause)
+                .saturating_add(cause.code.len())
+                .saturating_add(cause.cause.len())
+                .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
+                    fields.map_or(0, |fields| {
+                        fields.iter().fold(0usize, |bytes, (key, value)| {
+                            bytes.saturating_add(key.len()).saturating_add(value.len())
+                        })
+                    })
+                }))
+        };
         let outcome_bytes = match &self.outcome {
             TemporalOutcome::Undefined(undefined) => format!("{:?}", undefined.cause).len(),
             TemporalOutcome::Incomplete(incomplete) => incomplete.next_charge.to_string().len(),
-            TemporalOutcome::FamilyIncomplete(cause) => std::mem::size_of_val(cause)
-                .saturating_add(cause.code.len())
-                .saturating_add(cause.cause.len())
-                .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
-                    fields.map_or(0, |fields| {
-                        fields.iter().fold(0usize, |bytes, (key, value)| {
-                            bytes.saturating_add(key.len()).saturating_add(value.len())
-                        })
-                    })
-                })),
-            TemporalOutcome::FamilyIncompleteShared(cause) => std::mem::size_of_val(cause.as_ref())
-                .saturating_add(cause.code.len())
-                .saturating_add(cause.cause.len())
-                .saturating_add(cause.projected_fields().map_or(usize::MAX, |fields| {
-                    fields.map_or(0, |fields| {
-                        fields.iter().fold(0usize, |bytes, (key, value)| {
-                            bytes.saturating_add(key.len()).saturating_add(value.len())
-                        })
-                    })
-                })),
+            TemporalOutcome::FamilyIncomplete(cause) => family_bytes(cause),
+            TemporalOutcome::FamilyIncompleteShared(cause) => family_bytes(cause),
             TemporalOutcome::MissingFairnessPremise { constraint } => {
                 constraint.operation().name().len()
             }
@@ -1807,60 +1801,75 @@ mod tests {
     fn bounded_family_incomplete_result_counts_owned_field_bytes() {
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
 
-        let fields = Some(projected_test_fields());
-        let replay = || {
-            let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
-                code: "semantic_incomplete".to_owned(),
-                cause: "missing-value".to_owned(),
-                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
-                    fields.clone(),
-                ),
-                occurrence_index: Some(2),
-                value_path: None,
-                source: None,
-            });
-            ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
+        for shared in [false, true] {
+            let fields = Some(projected_test_fields());
+            let replay = || {
+                let outcome = TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
+                        fields.clone(),
+                    ),
+                    occurrence_index: Some(2),
+                    value_path: None,
+                    source: None,
+                });
+                let outcome = if shared {
+                    outcome
+                        .try_share_family(&mut OutputAdmission::new(
+                            fsl_foundation::budget::OutputAdmissionLimits {
+                                work_units: 100_000,
+                                output_bytes: 100_000,
+                            },
+                        ))
+                        .expect("the fixture retains its original cause")
+                } else {
+                    outcome
+                };
+                ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
+                    ObservedTemporalKind::Formula,
+                    TemporalPosition::new(0),
+                    outcome,
+                    None,
+                    charges(),
+                ))
+            };
+
+            let result = replay();
+            let measured = measured_encoded_bytes(&result);
+            let expected_field_bytes = "field".len() + "Aλ".len();
+            let without_fields = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
                 ObservedTemporalKind::Formula,
                 TemporalPosition::new(0),
-                outcome,
+                TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                    occurrence_index: Some(2),
+                    value_path: None,
+                    source: None,
+                }),
                 None,
                 charges(),
-            ))
-        };
+            ));
+            assert_eq!(
+                measured - measured_encoded_bytes(&without_fields),
+                expected_field_bytes
+            );
 
-        let result = replay();
-        let measured = measured_encoded_bytes(&result);
-        let expected_field_bytes = "field".len() + "Aλ".len();
-        let without_fields = ReplayResult::ObservedTemporal(ObservedTemporalResult::settle(
-            ObservedTemporalKind::Formula,
-            TemporalPosition::new(0),
-            TemporalOutcome::FamilyIncomplete(SemanticIncomplete {
-                code: "semantic_incomplete".to_owned(),
-                cause: "missing-value".to_owned(),
-                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-                occurrence_index: Some(2),
-                value_path: None,
-                source: None,
-            }),
-            None,
-            charges(),
-        ));
-        assert_eq!(
-            measured - measured_encoded_bytes(&without_fields),
-            expected_field_bytes
-        );
-
-        let exact = ReplayLimits::default()
-            .with_input_bytes(u64::try_from(measured).expect("small family-incomplete result"));
-        assert!(read_bounded(replay(), exact).is_ok());
-        let one_short = ReplayLimits::default()
-            .with_input_bytes(u64::try_from(measured - 1).expect("small family-incomplete result"));
-        assert!(matches!(
-            read_bounded(replay(), one_short),
-            Err(BoundExceeded { bound, actual })
-                if bound == one_short.input_bytes
-                    && actual == u128::try_from(measured).expect("small family-incomplete result")
-        ));
+            let exact = ReplayLimits::default()
+                .with_input_bytes(u64::try_from(measured).expect("small family-incomplete result"));
+            assert!(read_bounded(replay(), exact).is_ok());
+            let one_short = ReplayLimits::default().with_input_bytes(
+                u64::try_from(measured - 1).expect("small family-incomplete result"),
+            );
+            assert!(matches!(
+                read_bounded(replay(), one_short),
+                Err(BoundExceeded { bound, actual })
+                    if bound == one_short.input_bytes
+                        && actual == u128::try_from(measured).expect("small family-incomplete result")
+            ));
+        }
     }
 
     fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {

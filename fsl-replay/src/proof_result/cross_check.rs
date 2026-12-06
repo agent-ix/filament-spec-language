@@ -313,6 +313,7 @@ impl TerminalRecord {
             // `replay-parity` the core settled keeps its own cause whatever
             // Z3 says.
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+            | TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(_))
             | TerminalValue::Declined { .. }
             | TerminalValue::Unsupported(_)
             | TerminalValue::Incomplete(_)
@@ -433,6 +434,75 @@ mod shared_value_tests {
                 record.value(),
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
             ));
+            assert_eq!(record.request_index(), RequestIndex::new(7));
+            assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
+            assert!(record.cross_check().is_none());
+            assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
+        }
+    }
+
+    #[trace("FR-290-AC-16", "FR-289-AC-12", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn retained_refinement_parity_keeps_its_source_at_both_consumers() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 64,
+            output_bytes: 65_536,
+        });
+        owner.admit_work(3).unwrap();
+        let retained = crate::RetainedRefinementTraceSettlement::try_retain(
+            crate::RefinementTraceSettlement::Inconclusive(crate::DisagreementCause::NoValue {
+                proved: Verdict::from_category(Category::Violation),
+                replayed: Verdict::from_category(Category::Inconclusive),
+            }),
+            &mut owner,
+        )
+        .unwrap();
+        let crate::RefinementTraceSettlement::Inconclusive(original) =
+            retained.borrowed_settlement()
+        else {
+            panic!("the fixture retains a native parity disagreement");
+        };
+        let prefix = (owner.work_units(), owner.output_bytes());
+        let refused = TerminalRecord::from_plugin_inconclusive(
+            RequestIndex::new(7),
+            BackendId::new("plugin"),
+            InconclusiveCause::RetainedRefinementReplayParity(
+                retained.replay_parity_handle().unwrap(),
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused.refusal,
+            crate::PluginResultRefusal::FslOnlyCause(crate::FslOnlyCause::ReplayParity)
+        );
+        let InconclusiveCause::RetainedRefinementReplayParity(returned) = refused.original else {
+            panic!("plugin refusal must return its original retained parity cause");
+        };
+        assert!(std::ptr::eq(returned.cause(), original));
+        for verdict in [
+            CrossCheckVerdict::Proved,
+            CrossCheckVerdict::Refuted,
+            CrossCheckVerdict::Inconclusive,
+        ] {
+            let record = TerminalRecord::with_backend(
+                RequestIndex::new(7),
+                BackendId::new("cvc5"),
+                TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+                    retained.replay_parity_handle().unwrap(),
+                )),
+            )
+            .with_cross_check(CrossCheckRun::Ran(CrossCheck {
+                tool: "z3".into(),
+                verdict,
+            }))
+            .unwrap();
+            let TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+                actual,
+            )) = record.value()
+            else {
+                panic!("every cross-check verdict must preserve retained replay parity");
+            };
+            assert!(std::ptr::eq(actual.cause(), original));
             assert_eq!(record.request_index(), RequestIndex::new(7));
             assert_eq!(record.backend(), Some(&BackendId::new("cvc5")));
             assert!(record.cross_check().is_none());

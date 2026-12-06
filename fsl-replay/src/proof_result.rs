@@ -44,6 +44,8 @@ mod cross_check;
 mod plugin;
 mod plugin_read;
 mod plugin_replay;
+#[cfg(test)]
+mod refusal_value_tests;
 mod retention;
 pub use retention::RetainedUncertifiedProof;
 mod tool_failure;
@@ -1207,6 +1209,7 @@ impl UnavailabilityCause {
 
     /// The cause an evaluator outcome settles with, for the outcome that
     /// is a missing premise (FR-132); `None` for every other outcome.
+    #[implements("FR-132-AC-1")]
     pub fn from_temporal_outcome(outcome: &TemporalOutcome) -> Option<Self> {
         match outcome {
             TemporalOutcome::MissingFairnessPremise { constraint } => {
@@ -3135,6 +3138,7 @@ impl TerminalRecord {
     ///
     /// # Errors
     /// Return the original value for a non-refusal or malformed native cause.
+    #[implements("FR-069-AC-1", "FSpec-FR-331-AC-87")]
     pub fn from_plugin_refusal_value(
         request_index: RequestIndex,
         backend: BackendId,
@@ -4424,6 +4428,7 @@ mod tests {
 
     /// Every other evaluator outcome is no missing premise.
     #[test]
+    #[trace("FR-132-AC-1")]
     fn no_other_outcome_is_a_missing_fairness_premise() {
         assert_eq!(
             UnavailabilityCause::from_temporal_outcome(&TemporalOutcome::Holds),
@@ -4445,6 +4450,35 @@ mod tests {
                 }
             )),
             None
+        );
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 64,
+                output_bytes: 4096,
+            },
+        );
+        let outcome = TemporalOutcome::FamilyIncomplete(
+            fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                code: "semantic_incomplete".to_owned(),
+                cause: "missing-value".to_owned(),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Unavailable,
+                occurrence_index: None,
+                value_path: None,
+                source: None,
+            },
+        )
+        .try_share_family(&mut owner)
+        .expect("one admitted original family cause");
+        let used = owner.output_bytes();
+        assert!(matches!(
+            outcome,
+            TemporalOutcome::FamilyIncompleteShared(_)
+        ));
+        assert_eq!(UnavailabilityCause::from_temporal_outcome(&outcome), None);
+        assert_eq!(
+            owner.output_bytes(),
+            used,
+            "pure classification does not project or copy the source"
         );
     }
     /// V-8, cause only: an item the request writer disposed

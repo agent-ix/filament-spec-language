@@ -175,6 +175,28 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
     }
 }
 
+/// Replay materialization keeps the allocator and reservation-size leaves
+/// distinct while using their existing catalog pairs.
+#[trace("FR-259-AC-6", "FR-259-AC-7")]
+#[test]
+fn replay_materialization_preserves_typed_resource_failures() {
+    let allocation = ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 };
+    assert!(matches!(
+        &allocation,
+        ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 }
+    ));
+    assert_eq!(allocation.code(), Code::ResourceExhausted);
+    assert_eq!(allocation.cause(), Some("allocation-failed"));
+
+    let overflow = ReplayRefusal::ReplayMaterializationReservationSizeOverflow;
+    assert!(matches!(
+        &overflow,
+        ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+    ));
+    assert_eq!(overflow.code(), Code::ResourceExhausted);
+    assert_eq!(overflow.cause(), Some("reservation-size-overflow"));
+}
+
 /// The proved unit: `small` is the predicate a counterexample refutes.
 ///
 /// `f`/`p` (the QSL-22 Layer 3 exemplar's shape): `p` is a Boolean

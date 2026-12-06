@@ -675,6 +675,8 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::RuntimeValuePathComparison(_)
             | ReplayRefusal::CertificateRetention { .. }
             | ReplayRefusal::OutputAdmission(_)
+            | ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
+            | ReplayRefusal::ReplayMaterializationReservationSizeOverflow
             | ReplayRefusal::FamilyIncomplete(_)
             | ReplayRefusal::Request(_)
             | ReplayRefusal::Package(_)

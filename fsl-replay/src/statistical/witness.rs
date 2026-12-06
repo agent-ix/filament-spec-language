@@ -63,8 +63,8 @@ pub enum WitnessReadStop {
     Sample(Box<SampleStop>),
     /// A semantic family stopped while reading the recomputed claim.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// A retained semantic family stop while reading the recomputed claim.
-    SharedFamilyIncomplete(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    /// The original shared semantic-family stop, retained without copying its cause.
+    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The bounded event's automaton would exceed its state limit, at the
     /// value it was set to (FR-126 `ResourceExhausted`).
     AutomatonStates {
@@ -244,8 +244,8 @@ impl SampledWitnessRefusal {
             Self::Read(WitnessReadStop::Sample(stop)) => stop_code(stop),
             // This cause can carry a dynamic catalog code and fields. Callers
             // must preserve the typed stop instead of narrowing it to a code.
-            Self::Read(WitnessReadStop::FamilyIncomplete(_)) => return None,
-            Self::Read(WitnessReadStop::SharedFamilyIncomplete(_)) => return None,
+            Self::Read(WitnessReadStop::FamilyIncomplete(_))
+            | Self::Read(WitnessReadStop::FamilyIncompleteShared(_)) => return None,
             // The source may carry native fields or a physical allocation point.
             Self::Read(WitnessReadStop::PredicateShared(_)) => return None,
             Self::Read(WitnessReadStop::AutomatonStates { .. }) => AUTOMATON_STATES,
@@ -518,6 +518,29 @@ mod tests {
         assert_eq!(refusal.catalog_code(), None);
         let SampledWitnessRefusal::Read(WitnessReadStop::PredicateShared(actual)) = refusal else {
             unreachable!("the original shared stop is retained");
+        };
+        assert!(Arc::ptr_eq(&actual, &source));
+    }
+
+    #[trace("FR-090-AC-27", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn shared_family_stop_keeps_original_source_instead_of_static_code() {
+        use std::sync::Arc;
+        let source = Arc::new(fsl_foundation::semantic_incomplete::SemanticIncomplete {
+            code: "unavailable_observation".into(),
+            cause: "missing-required-valuation".into(),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+            occurrence_index: Some(3),
+            value_path: None,
+            source: None,
+        });
+        let refusal = SampledWitnessRefusal::Read(WitnessReadStop::FamilyIncompleteShared(
+            Arc::clone(&source),
+        ));
+        assert_eq!(refusal.catalog_code(), None);
+        let SampledWitnessRefusal::Read(WitnessReadStop::FamilyIncompleteShared(actual)) = refusal
+        else {
+            panic!("the original shared family stop must remain typed");
         };
         assert!(Arc::ptr_eq(&actual, &source));
     }
