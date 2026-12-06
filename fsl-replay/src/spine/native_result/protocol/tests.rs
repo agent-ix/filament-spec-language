@@ -392,3 +392,43 @@ fn the_strict_reader_refuses_each_defect_naming_the_member() {
         other => panic!("a missing key member: {:?}", other.err()),
     }
 }
+
+/// Storage-only sharing must preserve every protocol settlement row and its wire fields.
+#[test]
+#[trace("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
+fn shared_protocol_settlement_rows_preserve_the_native_wire() {
+    use std::sync::Arc;
+    for (key, realizable) in [(projection(), false), (realizability(), true)] {
+        for sharing in 0..3 {
+            for (outcome, _, _, _) in rows(realizable) {
+                let witness = matches!(&outcome, AnalysisOutcome::Refuted(())).then(witness);
+                let native = ProtocolAnalysisSettlement::of(&ProtocolAnalysisResult {
+                    key: key.clone(),
+                    outcome,
+                });
+                let expected = ProtocolAnalysisRecord::new(key.clone(), &native, witness.as_ref())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap();
+                let value = match (sharing, native.value) {
+                    (0, value) => TerminalValue::Shared(Arc::new(value)),
+                    (1, value) => {
+                        TerminalValue::Shared(Arc::new(TerminalValue::Shared(Arc::new(value))))
+                    }
+                    (2, TerminalValue::Incomplete(cause)) => {
+                        TerminalValue::IncompleteShared(Arc::new(cause))
+                    }
+                    (2, value) => TerminalValue::Shared(Arc::new(value)),
+                    _ => unreachable!("the fixture has three storage forms"),
+                };
+                let shared = ProtocolAnalysisSettlement { value, ..native };
+                let actual = ProtocolAnalysisRecord::new(key.clone(), &shared, witness.as_ref())
+                    .expect("sharing retains the same protocol settlement")
+                    .to_bytes()
+                    .unwrap();
+                assert_eq!(actual, expected, "sharing form {sharing}");
+                assert_eq!(read(&actual).unwrap().to_bytes().unwrap(), expected);
+            }
+        }
+    }
+}
