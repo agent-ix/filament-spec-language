@@ -172,6 +172,10 @@ fn replay_outcome() -> JsonValue {
         replay_target: RequestTargetWire::function(function, site.declaration.clone()),
         source: ReplaySource::Input(Vec::new()),
         invocation: Some(invocation.clone()),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "ix://test/qualified-core-environment-observation".to_owned(),
+        }),
         source_invocation: Some(invocation),
         certificate: None,
         obligation_identity: site.obligation_identity().clone(),
