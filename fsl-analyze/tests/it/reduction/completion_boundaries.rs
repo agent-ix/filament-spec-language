@@ -177,6 +177,10 @@ fn a_liveness_initial_boundary_never_gains_a_stutter_lasso() {
 #[trace("FR-158-AC-1", "FR-158-AC-3")]
 #[test]
 fn a_false_initial_letter_refutes_before_the_initial_constraint_cuts() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = constrained_count(&[infinite("always holds(x.v = 1)")]);
     let outcome = run(
         &world,
@@ -190,12 +194,11 @@ fn a_false_initial_letter_refutes_before_the_initial_constraint_cuts() {
     assert_eq!(path(&world, &outcome), [(0, 0, 0)]);
     assert_eq!(outcome.stats().product_states, 1);
     assert_eq!(outcome.stats().product_edges, 0);
-    assert_eq!(
-        world
-            .settle_clause(0, vec![atom(|v| Some(v == 1))], &outcome)
-            .value,
+    let record = world.settle_clause(0, vec![atom(|v| Some(v == 1))], outcome, &mut output_owner);
+    assert!(matches!(
+        record.value.native_value(),
         TerminalValue::Refuted
-    );
+    ));
 }
 
 #[trace("FR-158-AC-2")]

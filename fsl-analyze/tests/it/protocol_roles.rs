@@ -222,8 +222,9 @@ impl World {
     fn settle(
         &self,
         item: ModelCheckItem<'_>,
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
+        outcome: ModelCheckOutcome<ProtocolTransition>,
         max_live_instances: Option<u64>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         let selections = crate::fill::tcb_01_event_position_selection(&self.checked);
         settle_protocol_check(
@@ -239,8 +240,9 @@ impl World {
                 None,
             )
             .expect("the protocol item names its package"),
+            output_owner,
             &Cancel::new(),
-            |payload| self.replay(payload.clone(), max_live_instances),
+            |payload, _owner| self.replay(payload.clone(), max_live_instances),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -278,7 +280,8 @@ impl World {
     /// FR-217 replay and FR-127 settlement for the deadlock-freedom item.
     fn settle_deadlock(
         &self,
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
+        outcome: ModelCheckOutcome<ProtocolTransition>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         let subject = self.subject();
         let trace_roles = subject.roles.clone();
@@ -296,8 +299,9 @@ impl World {
                 None,
             )
             .expect("the protocol item names its package"),
+            output_owner,
             &Cancel::new(),
-            |payload| {
+            |payload, _owner| {
                 let (node, occurrence) = protocol_anchor(&self.checked, "R");
                 let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &self.body)
                     .into_bytes();
@@ -1323,6 +1327,10 @@ fn each_when(when: &str) -> String {
 #[trace("TC-654", "FR-209-AC-1")]
 #[test]
 fn the_instance_bound_settles_v6_naming_max_live_instances_and_defaults_to_three() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!("sequence Main {{ {} }}", touch("T"));
     let world = World::new(
         &(unit(EACH, "", "", &run) + &claim("k.v <= 3")),
@@ -1348,19 +1356,19 @@ fn the_instance_bound_settles_v6_naming_max_live_instances_and_defaults_to_three
         assert_eq!(used.value, bound);
         assert!(*states >= 1);
         assert_eq!(stats.instance_limited, *states);
-        let record = world.settle(item, &outcome, requested);
-        assert_eq!(
-            record.value,
+        let used = *used;
+        let states = *states;
+        let record = world.settle(item, outcome, requested, &mut output_owner);
+        assert!(matches!(record.value.native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached {
-                bound: *used,
-                states: *states,
-            })
-        );
+                bound: actual_bound, states: actual_states,
+            }) if *actual_bound == used && *actual_states == states
+        ));
         assert_eq!(record.label, ResultLabel::Inconclusive);
         assert_eq!(
             record.instance_bound,
             Some(StatedInstanceBound {
-                bound: *used,
+                bound: used,
                 reached: true,
             })
         );
@@ -1396,6 +1404,10 @@ fn the_instance_bound_settles_v6_naming_max_live_instances_and_defaults_to_three
 #[trace("TC-654", "FR-209-AC-2")]
 #[test]
 fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!("sequence Main {{ {} }}", touch("T"));
     let never = World::new(
         &(unit(&each_when("false"), "", "", &run) + &claim("k.v <= 3")),
@@ -1417,7 +1429,7 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let record = never.settle(item, &outcome, None);
+    let record = never.settle(item, outcome, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     assert_eq!(
         record.instance_bound,
@@ -1446,7 +1458,7 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
         .map(|step| step.transition.kind())
         .collect();
     assert_eq!(kinds, [StepKind::Activate, StepKind::Attempt]);
-    let record = always.settle(item, &outcome, Some(1));
+    let record = always.settle(item, outcome, Some(1), &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(
         record.instance_bound,
@@ -1464,6 +1476,10 @@ fn a_run_with_no_activation_proves_and_a_counterexample_is_real_under_any_bound(
 /// memory bound settles before the instance bound in `weak_memory.rs`.
 #[test]
 fn the_instance_bound_settles_before_the_horizon() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!("sequence Main {{ {} }}", touch("T"));
     let world = World::new(
         &(unit(EACH, "", "", &run) + &claim("k.v <= 3")),
@@ -1483,9 +1499,9 @@ fn the_instance_bound_settles_before_the_horizon() {
         ),
         "{horizon:?}"
     );
-    let record = world.settle(item, &horizon, Some(1));
+    let record = world.settle(item, horizon, Some(1), &mut output_owner);
     assert!(matches!(
-        record.value,
+        record.value.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
     ));
     let shallow = world.check(item, Some(1), None);
@@ -1526,6 +1542,10 @@ fn an_instance_limited_state_with_no_successor_is_not_closed_as_terminal() {
 #[trace("TC-654", "FR-209-AC-5")]
 #[test]
 fn liveness_over_on_each_settles_instance_bound_after_no_fair_lasso() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!(
         "sequence Main {{ {} }}",
         attempt("T", "setTwo", "TwoPre, TwoPost", "t", "true")
@@ -1552,18 +1572,18 @@ fn liveness_over_on_each_settles_instance_bound_after_no_fair_lasso() {
         assert_eq!(used.value, bound);
         assert!(*states > 0);
         assert_eq!(stats.instance_limited, *states);
-        let record = world.settle(item, &outcome, Some(bound));
-        assert_eq!(
-            record.value,
+        let used = *used;
+        let states = *states;
+        let record = world.settle(item, outcome, Some(bound), &mut output_owner);
+        assert!(matches!(record.value.native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached {
-                bound: *used,
-                states: *states,
-            })
-        );
+                bound: actual_bound, states: actual_states,
+            }) if *actual_bound == used && *actual_states == states
+        ));
         assert_eq!(
             record.instance_bound,
             Some(StatedInstanceBound {
-                bound: *used,
+                bound: used,
                 reached: true,
             })
         );
@@ -1575,6 +1595,10 @@ fn liveness_over_on_each_settles_instance_bound_after_no_fair_lasso() {
 #[trace("TC-654", "FR-209-AC-6")]
 #[test]
 fn a_fair_liveness_lasso_may_pass_through_an_instance_limited_state() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!(
         "sequence Main {{ {} }}",
         attempt("T", "set", "SetPost", "t", "true")
@@ -1604,7 +1628,7 @@ fn a_fair_liveness_lasso_may_pass_through_an_instance_limited_state() {
     assert!(loop_kinds.contains(&StepKind::Attempt), "{loop_kinds:?}");
     assert!(loop_kinds.contains(&StepKind::Finish), "{loop_kinds:?}");
     assert!(stats.instance_limited > 0);
-    let record = world.settle(item, &outcome, Some(1));
+    let record = world.settle(item, outcome, Some(1), &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(
         record.instance_bound,
@@ -1679,6 +1703,10 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
 #[trace("TC-654", "FR-209-AC-7")]
 #[test]
 fn an_on_each_repeat_self_loop_is_fair_at_the_instance_bound() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!(
         "repeat Loop by w visible () while {{ true }} {}",
         attempt("T", "set", "SetPost", "t", "true")
@@ -1706,7 +1734,7 @@ fn an_on_each_repeat_self_loop_is_fair_at_the_instance_bound() {
         StepKind::Attempt
     );
     assert!(stats.instance_limited > 0);
-    let record = world.settle(item, &outcome, Some(1));
+    let record = world.settle(item, outcome, Some(1), &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted);
 }
 
@@ -2433,6 +2461,10 @@ fn a_retire_predicate_reads_a_named_population() {
 #[trace("TC-654", "FR-209-AC-9")]
 #[test]
 fn an_undecided_protocol_capture_is_a_finding_on_each() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";
     let capture = "capture z: Boolean = q(0) >= 0;";
     let run = "sequence Main { attempt T by w on M::Cell::inc contracts [IncPre, IncPost] \
@@ -2459,9 +2491,12 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
     );
 
     let outcome = each.deadlock();
-    let record = each.settle_deadlock(&outcome);
+    let record = each.settle_deadlock(outcome, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted);
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(
+        record.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(record.execution, Execution::Completed);
     assert_eq!(record.truth, Truth::Violated);
     assert_ne!(record.label, ResultLabel::Unsupported);
@@ -2490,6 +2525,10 @@ fn an_undecided_protocol_capture_is_a_finding_on_each() {
 #[trace("TC-2505", "FR-882-AC-2")]
 #[test]
 fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";
     let run = "sequence Main { choice Pick by w visible (q(c) = 0) { \
                case yes when { q(c) = 0 } sequence Zero { } \
@@ -2520,9 +2559,12 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
         "{findings:?}"
     );
     let outcome = origin.deadlock();
-    let record = origin.settle_deadlock(&outcome);
+    let record = origin.settle_deadlock(outcome, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted);
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(
+        record.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(record.execution, Execution::Completed);
     assert_eq!(record.truth, Truth::Violated);
     assert_ne!(record.label, ResultLabel::Unsupported);
@@ -2552,9 +2594,12 @@ fn an_undecided_initial_choice_guard_is_a_finding_on_origin_and_each() {
         "{findings:?}"
     );
     let outcome = each.deadlock();
-    let record = each.settle_deadlock(&outcome);
+    let record = each.settle_deadlock(outcome, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted);
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(
+        record.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(record.execution, Execution::Completed);
     assert_eq!(record.truth, Truth::Violated);
     assert_ne!(record.label, ResultLabel::Unsupported);

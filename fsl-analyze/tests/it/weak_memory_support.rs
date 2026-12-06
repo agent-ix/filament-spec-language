@@ -45,16 +45,6 @@ use crate::litmus::{
 };
 use crate::model_settle_support::{envelope_at, request};
 
-/// One test request's explicit native output allowance for settlement.
-fn settlement_output_owner() -> fsl_foundation::budget::OutputAdmission {
-    fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000_000,
-            output_bytes: 1_000_000,
-        },
-    )
-}
-
 /// The request entry selecting `model` for `parallel`.
 pub(crate) fn select(parallel: &str, model: MemoryModelName) -> MemorySelection {
     MemorySelection {
@@ -471,10 +461,9 @@ impl Case {
         selection: &[MemorySelection],
         max_candidates: u64,
         absent: usize,
-    ) -> (
-        ModelCheckOutcome<ProtocolTransition>,
-        ModelCheckRecord<ProtocolTransition>,
-    ) {
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        observe: impl FnOnce(&ModelCheckOutcome<ProtocolTransition>),
+    ) -> ModelCheckRecord<ProtocolTransition> {
         let outcome = check_protocol(
             ProtocolCheckRequest {
                 fingerprint: None,
@@ -494,8 +483,9 @@ impl Case {
             &Cancel::new(),
         )
         .expect("the protocol subject checks");
+        observe(&outcome);
         let record = settle_protocol_check(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
             &fsl_analyze::model_check::protocol_certificate_request(
                 self.subject_within(selection, max_candidates, absent),
@@ -507,12 +497,12 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
-            &mut settlement_output_owner(),
+            output_owner,
             &Cancel::new(),
-            |payload, _output_owner| self.replay(selection, payload.clone()),
+            |payload, _owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds");
-        (outcome, record)
+        record
     }
 
     fn concrete_build<'s, M: MemoryModel>(
@@ -592,20 +582,29 @@ impl Case {
     pub(crate) fn settle(
         &self,
         selection: &[MemorySelection],
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
+        outcome: ModelCheckOutcome<ProtocolTransition>,
         deadlock: bool,
         max_store_buffer: Option<u64>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
-        self.settle_with_messages(selection, outcome, deadlock, max_store_buffer, None)
+        self.settle_with_messages(
+            selection,
+            outcome,
+            deadlock,
+            max_store_buffer,
+            None,
+            output_owner,
+        )
     }
 
     /// [`Self::settle`] over a subject whose protocol name is `protocol`.
     pub(crate) fn settle_naming(
         &self,
         selection: &[MemorySelection],
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
+        outcome: ModelCheckOutcome<ProtocolTransition>,
         max_store_buffer: Option<u64>,
         protocol: &str,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         let mut subject = self.subject(selection);
         protocol.clone_into(&mut subject.protocol);
@@ -622,9 +621,9 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
-            &mut settlement_output_owner(),
+            output_owner,
             &Cancel::new(),
-            |payload, _output_owner| self.replay(selection, payload.clone()),
+            |payload, _owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -632,10 +631,11 @@ impl Case {
     pub(crate) fn settle_with_messages(
         &self,
         selection: &[MemorySelection],
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
+        outcome: ModelCheckOutcome<ProtocolTransition>,
         deadlock: bool,
         max_store_buffer: Option<u64>,
         max_messages: Option<u64>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         let item = if deadlock {
             ModelCheckItem::DeadlockFreedom
@@ -658,9 +658,9 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
-            &mut settlement_output_owner(),
+            output_owner,
             &Cancel::new(),
-            |payload, _output_owner| self.replay(selection, payload.clone()),
+            |payload, _owner| self.replay(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -670,7 +670,8 @@ impl Case {
     pub(crate) fn settle_race(
         &self,
         selection: &[MemorySelection],
-        outcome: &ModelCheckOutcome<ProtocolTransition>,
+        outcome: ModelCheckOutcome<ProtocolTransition>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         settle_protocol_check(
             outcome,
@@ -685,9 +686,9 @@ impl Case {
                 None,
             )
             .expect("the protocol item names its package"),
-            &mut settlement_output_owner(),
+            output_owner,
             &Cancel::new(),
-            |payload, _output_owner| self.replay_race(selection, payload.clone()),
+            |payload, _owner| self.replay_race(selection, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }

@@ -820,7 +820,8 @@ impl World {
         &self,
         clause: usize,
         atoms: Vec<Atom>,
-        outcome: &ModelCheckOutcome,
+        outcome: ModelCheckOutcome,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> (fsl_replay::ModelCheckRecord, usize) {
         let letters = Letters::new(self, clause, atoms);
         let unit = self.replay_unit();
@@ -845,8 +846,9 @@ impl World {
                 fsl_replay::SmtEncodingLimits::default(),
             )
             .expect("the certificate request names the subject's package and clause"),
+            output_owner,
             &Cancel::new(),
-            |counterexample| {
+            |counterexample, _owner| {
                 replay_count.set(replay_count.get().saturating_add(1));
                 replay_unit_result(
                     &unit,
@@ -868,9 +870,10 @@ impl World {
         &self,
         clause: usize,
         atoms: Vec<Atom>,
-        outcome: &ModelCheckOutcome,
+        outcome: ModelCheckOutcome,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> fsl_replay::ModelCheckRecord {
-        self.settle_clause_with_replay_count(clause, atoms, outcome)
+        self.settle_clause_with_replay_count(clause, atoms, outcome, output_owner)
             .0
     }
 

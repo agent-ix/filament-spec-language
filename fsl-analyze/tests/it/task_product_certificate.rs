@@ -555,6 +555,78 @@ fn verdict_with(
     )
 }
 
+fn assert_task_rejection(
+    actual: (CertificateRule, CertificateLocus),
+    expected: (CertificateRule, CertificateLocus),
+    context: std::fmt::Arguments<'_>,
+) {
+    assert_eq!(actual.0, expected.0, "{context}");
+    match (&actual.1, &expected.1) {
+        (CertificateLocus::CertificateMember(a), CertificateLocus::CertificateMember(b)) => {
+            assert_eq!(a, b, "{context}")
+        }
+        (CertificateLocus::ZoneNode { node: a }, CertificateLocus::ZoneNode { node: b }) => {
+            assert_eq!(a, b, "{context}")
+        }
+        (
+            CertificateLocus::ZoneEdge {
+                edge: a,
+                verdict: None,
+            },
+            CertificateLocus::ZoneEdge {
+                edge: b,
+                verdict: None,
+            },
+        ) => assert_eq!(a, b, "{context}"),
+        (CertificateLocus::ModelState(a), CertificateLocus::ModelState(b)) => {
+            assert_eq!(a, b, "{context}")
+        }
+        _ => panic!(
+            "{context}: unexpected task-product loci {:?} / {:?}",
+            actual.1, expected.1
+        ),
+    }
+}
+
+fn assert_task_verdict(
+    actual: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>>,
+    expected: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>>,
+    context: std::fmt::Arguments<'_>,
+) {
+    let actual = actual.unwrap_or_else(|refusal| panic!("{context}: {refusal:?}"));
+    let expected = expected.expect("this fixture expects a native verdict");
+    match (actual, expected) {
+        (ZoneCertificateVerdict::Accepted, ZoneCertificateVerdict::Accepted) => {}
+        (ZoneCertificateVerdict::Stopped(a), ZoneCertificateVerdict::Stopped(b)) => {
+            use fsl_replay::IncompleteCause;
+            match (a, b) {
+                (
+                    IncompleteCause::LimitReached {
+                        limit: a,
+                        value: av,
+                        required: ar,
+                    },
+                    IncompleteCause::LimitReached {
+                        limit: b,
+                        value: bv,
+                        required: br,
+                    },
+                ) => assert_eq!((a, av, ar), (b, bv, br), "{context}"),
+                (
+                    IncompleteCause::Cancelled { source: a },
+                    IncompleteCause::Cancelled { source: b },
+                ) => assert_eq!(a, b, "{context}"),
+                (IncompleteCause::CertificateUnchecked, IncompleteCause::CertificateUnchecked) => {}
+                (a, b) => panic!("{context}: unexpected original stop causes {a:?} / {b:?}"),
+            }
+        }
+        (ZoneCertificateVerdict::Rejected(a), ZoneCertificateVerdict::Rejected(b)) => {
+            assert_task_rejection((a.rule, a.at), (b.rule, b.at), context)
+        }
+        (a, b) => panic!("{context}: different native verdicts {a:?} / {b:?}"),
+    }
+}
+
 fn node_at(index: usize) -> CertificateLocus {
     CertificateLocus::ZoneNode { node: index as u64 }
 }
@@ -592,15 +664,15 @@ fn the_recomputed_periodic_certificate_is_accepted() {
     for claim in ["SFp", "SEdf"] {
         let world = solo();
         let built = build(&world, claim);
-        assert_zone_result_eq!(
+        assert_task_verdict(
             verdict(
                 &world,
                 claim,
                 &built.certificate,
-                CertificateCheckLimits::default()
+                CertificateCheckLimits::default(),
             ),
             Ok(ZoneCertificateVerdict::Accepted),
-            "{claim}"
+            format_args!("{claim}"),
         );
     }
 }
@@ -646,63 +718,6 @@ pub(crate) fn rejected(
         Ok(ZoneCertificateVerdict::Rejected(rejection)) => (rejection.rule, rejection.at),
         other => panic!("expected a rejection, got {other:?}"),
     }
-}
-
-fn assert_zone_result(
-    result: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>>,
-    expected: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>>,
-) {
-    let actual = result.expect("the certificate request is well-formed");
-    let expected = expected.expect("the fixture expects a certificate verdict");
-    match (&actual, &expected) {
-        (
-            ZoneCertificateVerdict::Stopped(fsl_replay::IncompleteCause::CertificateUnchecked),
-            ZoneCertificateVerdict::Stopped(fsl_replay::IncompleteCause::CertificateUnchecked),
-        ) => {}
-        _ => crate::zone_certificate::assert_verdict(&actual, &expected),
-    }
-}
-
-fn assert_rejected_fields(
-    actual: (CertificateRule, CertificateLocus),
-    expected: (CertificateRule, CertificateLocus),
-) {
-    let actual = ZoneCertificateVerdict::Rejected(fsl_replay::CertificateRejection {
-        rule: actual.0,
-        at: actual.1,
-    });
-    let expected = ZoneCertificateVerdict::Rejected(fsl_replay::CertificateRejection {
-        rule: expected.0,
-        at: expected.1,
-    });
-    crate::zone_certificate::assert_verdict(&actual, &expected);
-}
-
-fn same_locus_fields(actual: &CertificateLocus, expected: &CertificateLocus) -> bool {
-    match (actual, expected) {
-        (
-            CertificateLocus::ZoneNode { node: actual },
-            CertificateLocus::ZoneNode { node: expected },
-        ) => actual == expected,
-        (CertificateLocus::ModelState(actual), CertificateLocus::ModelState(expected)) => {
-            actual.as_bytes() == expected.as_bytes()
-        }
-        _ => false,
-    }
-}
-
-macro_rules! assert_rejected_eq {
-    ($actual:expr, $expected:expr $(, $($message:tt)+)?) => {{
-        $(let _ = format_args!($($message)+);)?
-        assert_rejected_fields($actual, $expected);
-    }};
-}
-
-macro_rules! assert_zone_result_eq {
-    ($actual:expr, $expected:expr $(, $($message:tt)+)?) => {{
-        $(let _ = format_args!($($message)+);)?
-        assert_zone_result($actual, $expected);
-    }};
 }
 
 /// A fixed-priority pair where `q`, released later with the earlier
@@ -777,10 +792,10 @@ fn a_member_that_differs_from_its_recomputation_is_malformed() {
         ),
     ];
     for (name, claim, change) in tampers {
-        assert_rejected_eq!(
+        assert_task_rejection(
             rejected(edit(&solo(), claim, change)),
             malformed_member(),
-            "{name}"
+            format_args!("{name}"),
         );
     }
     let diagonals = |c: &Certificate| c.task_product.as_ref().unwrap().diagonal_constraints.len();
@@ -788,37 +803,37 @@ fn a_member_that_differs_from_its_recomputation_is_malformed() {
         diagonals(&build(&preempting(), "QEdf").certificate) > 0,
         "EDF over two tasks has diagonals"
     );
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(edit_with_sufficient_work(&preempting(), "QEdf", |c| {
             c.task_product.as_mut().unwrap().diagonal_constraints.pop();
         })),
         malformed_member(),
-        "a diagonal dropped"
+        format_args!("a diagonal dropped"),
     );
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(edit_with_sufficient_work(&preempting(), "QEdf", |c| {
             c.task_product.as_mut().unwrap().diagonal_constraints[0].constant = big(9_999_999);
         })),
         malformed_member(),
-        "a diagonal constant changed"
+        format_args!("a diagonal constant changed"),
     );
     // The subtraction table: a preempting fixed-priority pair has a row.
     let world = preempting();
     let rows = |c: &Certificate| c.task_product.as_ref().unwrap().subtractions.len();
     assert_eq!(rows(&build(&world, "QFp").certificate), 1);
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(edit_with_sufficient_work(&world, "QFp", |c| {
             c.task_product.as_mut().unwrap().subtractions[0].constant = big(9_999_999);
         })),
         malformed_member(),
-        "a subtraction changed"
+        format_args!("a subtraction changed"),
     );
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(edit_with_sufficient_work(&world, "QFp", |c| {
             c.task_product.as_mut().unwrap().subtractions.clear();
         })),
         malformed_member(),
-        "a subtraction dropped"
+        format_args!("a subtraction dropped"),
     );
 }
 
@@ -850,17 +865,19 @@ fn a_forged_template_leaves_the_successor_missing() {
     let forged = edit(&world, "SFp", |c| {
         c.edges[dispatch].task_transition.as_mut().unwrap().priority = Some(99);
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(forged),
-        (CertificateRule::SuccessorMissing, node_at(from))
+        (CertificateRule::SuccessorMissing, node_at(from)),
+        format_args!("task-product certificate"),
     );
     // A slot not bound to the live job (ZC-25's shape).
     let slot = edit(&world, "SFp", |c| {
         c.edges[dispatch].task_transition.as_mut().unwrap().slot = 1;
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(slot),
-        (CertificateRule::SuccessorMissing, node_at(from))
+        (CertificateRule::SuccessorMissing, node_at(from)),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -879,9 +896,10 @@ fn an_out_of_range_activation_rank_leaves_the_successor_missing() {
     let result = edit(&world, "SFp", |c| {
         c.edges[activate].task_transition.as_mut().unwrap().job_rank = 7;
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(result),
-        (CertificateRule::SuccessorMissing, node_at(from))
+        (CertificateRule::SuccessorMissing, node_at(from)),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -898,24 +916,26 @@ fn the_certificate_is_the_reachable_closure() {
         let copy = c.edges[0].clone();
         c.edges.push(copy);
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(extra),
         (
             CertificateRule::ExtraEdge,
             CertificateLocus::ZoneEdge {
                 edge: count as u64,
-                verdict: None
-            }
-        )
+                verdict: None,
+            },
+        ),
+        format_args!("task-product certificate"),
     );
     let nodes = built.certificate.nodes.len();
     let unreached = edit(&world, "SFp", |c| {
         let copy = c.nodes[0].clone();
         c.nodes.push(copy);
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(unreached),
-        (CertificateRule::UnreachedNode, node_at(nodes))
+        (CertificateRule::UnreachedNode, node_at(nodes)),
+        format_args!("task-product certificate"),
     );
     let removed_from = built.certificate.edges[0].from;
     let removed = edit(&world, "SFp", |c| {
@@ -934,9 +954,10 @@ fn the_certificate_is_the_reachable_closure() {
         }
         c.edges.remove(0);
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(removed),
-        (CertificateRule::SuccessorMissing, node_at(removed_from))
+        (CertificateRule::SuccessorMissing, node_at(removed_from)),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -983,9 +1004,10 @@ fn one_interleaving_of_simultaneous_releases_cannot_be_removed() {
         }
         c.edges.remove(last);
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(result),
-        (CertificateRule::SuccessorMissing, node_at(node))
+        (CertificateRule::SuccessorMissing, node_at(node)),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1003,12 +1025,13 @@ fn a_node_that_does_not_cover_is_rejected() {
         zone.constrain(0, 1, &Integer::from(-1_i64), false)
             .expect("constrain");
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(result),
         (
             CertificateRule::InitialMissing,
-            CertificateLocus::ModelState(built.quotient.initials[0].key.clone())
-        )
+            CertificateLocus::ModelState(built.quotient.initials[0].key.clone()),
+        ),
+        format_args!("task-product certificate"),
     );
     // Two clock columns swapped in the last node's DBM.
     let last = built.certificate.nodes.len() - 1;
@@ -1039,9 +1062,10 @@ fn a_node_that_does_not_cover_is_rejected() {
         }
         c.nodes[last].zone = Zone::from_matrix(dim, cells).expect("matrix");
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(swapped),
-        (CertificateRule::SuccessorMissing, node_at(2))
+        (CertificateRule::SuccessorMissing, node_at(2)),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1079,9 +1103,10 @@ fn a_reversed_ready_order_is_not_the_recomputed_key() {
 fn an_edf_tie_dispatches_the_canonically_first_task() {
     let world = tied();
     let built = build(&world, "EEdf");
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(&world, "EEdf", &built.certificate, correctness_limits()),
-        Ok(ZoneCertificateVerdict::Accepted)
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("task-product certificate"),
     );
     let dispatches: Vec<&CertEdge> = built
         .certificate
@@ -1133,9 +1158,10 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
     let reversed = edit_with_sufficient_work(&world, "EEdf", |c| {
         c.edges[index].task_transition.as_mut().unwrap().task = "b".to_owned();
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(reversed),
-        (CertificateRule::SuccessorMissing, node_at(both))
+        (CertificateRule::SuccessorMissing, node_at(both)),
+        format_args!("task-product certificate"),
     );
     // A `policy` member is not a task-product certificate.
     let mut wire = built
@@ -1160,7 +1186,11 @@ fn divergence_and_the_admitted_witness_are_replayed_on_the_quotient() {
     let world = solo();
     let built = build(&world, "SFp");
     let locked = edit(&world, "SFp", |c| c.nodes[0].locked = true);
-    assert_rejected_eq!(rejected(locked), (CertificateRule::BadState, node_at(0)));
+    assert_task_rejection(
+        rejected(locked),
+        (CertificateRule::BadState, node_at(0)),
+        format_args!("task-product certificate"),
+    );
     let release = built
         .certificate
         .edges
@@ -1175,9 +1205,10 @@ fn divergence_and_the_admitted_witness_are_replayed_on_the_quotient() {
             target: DivergentTarget::Quiescent(to),
         });
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(idles_nowhere),
-        (CertificateRule::WitnessFails, node_at(to))
+        (CertificateRule::WitnessFails, node_at(to)),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1192,15 +1223,16 @@ fn a_work_limit_below_the_graph_is_incomplete() {
         max_check_work: 1,
         ..CertificateCheckLimits::default()
     };
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(&world, "SFp", &built.certificate, limits),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::ZoneMaxCheckWork,
                 value: 1,
                 required: None,
-            }
-        ))
+            },
+        )),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1222,16 +1254,17 @@ fn a_mixed_criticality_set_is_certificate_unchecked() {
     );
     let mut certificate = build(&solo(), "SFp").certificate;
     certificate.obligation = claim_of(&world, "DFp").occurrence().expect("occurrence");
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(
             &world,
             "DFp",
             &certificate,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         ),
         Ok(ZoneCertificateVerdict::Stopped(
-            fsl_replay::IncompleteCause::CertificateUnchecked
-        ))
+            fsl_replay::IncompleteCause::CertificateUnchecked,
+        )),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1344,15 +1377,15 @@ fn forged_no_release_certificate(world: &World, claim_name: &str) -> Certificate
 fn a_no_release_closure_is_accepted_only_when_no_release_is_reachable() {
     let world = no_release();
     let certificate = no_release_certificate(&world, "NFp");
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(
             &world,
             "NFp",
             &certificate,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         ),
         Ok(ZoneCertificateVerdict::Accepted),
-        "ZC-26"
+        format_args!("ZC-26"),
     );
     let mut capped = certificate.clone();
     capped
@@ -1361,40 +1394,40 @@ fn a_no_release_closure_is_accepted_only_when_no_release_is_reachable() {
         .unwrap()
         .time_progress
         .live_job_cap = 1;
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(verdict(
             &world,
             "NFp",
             &capped,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         )),
         malformed_member(),
-        "ZC-27"
+        format_args!("ZC-27"),
     );
     let mut empty = certificate.clone();
     empty.task_product.as_mut().unwrap().queue_bounds.clear();
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(verdict(
             &world,
             "NFp",
             &empty,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         )),
         malformed_member(),
-        "ZC-29"
+        format_args!("ZC-29"),
     );
     // The same closure over a source that binds a release (ZC-28).
     let releasing = solo();
     let wrong = forged_no_release_certificate(&releasing, "SFp");
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(verdict(
             &releasing,
             "SFp",
             &wrong,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         )),
         (CertificateRule::SuccessorMissing, node_at(0)),
-        "ZC-28"
+        format_args!("ZC-28"),
     );
 }
 
@@ -1629,14 +1662,15 @@ fn a_reachable_deadline_miss_is_bad_state_or_unchecked_when_locked() {
     let certificate = forged_deadline_miss_certificate(&world, "OFp");
     let (rule, at) = rejected(verdict(&world, "OFp", &certificate, correctness_limits()));
     assert_eq!(rule, CertificateRule::BadState);
-    assert!(same_locus_fields(&at, &node_at(3)));
+    assert_task_rejection(at, node_at(3), format_args!("task-product certificate"));
     let mut locked = certificate;
     locked.nodes[3].locked = true;
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(&world, "OFp", &locked, correctness_limits()),
         Ok(ZoneCertificateVerdict::Stopped(
-            fsl_replay::IncompleteCause::CertificateUnchecked
-        ))
+            fsl_replay::IncompleteCause::CertificateUnchecked,
+        )),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1756,38 +1790,41 @@ fn a_reachable_release_is_the_only_defect_of_a_no_release_closure() {
         to: 0,
         silent: None,
     });
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(&free, "NFp", &accepted, CertificateCheckLimits::default()),
-        Ok(ZoneCertificateVerdict::Accepted)
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("task-product certificate"),
     );
     assert_eq!(accepted.nodes[0].state_key, refused.nodes[0].state_key);
     assert_eq!(accepted.nodes[0].zone, refused.nodes[0].zone);
     assert_eq!(accepted.task_product, refused.task_product);
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(verdict(
             &bound,
             "NFp",
             &refused,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         )),
-        (CertificateRule::SuccessorMissing, node_at(0))
+        (CertificateRule::SuccessorMissing, node_at(0)),
+        format_args!("task-product certificate"),
     );
     // A task-transition edge is not part of this method.
     template.from = 0;
     template.to = 0;
     let mut with_template = accepted.clone();
     with_template.edges.push(template);
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(verdict(
             &free,
             "NFp",
             &with_template,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         )),
         (
             CertificateRule::Malformed,
-            CertificateLocus::CertificateMember(CertificateMember::Edges)
-        )
+            CertificateLocus::CertificateMember(CertificateMember::Edges),
+        ),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1807,14 +1844,15 @@ fn a_no_release_closure_refuses_scheduler_clock_metadata() {
             clock: "scheduler".to_owned(),
             maximum: big(4),
         });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(verdict(
             &world,
             "NFp",
             &certificate,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         )),
-        malformed_member()
+        malformed_member(),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1828,45 +1866,48 @@ fn the_certificate_budgets_and_cancellation_stop_the_task_product_check() {
         max_certificate_edges: 1,
         ..CertificateCheckLimits::default()
     };
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(&world, "SFp", &built.certificate, edges),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::CertificateMaxEdges,
                 value: 1,
                 required: None,
-            }
-        ))
+            },
+        )),
+        format_args!("task-product certificate"),
     );
     let bytes = CertificateCheckLimits {
         max_certificate_bytes: 1,
         ..CertificateCheckLimits::default()
     };
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(&world, "SFp", &built.certificate, bytes),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
                 value: 1,
                 required: None,
-            }
-        ))
+            },
+        )),
+        format_args!("task-product certificate"),
     );
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict_with(
             &world,
             "SFp",
             &built.certificate,
             CertificateCheckLimits::default(),
-            &cancel
+            &cancel,
         ),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested
-            }
-        ))
+                source: filament_exact::CancelCause::Requested,
+            },
+        )),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -1922,16 +1963,17 @@ fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not()
         hull(first, second),
         "the node is the union of its two regions"
     );
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(&world, claim, &built.certificate, correctness_limits()),
-        Ok(ZoneCertificateVerdict::Accepted)
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("task-product certificate"),
     );
     let reduced = edit_with_sufficient_work(&world, claim, |c| {
         c.nodes[node].zone = first.clone();
     });
     let (rule, at) = rejected(reduced);
     assert_eq!(rule, CertificateRule::SuccessorMissing);
-    let sources: Vec<CertificateLocus> = std::iter::once(node)
+    let sources: Vec<u64> = std::iter::once(node)
         .chain(
             built
                 .certificate
@@ -1940,12 +1982,15 @@ fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not()
                 .filter(|edge| edge.to == node)
                 .map(|edge| edge.from),
         )
-        .map(node_at)
+        .map(|node| u64::try_from(node).expect("the native node index fits u64"))
         .collect();
-    assert!(
-        sources.iter().any(|source| same_locus_fields(source, &at)),
-        "{at:?}"
-    );
+    let CertificateLocus::ZoneNode {
+        node: rejected_node,
+    } = at
+    else {
+        panic!("the original missing successor names a zone node: {at:?}");
+    };
+    assert!(sources.contains(&rejected_node), "{rejected_node}");
 }
 
 /// A canonical zone from hand-written rows of non-strict bounds.
@@ -2020,27 +2065,29 @@ fn a_hand_written_certificate_for_one_periodic_task_is_accepted() {
         path: Vec::new(),
         target: DivergentTarget::Quiescent(0),
     });
-    assert_zone_result_eq!(
+    assert_task_verdict(
         verdict(
             &world,
             "SFp",
             &certificate,
-            CertificateCheckLimits::default()
+            CertificateCheckLimits::default(),
         ),
-        Ok(ZoneCertificateVerdict::Accepted)
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("task-product certificate"),
     );
     // The same certificate with the completed node's zone narrowed to the
     // origin does not cover what the running node completes into.
     let mut narrowed = certificate.clone();
     narrowed.nodes[3].zone = rows(&zero);
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(verdict(
             &world,
             "SFp",
             &narrowed,
             CertificateCheckLimits::default(),
         )),
-        (CertificateRule::SuccessorMissing, node_at(2))
+        (CertificateRule::SuccessorMissing, node_at(2)),
+        format_args!("task-product certificate"),
     );
 }
 
@@ -2084,8 +2131,9 @@ fn a_node_not_closed_under_delay_is_successor_missing_at_itself() {
     let narrowed = edit(&world, "SFp", |c| {
         c.nodes[node].zone = quotient.vertices[entry].zone.clone();
     });
-    assert_rejected_eq!(
+    assert_task_rejection(
         rejected(narrowed),
-        (CertificateRule::SuccessorMissing, node_at(node))
+        (CertificateRule::SuccessorMissing, node_at(node)),
+        format_args!("task-product certificate"),
     );
 }

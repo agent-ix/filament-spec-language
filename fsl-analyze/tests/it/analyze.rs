@@ -142,7 +142,7 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
                 derived_deadlock(broken.model_item()),
                 model_item(
                     index(2),
-                    invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
+                    invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
                         panic!("a proved item replays nothing")
                     }),
                 )
@@ -331,7 +331,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
         })
     };
     let accepted = run(
-        invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
+        invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
             panic!("a proved item replays nothing")
         }),
     );
@@ -343,7 +343,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
         }
     ));
 
-    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
+    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
         panic!("a proved item replays nothing")
     });
     foreign.certificate =
@@ -375,7 +375,7 @@ fn a_proof_with_no_core_checker_settles_proved_uncertified_naming_its_engine() {
     let world = world(CONTRACT, &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let run = |reduced: bool| {
-        let mut item = invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
+        let mut item = invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
             panic!("a proved item replays nothing")
         });
         item.request.reductions.partial_order = reduced;
@@ -483,7 +483,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
             &en1(),
             vec![model_item(
                 index(0),
-                invariant.model_item(&world, limits, |_, _| panic!("nothing to replay")),
+                invariant.model_item(&world, limits, |_, _, _| panic!("nothing to replay")),
             )
             .expect("a clause run")],
             &Cancel::new(),
@@ -513,7 +513,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
             &en1(),
             vec![model_item(
                 index(0),
-                invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
+                invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
                     panic!("a cancelled item runs nothing")
                 }),
             )

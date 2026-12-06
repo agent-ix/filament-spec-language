@@ -379,6 +379,10 @@ fn reductions_respect_max_states_during_initial_admission() {
 #[trace("FR-161-AC-4")]
 #[test]
 fn concrete_constraint_and_partial_order_refutations_keep_the_unreduced_witness() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = count(&[infinite("always holds(x.v <= 0)")]);
     let atoms = || vec![atom(|v| Some(v <= 0))];
     let plain = run(&world, Some(0), atoms(), Reductions::default());
@@ -398,8 +402,11 @@ fn concrete_constraint_and_partial_order_refutations_keep_the_unreduced_witness(
             expected,
             "a concrete path must not be rebuilt"
         );
-        let record = world.settle_clause(0, atoms(), &outcome);
-        assert_eq!(record.value, TerminalValue::Refuted);
+        let record = world.settle_clause(0, atoms(), outcome, &mut output_owner);
+        assert!(matches!(
+            record.value.native_value(),
+            TerminalValue::Refuted
+        ));
         assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
         assert_eq!(record.counterexample.as_ref(), Some(expected));
     }
@@ -1735,6 +1742,10 @@ fn a_symmetry_run_to_its_horizon_settles_bound_reached() {
 #[trace("TC-588", "FR-160-AC-5")]
 #[test]
 fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = cycle(
         true,
         &[[0, 0, 0]],
@@ -1770,9 +1781,13 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
             }
         );
     }
-    let (record, replay_calls) = world.settle_clause_with_replay_count(0, undefined(), &reduced);
+    let (record, replay_calls) =
+        world.settle_clause_with_replay_count(0, undefined(), reduced, &mut output_owner);
     assert_eq!(replay_calls, 1, "the settlement replay callback runs once");
-    assert_eq!(record.value, TerminalValue::Refuted);
+    assert!(matches!(
+        record.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
     assert_eq!(record.method, "explicit-state");

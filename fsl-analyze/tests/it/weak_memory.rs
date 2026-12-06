@@ -320,11 +320,16 @@ fn source_memory_and_attempt_names_change_the_checked_package_value() {
 #[trace("TC-670", "FR-225-AC-1")]
 #[test]
 fn unset_bounds_default_to_four_and_stay_out_of_the_obligation() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let stated = |model| {
         let selection = [select("SB::Both", model)];
         let outcome = case.claim(&selection, None);
-        case.settle(&selection, &outcome, false, None).memory_bound
+        case.settle(&selection, outcome, false, None, &mut output_owner)
+            .memory_bound
     };
     let default = |member| {
         Some(StatedMemoryBound {
@@ -1206,6 +1211,10 @@ pub(crate) fn fenced_sb(left: &str, right: &str) -> String {
 #[trace("TC-666", "FR-221-AC-2")]
 #[test]
 fn seq_cst_fences_or_accesses_forbid_store_buffering_under_tso() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let tso = [select("SB::Both", MemoryModelName::Tso)];
     for run in [
         fenced_sb("seq_cst", "seq_cst"),
@@ -1217,7 +1226,7 @@ fn seq_cst_fences_or_accesses_forbid_store_buffering_under_tso() {
             matches!(outcome, ModelCheckOutcome::Holds { .. }),
             "{run}: {outcome:?}"
         );
-        let record = case.settle(&tso, &outcome, false, None);
+        let record = case.settle(&tso, outcome, false, None, &mut output_owner);
         assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     }
 }
@@ -1447,6 +1456,10 @@ fn the_join_waits_for_empty_buffers() {
 #[trace("TC-670")]
 #[test]
 fn a_store_buffer_bound_cuts_stores_and_settles_memory_bound_reached() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let sb = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let tso = [select("SB::Both", MemoryModelName::Tso)];
     assert!(matches!(
@@ -1479,13 +1492,12 @@ fn a_store_buffer_bound_cuts_stores_and_settles_memory_bound_reached() {
         }
     );
     assert!(*states >= 1);
-    let record = two.settle(&tso, &bounded, true, Some(1));
-    assert!(matches!(
-        &record.value,
+    let (bound, states) = (*bound, *states);
+    let record = two.settle(&tso, bounded, true, Some(1), &mut output_owner);
+    assert!(matches!(record.value.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
-            bound: actual_bound,
-            states: actual_states,
-        }) if *actual_bound == *bound && *actual_states == *states
+            bound: actual_bound, states: actual_states,
+        }) if *actual_bound == bound && *actual_states == states
     ));
     assert!(matches!(
         two.check(&tso, ModelCheckItem::DeadlockFreedom, None),
@@ -1668,6 +1680,10 @@ impl ModelLetters for R1NeverZero {
 #[trace("TC-674", "FR-229-AC-2")]
 #[test]
 fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let tso = [select("SB::Both", MemoryModelName::Tso)];
     let system = case.system(&tso, Tso::default()).expect("builds");
@@ -1736,7 +1752,7 @@ fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
         (anchor.model, anchor.step, &anchor.thread),
         (MemoryModelName::Tso, "flush", &thread)
     );
-    let record = never_one.settle(&tso, &outcome, false, None);
+    let record = never_one.settle(&tso, outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
     // `holds(c1.r = 0)` reads `left`'s register: `always holds(not
     // (k.r1 = 0))` is refuted right after `left`'s `Ly` (after its `Sx`),
@@ -1758,7 +1774,7 @@ fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
         nodes,
         [Some("Both"), Some("Both/left/L/Sx"), Some("Both/left/L/Ly")]
     );
-    let record = register.settle(&tso, &outcome, false, None);
+    let record = register.settle(&tso, outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
 
     let sees = contracts()
@@ -1823,6 +1839,10 @@ fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
 #[trace("TC-672")]
 #[test]
 fn a_tso_counterexample_replays_only_under_tso() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let tso = [select("SB::Both", MemoryModelName::Tso)];
     assert_eq!(
@@ -1945,6 +1965,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
         },
         false,
         None,
+        &mut output_owner,
     );
     assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
     let replayed = case
@@ -1976,6 +1997,10 @@ fn a_tso_counterexample_replays_only_under_tso() {
 #[trace("TC-670")]
 #[test]
 fn a_refuted_run_that_cut_a_store_states_its_bound_reached() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!(
         "parallel Both {{ branch left sequence L {{ {} {} }} \
          branch right sequence R {{ {} {} }} }} join all [left, right];",
@@ -1996,7 +2021,7 @@ fn a_refuted_run_that_cut_a_store_states_its_bound_reached() {
             panic!("both loads read 0: {outcome:?}");
         };
         assert_eq!(stats.bound_limited > 0, reached, "{stats:?}");
-        let record = two.settle(&tso, &outcome, false, max_store_buffer);
+        let record = two.settle(&tso, outcome, false, max_store_buffer, &mut output_owner);
         assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
         assert_eq!(
             record.memory_bound,
@@ -2024,6 +2049,10 @@ const NEVER_BROKEN_CLAIM: &str = "temporal NeverBroken using t0 over (k: M::Core
 #[trace("TC-670", "FR-225-AC-2")]
 #[test]
 fn three_unfenced_stores_are_cut_at_bound_two_and_whole_at_bound_three() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!(
         "parallel Both {{ branch left sequence L {{ {} {} {} }} \
          branch right sequence R {{ {} {} {} }} }} join all [left, right];",
@@ -2062,7 +2091,7 @@ fn three_unfenced_stores_are_cut_at_bound_two_and_whole_at_bound_three() {
         matches!(whole, ModelCheckOutcome::Holds { .. }),
         "{whole:?}"
     );
-    let record = case.settle(&tso, &whole, false, Some(3));
+    let record = case.settle(&tso, whole, false, Some(3), &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     assert_eq!(
         record.memory_bound,
@@ -2164,6 +2193,7 @@ fn assert_candidate_stop(
     refusal: Option<ProtocolRefusal>,
     bound: u64,
     absent: usize,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     let refusal = refusal.expect("the bound stops construction");
     let ProtocolRefusal::InitialStop(stop) = &refusal else {
@@ -2178,24 +2208,24 @@ fn assert_candidate_stop(
         limit: ModelCheckLimit::MaxCandidates,
         value: bound,
     };
-    let (outcome, record) = case.deadlock_within(selection, bound, absent);
-    let ModelCheckOutcome::Stopped {
-        cause: IncompleteCause::ResourceExhausted,
-        limit: Some(limit),
-        stats,
-    } = &outcome
-    else {
-        panic!("{outcome:?}");
-    };
-    assert_eq!(*limit, reached);
-    assert_eq!(stats.product_states, 0);
-    assert!(matches!(
-        &record.value,
+    let record = case.deadlock_within(selection, bound, absent, output_owner, |outcome| {
+        let ModelCheckOutcome::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(limit),
+            stats,
+        } = outcome
+        else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(*limit, reached);
+        assert_eq!(stats.product_states, 0);
+    });
+    assert!(matches!(record.value.native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxCandidates,
-            value: actual_value,
+            value,
             required: None,
-        }) if *actual_value == bound
+        }) if *value == bound
     ));
     assert_eq!(record.limit_reached, Some(reached));
     assert_eq!(reached.limit.setting(), "expansion.max_candidates");
@@ -2209,6 +2239,10 @@ fn assert_candidate_stop(
 #[trace("TC-665", "FR-220-AC-16")]
 #[test]
 fn a_candidate_bound_reached_while_classifying_is_a_resource_stop() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let tso = [select("SB::Both", MemoryModelName::Tso)];
     let ra = [select("SB::Both", MemoryModelName::Ra)];
@@ -2218,6 +2252,7 @@ fn a_candidate_bound_reached_while_classifying_is_a_resource_stop() {
         case.system_within(&tso, Tso::default(), 0, 0).err(),
         0,
         0,
+        &mut output_owner,
     );
     assert_candidate_stop(
         &case,
@@ -2225,6 +2260,7 @@ fn a_candidate_bound_reached_while_classifying_is_a_resource_stop() {
         case.system_within(&ra, Ra::default(), 0, 0).err(),
         0,
         0,
+        &mut output_owner,
     );
     assert!(case.system(&tso, Tso::default()).is_ok());
     assert!(case.system(&ra, Ra::default()).is_ok());
@@ -2240,6 +2276,10 @@ fn a_candidate_bound_reached_while_classifying_is_a_resource_stop() {
 #[trace("TC-665", "FR-220-AC-16")]
 #[test]
 fn a_candidate_bound_reached_listing_potential_identities_is_a_resource_stop() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     const ABSENT: usize = 10;
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let tso = [select("SB::Both", MemoryModelName::Tso)];
@@ -2252,6 +2292,7 @@ fn a_candidate_bound_reached_listing_potential_identities_is_a_resource_stop() {
         case.system_within(&tso, Tso::default(), 6, ABSENT).err(),
         6,
         ABSENT,
+        &mut output_owner,
     );
     assert_candidate_stop(
         &case,
@@ -2259,6 +2300,7 @@ fn a_candidate_bound_reached_listing_potential_identities_is_a_resource_stop() {
         case.system_within(&ra, Ra::default(), 6, ABSENT).err(),
         6,
         ABSENT,
+        &mut output_owner,
     );
     assert!(case.system_within(&tso, Tso::default(), 12, ABSENT).is_ok());
     assert!(case.system_within(&ra, Ra::default(), 12, ABSENT).is_ok());
@@ -2475,6 +2517,10 @@ pub(crate) fn outcomes<M: Explored>(system: &ProtocolSystem<'_, M>) -> BTreeSet<
 #[trace("TC-666", "FR-221-AC-4")]
 #[test]
 fn tso_forbids_the_weak_outcomes_of_mp_lb_iriw_2_2w_and_corr() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let tso = [select("SB::Main::Both", MemoryModelName::Tso)];
     for (name, run, letters) in forbidden_litmus() {
         let case = Case::with_letters(
@@ -2490,7 +2536,7 @@ fn tso_forbids_the_weak_outcomes_of_mp_lb_iriw_2_2w_and_corr() {
             matches!(outcome, ModelCheckOutcome::Holds { .. }),
             "{name}: {outcome:?}"
         );
-        let record = case.settle(&tso, &outcome, false, None);
+        let record = case.settle(&tso, outcome, false, None, &mut output_owner);
         assert_eq!(record.label, ResultLabel::Proved, "{name}: {record:?}");
         assert_eq!(
             record.memory_bound,
@@ -2503,7 +2549,7 @@ fn tso_forbids_the_weak_outcomes_of_mp_lb_iriw_2_2w_and_corr() {
             }),
             "{name}"
         );
-        let sc = case.settle(&[], &case.claim(&[], None), false, None);
+        let sc = case.settle(&[], case.claim(&[], None), false, None, &mut output_owner);
         assert_eq!(sc.label, ResultLabel::Proved, "{name}: {sc:?}");
         assert_eq!(sc.memory_bound, None, "{name}");
     }
@@ -2796,6 +2842,10 @@ fn every_independent_pair_of_tso_steps_commutes() {
 #[trace("TC-670")]
 #[test]
 fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!(
         "parallel Both {{ branch left sequence L {{ {} {} }} \
          branch right sequence R {{ {} {} }} }} join all [left, right];",
@@ -2822,14 +2872,15 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
         member: MemoryBoundMember::MaxStoreBuffer,
         value,
     };
-    let cut = two.settle(&tso, &holds, true, Some(1));
-    assert!(matches!(
-        &cut.value,
-        TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
-            bound: actual_bound,
-            states: actual_states,
-        }) if *actual_bound == bound(1) && *actual_states == states
-    ), "{cut:?}");
+    let cut = two.settle(&tso, &holds, true, Some(1), &mut output_owner);
+    assert!(
+        matches!(cut.value.native_value(),
+            TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
+                bound: actual_bound, states: actual_states,
+            }) if *actual_bound == bound(1) && *actual_states == states
+        ),
+        "{cut:?}"
+    );
     assert_eq!(
         cut.memory_bound,
         Some(StatedMemoryBound {
@@ -2837,7 +2888,7 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
             reached: true,
         })
     );
-    let proved = two.settle(&tso, &holds, true, None);
+    let proved = two.settle(&tso, &holds, true, None, &mut output_owner);
     assert_eq!(proved.label, ResultLabel::Proved, "{proved:?}");
     assert_eq!(
         proved.memory_bound,
@@ -2858,6 +2909,10 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
 #[trace("TC-654", "FR-209-AC-4")]
 #[test]
 fn the_memory_bound_settles_before_the_instance_bound() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let run = format!(
         "parallel Both {{ branch left sequence L {{ {} {} }} \
          branch right sequence R {{ {} {} }} }} join all [left, right];",
@@ -2963,31 +3018,31 @@ fn the_memory_bound_settles_before_the_instance_bound() {
     assert_eq!(shallow.stats().instance_limited, 0);
     assert_eq!(shallow.stats().bound_limited, 0);
 
-    let memory_record = two.settle(&tso, &both, true, Some(1));
+    let memory_record = two.settle(&tso, both, true, Some(1), &mut output_owner);
     assert!(
         matches!(
-            memory_record.value,
+            memory_record.value.native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
         ),
         "{memory_record:?}"
     );
     assert!(memory_record.counterexample.is_none());
-    for outcome in [&instances, &instance_and_horizon] {
-        let record = two.settle(&tso, outcome, true, None);
+    for outcome in [instances, instance_and_horizon] {
+        let record = two.settle(&tso, outcome, true, None, &mut output_owner);
         assert!(
             matches!(
-                record.value,
+                record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
             ),
             "{record:?}"
         );
         assert!(record.counterexample.is_none());
     }
-    for outcome in [&horizon_only, &shallow] {
-        let record = two.settle(&tso, outcome, true, None);
+    for outcome in [horizon_only, shallow] {
+        let record = two.settle(&tso, outcome, true, None, &mut output_owner);
         assert!(
             matches!(
-                record.value,
+                record.value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::BoundReached { .. })
             ),
             "{record:?}"
@@ -3002,6 +3057,10 @@ fn the_memory_bound_settles_before_the_instance_bound() {
 #[trace("TC-670", "FR-225-AC-3")]
 #[test]
 fn ra_message_bound_is_a_request_member_and_settles_memory_bound_reached() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let sb = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let tso = [select("SB::Both", MemoryModelName::Tso)];
     assert!(matches!(
@@ -3035,18 +3094,17 @@ fn ra_message_bound_is_a_request_member_and_settles_memory_bound_reached() {
         }
     );
     assert!(*states >= 1);
-    let record = sb.settle_with_messages(&ra, &outcome, false, None, Some(1));
-    assert!(matches!(
-        &record.value,
+    let (bound, states) = (*bound, *states);
+    let record = sb.settle_with_messages(&ra, outcome, false, None, Some(1), &mut output_owner);
+    assert!(matches!(record.value.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
-            bound: actual_bound,
-            states: actual_states,
-        }) if *actual_bound == *bound && *actual_states == *states
+            bound: actual_bound, states: actual_states,
+        }) if *actual_bound == bound && *actual_states == states
     ));
     assert_eq!(
         record.memory_bound,
         Some(StatedMemoryBound {
-            bound: *bound,
+            bound,
             reached: true,
         })
     );
