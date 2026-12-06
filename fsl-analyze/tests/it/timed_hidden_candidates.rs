@@ -952,7 +952,7 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
         &mut output_admission,
         &Cancel::new(),
         |_| panic!("an undecided producer outcome has no proof certificate"),
-        |_| panic!("an undecided producer outcome has no counterexample"),
+        |_, _output_owner| panic!("an undecided producer outcome has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1221,7 +1221,7 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
                 &Cancel::new(),
             )
         },
-        |_| panic!("a holding half replays no lasso"),
+        |_, _output_owner| panic!("a holding half replays no lasso"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
