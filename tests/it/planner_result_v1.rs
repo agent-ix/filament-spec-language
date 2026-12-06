@@ -262,6 +262,17 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
         "universe": {"package": "model", "path": ["World"], "ordinal": 0}
     });
     assert!(PlannerResultPair::read(empty_binding.clone()).is_ok());
+    let mut excessive_nested_ordinal = empty_binding.clone();
+    excessive_nested_ordinal["result"]["cause"]["basis"]["entries"][0]["binding"]["universe"] = json!({
+        "package": "model",
+        "path": [{
+            "package": "nested",
+            "path": ["World"],
+            "ordinal": 9_007_199_254_740_992_u64
+        }],
+        "ordinal": 0
+    });
+    assert!(PlannerResultPair::read(excessive_nested_ordinal).is_err());
     empty_binding["result"]["cause"]["basis"]["entries"][0]["binding"]["identity"] = json!("ff");
     assert!(PlannerResultPair::read(empty_binding.clone()).is_err());
     empty_binding["result"]["cause"]["basis"]["entries"][0]["binding"] = json!({});

@@ -732,43 +732,7 @@ fn valid_object_reference(value: &Value) -> bool {
 
 #[implements("FR-530-AC-18")]
 fn valid_node_key(value: &Value) -> bool {
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        let Some(node) = value.as_object() else {
-            return false;
-        };
-        if exact_members(
-            node,
-            &["package", "path", "ordinal"],
-            "/result/cause/basis/reference/universe",
-        )
-        .is_err()
-            || !node
-                .get("package")
-                .and_then(Value::as_str)
-                .is_some_and(|package| !package.is_empty())
-            || node.get("ordinal").and_then(Value::as_u64).is_none()
-        {
-            return false;
-        }
-        let Some(path) = node.get("path").and_then(Value::as_array) else {
-            return false;
-        };
-        if path.is_empty() {
-            return false;
-        }
-        for segment in path {
-            if segment.is_string() {
-                continue;
-            }
-            if segment.is_object() {
-                pending.push(segment);
-            } else {
-                return false;
-            }
-        }
-    }
-    true
+    fsl_foundation::node_wire::node_key_from_json(value).is_ok()
 }
 
 #[implements("FR-530-AC-18")]
