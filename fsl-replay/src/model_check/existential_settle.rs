@@ -3,6 +3,7 @@
 
 use filament_exact::{Cancel, ValueType};
 use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem, NoClaimInstances};
+use fsl_foundation::budget::OutputAdmission;
 use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
@@ -13,6 +14,7 @@ use super::settle::Row;
 use super::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
+use crate::proof_result::SharedCertificateLocus;
 use crate::{
     Certification, IncompleteCause, InconclusiveCause, ProductClosureCheck, ProductClosureRefusal,
     ProductClosureRequest, ProofBasis, SettlementBasis, TerminalValue, UndefinedLocus,
@@ -32,13 +34,15 @@ pub struct ExistentialRecord {
 ///
 /// Refuses an inconsistent subject, binding or missing proof certificate.
 #[implements("FR-181-AC-5", "FR-181-AC-12")]
+#[implements("FR-259-AC-7")]
 pub fn settle_existential(
     request: &ProductClosureRequest<'_>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
-    settle_existential_from(request, instance, method, cancel)
+    settle_existential_from(request, instance, method, output_owner, cancel)
 }
 
 /// Settle an HP-5 binding from admitted package bytes and package model facts.
@@ -46,13 +50,15 @@ pub fn settle_existential(
 /// # Errors
 /// Refuses an inconsistent package form, binding or missing proof certificate.
 #[implements("FR-940-AC-17")]
+#[implements("FR-259-AC-7")]
 pub fn settle_package_existential(
     request: &crate::PackageHyperClosureRequest<'_>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
-    settle_existential_from(request, instance, method, cancel)
+    settle_existential_from(request, instance, method, output_owner, cancel)
 }
 
 #[derive(Clone, Copy)]
@@ -111,6 +117,7 @@ fn settle_existential_from(
     original: &ProductClosureRequest<'_>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
     let clause = original.hyper_clause()?;
@@ -118,7 +125,7 @@ fn settle_existential_from(
         original,
         clause: &clause,
     };
-    settle_existential_read(request, instance, method, cancel)
+    settle_existential_read(request, instance, method, output_owner, cancel)
 }
 
 #[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
@@ -126,6 +133,7 @@ fn settle_existential_read(
     request: ExistentialRequest<'_, '_>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
     let clause = request.clause()?;
@@ -254,10 +262,17 @@ fn settle_existential_read(
                     None,
                 )?,
                 ProductClosureCheck::Rejected(rejection) => {
-                    Row::inconclusive(InconclusiveCause::CertificateRejected {
-                        rule: rejection.rule,
-                        at: rejection.at,
-                    })
+                    let crate::CertificateRejection { rule, at } = rejection;
+                    let at = match SharedCertificateLocus::try_new(at, output_owner) {
+                        Ok(at) => at,
+                        Err((at, failure)) => {
+                            return Err(ProductClosureRefusal::OutputAdmission {
+                                rejection: crate::CertificateRejection { rule, at },
+                                failure,
+                            });
+                        }
+                    };
+                    Row::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
                 }
                 ProductClosureCheck::Stopped { cause, .. } => Row::stopped_run(cause, None),
                 ProductClosureCheck::FamilyIncomplete(cause) => Row::stopped_run(
