@@ -7,6 +7,7 @@
 
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
 use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
@@ -14,6 +15,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::SampleProvenance;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::BackendId;
 use fsl_foundation::ReductionKind;
 use fsl_package::ObligationIdentity;
@@ -405,6 +407,53 @@ pub enum RunEnd {
         /// limit caused.
         limit: Option<ReachedLimit>,
     },
+    /// The same original stop retained by sibling instances and terminal rows.
+    StoppedShared {
+        /// The original cause in request-admitted storage.
+        cause: Arc<IncompleteCause>,
+        /// The limit reached, if the stop names one.
+        limit: Option<ReachedLimit>,
+    },
+}
+
+impl RunEnd {
+    /// Admit one original stop for sharing, retaining an already shared handle
+    /// without allocating or charging the request again. Completed ends stay inline.
+    ///
+    /// # Errors
+    /// Returns the untouched native end and the actual admission failure.
+    #[allow(
+        clippy::result_large_err,
+        reason = "Admission denial returns the original native end without allocation"
+    )]
+    pub fn try_into_shared(
+        self,
+        output: &mut OutputAdmission,
+    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
+        let Self::Stopped { cause, limit } = self else {
+            return Ok(self);
+        };
+        let bytes = Self::shared_stop_bytes();
+        if let Err(failure) = output.admit_output_materialization(bytes) {
+            return Err((Self::Stopped { cause, limit }, failure));
+        }
+        Ok(Self::StoppedShared {
+            cause: Arc::new(cause),
+            limit,
+        })
+    }
+
+    fn shared_stop_bytes() -> usize {
+        std::alloc::Layout::new::<(
+            std::sync::atomic::AtomicUsize,
+            std::sync::atomic::AtomicUsize,
+        )>()
+        .extend(std::alloc::Layout::new::<IncompleteCause>())
+        .expect("Arc header and native incomplete cause fit address space")
+        .0
+        .pad_to_align()
+        .size()
+    }
 }
 
 /// FSpec FR-391's `where` and `cause` of an undefined evaluation of a claim
@@ -552,4 +601,230 @@ pub struct StateGraphInstanceOutcome {
     /// The boundary states of the selected state constraint the exploration
     /// stored (FR-158); 0 with no constraint, or with no exploration.
     pub boundary_states: u64,
+}
+
+impl StateGraphInstanceOutcome {
+    /// Normalize the one run end before evidence and settlement share it.
+    #[allow(
+        clippy::result_large_err,
+        reason = "Return the original evidence instance without allocating on denial"
+    )]
+    pub(super) fn try_into_shared_end(
+        self,
+        output: &mut OutputAdmission,
+    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
+        let Self {
+            over,
+            outcome,
+            sampled,
+            walks_stopped,
+            boundary_states,
+        } = self;
+        let (outcome, failure) = match outcome {
+            StateGraphOutcome::WitnessedUnchecked { paths, end, open } => {
+                let (end, failure) = match end.try_into_shared(output) {
+                    Ok(end) => (end, None),
+                    Err((end, failure)) => (end, Some(failure)),
+                };
+                (
+                    StateGraphOutcome::WitnessedUnchecked { paths, end, open },
+                    failure,
+                )
+            }
+            StateGraphOutcome::NoDecision { end, open } => {
+                let (end, failure) = match end.try_into_shared(output) {
+                    Ok(end) => (end, None),
+                    Err((end, failure)) => (end, Some(failure)),
+                };
+                (StateGraphOutcome::NoDecision { end, open }, failure)
+            }
+            outcome => (outcome, None),
+        };
+        let instance = Self {
+            over,
+            outcome,
+            sampled,
+            walks_stopped,
+            boundary_states,
+        };
+        match failure {
+            Some(failure) => Err((instance, failure)),
+            None => Ok(instance),
+        }
+    }
+}
+
+#[cfg(test)]
+mod shared_run_end_tests {
+    use super::*;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
+    use ix_trace_rs::trace;
+
+    fn family_cause() -> Box<SemanticIncomplete> {
+        Box::new(SemanticIncomplete {
+            code: "semantic_incomplete".to_owned(),
+            cause: "missing-value".to_owned(),
+            fields: IncompleteFields::Projected(None),
+            occurrence_index: Some(2),
+            value_path: None,
+            source: None,
+        })
+    }
+
+    #[test]
+    #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+    fn shared_run_end_preserves_native_cause_identity_and_cumulative_admission() {
+        let bytes = u64::try_from(RunEnd::shared_stop_bytes()).unwrap();
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: bytes,
+        });
+        let cause = family_cause();
+        let original = std::ptr::from_ref(cause.as_ref());
+        let end = RunEnd::Stopped {
+            cause: IncompleteCause::FamilySemanticIncomplete(cause),
+            limit: None,
+        }
+        .try_into_shared(&mut output)
+        .unwrap();
+        let RunEnd::StoppedShared {
+            cause: held,
+            limit: None,
+        } = &end
+        else {
+            panic!("the native stop must be admitted once")
+        };
+        let held = Arc::clone(held);
+        let IncompleteCause::FamilySemanticIncomplete(cause) = held.as_ref() else {
+            panic!("the family source remains native")
+        };
+        assert!(std::ptr::eq(cause.as_ref(), original));
+        assert_eq!(output.output_bytes(), bytes);
+
+        let end = end.try_into_shared(&mut output).unwrap();
+        let RunEnd::StoppedShared { cause, limit: None } = end else {
+            panic!("the shared stop must stay shared")
+        };
+        assert!(Arc::ptr_eq(&held, &cause));
+        assert_eq!(output.output_bytes(), bytes);
+
+        let original = family_cause();
+        let original_pointer = std::ptr::from_ref(original.as_ref());
+        let (returned, failure) = RunEnd::Stopped {
+            cause: IncompleteCause::FamilySemanticIncomplete(original),
+            limit: None,
+        }
+        .try_into_shared(&mut output)
+        .unwrap_err();
+        let RunEnd::Stopped {
+            cause: IncompleteCause::FamilySemanticIncomplete(cause),
+            limit: None,
+        } = returned
+        else {
+            panic!("denial returns the original unshared native end")
+        };
+        assert!(std::ptr::eq(cause.as_ref(), original_pointer));
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: bytes,
+                consumed: bytes,
+                requested: bytes,
+            }
+        );
+        assert_eq!(output.output_bytes(), bytes);
+        assert!(matches!(
+            RunEnd::Completed.try_into_shared(&mut output),
+            Ok(RunEnd::Completed)
+        ));
+    }
+
+    #[test]
+    #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+    fn instance_normalization_denial_returns_original_native_evidence() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let original = family_cause();
+        let original_pointer = std::ptr::from_ref(original.as_ref());
+        let sampled = vec![None];
+        let sampled_pointer = sampled.as_ptr();
+        let instance = StateGraphInstanceOutcome {
+            over: None,
+            outcome: StateGraphOutcome::WitnessedUnchecked {
+                paths: Vec::new(),
+                end: RunEnd::Stopped {
+                    cause: IncompleteCause::FamilySemanticIncomplete(original),
+                    limit: None,
+                },
+                open: BTreeSet::from([OpenCause::NotExpanded]),
+            },
+            sampled,
+            walks_stopped: 7,
+            boundary_states: 9,
+        };
+        let (instance, failure) = instance.try_into_shared_end(&mut output).unwrap_err();
+        assert!(
+            matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested == u64::try_from(RunEnd::shared_stop_bytes()).unwrap())
+        );
+        assert!(instance.over.is_none());
+        assert_eq!(instance.sampled.as_ptr(), sampled_pointer);
+        assert_eq!(instance.sampled.len(), 1);
+        assert_eq!(instance.walks_stopped, 7);
+        assert_eq!(instance.boundary_states, 9);
+        let StateGraphOutcome::WitnessedUnchecked {
+            paths,
+            end:
+                RunEnd::Stopped {
+                    cause: IncompleteCause::FamilySemanticIncomplete(cause),
+                    limit: None,
+                },
+            open,
+        } = instance.outcome
+        else {
+            panic!("the original unchecked evidence survives normalization denial")
+        };
+        assert!(paths.is_empty());
+        assert_eq!(open, BTreeSet::from([OpenCause::NotExpanded]));
+        assert!(std::ptr::eq(cause.as_ref(), original_pointer));
+    }
+
+    #[test]
+    #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+    fn named_limit_sharing_preserves_the_original_resource_cause() {
+        let limit = ReachedLimit {
+            limit: crate::ModelCheckLimit::MaxStates,
+            value: 3,
+        };
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::try_from(RunEnd::shared_stop_bytes()).unwrap(),
+        });
+        let end = RunEnd::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(limit),
+        }
+        .try_into_shared(&mut output)
+        .unwrap();
+        let RunEnd::StoppedShared {
+            cause,
+            limit: Some(held),
+        } = end
+        else {
+            panic!("an admitted limit stop must stay named")
+        };
+        assert_eq!(held, limit);
+        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        let (end, _) = RunEnd::Stopped {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: Some(limit),
+        }
+        .try_into_shared(&mut output)
+        .unwrap_err();
+        assert!(
+            matches!(end, RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(held) } if held == limit)
+        );
+    }
 }
