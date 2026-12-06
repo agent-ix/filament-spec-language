@@ -3075,6 +3075,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// Original caller work, storage, allocation or cancellation refusals.
+    #[implements("FR-896-AC-12", "FR-895-AC-57", "FR-895-AC-58")]
     pub fn recording_root_reference_with_budget(
         &self,
         reference: &ObjectReference,
@@ -3134,6 +3135,7 @@ impl<'a> ModelSystem<'a> {
         scope.finish_key(result)
     }
 
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn recording_reference_funding(
         scope: &key_budget::KeyScope<'_>,
         request: filament_exact::ValueFundingRequest,
@@ -3147,6 +3149,7 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn recording_reference_comparison_error(
         scope: &key_budget::KeyScope<'_>,
         error: filament_exact::ValueFundingError<crate::simulation::ExpansionStop>,
@@ -3165,6 +3168,7 @@ impl<'a> ModelSystem<'a> {
         }
     }
 
+    #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
     fn recording_population_key<'m>(
         &'m self,
         selected: &fsl_semantics::model::state::StatePopulation,
@@ -3212,6 +3216,7 @@ impl<'a> ModelSystem<'a> {
         Ok(Some(actual_key))
     }
 
+    #[implements("FR-895-AC-56", "FR-895-AC-57", "FR-896-AC-12")]
     fn recording_reference_components<'m>(
         &'m self,
         selected: &fsl_semantics::model::state::StatePopulation,
