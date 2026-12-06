@@ -436,7 +436,9 @@ pub struct CanonicalAssignment {
 /// carries the FR-331 counterexample for a `state_clause` target.
 /// `ClaimFree` explicitly marks a plain call whose completed value supplies
 /// the verdict used for settlement; an empty `Input` remains a counterexample.
-#[derive(Clone, Eq, PartialEq)]
+// Protocol analysis evidence retains native witness identity. The source
+// keeps a shared handle so requests can retain it without cloning the evidence.
+#[derive(Clone)]
 pub enum ReplaySource {
     /// Replay derives its input from a backend transcript.
     Witness(Witness),
@@ -462,7 +464,7 @@ pub enum ReplaySource {
     ModelTrace,
     /// A protocol analysis counterexample, re-walked against the checked
     /// graph (ADR-036 PA-20). It has no generic replay target.
-    ProtocolAnalysis(Box<crate::protocol_analysis::ProtocolAnalysisEvidence>),
+    ProtocolAnalysis(std::sync::Arc<crate::protocol_analysis::ProtocolAnalysisEvidence>),
 }
 
 impl ReplaySource {
@@ -592,7 +594,7 @@ impl fmt::Debug for ReplaySource {
 /// payload by implementing this trait, never by writing into a
 /// `String`-keyed map. The common envelope carries `P: FamilyPayload` as a
 /// generic parameter and never inspects it.
-pub trait FamilyPayload: Clone + fmt::Debug + Eq {
+pub trait FamilyPayload: Clone + fmt::Debug {
     /// The payload's own measured encoded size, counted against the
     /// envelope's reader bound (FR-070-AC-7): by default its inline size; a
     /// payload holding variable-length content measures that content too.

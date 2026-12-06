@@ -3345,7 +3345,7 @@ mod tests {
             ]);
             let ranks = BTreeMap::from([(initial.clone(), 2_u64), (row.clone(), 1_u64)]);
             assert_eq!(
-                super::super::check_window_reset(
+                (super::super::check_window_reset(
                     graph(),
                     &activation_values,
                     Some(&value),
@@ -3355,8 +3355,9 @@ mod tests {
                     objective,
                     &mut meter(),
                     &Cancel::new(),
-                ),
-                Ok(Some(value))
+                ))
+                .unwrap(),
+                Some(value)
             );
         };
         check(ProbabilityObjective::Minimum, ratio(0, 1), 0);
@@ -3448,22 +3449,39 @@ mod tests {
             )
         };
         assert_eq!(
-            attempt(ratio(0, 1), 1, 0, ratio(0, 1), 2, false),
-            Ok(Some(ratio(0, 1)))
+            (attempt(ratio(0, 1), 1, 0, ratio(0, 1), 2, false)).unwrap(),
+            Some(ratio(0, 1))
         );
-        let malformed = Err(ProbabilityDocumentError::Malformed);
         // A forged initial value.
-        assert_eq!(attempt(ratio(1, 2), 1, 0, ratio(0, 1), 2, false), malformed);
+        assert!(matches!(
+            attempt(ratio(1, 2), 1, 0, ratio(0, 1), 2, false),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
         // A non-optimal selected choice: `row` takes the one root.
-        assert_eq!(attempt(ratio(0, 1), 1, 1, ratio(0, 1), 2, false), malformed);
+        assert!(matches!(
+            attempt(ratio(0, 1), 1, 1, ratio(0, 1), 2, false),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
         // A forged `row` value that no choice reaches as a minimum.
-        assert_eq!(attempt(ratio(1, 1), 1, 1, ratio(1, 1), 2, false), malformed);
+        assert!(matches!(
+            attempt(ratio(1, 1), 1, 1, ratio(1, 1), 2, false),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
         // The waiting self-loop selected at an equal rank makes no progress.
-        assert_eq!(attempt(ratio(0, 1), 0, 0, ratio(0, 1), 2, false), malformed);
+        assert!(matches!(
+            attempt(ratio(0, 1), 0, 0, ratio(0, 1), 2, false),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
         // Rank 0 on a non-terminal state.
-        assert_eq!(attempt(ratio(0, 1), 1, 0, ratio(0, 1), 0, false), malformed);
+        assert!(matches!(
+            attempt(ratio(0, 1), 1, 0, ratio(0, 1), 0, false),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
         // A value row that names no state of the graph.
-        assert_eq!(attempt(ratio(0, 1), 1, 0, ratio(0, 1), 2, true), malformed);
+        assert!(matches!(
+            attempt(ratio(0, 1), 1, 0, ratio(0, 1), 2, true),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
     }
 
     fn meter() -> filament_exact::Meter {
@@ -3481,7 +3499,10 @@ mod tests {
             (key(0), None, vec![vec![(key(1), int(1))]]),
             (key(1), None, vec![vec![(key(0), int(1))]]),
         ]);
-        assert_eq!(absorbing(&closed, &mut meter(), &Cancel::new()), Ok(false));
+        assert_eq!(
+            (absorbing(&closed, &mut meter(), &Cancel::new())).unwrap(),
+            false
+        );
         let leaky = graph_of(vec![
             (
                 key(0),
@@ -3490,7 +3511,10 @@ mod tests {
             ),
             (key(1), Some(true), Vec::new()),
         ]);
-        assert_eq!(absorbing(&leaky, &mut meter(), &Cancel::new()), Ok(true));
+        assert_eq!(
+            (absorbing(&leaky, &mut meter(), &Cancel::new())).unwrap(),
+            true
+        );
         // A choice that stays in a closed pair keeps its state out, though
         // another choice exits.
         let partly = graph_of(vec![
@@ -3502,7 +3526,10 @@ mod tests {
             (key(1), None, vec![vec![(key(0), int(1))]]),
             (key(2), Some(false), Vec::new()),
         ]);
-        assert_eq!(absorbing(&partly, &mut meter(), &Cancel::new()), Ok(false));
+        assert_eq!(
+            (absorbing(&partly, &mut meter(), &Cancel::new())).unwrap(),
+            false
+        );
     }
 
     /// FR-921-AC-22: a member of a zero-time end component with no exit is
@@ -3546,7 +3573,7 @@ mod tests {
             open: RefCell::new(BTreeMap::new()),
         };
         let mut terminals = BTreeMap::new();
-        assert_eq!(
+        assert!(matches!(
             lock_closed_zero_time_classes(
                 &mut graph(),
                 &watch,
@@ -3555,7 +3582,7 @@ mod tests {
                 &mut GraphWork::default(),
             ),
             Err(ProbabilityDocumentError::Unsupported)
-        );
+        ));
         watch
             .open
             .borrow_mut()

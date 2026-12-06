@@ -50,11 +50,19 @@ impl<'a> PackageModelCheckInput<'a> {
 /// The original finite-window result retained when source attribution fails.
 #[derive(Debug)]
 pub struct PackageWindowEvaluation {
-    inner: fsl_eval::temporal::WindowEvaluation,
+    inner: fsl_eval::temporal::WindowEvaluationView,
 }
 
 impl From<fsl_eval::temporal::WindowEvaluation> for PackageWindowEvaluation {
     fn from(inner: fsl_eval::temporal::WindowEvaluation) -> Self {
+        Self {
+            inner: fsl_eval::temporal::WindowEvaluationView::Owned(inner),
+        }
+    }
+}
+
+impl From<fsl_eval::temporal::WindowEvaluationView> for PackageWindowEvaluation {
+    fn from(inner: fsl_eval::temporal::WindowEvaluationView) -> Self {
         Self { inner }
     }
 }

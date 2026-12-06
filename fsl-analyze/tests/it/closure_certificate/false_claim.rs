@@ -29,11 +29,8 @@ fn r33_a_closure_for_a_violated_monitored_clause_is_rejected_bad_state() {
         ModelCheckOutcome::Violated { .. }
     ));
     let prefix = later.candidate(&world, &object, &[true, true, false]);
-    assert_eq!(
-        check(&later.request(&world, UNLIMITED), &prefix),
-        rejected(
+    super::assert_temporal_check(&check(&later.request(&world, UNLIMITED), &prefix), &rejected(
             CertificateRule::BadState,
             later.rejecting(&world, &object, 3)
-        )
-    );
+        ));
 }

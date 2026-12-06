@@ -26,19 +26,38 @@ pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Mode
         initial:serde_json::json!({"phase":{"integer":initial.to_string()}}),
     }
 }
+
+fn assert_cancelled<T: std::fmt::Debug>(
+    result: Result<T, ProbabilityDocumentError>,
+    expected: CancelCause,
+) {
+    let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
+        panic!("expected cancellation {expected:?}, got {result:?}");
+    };
+    assert_eq!(actual, expected);
+}
 #[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45", "FSpec-FR-412-AC-45")]
 #[test]
 fn native_mixed_infinity_exact_minimum_is_certified() {
     let world = World::new(&model(0, "x.phase = 1", ">= 1", true));
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            fsl_foundation::RequestIndex::new(0),
-            world.request("Cost", fsl_replay::ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                fsl_foundation::RequestIndex::new(0),
+                world.request("Cost", fsl_replay::ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let terminal = records[0].terminal().expect("the finite minimum is proved");
     let TerminalValue::Proved {
         basis: ProofBasis::ExactValue { value, .. },
@@ -108,18 +127,14 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "{phase:?}");
-            assert_eq!(
-                stopped,
-                Err(ProbabilityDocumentError::Cancelled(cause)),
-                "{phase:?}"
-            );
+            assert_cancelled(stopped, cause);
         }
     }
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    assert_eq!(
+    assert_cancelled(
         subject.check_document(claims, &item, &bytes, limits(), &cancel),
-        Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
+        CancelCause::Requested,
     );
     for which in 0..7 {
         let mut bound = limits();

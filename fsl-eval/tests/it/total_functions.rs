@@ -31,7 +31,7 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     CheckCause, CheckingLimitKind, CheckingStage, MeasureObligation, Obligation,
-    PackageDeclarations, ProvedInterval, SemanticCheckRefusal, StageLimitCause,
+    PackageDeclarations, ProvedInterval, SemanticCheckRefusal,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -573,10 +573,10 @@ fn p05_unreachable_calls_still_resolve_and_model_operations_are_ineligible() {
         &fsl_eval::value::S6aRewardEvaluator,
     );
     let ineligible = refusal(model);
-    assert_eq!(
-        ineligible.cause,
-        Box::new(CheckCause::IllTyped(IllTypedCause::OperatorIneligible))
-    );
+    assert!(matches!(
+        &*ineligible.cause,
+        CheckCause::IllTyped(IllTypedCause::OperatorIneligible)
+    ));
     assert_eq!(ineligible.location.path(), vec![2]);
 }
 
@@ -1166,10 +1166,10 @@ fn p10_stable_paths_ieee_conversion_references_duplicates_and_node_limits() {
         panic!("StateModel ownership: {dereference_refusal:?}");
     };
     assert_eq!(owner.family(), FamilyKind::StateModel);
-    assert_eq!(
-        owner.cause,
+    assert!(matches!(
+        &owner.cause,
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
-    );
+    ));
 
     let dup = || function("dup", &[], ValueType::Integer, None, literal(1));
     let duplicates = check(vec![dup(), dup()]).unwrap_err();
@@ -1294,19 +1294,16 @@ fn nodes_limit_is_enforced_across_the_whole_package_not_per_declaration() {
             &fsl_eval::value::S6aRewardEvaluator,
         ),
     );
-    assert_eq!(
-        exhausted.cause,
-        Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-            stage: CheckingStage::Typing,
-            kind: CheckingLimitKind::Nodes,
-            // The caller's own original configured limit (4), not a
-            // remaining/partial figure -- `Typer`'s cap is never modified,
-            // only its counter's starting value.
-            limit: 4,
-            actual: 5,
-            region: None,
-        })))
-    );
+    let CheckCause::ResourceExhausted(cause) = &*exhausted.cause else {
+        panic!("typing node limit refusal: {exhausted:?}");
+    };
+    assert_eq!(cause.stage, CheckingStage::Typing);
+    assert_eq!(cause.kind, CheckingLimitKind::Nodes);
+    // The caller's own original configured limit (4), not a remaining or
+    // partial figure: Typer's cap is never modified, only its counter start.
+    assert_eq!(cause.limit, 4);
+    assert_eq!(cause.actual, 5);
+    assert!(cause.region.is_none());
 }
 
 /// PR #302 review finding 1: `CheckingLimits::with_input_bytes` is a real,

@@ -320,7 +320,7 @@ pub(super) fn build(
                     Some(PredicateReading::False) => None,
                     Some(PredicateReading::Refused(outcome)) => {
                         return Err(Built::Refused(ProbabilityDocumentError::Build(Box::new(
-                            ExactProbBuildIssue::Predicate(outcome),
+                            ExactProbBuildIssue::PredicateShared(outcome),
                         ))));
                     }
                     Some(PredicateReading::Undefined { cause, .. }) => {

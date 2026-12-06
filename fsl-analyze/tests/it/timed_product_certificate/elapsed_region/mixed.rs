@@ -431,10 +431,10 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
     );
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
-    assert_eq!(
+    assert!(matches!(
         run(limits, &cancel),
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-    );
+    ));
 }
 
 #[trace("FR-877-AC-15", "FR-877-AC-22", "FR-921-AC-35")]

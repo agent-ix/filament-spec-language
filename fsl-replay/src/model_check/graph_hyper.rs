@@ -362,6 +362,7 @@ fn replay_lasso(
         TemporalOutcome::Violated { .. } => Ok(Some(false)),
         TemporalOutcome::Incomplete(_)
         | TemporalOutcome::FamilyIncomplete(_)
+        | TemporalOutcome::FamilyIncompleteShared(_)
         | TemporalOutcome::WindowLimitReached(_) => Ok(None),
         TemporalOutcome::Undefined(_) => Ok(Some(false)),
         _ => Err(fault("the-HP-5-infinite-body-has-a-lasso-outcome")),

@@ -168,7 +168,13 @@ fn an_object_of_an_unmapped_type_is_reported_not_dropped() {
     let MappingFailure::Undetermined(undetermined) = failure(&world, UNLIMITED, &state) else {
         panic!("the mapping is undetermined");
     };
-    assert_eq!(undetermined.cause, EvalFailure::UnmappedType(stray.clone()));
+    let EvalFailure::UnmappedType(actual) = &undetermined.cause else {
+        panic!(
+            "the mapping failure names the unmapped type: {:?}",
+            undetermined.cause
+        );
+    };
+    assert_eq!(actual, &stray);
     assert_eq!(
         undetermined.row,
         MappingRowRef::Object {
@@ -221,7 +227,13 @@ fn an_object_of_an_admitted_subtype_with_no_object_row_is_undetermined() {
     let MappingFailure::Undetermined(undetermined) = failure(&world, UNLIMITED, &state) else {
         panic!("the mapping is undetermined");
     };
-    assert_eq!(undetermined.cause, EvalFailure::UnmappedType(sub.clone()));
+    let EvalFailure::UnmappedType(actual) = &undetermined.cause else {
+        panic!(
+            "the mapping failure names the unmapped type: {:?}",
+            undetermined.cause
+        );
+    };
+    assert_eq!(actual, &sub);
     assert_eq!(
         undetermined.row,
         MappingRowRef::Object { concrete_type: sub }

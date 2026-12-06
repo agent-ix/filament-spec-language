@@ -362,7 +362,7 @@ impl Counter {
 }
 
 fn assert_deep_evaluation_stopped(result: TemporalCertificateCheck) {
-    assert_eq!(
+    assert!(matches!(
         result,
         TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
@@ -370,9 +370,8 @@ fn assert_deep_evaluation_stopped(result: TemporalCertificateCheck) {
             },
             value: CHECKER_RESULTS,
             required: None,
-        }),
-        "the independent checker evaluates the retained atom: its 100,000 negations each retain a Boolean result"
-    );
+        })
+    ), "the independent checker evaluates the retained atom: its 100,000 negations each retain a Boolean result");
 }
 
 #[trace("FR-356-AC-5", "TC-902")]
@@ -419,11 +418,11 @@ fn stack_safe_closure_certificate_deep() {
             "closure deep: independent check started at {:?}",
             started.elapsed()
         );
-        assert_eq!(
+        assert!(matches!(
             check_closure(&world.request(), &certificate, &limits, &Cancel::new())
                 .expect("the closure checker completes"),
-            TemporalCertificateCheck::Accepted,
-        );
+            TemporalCertificateCheck::Accepted
+        ));
         eprintln!(
             "closure deep: independent check accepted at {:?}",
             started.elapsed()
@@ -457,11 +456,11 @@ fn stack_safe_component_certificate_deep() {
             )
             .expect("the result-limited component checker returns its typed stop"),
         );
-        assert_eq!(
+        assert!(matches!(
             check_components(&world.request(), &certificate, &limits, &Cancel::new())
                 .expect("the component checker completes"),
-            TemporalCertificateCheck::Accepted,
-        );
+            TemporalCertificateCheck::Accepted
+        ));
     });
 }
 
@@ -499,7 +498,7 @@ fn stack_safe_prove_provider_deep() {
         limits.emit.use_location_storage = USE_LOCATION_STORAGE;
         limits.read = deep_read_limits();
         limits.emit = limits.emit.with_read(limits.read);
-        let results = fsl_analyze::provider::run(
+        let mut results = fsl_analyze::provider::run(
             &world.package,
             &SubjectBinding {
                 packages: &world.documents.packages,
@@ -573,13 +572,14 @@ fn stack_safe_zone_certificate_deep() {
             &Cancel::new(),
         ));
         assert!(!certificate.nodes.is_empty());
-        assert_eq!(
-            crate::zone_search::check(
+        crate::zone_certificate::assert_verdict(
+            &crate::zone_search::check(
                 &world,
                 &certificate,
-                fsl_replay::CertificateCheckLimits::default()
-            ),
-            Ok(fsl_replay::ZoneCertificateVerdict::Accepted),
+                fsl_replay::CertificateCheckLimits::default(),
+            )
+            .expect("the zone certificate check completes"),
+            &fsl_replay::ZoneCertificateVerdict::Accepted,
         );
     });
 }

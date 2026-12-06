@@ -618,7 +618,7 @@ fn check_universal_atoms_and_certificate<'a>(
     };
     assert!(!certificates.is_empty());
     for certificate in certificates {
-        assert_eq!(
+        assert!(matches!(
             check_package_hyper_closure(
                 &original,
                 &certificate,
@@ -627,7 +627,7 @@ fn check_universal_atoms_and_certificate<'a>(
             )
             .expect("independent check"),
             ProductClosureCheck::Accepted
-        );
+        ));
         let mut tampered = certificate.clone();
         let ProductClosure::Product(states) = &mut tampered.closure else {
             panic!("product closure");

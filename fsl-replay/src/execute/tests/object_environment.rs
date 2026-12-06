@@ -384,12 +384,8 @@ fn assert_completes_true(result: Result<ReplayResult, ReplayRefusal>) {
     assert_eq!(arm.settlement(), InputSettlement::Inconclusive);
     assert_eq!(arm.value(), Some(EvaluatedValue::Boolean(true)));
     assert_eq!(result.category(), Category::Success);
-    assert_eq!(
-        result.disagreement(),
-        Some(&DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
-        })
+    assert!(
+        matches!(result.disagreement(), Some(DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
     );
 }
 
@@ -514,7 +510,15 @@ fn tc_1042_row_01_the_member_constructs_and_round_trips() {
         ReplayLimits::default(),
     )
     .unwrap();
-    assert_eq!(again, request);
+    assert_eq!(again.package_name(), request.package_name());
+    assert_eq!(again.object_environment(), request.object_environment());
+    assert_eq!(again.replay_target(), request.replay_target());
+    assert_eq!(again.obligation_identity(), request.obligation_identity());
+    assert_eq!(again.backend(), request.backend());
+    assert_eq!(again.state_environment(), request.state_environment());
+    assert_eq!(again.accounting_limits(), request.accounting_limits());
+    assert_eq!(again.stage_limits(), request.stage_limits());
+    assert_eq!(again.supplied_limits(), request.supplied_limits());
 }
 
 /// Row 2: a string for the member.

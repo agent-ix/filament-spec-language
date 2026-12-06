@@ -146,9 +146,9 @@ pub(super) fn failure(
         ProbabilityWitnessError::Subject(error) => {
             build_refusal(ProductRefusal::Admission(*error), subject)
         }
-        ProbabilityWitnessError::Build(issue) => settled(&issue, subject),
+        ProbabilityWitnessError::Build(issue) => settled(*issue, subject),
         ProbabilityWitnessError::Limit { limit, value } => {
-            settled(&ExactProbBuildIssue::Limit { limit, value }, subject)
+            settled(ExactProbBuildIssue::Limit { limit, value }, subject)
         }
         ProbabilityWitnessError::CertificateRejected(rejection) => checked_report(
             Ok(ExactProbabilityCertificateCheck::Rejected(rejection)),
@@ -390,7 +390,7 @@ fn materialize_inner(
             [PredicateReading::False] => false,
             [PredicateReading::Refused(outcome)] => {
                 return Err(ProbabilityWitnessError::Build(Box::new(
-                    ExactProbBuildIssue::Predicate(outcome.clone()),
+                    ExactProbBuildIssue::PredicateShared(std::sync::Arc::clone(outcome)),
                 )));
             }
             _ => return Err(ProbabilityWitnessError::Refused),
@@ -435,7 +435,7 @@ fn materialize_inner(
                 PredicateReading::True => Ok(true),
                 PredicateReading::False => Ok(false),
                 PredicateReading::Refused(outcome) => Err(ProbabilityWitnessError::Build(
-                    Box::new(fsl_replay::ExactProbBuildIssue::Predicate(outcome)),
+                    Box::new(fsl_replay::ExactProbBuildIssue::PredicateShared(outcome)),
                 )),
                 PredicateReading::Undefined { cause, .. } => Err(ProbabilityWitnessError::from(
                     fsl_replay::ProbabilityDocumentError::UndefinedPredicate(cause),

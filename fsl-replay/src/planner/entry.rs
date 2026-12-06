@@ -22,6 +22,11 @@
 //! `unknown_required_feature`/`unsupported-feature` at the point in the
 //! reading order where it is read.
 
+#![allow(
+    clippy::result_large_err,
+    reason = "reader refusals retain the original native cause without allocating on refusal"
+)]
+
 use crate::shared_wire::{StateLocus, WireDefectKind};
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
@@ -147,19 +152,11 @@ impl ResultEntry {
     /// `uncertified` (FSpec FR-492). A `trusted` or `uncertified` entry is
     /// unchanged.
     #[must_use]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub fn read_from_bytes(mut self) -> Self {
         if self.certification == Some(Certification::Certified) {
             self.certification = Some(Certification::Uncertified);
-            if let TerminalValue::Proved { basis, .. } = self.record.value().clone() {
-                self.record = TerminalRecord::with_backend(
-                    self.record.request_index(),
-                    self.backend.clone(),
-                    TerminalValue::Proved {
-                        basis,
-                        certification: Certification::Uncertified,
-                    },
-                );
-            }
+            self.record = self.record.cap_certification_from_bytes();
         }
         self
     }
@@ -223,7 +220,7 @@ impl EntryCause {
 
 /// A result entry the planner refuses, naming its first defect in FR-331's
 /// reading order.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[error("{}/{} at `{pointer}` of result item {item_index}", .cause.code(), .cause.as_str())]
 pub struct ResultEntryRefusal {
     /// The result item index the entry answers.
@@ -231,13 +228,17 @@ pub struct ResultEntryRefusal {
     /// The offending member's RFC 6901 pointer relative to the entry (the
     /// empty pointer names the whole entry).
     pub pointer: String,
-    /// The cause.
+    /// The static reader classification.
     pub cause: EntryCause,
+    /// The exact native plugin cause rejected after it was already read.
+    /// Static shape/spelling refusals have no native cause to retain.
+    pub original_inconclusive: Option<InconclusiveCause>,
 }
 
 struct Defect {
     pointer: String,
     cause: EntryCause,
+    original_inconclusive: Option<InconclusiveCause>,
 }
 
 impl Defect {
@@ -245,6 +246,16 @@ impl Defect {
         Self {
             pointer: pointer.into(),
             cause,
+            original_inconclusive: None,
+        }
+    }
+
+    fn into_refusal(self, item_index: usize) -> ResultEntryRefusal {
+        ResultEntryRefusal {
+            item_index,
+            pointer: self.pointer,
+            cause: self.cause,
+            original_inconclusive: self.original_inconclusive,
         }
     }
 
@@ -306,6 +317,15 @@ impl From<PluginResultRefusal> for Defect {
                 },
             ),
         }
+    }
+}
+
+impl From<crate::proof_result::PluginInconclusiveRefused> for Defect {
+    fn from(refused: crate::proof_result::PluginInconclusiveRefused) -> Self {
+        let crate::proof_result::PluginInconclusiveRefused { refusal, original } = refused;
+        let mut defect: Self = refusal.into();
+        defect.original_inconclusive = Some(original);
+        defect
     }
 }
 
@@ -418,11 +438,7 @@ pub fn read_result_entry(
     item_index: usize,
     origin: EntryOrigin,
 ) -> Result<ResultEntry, ResultEntryRefusal> {
-    read_entry(entry, origin).map_err(|defect| ResultEntryRefusal {
-        item_index,
-        pointer: defect.pointer,
-        cause: defect.cause,
-    })
+    read_entry(entry, origin).map_err(|defect| defect.into_refusal(item_index))
 }
 
 /// Read an analyze item's nested accounting record through the native FR-331 reader.
@@ -449,11 +465,13 @@ pub fn read_analyze_record(
         item_index: usize::MAX,
         pointer: "/request_index".to_owned(),
         cause: EntryCause::InvalidValue,
+        original_inconclusive: None,
     })?;
     let fault = |pointer: &str, cause| ResultEntryRefusal {
         item_index: index,
         pointer: pointer.to_owned(),
         cause,
+        original_inconclusive: None,
     };
     let Value::Object(record) = record else {
         return Err(fault("", EntryCause::WrongValueKind));
@@ -1667,4 +1685,148 @@ fn assemble(
         limit_reached,
         task_search: rest.task_search,
     })
+}
+
+#[cfg(test)]
+mod byte_certification_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    fn byte_read_caps_inline_and_shared_proofs_without_changing_their_source_or_entry() {
+        for shared in [false, true] {
+            let mut entry = read_result_entry(
+                &serde_json::json!({
+                    "request_index": 7,
+                    "backend": "model-check",
+                    "kind": "temporal-satisfaction",
+                    "result": "proved",
+                    "basis": {"type": "bounded-proof", "checks": 4},
+                    "certification": "certified"
+                }),
+                3,
+                EntryOrigin::FirstParty,
+            )
+            .expect("the strict first-party reader accepts this proof");
+            assert_eq!(entry.certification, Some(Certification::Certified));
+            assert_eq!(
+                entry.record.value().certification(),
+                Some(Certification::Certified)
+            );
+            let source = if shared {
+                let (parts, value) = entry.record.into_parts();
+                let source = Arc::new(value);
+                entry.record = parts.with_value(TerminalValue::Shared(Arc::clone(&source)));
+                Some(source)
+            } else {
+                None
+            };
+
+            let read = entry.read_from_bytes();
+            assert_eq!(read.request_index, 7);
+            assert_eq!(read.backend, BackendId::new("model-check"));
+            assert_eq!(read.kind, ClaimKind::TemporalSatisfaction);
+            assert_eq!(read.certification, Some(Certification::Uncertified));
+            assert!(read.diagnostic.is_none());
+            assert!(read.not_digitisable.is_none());
+            assert!(read.limit_reached.is_none());
+            assert!(read.task_search.is_none());
+            assert_eq!(read.record.request_index(), RequestIndex::new(7));
+            assert_eq!(read.record.backend(), Some(&read.backend));
+            let (basis, certification) = read.record.value().proof_view().expect("still proved");
+            assert!(matches!(basis, ProofBasis::Checks { success_checks: 4 }));
+            assert_eq!(certification, Certification::Uncertified);
+            if let Some(source) = source {
+                let TerminalValue::ProofView(view) = read.record.value() else {
+                    panic!("the shared source must remain a retained proof view");
+                };
+                assert!(std::ptr::eq(view.original_value(), source.as_ref()));
+                assert!(std::ptr::eq(
+                    basis,
+                    source.proof_view().expect("original proof").0
+                ));
+                let sibling = TerminalValue::Shared(Arc::clone(&source));
+                assert_eq!(sibling.certification(), Some(Certification::Certified));
+                assert!(matches!(
+                    view.original_value(),
+                    TerminalValue::Proved {
+                        basis: ProofBasis::Checks { success_checks: 4 },
+                        certification: Certification::Certified,
+                    }
+                ));
+            } else {
+                assert!(matches!(
+                    read.record.value(),
+                    TerminalValue::Proved {
+                        certification: Certification::Uncertified,
+                        ..
+                    }
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod original_plugin_cause_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1052-AC-4")]
+    fn public_reader_refusal_keeps_the_original_native_plugin_cause() {
+        let basis = Box::new(ProofBasis::BoundedComplete { depth: 4 });
+        let original_basis = std::ptr::from_ref(basis.as_ref());
+        let defect = assemble(
+            ResultValue::Inconclusive,
+            EntryOrigin::Plugin,
+            None,
+            Main::Cause(CauseValue::Inconclusive(
+                InconclusiveCause::ProofNotCertified {
+                    basis: Some(basis),
+                    certification: Certification::Trusted,
+                },
+            )),
+            Rest {
+                backend: Some(BackendId::new("plugin")),
+                kind: Some(ClaimKind::TemporalSatisfaction),
+                request_index: Some(7),
+                ..Rest::default()
+            },
+        )
+        .unwrap_err();
+        let refusal = defect.into_refusal(3);
+        assert_eq!(refusal.item_index, 3);
+        assert_eq!(refusal.pointer, "/cause/type");
+        assert_eq!(refusal.cause, EntryCause::UnknownCause);
+        let Some(InconclusiveCause::ProofNotCertified {
+            basis: Some(basis),
+            certification,
+        }) = refusal.original_inconclusive
+        else {
+            panic!("the public refusal must own the exact original native cause");
+        };
+        assert!(std::ptr::eq(basis.as_ref(), original_basis));
+        assert!(matches!(
+            basis.as_ref(),
+            ProofBasis::BoundedComplete { depth: 4 }
+        ));
+        assert_eq!(certification, Certification::Trusted);
+    }
+
+    #[test]
+    #[trace("FR-289-AC-14")]
+    fn static_plugin_refusals_keep_their_classification_without_a_native_cause() {
+        let pointer = "/counterexample/trace".to_owned();
+        let original_pointer = pointer.as_ptr();
+        let defect: Defect = PluginResultRefusal::MissingMember { pointer }.into();
+        let refusal = defect.into_refusal(5);
+        assert_eq!(refusal.item_index, 5);
+        assert_eq!(refusal.pointer, "/counterexample/trace");
+        assert_eq!(refusal.pointer.as_ptr(), original_pointer);
+        assert_eq!(refusal.cause, EntryCause::MissingMember);
+        assert!(refusal.original_inconclusive.is_none());
+    }
 }

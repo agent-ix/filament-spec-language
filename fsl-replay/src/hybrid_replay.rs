@@ -479,6 +479,14 @@ pub enum ExactGap {
 /// Why a reader cannot replay a trace.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum HybridReplayRefusal {
+    /// The real request output owner refused retaining the original certificate rejection.
+    #[error("hybrid certificate rejection retention refused: {failure:?}")]
+    CertificateRetention {
+        /// The original rejected certificate rule and pointer, moved without reconstruction.
+        rejection: Rejection,
+        /// The original request's work or materialization denial.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// The trace breaks FSpec FR-193 "Hybrid trace":
     /// `invalid_result`/`invalid-value` at its member.
     #[error(transparent)]

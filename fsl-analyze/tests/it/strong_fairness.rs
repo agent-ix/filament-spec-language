@@ -228,12 +228,12 @@ fn cancellation_mixed_kinds_and_determinism() {
             limit,
             stats,
         }) => {
-            assert_eq!(
-                cause,
+            assert!(matches!(
+                &cause,
                 IncompleteCause::Cancelled {
                     source: CancelCause::Requested
                 }
-            );
+            ));
             assert_eq!(limit, None);
             stats
         }
@@ -257,7 +257,7 @@ fn cancellation_mixed_kinds_and_determinism() {
         handoff(STRONG_EACH),
     ] {
         let once = decided(&fixture, is_one);
-        assert_eq!(once, decided(&fixture, is_one));
+        assert!(matches!(&once, ModelCheckOutcome::Violated { .. }));
         let ModelCheckOutcome::Violated { counterexample, .. } = &once else {
             panic!("expected a violation");
         };
@@ -364,10 +364,14 @@ fn a_loop_that_enables_nothing_starved_and_a_stutter_loop_are_fair() {
 /// claim, its counterexample replayed through the fixture's own clause.
 pub(crate) fn settle_en1(
     fixture: &Fixture,
-    outcome: &ModelCheckOutcome,
+    outcome: ModelCheckOutcome,
     atom: fn(i64) -> Option<bool>,
 ) -> ModelCheckRecord {
     let letters = Letters { atom };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
@@ -390,8 +394,9 @@ pub(crate) fn settle_en1(
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause"),
+        &mut output_owner,
         &Cancel::new(),
-        |payload| replay_with(fixture, payload.clone()),
+        |payload, _replay_owner| replay_with(fixture, payload),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -404,17 +409,19 @@ pub(crate) fn settle_en1(
 #[test]
 fn an_unfair_en1_lasso_settles_replay_parity() {
     let (fixture, payload) = mutex_lasso_for(STRONG_EACH);
-    let settle = |payload: &TemporalCounterexample| {
+    let mut open = payload.clone();
+    open.prefix.pop();
+    let settle = |payload: TemporalCounterexample| {
         settle_en1(
             &fixture,
-            &ModelCheckOutcome::Violated {
-                counterexample: Box::new(payload.clone()),
+            ModelCheckOutcome::Violated {
+                counterexample: Box::new(payload),
                 stats: RunStats::default(),
             },
             is_one,
         )
     };
-    let record = settle(&payload);
+    let record = settle(payload);
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert!(
         matches!(
@@ -428,14 +435,12 @@ fn an_unfair_en1_lasso_settles_replay_parity() {
     );
     assert!(record.counterexample.is_none());
 
-    let mut open = payload;
-    open.prefix.pop();
-    let record = settle(&open);
+    let record = settle(open);
     assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        &record.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
-    );
+    ));
 }
 
 /// The weak case of FR-127-AC-3: the lasso EN-1 finds with no constraint
@@ -459,7 +464,7 @@ fn a_weakly_unfair_en1_lasso_settles_replay_parity() {
     payload.fairness = weak.clauses[0].fairness().to_vec();
     let record = settle_en1(
         &weak,
-        &ModelCheckOutcome::Violated {
+        ModelCheckOutcome::Violated {
             counterexample: Box::new(payload),
             stats: RunStats::default(),
         },

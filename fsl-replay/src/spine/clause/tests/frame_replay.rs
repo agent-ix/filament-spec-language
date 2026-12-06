@@ -543,6 +543,12 @@ fn found_field_write(result: &FrameReplayResult) -> (&str, &str) {
 #[trace("TC-515", "FR-116-AC-1")]
 #[test]
 fn a_frame_counterexample_reproduces_and_keeps_its_identities() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let case = case(forbidden_parent_change(), child_change("parent"));
     let payload = case.envelope.family_payload().clone();
     let documents = (
@@ -560,7 +566,11 @@ fn a_frame_counterexample_reproduces_and_keeps_its_identities() {
         WitnessSettlement::ReproducedWithEvaluatedWitness
     );
     assert_eq!(arm.category(), Category::Violation);
-    assert_eq!(arm.disagreement(), None);
+    assert!(super::witness::disagreements_equal(
+        arm.disagreement(),
+        None,
+        &mut comparison_owner
+    ));
     assert_eq!(result.source().identity(), IDENTITY);
     assert_eq!(result.operation(), &operation("attemptUpdate"));
     assert_eq!(result.anchor().clone(), payload.anchor);
@@ -583,17 +593,24 @@ fn a_frame_counterexample_reproduces_and_keeps_its_identities() {
 #[trace("TC-515", "FR-116-AC-2")]
 #[test]
 fn a_frame_respecting_invocation_is_inconclusive_by_verdicts() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let result =
         replay(case(changed_version(), child_change("versionNumber"))).expect("the replay settles");
     let arm = witness_arm(&result);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
-    assert_eq!(
+    assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::Verdicts {
             proved: Verdict::from_category(Category::Violation),
             replayed: Verdict::from_category(Category::Success),
-        })
-    );
+        }),
+        &mut comparison_owner
+    ));
     assert!(arm.record().is_none());
     assert!(result.found().is_none());
     assert_eq!(result.claimed(), &child_change("versionNumber"));
@@ -625,6 +642,12 @@ fn a_mismatched_claim_reproduces_keeping_both_changes() {
 #[trace("TC-515", "FR-116-AC-2")]
 #[test]
 fn a_disagreeing_declared_delta_is_inconclusive_with_no_value() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let input = invocation(
         &[object("root", 1, None), object("child", 2, Some("root"))],
         &[object("root", 1, None), object("child", 3, Some("root"))],
@@ -637,13 +660,14 @@ fn a_disagreeing_declared_delta_is_inconclusive_with_no_value() {
     let result = replay(case(input, child_change("versionNumber"))).expect("the replay settles");
     let arm = witness_arm(&result);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
-    assert_eq!(
+    assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::NoValue {
             proved: Verdict::from_category(Category::Violation),
             replayed: Verdict::from_category(Category::Refusal),
-        })
-    );
+        }),
+        &mut comparison_owner
+    ));
     assert_eq!(arm.value(), None);
     assert!(result.found().is_none());
 }
@@ -1157,7 +1181,30 @@ fn replaying_one_envelope_twice_gives_equal_results() {
         child_change("parent")
     );
     let second = case(forbidden_parent_change(), child_change("parent"));
-    assert_eq!(replay(first).unwrap(), replay(second).unwrap());
+    let first = replay(first).unwrap();
+    let second = replay(second).unwrap();
+    let mut result_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    assert_eq!(first.source(), second.source());
+    assert_eq!(first.package_name(), second.package_name());
+    assert_eq!(first.operation(), second.operation());
+    assert_eq!(first.anchor(), second.anchor());
+    assert_eq!(first.frame(), second.frame());
+    assert_eq!(first.occurrence(), second.occurrence());
+    assert_eq!(first.invocation(), second.invocation());
+    assert_eq!(first.pre(), second.pre());
+    assert_eq!(first.post(), second.post());
+    assert_eq!(first.claimed(), second.claimed());
+    assert_eq!(first.found(), second.found());
+    super::witness::assert_replay_witness_fields(
+        first.result(),
+        second.result(),
+        &mut result_owner,
+    );
 }
 
 /// FR-116 Outputs ("on the envelope's arm"): an `Input`-arm envelope

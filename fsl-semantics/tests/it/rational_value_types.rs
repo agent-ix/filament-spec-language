@@ -492,7 +492,7 @@ fn source_refusals(declarations: &str) -> Result<(), Vec<(Code, Option<String>)>
 fn squaring_a_rational_checks_in_the_derived_range() {
     let declarations = "function square using v(a: Rational[1, 9; 1, 9]): \
         Rational[1, 81; 1, 81] pure { a * a }";
-    assert_eq!(source_refusals(declarations), Ok(()));
+    assert!(matches!(source_refusals(declarations), Ok(())));
 }
 
 /// FR-700-AC-2: the same product refuses when the required numerator bound
@@ -544,7 +544,7 @@ fn positive_rational_division_by_one_keeps_its_derived_bounds() {
              type R = Rational[1, 9; 1, 9];\n\
              function divide using v(a: R): R pure {{ {body} }}"
         );
-        assert_eq!(source_refusals(&declarations), Ok(()), "{body}");
+        assert!(matches!(source_refusals(&declarations), Ok(())), "{body}");
 
         for result in ["Rational[1, 8; 1, 9]", "Rational[1, 9; 1, 8]"] {
             let declarations = format!(
@@ -585,7 +585,7 @@ fn inconsistent_source_rational_bounds_refuse_ill_typed_at_the_type() {
                 assert_eq!(found.len(), 1, "{parameter}: {found:?}");
                 assert_eq!(found[0].0, Code::IllTyped, "{parameter}");
             } else {
-                assert_eq!(outcome, Ok(()), "{parameter}");
+                assert!(matches!(outcome, Ok(())), "{parameter}");
             }
         }
     }
@@ -702,7 +702,10 @@ fn unit_bearing_rational_members_compare_only_through_convert() {
     ] {
         let body =
             format!("invariant I using v on Config::ConfigVersion at current {{ {clause} }}\n");
-        assert_eq!(assemble(&document, &body).map(|_| ()), Ok(()), "{clause}");
+        assert!(
+            matches!(assemble(&document, &body).map(|_| ()), Ok(())),
+            "{clause}"
+        );
     }
 }
 
@@ -944,32 +947,32 @@ fn a_bare_unit_name_declared_by_two_models_is_refused() {
             &format!("function f using v(d: Quantity<{unit}>): Boolean pure {{ d = d }}"),
         )
     };
-    let unresolved = |name: &str, packages: &[&str]| {
-        Err((
-            vec![AssemblyCause::UnresolvedUnitName {
-                name: name.to_owned(),
-                packages: packages
-                    .iter()
-                    .map(|package| (*package).to_owned())
-                    .collect(),
-            }],
-            Vec::new(),
-        ))
-    };
-    assert_eq!(refusal(&both, "x"), unresolved("x", &["acme/a", "acme/b"]));
+    let assert_unresolved =
+        |result: Result<(), (Vec<AssemblyCause>, Vec<fsl_semantics::check::CheckCause>)>,
+         expected_name: &str,
+         expected_packages: &[&str]| {
+            let (assembly, checking) = result.expect_err("the bare name is unresolved");
+            assert!(
+                checking.is_empty(),
+                "the refusal belongs to assembly: {checking:?}"
+            );
+            let [AssemblyCause::UnresolvedUnitName { name, packages }] = assembly.as_slice() else {
+                panic!("exactly one unresolved-unit-name refusal: {assembly:?}");
+            };
+            assert_eq!(name, expected_name);
+            assert_eq!(packages, expected_packages);
+        };
+    assert_unresolved(refusal(&both, "x"), "x", &["acme/a", "acme/b"]);
     for unit in ["A::x", "B::x"] {
-        assert_eq!(refusal(&both, unit), Ok(()), "{unit}");
+        assert!(matches!(refusal(&both, unit), Ok(())), "{unit}");
     }
     // The cause follows the order the `model` declarations select the
     // packages in, not alias or identity order.
     let reversed = [package("B", "acme/b", "x"), package("A", "acme/a", "x")];
-    assert_eq!(
-        refusal(&reversed, "x"),
-        unresolved("x", &["acme/b", "acme/a"])
-    );
-    assert_eq!(refusal(&one, "x"), unresolved("x", &["acme/a"]));
-    assert_eq!(refusal(&one, "nosuch"), unresolved("nosuch", &[]));
-    assert_eq!(refusal(&one, "y"), unresolved("y", &["acme/b"]));
+    assert_unresolved(refusal(&reversed, "x"), "x", &["acme/b", "acme/a"]);
+    assert_unresolved(refusal(&one, "x"), "x", &["acme/a"]);
+    assert_unresolved(refusal(&one, "nosuch"), "nosuch", &[]);
+    assert_unresolved(refusal(&one, "y"), "y", &["acme/b"]);
     let cause = AssemblyCause::UnresolvedUnitName {
         name: "x".to_owned(),
         packages: vec!["acme/a".to_owned()],
@@ -995,37 +998,41 @@ fn a_bare_unit_name_in_a_literal_or_a_convert_target_is_refused() {
     };
     let both = [package("A", "acme/a"), package("B", "acme/b")];
     let names = vec!["acme/a".to_owned(), "acme/b".to_owned()];
-    assert_eq!(
-        unit_name_causes(
-            &both,
-            "function f using v(d: Quantity<A::x>): Boolean pure { d = 1 x }"
-        ),
-        Err((
-            Vec::new(),
-            vec![CheckCause::UnresolvedUnitName {
-                name: "x".to_owned(),
-                packages: names.clone()
-            }]
-        ))
+    let (assembly, checking) = unit_name_causes(
+        &both,
+        "function f using v(d: Quantity<A::x>): Boolean pure { d = 1 x }",
+    )
+    .expect_err("the literal's bare unit name is unresolved");
+    assert!(
+        assembly.is_empty(),
+        "the literal reaches checking: {assembly:?}"
     );
-    assert_eq!(
-        unit_name_causes(
-            &both,
-            "function f using v(d: Quantity<A::x>): Boolean pure { convert<Quantity<x>>(1 A::x) = d }"
-        ),
-        Err((
-            vec![fsl_semantics::check::AssemblyCause::UnresolvedUnitName {
-                name: "x".to_owned(),
-                packages: names
-            }],
-            Vec::new()
-        ))
+    let [CheckCause::UnresolvedUnitName { name, packages }] = checking.as_slice() else {
+        panic!("exactly one unresolved-unit-name check refusal: {checking:?}");
+    };
+    assert_eq!(name, "x");
+    assert_eq!(packages, &names);
+    let (assembly, checking) = unit_name_causes(
+        &both,
+        "function f using v(d: Quantity<A::x>): Boolean pure { convert<Quantity<x>>(1 A::x) = d }",
+    )
+    .expect_err("the conversion target's bare unit name is unresolved");
+    assert!(
+        checking.is_empty(),
+        "the target is refused at assembly: {checking:?}"
     );
+    let [fsl_semantics::check::AssemblyCause::UnresolvedUnitName { name, packages }] =
+        assembly.as_slice()
+    else {
+        panic!("exactly one unresolved-unit-name assembly refusal: {assembly:?}");
+    };
+    assert_eq!(name, "x");
+    assert_eq!(packages, &names);
     for body in [
         "function f using v(d: Quantity<A::x>): Boolean pure { d = 1 A::x }",
         "function f using v(d: Quantity<A::x>): Boolean pure { convert<Quantity<A::x>>(1 A::x) = d }",
     ] {
-        assert_eq!(unit_name_causes(&both, body), Ok(()), "{body}");
+        assert!(matches!(unit_name_causes(&both, body), Ok(())) ,"{body}");
     }
 }
 
@@ -1047,7 +1054,7 @@ fn a_source_unit_takes_the_bare_name_and_a_document_keeps_its_own() {
     let both = [package("A", "acme/a"), package("B", "acme/b")];
     let source = "dimension L;\nunit x : L = rational(1, 1);\n\
         function f using v(d: Quantity<x>): Boolean pure { d = 1 x }";
-    assert_eq!(unit_name_causes(&both, source), Ok(()));
+    assert!(matches!(unit_name_causes(&both, source), Ok(())));
 
     let mut a = serde_json::from_slice::<Value>(&crate::timed_declarations::time_package(
         "acme/a",
@@ -1074,11 +1081,11 @@ fn a_source_unit_takes_the_bare_name_and_a_document_keeps_its_own() {
         ),
         package("B", "acme/b"),
     ];
-    assert_eq!(
+    assert!(matches!(
         unit_name_causes(
             &selected,
             "function g using v(d: Quantity<A::x>): Boolean pure { d = d }"
         ),
         Ok(())
-    );
+    ));
 }

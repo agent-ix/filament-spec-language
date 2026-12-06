@@ -261,10 +261,10 @@ fn registered_native_pair(code: &str, cause: &str) -> bool {
 /// A producer stream shared by the native model record and terminal projection.
 /// Empty completion and fixed-data stops need no heap envelope, including when
 /// retained_bytes is zero. Nonempty evidence uses a reservation made before work.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RecordedDiagnosticStream(Storage);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 #[allow(
     clippy::large_enum_variant,
     reason = "Zero retained-byte grants require fixed inline stop storage without a heap allocation"

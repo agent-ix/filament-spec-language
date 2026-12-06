@@ -57,7 +57,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use super::check::{fault, BOUND_POSITIONS};
 use super::ModelCheckRefusal;
 use crate::analyze::EngineBounds;
-use fsl_foundation::budget::Budget;
+use fsl_foundation::budget::{Budget, OutputAdmission};
 
 #[implements("FR-621-AC-37")]
 pub(super) fn capture_accounting(
@@ -154,7 +154,7 @@ impl NodeIndex {
 }
 
 /// How one predicate of one item instance read at a node.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct PredicateLabel {
     /// The item's index in the request.
     pub item: usize,
@@ -167,7 +167,7 @@ pub struct PredicateLabel {
 }
 
 /// One explored node.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct GraphNode {
     /// The full canonical state key in exact mode. Fingerprint mode stores
     /// only `identity` and reconstructs a key when a violation path is read.
@@ -235,7 +235,7 @@ pub struct GraphStats {
 }
 
 /// FR-167 Outputs: the explored state graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ExploredStateGraph {
     /// The nodes, in FR-101 canonical discovery order.
     pub nodes: Vec<GraphNode>,
@@ -326,7 +326,7 @@ impl ExploredStateGraph {
 }
 
 /// What one state-graph run returns.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StateGraphRun {
     /// The explored graph; empty when the run stopped before exploring or
     /// every requested claim had no instances and deadlock freedom was not
@@ -509,18 +509,34 @@ fn common_stabiliser(views: &[Vec<InstanceView<'_>>], declared: &SymmetryGroup) 
 
 /// A stop that ended a run before its frontier emptied: a named limit, a
 /// cancellation, or a stop no named limit caused.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Halt {
     pub(super) cause: IncompleteCause,
     pub(super) limit: Option<ReachedLimit>,
 }
 
 impl Halt {
-    pub(super) fn end(&self) -> RunEnd {
+    #[implements("FSpec-FR-331-AC-87")]
+    pub(super) fn into_end(self, owner: &mut OutputAdmission) -> Result<RunEnd, ModelCheckRefusal> {
         RunEnd::Stopped {
-            cause: self.cause.clone(),
+            cause: self.cause,
             limit: self.limit,
         }
+        .try_into_shared(owner)
+        .map_err(|(original, failure)| ModelCheckRefusal::GraphStopRetention { original, failure })
+    }
+}
+
+/// Retain an already admitted end without copying its native cause.
+#[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+pub(super) fn retained_end(end: &RunEnd) -> Result<RunEnd, ModelCheckRefusal> {
+    match end {
+        RunEnd::Completed => Ok(RunEnd::Completed),
+        RunEnd::StoppedShared { cause, limit } => Ok(RunEnd::StoppedShared {
+            cause: std::sync::Arc::clone(cause),
+            limit: *limit,
+        }),
+        RunEnd::Stopped { .. } => Err(fault("state-graph-stop-is-retained-before-decision")),
     }
 }
 
@@ -634,14 +650,16 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 #[implements("FR-621-AC-37")]
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
-    check_state_graph_with_accounting(request, cancel, None)
+    check_state_graph_with_accounting(request, output_owner, cancel, None)
 }
 
 #[implements("FR-621-AC-37")]
 fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
@@ -790,7 +808,7 @@ fn check_state_graph_with_accounting(
         Ok(initial) => initial,
         Err(halt) => {
             capture_stop(accounting.as_deref_mut(), &halt);
-            return Ok(stopped_before_exploring(
+            return stopped_before_exploring(
                 &system,
                 &views,
                 request.deadlock_freedom,
@@ -798,7 +816,8 @@ fn check_state_graph_with_accounting(
                 seed,
                 false,
                 None,
-            ));
+                output_owner,
+            );
         }
     };
     if check_closure {
@@ -832,7 +851,7 @@ fn check_state_graph_with_accounting(
     )?;
     if let Some(halt) = halt {
         capture_stop(accounting.as_deref_mut(), &halt);
-        return Ok(stopped_before_exploring(
+        return stopped_before_exploring(
             &system,
             &views,
             request.deadlock_freedom,
@@ -840,7 +859,8 @@ fn check_state_graph_with_accounting(
             seed,
             phase_zero_started,
             Some(&sampled),
-        ));
+            output_owner,
+        );
     }
     let por_instances: Vec<ModelInstance> = views
         .iter()
@@ -889,7 +909,7 @@ fn check_state_graph_with_accounting(
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
     }
-    .run(initial, accounting)?;
+    .run(initial, output_owner, accounting)?;
     let items = views
         .iter()
         .zip(&request.items)
@@ -1068,6 +1088,24 @@ pub enum StateGraphPipelineRefusal {
     /// The engine refused before producing a run.
     #[error(transparent)]
     Engine(#[from] ModelCheckRefusal),
+    /// Settlement retains its original native stop or rejected certificate and owner denial.
+    #[error("state-graph settlement refused: {refusal}")]
+    Settlement {
+        /// The untouched failing native instance.
+        original: StateGraphInstanceOutcome,
+        /// The actual provider refusal, without synthesized budget or allocation data.
+        refusal: fsl_replay::ModelCheckSettlementError,
+        /// The original replay allocation diagnostic, when replay produced one.
+        allocation: Option<Box<fsl_semantics::model::observation::AdmissionRecord>>,
+    },
+    /// A replay produced an allocation diagnostic after retaining its instance.
+    #[error("state-graph replay allocation failed")]
+    ReplayAllocation {
+        /// The original native instance.
+        original: StateGraphInstanceOutcome,
+        /// The original allocation diagnostic.
+        record: Box<fsl_semantics::model::observation::AdmissionRecord>,
+    },
     /// The request horizon cannot be represented in FR-169's `u64` record.
     #[error("the state-graph search horizon is outside the terminal record range")]
     HorizonOutOfRange,
@@ -1079,12 +1117,17 @@ pub enum StateGraphPipelineRefusal {
 /// certificate checks remain in the core settlement map.
 /// The optional deadlock-freedom result remains on `run` for its own FR-127
 /// settlement path.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn check_and_settle_state_graph(
     request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
+    replay: impl FnMut(
+        &StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+    ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
-    check_and_settle_state_graph_until(request, cancel, replay, None)
+    check_and_settle_state_graph_until(request, output_owner, cancel, replay, None)
 }
 
 /// Settle one native analyzer item while retaining actual producer metadata even on a later refusal.
@@ -1092,23 +1135,33 @@ pub fn check_and_settle_state_graph(
 /// # Errors
 /// Returns the same native pipeline refusal as `check_and_settle_state_graph`.
 #[implements("FR-621-AC-37")]
+#[implements("FSpec-FR-331-AC-87")]
 pub fn check_and_settle_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
+    replay: impl FnMut(
+        &StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+    ) -> Result<GraphReplayResult, ReplayRefusal>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
-    check_and_settle_state_graph_until(request, cancel, replay, Some(accounting))
+    check_and_settle_state_graph_until(request, output_owner, cancel, replay, Some(accounting))
 }
 
 /// The native item's local resource stop ends settlement immediately after
 /// the failing replay callback. No partial instance result escapes as success.
 #[implements("FR-621-AC-25")]
 #[implements("FR-262-AC-14")]
+#[implements("FSpec-FR-331-AC-87")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    mut replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
+    mut replay: impl FnMut(
+        &StateGraphInstanceOutcome,
+        &mut OutputAdmission,
+    ) -> Result<GraphReplayResult, ReplayRefusal>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
     let max_depth = request
@@ -1126,7 +1179,12 @@ fn check_and_settle_state_graph_until(
     let temporal_clock_selections = request.temporal_clock_selections.clone();
     let limits = request.limits;
     let state_constraint = request.reductions.constraint.is_some();
-    let run = check_state_graph_with_accounting(request, cancel, accounting.as_deref_mut())?;
+    let mut run = check_state_graph_with_accounting(
+        request,
+        output_owner,
+        cancel,
+        accounting.as_deref_mut(),
+    )?;
     let subject = ModelSubject {
         simulation,
         proof_bounds,
@@ -1138,9 +1196,13 @@ fn check_and_settle_state_graph_until(
         state_constraint,
     };
     let mut records = Vec::new();
-    for (claim, instances) in claims.into_iter().zip(&run.items) {
+    for (claim, instances) in claims.into_iter().zip(&mut run.items) {
         let mut settled = Vec::new();
-        for instance in instances {
+        for index in 0..instances.len() {
+            // Restore the moved instance in its original slot without allocating
+            // another instance vector or shifting the remaining native payloads.
+            let original_last = instances.len() - 1;
+            let instance = instances.swap_remove(index);
             let mut allocation = None;
             let record = settle_state_graph(
                 instance,
@@ -1148,9 +1210,10 @@ fn check_and_settle_state_graph_until(
                 &subject,
                 claim,
                 &temporal_clock_selections,
+                output_owner,
                 cancel,
-                |instance| {
-                    let result = replay(instance);
+                |instance, loan| {
+                    let result = replay(instance, loan);
                     if let Err(ReplayRefusal::Admission(
                         AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
                     )) = &result
@@ -1163,26 +1226,17 @@ fn check_and_settle_state_graph_until(
                 },
             );
             let record = match record {
-                Ok(record) => record,
-                Err(stop) => {
-                    if let Some(record) = allocation {
-                        return Err(ModelCheckRefusal::Admission(Box::new(
-                            AdmissionFailure::Incomplete(record),
-                        ))
-                        .into());
-                    }
-                    return Err(match stop.allocation_record() {
-                        Some(record) => ModelCheckRefusal::Admission(Box::new(
-                            AdmissionFailure::Incomplete(Box::new(record)),
-                        )),
-                        None => ModelCheckRefusal::Fault(
-                            filament_semantic_value::catalog::InternalFault::new(
-                                "analyze",
-                                "state-graph-settlement-stop",
-                            ),
-                        ),
-                    }
-                    .into());
+                Ok((record, original)) => {
+                    instances.push(original);
+                    instances.swap(index, original_last);
+                    record
+                }
+                Err((original, refusal)) => {
+                    return Err(StateGraphPipelineRefusal::Settlement {
+                        original,
+                        refusal,
+                        allocation,
+                    });
                 }
             };
             capture_accounting(accounting.as_deref_mut(), |core| {
@@ -1194,10 +1248,10 @@ fn check_and_settle_state_graph_until(
                 Ok(())
             });
             if let Some(record) = allocation {
-                return Err(
-                    ModelCheckRefusal::Admission(Box::new(AdmissionFailure::Incomplete(record)))
-                        .into(),
-                );
+                return Err(StateGraphPipelineRefusal::ReplayAllocation {
+                    original: instances.swap_remove(index),
+                    record,
+                });
             }
             settled.push(record);
         }
@@ -1276,14 +1330,17 @@ mod fingerprint_tests {
             Some(options),
             17,
         );
-        assert_eq!(
-            outcome,
-            StateGraphOutcome::FingerprintComplete {
-                fingerprint_bits: 64,
-                fingerprint_seed: [0xab; 32],
-                fingerprint_key_inputs: 17,
-            }
-        );
+        let StateGraphOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } = outcome
+        else {
+            panic!("the clean fingerprint run must retain its native fingerprint outcome");
+        };
+        assert_eq!(fingerprint_bits, 64);
+        assert_eq!(fingerprint_seed, [0xab; 32]);
+        assert_eq!(fingerprint_key_inputs, 17);
     }
 }
 
@@ -1299,8 +1356,10 @@ fn stopped_before_exploring(
     seed: u64,
     phase_zero_started: bool,
     sampled: Option<&sample::Sampled>,
-) -> StateGraphRun {
-    let mut graph = explore::empty(halt.end());
+    output_owner: &mut OutputAdmission,
+) -> Result<StateGraphRun, ModelCheckRefusal> {
+    let end = halt.into_end(output_owner)?;
+    let mut graph = explore::empty(retained_end(&end)?);
     #[cfg(feature = "test-support")]
     let graph_generated = system.generated_initial_count();
     #[cfg(feature = "test-support")]
@@ -1309,43 +1368,51 @@ fn stopped_before_exploring(
     }
     #[cfg(not(feature = "test-support"))]
     let _ = (system, &mut graph);
-    StateGraphRun {
+    Ok(StateGraphRun {
         items: views
             .iter()
             .map(|item| {
                 if item.is_empty() {
-                    return vec![no_instance()];
+                    return Ok(vec![no_instance()]);
                 }
                 item.iter()
-                    .map(|view| StateGraphInstanceOutcome {
-                        over: view.over.clone(),
-                        outcome: StateGraphOutcome::NoDecision {
-                            end: halt.end(),
-                            open: std::collections::BTreeSet::new(),
-                        },
-                        sampled: Vec::new(),
-                        walks_stopped: sampled.map_or(0, |sampled| sampled.stopped(view)),
-                        boundary_states: 0,
+                    .map(|view| {
+                        Ok(StateGraphInstanceOutcome {
+                            over: view.over.clone(),
+                            outcome: StateGraphOutcome::NoDecision {
+                                end: retained_end(&end)?,
+                                open: std::collections::BTreeSet::new(),
+                            },
+                            sampled: Vec::new(),
+                            walks_stopped: sampled.map_or(0, |sampled| sampled.stopped(view)),
+                            boundary_states: 0,
+                        })
                     })
-                    .collect()
+                    .collect::<Result<Vec<_>, ModelCheckRefusal>>()
             })
-            .collect(),
+            .collect::<Result<Vec<_>, ModelCheckRefusal>>()?,
         graph,
-        deadlock: deadlock_freedom.then_some(ModelCheckOutcome::Stopped {
-            cause: halt.cause,
-            limit: halt.limit,
-            stats: fsl_replay::RunStats {
-                // The initial states admitted before the stop were generated.
-                #[cfg(feature = "test-support")]
-                generated_model_initial_states: graph_generated,
-                ..fsl_replay::RunStats::default()
-            },
-        }),
+        deadlock: if deadlock_freedom {
+            let RunEnd::StoppedShared { cause, limit } = retained_end(&end)? else {
+                return Err(fault("a-phase-zero-stop-has-an-admitted-cause"));
+            };
+            Some(ModelCheckOutcome::StoppedShared {
+                cause,
+                limit,
+                stats: fsl_replay::RunStats {
+                    #[cfg(feature = "test-support")]
+                    generated_model_initial_states: graph_generated,
+                    ..fsl_replay::RunStats::default()
+                },
+            })
+        } else {
+            None
+        },
         seed,
         phase_zero_started,
         exploration_started: false,
         fingerprint_key_inputs: None,
-    }
+    })
 }
 
 /// The item-level FR-125 outcome over a subject with no initial state.

@@ -2,6 +2,10 @@
 //! FR-091-OQ-4, FR-148: a `Float64[mode]` type carries its rounding
 //! mode and the evaluator rounds `+` by it.
 
+#[macro_use]
+#[path = "support/cause_assertions.rs"]
+mod cause_assertions;
+
 use filament_eval::FamilyOutcome;
 use filament_exact::{
     IeeeFlag, IeeeValue, IllTypedCause, Meter, Outcome, Refusal, ScalarLimits, Value,
@@ -285,7 +289,7 @@ fn ieee_equality_uses_numeric_equal_and_not_bit_identity() {
 #[trace("FR-091-AC-19", "TC-405")]
 #[test]
 fn operands_of_different_rounding_modes_are_a_type_mismatch() {
-    assert_eq!(
+    assert_cause_eq!(
         mixed_mode_refusal("Float64[toward-zero]", "f + g"),
         CheckCause::IllTyped(IllTypedCause::TypeMismatch)
     );
@@ -303,7 +307,7 @@ fn an_ordering_over_unlike_rounding_modes_is_a_type_mismatch() {
         (">", fsl_forms::BinaryOperator::Greater),
         (">=", fsl_forms::BinaryOperator::GreaterOrEqual),
     ] {
-        assert_eq!(
+        assert_cause_eq!(
             mixed_mode_refusal("Boolean", &format!("f {spelling} g")),
             CheckCause::OperandTypeMismatch {
                 operator,

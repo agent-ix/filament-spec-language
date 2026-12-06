@@ -229,12 +229,9 @@ fn same_named_operations_of_different_types_stay_distinct() {
             let CheckCause::Temporal(cause) = *refusal.cause else {
                 panic!("a temporal refusal, not {refusal:?}");
             };
-            assert_eq!(
-                *cause,
-                TemporalCause::AmbiguousFairnessOperation {
-                    name: "Config::Both::dup".into(),
-                    span: first(&text, "Config::Both::dup"),
-                }
+            assert!(
+                matches!(cause.as_ref(), TemporalCause::AmbiguousFairnessOperation { name, span }
+                if name == "Config::Both::dup" && *span == first(&text, "Config::Both::dup"))
             );
             assert_eq!(cause.code(), Code::AmbiguousDeclaration);
             assert_eq!(cause.tag(), "ambiguous-name");
@@ -250,12 +247,9 @@ fn same_named_operations_of_different_types_stay_distinct() {
 #[test]
 fn an_authored_constraint_cannot_name_the_flush_memory_step() {
     let (text, cause) = refused(INFINITE, &format!("fair weak flush; {EVENTUALLY_TWO}"));
-    assert_eq!(
-        cause,
-        TemporalCause::UnresolvedFairnessOperation {
-            name: "flush".into(),
-            span: first(&text, "flush")
-        }
+    assert!(
+        matches!(&cause, TemporalCause::UnresolvedFairnessOperation { name, span }
+        if name == "flush" && *span == first(&text, "flush"))
     );
     assert_eq!(cause.code(), Code::MissingDeclaration);
     assert_eq!(cause.tag(), "missing-name");
@@ -269,12 +263,9 @@ fn an_authored_constraint_cannot_name_the_flush_memory_step() {
 #[test]
 fn an_unresolved_or_misplaced_constraint_refuses_and_a_repeated_one_joins_once() {
     let (text, cause) = refused(INFINITE, &format!("fair weak Absent; {EVENTUALLY_TWO}"));
-    assert_eq!(
-        cause,
-        TemporalCause::UnresolvedFairnessOperation {
-            name: "Absent".into(),
-            span: first(&text, "Absent")
-        }
+    assert!(
+        matches!(&cause, TemporalCause::UnresolvedFairnessOperation { name, span }
+        if name == "Absent" && *span == first(&text, "Absent"))
     );
     assert_eq!(cause.code(), Code::MissingDeclaration);
     assert_eq!(cause.tag(), "missing-name");
@@ -283,11 +274,9 @@ fn an_unresolved_or_misplaced_constraint_refuses_and_a_repeated_one_joins_once()
         EVENT,
         &format!("fair weak {ATTEMPT_UPDATE}; eventually[0,5] holds(c.versionNumber = 2)"),
     );
-    assert_eq!(
-        cause,
-        TemporalCause::FairnessUnderBoundedProfile {
-            span: first(&text, &format!("fair weak {ATTEMPT_UPDATE};"))
-        }
+    assert!(
+        matches!(&cause, TemporalCause::FairnessUnderBoundedProfile { span }
+        if *span == first(&text, &format!("fair weak {ATTEMPT_UPDATE};")))
     );
     assert_eq!(cause.code(), Code::UnsupportedConstruct);
     assert_eq!(cause.tag(), "expression-form");
@@ -331,20 +320,12 @@ fn intervals_nest_under_unbounded_operators_and_key_by_profile() {
     );
 
     let (text, cause) = refused(EVENT, "eventually[3,*] holds(c.versionNumber = 2)");
-    assert_eq!(
-        cause,
-        TemporalCause::OpenInterval {
-            span: first(&text, "[3,*]")
-        }
-    );
+    assert!(matches!(&cause, TemporalCause::OpenInterval { span }
+        if *span == first(&text, "[3,*]")));
     let (text, cause) = refused(INFINITE, "eventually[5,3] holds(c.versionNumber = 2)");
-    assert_eq!(
-        cause,
-        TemporalCause::InvertedInterval {
-            lower: 5,
-            upper: 3,
-            span: first(&text, "[5,3]")
-        }
+    assert!(
+        matches!(&cause, TemporalCause::InvertedInterval { lower: 5, upper: 3, span }
+        if *span == first(&text, "[5,3]"))
     );
 
     let key_of = |profile: &str| {

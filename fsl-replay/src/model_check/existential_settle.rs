@@ -3,6 +3,7 @@
 
 use filament_exact::{Cancel, ValueType};
 use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem, NoClaimInstances};
+use fsl_foundation::budget::OutputAdmission;
 use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
 
@@ -13,6 +14,7 @@ use super::settle::Row;
 use super::state_graph::{
     GraphEvidence, GraphUndefined, RunEnd, TrapClosure, WitnessPath, WitnessSource,
 };
+use crate::proof_result::SharedCertificateLocus;
 use crate::{
     Certification, IncompleteCause, InconclusiveCause, ProductClosureCheck, ProductClosureRefusal,
     ProductClosureRequest, ProofBasis, SettlementBasis, TerminalValue, UndefinedLocus,
@@ -22,8 +24,25 @@ use crate::{
 pub struct ExistentialRecord {
     /// The FR-169 terminal record.
     pub record: StateGraphRecord,
+    /// The original input binding, in parameter order and with its admitted key text.
+    pub instance: Vec<(String, String)>,
     /// A reproduced lasso tuple or refuting product trap/undefined prefix.
     pub evidence: Option<GraphEvidence>,
+    original: Option<ExistentialInstanceOutcome>,
+}
+
+impl ExistentialRecord {
+    /// Consume this settlement to restore its original `Witnessed` source.
+    ///
+    /// The original binding moves back from the record. The native certificate,
+    /// lasso vector, samples and exploration counts remain in their source slot.
+    /// Other outcome variants do not retain a source and return `None`.
+    #[implements("FR-181-AC-8")]
+    pub fn into_source(self) -> Option<ExistentialInstanceOutcome> {
+        let mut original = self.original?;
+        original.instance = self.instance;
+        Some(original)
+    }
 }
 
 /// Settle one HP-5 object binding over the original checked subject.
@@ -31,14 +50,17 @@ pub struct ExistentialRecord {
 /// # Errors
 ///
 /// Refuses an inconsistent subject, binding or missing proof certificate.
+/// An invalid binding returns `InvalidExistentialInstance` with its original source.
 #[implements("FR-181-AC-5", "FR-181-AC-12")]
+#[implements("FR-259-AC-7")]
 pub fn settle_existential(
     request: &ProductClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
-    settle_existential_from(request, instance, method, cancel)
+    settle_existential_from(request, instance, method, output_owner, cancel)
 }
 
 /// Settle an HP-5 binding from admitted package bytes and package model facts.
@@ -46,13 +68,15 @@ pub fn settle_existential(
 /// # Errors
 /// Refuses an inconsistent package form, binding or missing proof certificate.
 #[implements("FR-940-AC-17")]
+#[implements("FR-259-AC-7")]
 pub fn settle_package_existential(
     request: &crate::PackageHyperClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
-    settle_existential_from(request, instance, method, cancel)
+    settle_existential_from(request, instance, method, output_owner, cancel)
 }
 
 #[derive(Clone, Copy)]
@@ -109,8 +133,9 @@ impl ExistentialRequest<'_, '_> {
 #[implements("FR-1051-AC-4", "FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17")]
 fn settle_existential_from(
     original: &ProductClosureRequest<'_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
     let clause = original.hyper_clause()?;
@@ -118,14 +143,60 @@ fn settle_existential_from(
         original,
         clause: &clause,
     };
-    settle_existential_read(request, instance, method, cancel)
+    settle_existential_read(request, instance, method, output_owner, cancel)
+}
+
+/// Resolve a binding without consuming any native source on binding refusal.
+#[implements("FR-181-AC-8")]
+fn bind_instance(
+    instance: ExistentialInstanceOutcome,
+    parameters: &[fsl_semantics::check::ObjectParameter],
+    mut admitted_for: impl FnMut(
+        &fsl_semantics::check::ObjectParameter,
+    ) -> Result<
+        fsl_eval::simulation::model::ClaimInstances,
+        ProductClosureRefusal,
+    >,
+) -> Result<
+    (
+        ExistentialInstanceOutcome,
+        Vec<fsl_eval::model_subject::ModelInstance>,
+    ),
+    ProductClosureRefusal,
+> {
+    if parameters.len() != instance.instance.len() {
+        return Err(ProductClosureRefusal::InvalidExistentialInstance { instance });
+    }
+    let over = parameters
+        .iter()
+        .zip(&instance.instance)
+        .map(|(parameter, (name, key))| {
+            if name != &parameter.name {
+                return Err(ProductClosureRefusal::Input("HP-5-instance"));
+            }
+            admitted_for(parameter)?
+                .as_slice()
+                .iter()
+                .find(|admitted| &admitted.key == key)
+                .cloned()
+                .ok_or(ProductClosureRefusal::Input("HP-5-instance"))
+        })
+        .collect::<Result<Vec<_>, _>>();
+    match over {
+        Ok(over) => Ok((instance, over)),
+        Err(ProductClosureRefusal::Input("HP-5-instance")) => {
+            Err(ProductClosureRefusal::InvalidExistentialInstance { instance })
+        }
+        Err(refusal) => Err(refusal),
+    }
 }
 
 #[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
 fn settle_existential_read(
     request: ExistentialRequest<'_, '_>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
     let clause = request.clause()?;
@@ -140,42 +211,24 @@ fn settle_existential_read(
         .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
     let system = ModelSystem::for_alias(subject.simulation.clone(), alias.as_str())
         .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
-    if clause.parameters().len() != instance.instance.len() {
-        return Err(ProductClosureRefusal::Input("HP-5-instance"));
-    }
-    let over = clause
-        .parameters()
-        .iter()
-        .zip(&instance.instance)
-        .map(|(parameter, (name, key))| {
-            if name != &parameter.name {
-                return Err(ProductClosureRefusal::Input("HP-5-instance"));
-            }
-            let admitted = system
-                .claim_instances(&ValueType::Reference(parameter.object.clone()))
-                .map_err(|refusal| match refusal {
-                    NoClaimInstances::NotSimulated(refusal) => match refusal.allocation_requested()
-                    {
-                        Some(requested) => ProductClosureRefusal::NativeConstruction(
-                            fsl_eval::simulation::ExpansionStop::allocation(requested),
-                        ),
-                        None => ProductClosureRefusal::Input("HP-5-universe"),
-                    },
-                    NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
-                        ProductClosureRefusal::Input("HP-5-instance")
-                    }
-                })?;
-            admitted
-                .as_slice()
-                .iter()
-                .find(|instance| &instance.key == key)
-                .cloned()
-                .ok_or(ProductClosureRefusal::Input("HP-5-instance"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let (instance, over) = bind_instance(instance, clause.parameters(), |parameter| {
+        system
+            .claim_instances(&ValueType::Reference(parameter.object.clone()))
+            .map_err(|refusal| match refusal {
+                NoClaimInstances::NotSimulated(refusal) => match refusal.allocation_requested() {
+                    Some(requested) => ProductClosureRefusal::NativeConstruction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    ),
+                    None => ProductClosureRefusal::Input("HP-5-universe"),
+                },
+                NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
+                    ProductClosureRefusal::Input("HP-5-instance")
+                }
+            })
+    })?;
     if clause.profile() == fsl_semantics::check::TemporalProfile::EventPositionFalseExtension
         && matches!(
-            instance.outcome,
+            &instance.outcome,
             ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
         )
     {
@@ -184,10 +237,19 @@ fn settle_existential_read(
     let mut evidence = None;
     let mut undefined = None;
     let mut end = None;
+    let ExistentialInstanceOutcome {
+        certificate,
+        instance: binding,
+        outcome,
+        sampled,
+        walks_stopped,
+        stats,
+    } = instance;
+    let mut original = None;
     let mut replay = |candidate: GraphEvidence,
                       decided: Row,
                       contract_name: Option<&str>|
-     -> Result<Row, fsl_eval::simulation::ExpansionStop> {
+     -> Result<Row, ProductClosureRefusal> {
         let replayed = super::graph_hyper::replay_evidence(
             &system,
             request.evaluator(),
@@ -215,19 +277,18 @@ fn settle_existential_read(
                     Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                 }
             },
-            Err(refusal) => Row::refused(&refusal)?,
+            Err(refusal) => Row::refused(refusal)?,
         })
     };
-    let row = match &instance.outcome {
+    let row = match outcome {
         ExistentialOutcome::Witnessed { lassos } => {
-            let certificate = instance
-                .certificate
+            let proof = certificate
                 .as_ref()
                 .ok_or(ProductClosureRefusal::Input("HP-5-certificate"))?;
-            if certificate.instance != instance.instance {
+            if proof.instance != binding {
                 return Err(ProductClosureRefusal::Input("HP-5-certificate-instance"));
             }
-            match request.check_certificate(certificate, &method.limits, cancel)? {
+            let row = match request.check_certificate(proof, &method.limits, cancel)? {
                 ProductClosureCheck::Accepted => replay(
                     GraphEvidence::Witness {
                         paths: lassos
@@ -254,24 +315,40 @@ fn settle_existential_read(
                     None,
                 )?,
                 ProductClosureCheck::Rejected(rejection) => {
-                    Row::inconclusive(InconclusiveCause::CertificateRejected {
-                        rule: rejection.rule,
-                        at: rejection.at,
-                    })
+                    let crate::CertificateRejection { rule, at } = rejection;
+                    let at = match SharedCertificateLocus::try_new(at, output_owner) {
+                        Ok(at) => at,
+                        Err((at, failure)) => {
+                            return Err(ProductClosureRefusal::OutputAdmission {
+                                rejection: crate::CertificateRejection { rule, at },
+                                failure,
+                            });
+                        }
+                    };
+                    Row::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
                 }
                 ProductClosureCheck::Stopped { cause, .. } => Row::stopped_run(cause, None),
                 ProductClosureCheck::FamilyIncomplete(cause) => Row::stopped_run(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                     None,
                 ),
-            }
+            };
+            original = Some(ExistentialInstanceOutcome {
+                certificate,
+                instance: Vec::new(),
+                outcome: ExistentialOutcome::Witnessed { lassos },
+                sampled,
+                walks_stopped,
+                stats,
+            });
+            row
         }
         ExistentialOutcome::WitnessedUnchecked {
             lassos,
             end: run_end,
             ..
         } => {
-            end = Some(run_end.clone());
+            end = Some(run_end);
             replay(
                 GraphEvidence::Witness {
                     paths: lassos
@@ -299,9 +376,9 @@ fn settle_existential_read(
             fingerprint_seed,
             fingerprint_key_inputs,
         } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
-            fingerprint_bits: *fingerprint_bits,
-            fingerprint_seed: *fingerprint_seed,
-            fingerprint_key_inputs: *fingerprint_key_inputs,
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
         }),
         ExistentialOutcome::ClosedWitnessed { .. } => {
             return Err(ProductClosureRefusal::Input("HP-5-closed-witness"));
@@ -350,7 +427,11 @@ fn settle_existential_read(
         ExistentialOutcome::NoDecision {
             end: RunEnd::Stopped { cause, limit },
             ..
-        } => Row::stopped_run(cause.clone(), *limit),
+        } => Row::stopped_run(cause, limit),
+        ExistentialOutcome::NoDecision {
+            end: RunEnd::StoppedShared { cause, limit },
+            ..
+        } => Row::stopped_shared_run(&cause, limit),
         ExistentialOutcome::NoDecision {
             end: RunEnd::Completed,
             open,
@@ -364,7 +445,7 @@ fn settle_existential_read(
             }
         }
     };
-    if !matches!(row.value, TerminalValue::Refuted) {
+    if !matches!(row.value.native_value(), TerminalValue::Refuted) {
         undefined = None;
     }
     Ok(ExistentialRecord {
@@ -381,11 +462,13 @@ fn settle_existential_read(
             limit_reached: row.limit_reached,
             seed: method.seed,
             witness_samples: method.limits.witness_samples,
-            walks_stopped: instance.walks_stopped,
+            walks_stopped,
             end,
             undefined,
         },
+        instance: binding,
         evidence,
+        original,
     })
 }
 
@@ -399,7 +482,7 @@ fn settle_closed(
     request: ExistentialRequest<'_, '_>,
     system: &ModelSystem<'_>,
     over: Vec<fsl_eval::model_subject::ModelInstance>,
-    instance: &ExistentialInstanceOutcome,
+    instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
@@ -596,6 +679,87 @@ fn settle_closed(
             end: None,
             undefined: None,
         },
+        instance: instance.instance,
         evidence,
+        original: None,
     })
+}
+
+#[cfg(test)]
+mod source_refusal_tests {
+    use super::super::state_graph::{LassoWitness, ModelLasso, ModelPath};
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-181-AC-8")]
+    fn invalid_binding_returns_original_witness_storage() {
+        let instance = ExistentialInstanceOutcome {
+            certificate: Some(crate::ProductClosureCertificate {
+                form: fsl_semantics::check::HyperForm::Universal,
+                instance: vec![("v".to_owned(), "original".to_owned())],
+                reduction: None,
+                closure: crate::ProductClosure::Product(Vec::new()),
+                components: None,
+            }),
+            instance: vec![("v".to_owned(), "original".to_owned())],
+            outcome: ExistentialOutcome::Witnessed {
+                lassos: vec![LassoWitness {
+                    lasso: ModelLasso {
+                        path: ModelPath {
+                            initial: 2,
+                            steps: Vec::new(),
+                        },
+                        loop_entry: 0,
+                    },
+                    source: WitnessSource::Explored,
+                }],
+            },
+            sampled: vec![None],
+            walks_stopped: 9,
+            stats: crate::RunStats {
+                product_states: 7,
+                ..crate::RunStats::default()
+            },
+        };
+        let binding = instance.instance.as_ptr();
+        let key = instance.instance[0].1.as_ptr();
+        let samples = instance.sampled.as_ptr();
+        let certificate_key = instance.certificate.as_ref().unwrap().instance[0]
+            .1
+            .as_ptr();
+        let ExistentialOutcome::Witnessed { lassos } = &instance.outcome else {
+            unreachable!()
+        };
+        let witnesses = lassos.as_ptr();
+        let refusal = bind_instance(instance, &[], |_| panic!("arity refusal precedes lookup"))
+            .expect_err("a nonempty binding cannot match an empty parameter scope");
+        assert_eq!(refusal.allocation_requested(), None);
+        let ProductClosureRefusal::InvalidExistentialInstance { instance } = refusal else {
+            panic!("the exact source must accompany its typed invalid binding refusal")
+        };
+        assert_eq!(instance.instance.as_ptr(), binding);
+        assert_eq!(instance.instance[0].1.as_ptr(), key);
+        assert_eq!(instance.instance[0].1, "original");
+        assert_eq!(instance.sampled.as_ptr(), samples);
+        assert_eq!(instance.sampled.len(), 1);
+        assert!(instance.sampled[0].is_none());
+        assert_eq!(
+            instance.certificate.as_ref().unwrap().instance[0]
+                .1
+                .as_ptr(),
+            certificate_key
+        );
+        assert_eq!(instance.walks_stopped, 9);
+        assert_eq!(instance.stats.product_states, 7);
+        let ExistentialOutcome::Witnessed { lassos } = instance.outcome else {
+            panic!("the original witness variant must return")
+        };
+        assert_eq!(lassos.as_ptr(), witnesses);
+        assert_eq!(lassos.len(), 1);
+        assert_eq!(lassos[0].lasso.path.initial, 2);
+        assert_eq!(lassos[0].lasso.loop_entry, 0);
+        assert!(lassos[0].lasso.path.steps.is_empty());
+        assert!(matches!(lassos[0].source, WitnessSource::Explored));
+    }
 }

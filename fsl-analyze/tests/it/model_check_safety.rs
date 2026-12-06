@@ -177,12 +177,50 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
         seed,
     });
     let outcome = run(fingerprint, None);
-    assert_eq!(outcome, run(fingerprint, None));
+    let same = run(fingerprint, None);
+    let (
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits: first_bits,
+            fingerprint_seed: first_seed,
+            fingerprint_key_inputs: first_key_inputs,
+            stats: first_stats,
+        },
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits: second_bits,
+            fingerprint_seed: second_seed,
+            fingerprint_key_inputs: second_key_inputs,
+            stats: second_stats,
+        },
+    ) = (&outcome, &same)
+    else {
+        panic!("repeated fingerprint runs keep their outcome variant");
+    };
+    assert_eq!(first_bits, second_bits);
+    assert_eq!(first_seed, second_seed);
+    assert_eq!(first_key_inputs, second_key_inputs);
+    assert_eq!(first_stats, second_stats);
     let spilled = run(fingerprint, Some(1024));
-    assert_eq!(
-        spilled, outcome,
-        "frontier and seen-set reads preserve settlement"
-    );
+    let (
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits: spilled_bits,
+            fingerprint_seed: spilled_seed,
+            fingerprint_key_inputs: spilled_key_inputs,
+            stats: spilled_stats,
+        },
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_bits: expected_bits,
+            fingerprint_seed: expected_seed,
+            fingerprint_key_inputs: expected_key_inputs,
+            stats: expected_stats,
+        },
+    ) = (&spilled, &outcome)
+    else {
+        panic!("frontier and seen-set reads preserve the fingerprint outcome variant");
+    };
+    assert_eq!(spilled_bits, expected_bits);
+    assert_eq!(spilled_seed, expected_seed);
+    assert_eq!(spilled_key_inputs, expected_key_inputs);
+    assert_eq!(spilled_stats, expected_stats);
 
     assert!(
         matches!(
@@ -358,10 +396,21 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
 
     let (first, evaluations) = decide();
     let (second, _) = decide();
-    assert_eq!(first, second);
-    let ModelCheckOutcome::Holds { stats, .. } = first else {
-        panic!("the always clause should hold: {first:?}");
+    let (
+        ModelCheckOutcome::Holds {
+            certificate: first_certificate,
+            stats,
+        },
+        ModelCheckOutcome::Holds {
+            certificate: second_certificate,
+            stats: second_stats,
+        },
+    ) = (&first, &second)
+    else {
+        panic!("the always clause should hold on both runs: {first:?}, {second:?}");
     };
+    assert_eq!(first_certificate, second_certificate);
+    assert_eq!(stats, second_stats);
     assert!(
         stats.product_states > 4,
         "the bounded monitor advances over repeated model keys"
@@ -444,12 +493,21 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
     };
     let mut item = item;
     assert!(item.engines.set(Setting::AnalysisRetainedBytes, 16 * 1024));
-    let records = analyze_items(
-        &Engines::fsl().expect("the engines register"),
-        vec![model_item(RequestIndex::new(0), item).expect("a clause run")],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the engines register"),
+            vec![model_item(RequestIndex::new(0), item).expect("a clause run")],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let (mut records, found) = split_records(records, &world.package);
     assert!(found.is_empty());
     let result = records.remove(0);
@@ -597,13 +655,14 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
         "always holds(q(2 - c.value) >= 0)",
         TemporalTrace::Finite { len: 4 },
     );
-    assert_eq!(
-        outcome,
-        TemporalOutcome::Undefined(UndefinedEvaluation {
-            at: TemporalPosition::new(2),
-            cause: division.clone(),
-        })
-    );
+    let TemporalOutcome::Undefined(undefined) = outcome else {
+        panic!("division by zero yields an undefined temporal outcome: {outcome:?}");
+    };
+    assert_eq!(undefined.site.position, TemporalPosition::new(2));
+    assert!(matches!(
+        undefined.cause,
+        UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+    ));
     assert_eq!(
         reads,
         [
@@ -618,7 +677,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
         "eventually[0,1] holds(q(2 - c.value) = 0 and c.value = 1)",
         TemporalTrace::Finite { len: 4 },
     );
-    assert_eq!(outcome, TemporalOutcome::Holds);
+    assert!(matches!(outcome, TemporalOutcome::Holds));
     assert_eq!(reads, [(0, AtomReading::False), (1, AtomReading::True)]);
 }
 
@@ -1019,7 +1078,7 @@ fn a_long_interval_materializes_automaton_states_as_the_product_reaches_them() {
     else {
         panic!("expected a stopped run, got {outcome:?}");
     };
-    assert_eq!(cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         limit,
         Some(ReachedLimit {
@@ -1480,7 +1539,21 @@ fn model_tp4_liveness_product_spill_preserves_certificate() {
         Some(1024),
     )
     .expect("model TP-4 spills its resident stores");
-    assert_eq!(spilled, exact);
+    let (
+        ModelCheckOutcome::Holds {
+            certificate: spilled_certificate,
+            stats: spilled_stats,
+        },
+        ModelCheckOutcome::Holds {
+            certificate: exact_certificate,
+            stats: exact_stats,
+        },
+    ) = (&spilled, &exact)
+    else {
+        panic!("exact and spilled searches both settle Holds");
+    };
+    assert_eq!(spilled_certificate, exact_certificate);
+    assert_eq!(spilled_stats, exact_stats);
     assert!(matches!(
         spilled,
         ModelCheckOutcome::Holds {
@@ -1681,7 +1754,7 @@ fn a_denied_letter_or_guard_charge_stops_with_the_accounting_setting() {
         let ModelCheckOutcome::Stopped { cause, limit, .. } = outcome else {
             panic!("letter or guard exhaustion must stop the run: {outcome:?}");
         };
-        assert_eq!(cause, IncompleteCause::ResourceExhausted);
+        assert!(matches!(cause, IncompleteCause::ResourceExhausted));
         let reached = limit.expect("the denied meter counter is named");
         assert_eq!(reached.limit, ModelCheckLimit::EvaluationMeter { counter });
         assert_eq!(reached.value, 0);
@@ -1790,21 +1863,28 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         SmtEncodingLimits::default(),
     )
     .expect("the certificate request names the subject's package and clause");
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let record = settle_model_check(
         &outcome,
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
+    assert!(matches!(
         record.value,
         TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::Exhaustive,
             certification: fsl_replay::Certification::Certified,
         }
-    );
+    ));
 }
 
 /// FR-126-AC-16: a `when` condition with no value at a position the monitor
@@ -2020,13 +2100,24 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         .expect("replays")
         .settlement
     };
-    assert_eq!(
-        replay(counterexample.clone()),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Undefined(claimed),
-            trace_position: Some(2),
-        }
-    );
+    let settlement = replay(counterexample.clone());
+    let ModelTraceSettlement::Reproduced {
+        value,
+        trace_position,
+    } = settlement
+    else {
+        panic!("the undefined witness is reproduced: {settlement:?}");
+    };
+    let ModelTraceValue::Undefined(undefined) = value else {
+        panic!("the replayed value is the claimed undefined evaluation: {value:?}");
+    };
+    assert_eq!(undefined.site.position, claimed.site.position);
+    assert_eq!(undefined.site.locus, claimed.site.locus);
+    assert!(matches!(
+        undefined.cause,
+        UndefinedCause::Kernel(filament_exact::Undefined::NoneValue)
+    ));
+    assert_eq!(trace_position, Some(2));
     let mut misbound = counterexample;
     misbound.over_binding = Some(bound("c"));
     let settled = replay(misbound);

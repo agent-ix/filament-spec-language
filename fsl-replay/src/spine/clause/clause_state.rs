@@ -36,7 +36,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::{
     push_sample, read_sample_letter, read_sample_stop, CarriedWindow, ClauseStream,
     InsufficientData, LetterTape, ObservedRun, StreamStop, TapeEntry, TapeLetter, TapeReading,
-    TemporalOutcome,
+    TemporalOutcome, TemporalOutcomeView,
 };
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::source::Source;
@@ -555,7 +555,7 @@ fn decisive_window(report: &ClauseRunReport) -> bool {
     report
         .finite_window
         .as_ref()
-        .is_some_and(|window| window.basis.is_decisive())
+        .is_some_and(|window| window.basis().is_decisive())
 }
 
 impl<'a> ClauseState<'a> {
@@ -1104,7 +1104,7 @@ impl<'a> ClauseState<'a> {
             absent: Vec::new(),
         });
         let report = self.streamed_report(
-            stream.as_ref(),
+            stream.as_mut(),
             stop.as_ref(),
             exhausted.as_ref(),
             &mut meter,
@@ -1148,13 +1148,15 @@ impl<'a> ClauseState<'a> {
     /// FR-330's report over the positions seen, from the stream's outcome.
     fn streamed_report(
         &self,
-        stream: Option<&ClauseStream>,
+        mut stream: Option<&mut ClauseStream>,
         stop: Option<&(u64, Value)>,
         exhausted: Option<&filament_exact::Incomplete>,
         meter: &mut Meter,
     ) -> ClauseRunReport {
-        let result = match (exhausted, stream) {
-            (Some(incomplete), _) => Ok(TemporalOutcome::Incomplete(incomplete.clone())),
+        let result = match (exhausted, stream.as_deref_mut()) {
+            (Some(incomplete), _) => Ok(TemporalOutcomeView::Owned(TemporalOutcome::Incomplete(
+                incomplete.clone(),
+            ))),
             (None, Some(stream)) => stream.outcome(meter),
             (None, None) => Err(fsl_eval::temporal::TemporalRefusal::Fault(
                 InternalFault::new("clause-state", "streamed-state-has-its-stream"),
@@ -1163,8 +1165,11 @@ impl<'a> ClauseState<'a> {
         let read = stop
             .map(|(index, sample)| read_sample_stop(self.package, self.node, sample, *index, meter))
             .unwrap_or_default();
-        let inactive = stream.is_some_and(ClauseStream::inactive)
-            && matches!(result, Ok(TemporalOutcome::Holds));
+        let inactive = stream.as_deref().is_some_and(ClauseStream::inactive)
+            && matches!(
+                result,
+                Ok(TemporalOutcomeView::Owned(TemporalOutcome::Holds))
+            );
         let observed = ObservedRun {
             inactive,
             result,
@@ -1354,16 +1359,21 @@ impl<'a> ClauseState<'a> {
 
     /// FR-330-AC-17's report over the positions seen, from the trace-subject
     /// stream's outcome.
-    fn subject_stream_report(&self, meter: &mut Meter) -> ClauseRunReport {
-        let result = match (&self.exhausted, &self.stream) {
-            (Some(incomplete), _) => Ok(TemporalOutcome::Incomplete(incomplete.clone())),
+    fn subject_stream_report(&mut self, meter: &mut Meter) -> ClauseRunReport {
+        let result = match (&self.exhausted, &mut self.stream) {
+            (Some(incomplete), _) => Ok(TemporalOutcomeView::Owned(TemporalOutcome::Incomplete(
+                incomplete.clone(),
+            ))),
             (None, Some(stream)) => stream.outcome(meter),
             (None, None) => Err(fsl_eval::temporal::TemporalRefusal::Fault(
                 InternalFault::new("clause-state", "subject-state-has-its-stream"),
             )),
         };
         let inactive = self.stream.as_ref().is_some_and(ClauseStream::inactive)
-            && matches!(result, Ok(TemporalOutcome::Holds));
+            && matches!(
+                result,
+                Ok(TemporalOutcomeView::Owned(TemporalOutcome::Holds))
+            );
         let mut report = subject_report(
             self.node,
             result,
@@ -2731,7 +2741,7 @@ impl<'a> ClauseState<'a> {
             }
             cancelled(cancel)?;
             state.report = Arc::new(state.streamed_report(
-                Some(&stream),
+                Some(&mut stream),
                 state.stop.as_ref(),
                 None,
                 &mut meter,

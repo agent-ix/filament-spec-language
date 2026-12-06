@@ -142,10 +142,10 @@ fn closure(mutation: u8, index: usize) {
     let check = |certificate: &_| {
         fsl_replay::check_closure(&request, certificate, &model_limits(), &Cancel::new())
     };
-    assert_eq!(
-        check(&certificate).expect("control runs"),
-        TemporalCertificateCheck::Accepted
-    );
+    assert!(matches!(
+        check(&certificate),
+        Ok(TemporalCertificateCheck::Accepted)
+    ));
     assert_eq!(
         certificate.states.len(),
         4,
@@ -272,10 +272,10 @@ fn zone(mutation: u8, index: usize) {
             &Cancel::new(),
         )
     };
-    assert_eq!(
-        check(&certificate).expect("zone control runs"),
-        ZoneCertificateVerdict::Accepted
-    );
+    assert!(matches!(
+        check(&certificate),
+        Ok(ZoneCertificateVerdict::Accepted)
+    ));
     assert_eq!(
         certificate.lu_bounds.upper,
         vec![Some(Integer::from(2_i64))],
@@ -294,13 +294,13 @@ fn zone(mutation: u8, index: usize) {
     }
     let verdict = check(&certificate);
     if mutation == 1 {
-        assert_eq!(
-            verdict.expect("lowered bound is checked"),
-            ZoneCertificateVerdict::Rejected(CertificateRejection {
+        assert!(matches!(
+            verdict,
+            Ok(ZoneCertificateVerdict::Rejected(CertificateRejection {
                 rule: CertificateRule::Malformed,
                 at: CertificateLocus::CertificateMember(CertificateMember::Bounds),
-            })
-        );
+            }))
+        ));
     }
 }
 

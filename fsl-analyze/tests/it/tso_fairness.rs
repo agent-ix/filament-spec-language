@@ -628,18 +628,24 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
         .expect("the diagnostic request checks");
     assert!(
         matches!(
-            outcome,
+            &outcome,
             ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         ),
         "the unflushed lasso is diagnostic only: {outcome:?}"
     );
 
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_protocol_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &unit.certificate_request(&unit.tso(), unit.item()),
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a diagnostic lasso must not enter standard replay"),
+        |_, _| panic!("a diagnostic lasso must not enter standard replay"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -661,11 +667,11 @@ fn a_protocol_component_certificate_is_checked_by_the_protocol_checker() {
     let unit = Unit::new(&spin_run(), SETTLES, &IS_ONE);
     let certificate = unit.certified();
     assert!(certificate.components.len() > 1, "{certificate:?}");
-    assert_eq!(
+    assert!(matches!(
         unit.components(&certificate)
             .expect("the request is checked"),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 
     let mut reversed = certificate.clone();
     reversed.components.reverse();
@@ -1025,13 +1031,15 @@ fn a_false_liveness_claim_with_a_cut_store_is_refuted_by_a_replayable_lasso() {
     let replay = unit
         .replay_with_store_buffer(&unit.tso(), *counterexample, Some(1))
         .expect("the genuine lasso replays at the same store-buffer bound");
-    assert_eq!(
-        replay.settlement,
-        fsl_replay::ModelTraceSettlement::Reproduced {
-            value: fsl_replay::ModelTraceValue::Truth(false),
-            trace_position,
-        }
-    );
+    let fsl_replay::ModelTraceSettlement::Reproduced {
+        value,
+        trace_position: actual_position,
+    } = &replay.settlement
+    else {
+        panic!("the genuine lasso reproduces: {:?}", replay.settlement);
+    };
+    assert!(matches!(value, fsl_replay::ModelTraceValue::Truth(false)));
+    assert_eq!(*actual_position, trace_position);
 }
 
 /// The model-only pass over a clause that is dead at its initial state still
@@ -1123,13 +1131,17 @@ fn a_protocol_clauses_undefined_evaluation_replays() {
     let settle = |payload: TemporalCounterexample<ProtocolTransition>| {
         unit.replay(&[], payload).expect("replays").settlement
     };
-    assert_eq!(
-        settle(payload.clone()),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Undefined(claimed.clone()),
-            trace_position: payload.trace_position(),
-        }
-    );
+    let settlement = settle(payload.clone());
+    let ModelTraceSettlement::Reproduced {
+        value: ModelTraceValue::Undefined(actual),
+        trace_position,
+    } = settlement
+    else {
+        panic!("the undefined witness reproduces: {settlement:?}");
+    };
+    assert_eq!(actual.site, claimed.site);
+    assert_eq!(actual.cause, claimed.cause);
+    assert_eq!(trace_position, payload.trace_position());
     let altered = |edit: &dyn Fn(&mut fsl_replay::UndefinedEvaluation)| {
         let mut payload = payload.clone();
         let CounterexampleKind::UndefinedEvaluation(evaluation) = &mut payload.kind else {
@@ -1505,15 +1517,22 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
         },
         certificate: unit.certificate_request(&tso, unit.item()),
         engines: Default::default(),
-        replay: Box::new(|_| panic!("a stopped run has no counterexample")),
+        replay: Box::new(|_, _owner| panic!("a stopped run has no counterexample")),
     };
     assert!(item.engines.set(Setting::AnalysisRetainedBytes, 1));
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the engines register"),
         vec![protocol_item(RequestIndex::new(0), item).expect("a clause run")],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     let (records, _) = split_records(records, &unit.checked);
     let printed = format!("{records:?}");
     assert!(

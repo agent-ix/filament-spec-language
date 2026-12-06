@@ -76,6 +76,52 @@ fn symmetric() -> Reductions {
 
 type Outcome = Result<ModelCheckOutcome, ModelCheckRefusal>;
 
+fn same_success(left: Option<&ModelCheckOutcome>, right: Option<&ModelCheckOutcome>) -> bool {
+    match (left, right) {
+        (
+            Some(ModelCheckOutcome::Holds {
+                certificate: lc,
+                stats: ls,
+            }),
+            Some(ModelCheckOutcome::Holds {
+                certificate: rc,
+                stats: rs,
+            }),
+        ) => lc == rc && ls == rs,
+        (
+            Some(ModelCheckOutcome::HoldsReduced {
+                reductions: lr,
+                stats: ls,
+            }),
+            Some(ModelCheckOutcome::HoldsReduced {
+                reductions: rr,
+                stats: rs,
+            }),
+        ) => lr == rr && ls == rs,
+        (
+            Some(ModelCheckOutcome::Violated {
+                counterexample: lc,
+                stats: ls,
+            }),
+            Some(ModelCheckOutcome::Violated {
+                counterexample: rc,
+                stats: rs,
+            }),
+        ) => lc == rc && ls == rs,
+        (
+            Some(ModelCheckOutcome::Reduction {
+                cause: lc,
+                stats: ls,
+            }),
+            Some(ModelCheckOutcome::Reduction {
+                cause: rc,
+                stats: rs,
+            }),
+        ) => lc == rc && ls == rs,
+        _ => false,
+    }
+}
+
 /// The run of `world`'s clause, its one atom read by `test`.
 fn run(world: &World, test: fn(i64) -> Option<bool>, reductions: Reductions) -> Outcome {
     world.run(
@@ -332,10 +378,10 @@ fn an_each_proof_on_the_annotated_quotient_holds_over_thirty_product_states() {
     assert_eq!(*orbit, keys(&KEYS));
     assert_eq!(stabiliser.len(), 1);
     assert_eq!(stabiliser[0].keys, keys(&["b", "c"]));
-    assert_eq!(
+    assert!(same_success(
         outcome.as_ref().ok(),
         run(&world, |v| Some(v == 2), symmetric()).as_ref().ok()
-    );
+    ));
     match run(&world, |v| Some(v == 2), Reductions::default()) {
         Ok(ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Component(_),
@@ -383,10 +429,10 @@ fn an_each_refutation_concretises_to_a_loop_through_every_receiver() {
         );
     }
     assert!(cycle.iter().any(|state| value(state, "a") == 2));
-    assert_eq!(
+    assert!(same_success(
         outcome.as_ref().ok(),
         run(&world, |v| Some(v != 2), symmetric()).as_ref().ok()
-    );
+    ));
     // FR-161-AC-3: the concretised loop replays, its `each` identities
     // re-checked against the loop, and reproduces the violation.
     assert!(reproduced(&world.replay_clause(0, counterexample.clone())));
@@ -466,10 +512,10 @@ fn strong_each_holds_where_weak_each_admits_a_loop_that_never_fires() {
         matches!(outcome, Ok(ModelCheckOutcome::HoldsReduced { .. })),
         "{outcome:?}"
     );
-    assert_eq!(
+    assert!(same_success(
         outcome.as_ref().ok(),
         strong.run(flagged(toggle)).as_ref().ok()
-    );
+    ));
 }
 
 /// The unreduced run finds no fair accepting cycle in the whole product:
@@ -498,32 +544,32 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
         matches!(reduced, Ok(ModelCheckOutcome::HoldsReduced { .. })),
         "{reduced:?}"
     );
-    assert_eq!(
+    assert!(same_success(
         reduced.as_ref().ok(),
         run(&proof, |v| Some(v == 2), symmetric()).as_ref().ok()
-    );
+    ));
     let unreduced = run(&proof, |v| Some(v == 2), Reductions::default());
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");
 
     let refutation = configs(REFUTATION);
     let reduced = run(&refutation, |v| Some(v != 2), symmetric());
     violation(&reduced);
-    assert_eq!(
+    assert!(same_success(
         reduced.as_ref().ok(),
         run(&refutation, |v| Some(v != 2), symmetric())
             .as_ref()
             .ok()
-    );
+    ));
     violation(&run(&refutation, |v| Some(v != 2), Reductions::default()));
 
     let toggle = Subject::Toggle;
     let weak = Flags::new(toggle, WEAK, EVENTUALLY_FIRED);
     let reduced = weak.run(flagged(toggle));
     violation(&reduced);
-    assert_eq!(
+    assert!(same_success(
         reduced.as_ref().ok(),
         weak.run(flagged(toggle)).as_ref().ok()
-    );
+    ));
     violation(&weak.run(Reductions::default()));
 
     let strong = Flags::new(toggle, STRONG, EVENTUALLY_FIRED);
@@ -532,10 +578,10 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
         matches!(reduced, Ok(ModelCheckOutcome::HoldsReduced { .. })),
         "{reduced:?}"
     );
-    assert_eq!(
+    assert!(same_success(
         reduced.as_ref().ok(),
         strong.run(flagged(toggle)).as_ref().ok()
-    );
+    ));
     let unreduced = strong.run(Reductions::default());
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");
 }
@@ -884,7 +930,7 @@ fn concretisation_charges_exact_transition_and_work_budgets() {
     let ModelCheckOutcome::Violated { .. } = &counter_outcome else {
         panic!("the reduced each loop refutes: {counter_outcome:?}");
     };
-    let counter_result = Ok(counter_outcome.clone());
+    let counter_result = Ok(counter_outcome);
     let counterexample = violation(&counter_result);
     assert_eq!(counterexample.len(), 3);
     assert_eq!(
@@ -964,6 +1010,10 @@ fn concretisation_charges_exact_transition_and_work_budgets() {
 #[trace("TC-584")]
 #[test]
 fn a_symmetry_refutation_settles_as_the_unreduced_refutation_does() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let world = configs("fair weak whole M::Counter::bump; always eventually holds(x.v = 2)");
     let at_two = || vec![atom(|v| Some(v == 2))];
     let reduced = run(&world, |v| Some(v == 2), symmetric()).expect("checks");
@@ -975,8 +1025,11 @@ fn a_symmetry_refutation_settles_as_the_unreduced_refutation_does() {
         unreduced.stats().product_states
     );
 
-    let record = world.settle_clause(0, at_two(), &reduced);
-    assert_eq!(record.value, TerminalValue::Refuted);
+    let record = world.settle_clause(0, at_two(), reduced, &mut output_owner);
+    assert!(matches!(
+        record.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
     let counterexample = record
@@ -984,14 +1037,38 @@ fn a_symmetry_refutation_settles_as_the_unreduced_refutation_does() {
         .as_ref()
         .expect("a retained counterexample");
 
-    let plain = world.settle_clause(0, at_two(), &unreduced);
-    assert_eq!(plain.value, TerminalValue::Refuted);
+    let plain = world.settle_clause(0, at_two(), unreduced, &mut output_owner);
+    assert!(matches!(plain.value.native_value(), TerminalValue::Refuted));
     // The exploration counts are the quotient's own (asserted smaller
     // above); every other member names no reduction.
     assert_ne!(record.exploration, plain.exploration);
-    let mut aligned = plain.clone();
-    aligned.exploration = record.exploration;
-    assert_eq!(record, aligned, "the record names no reduction");
+    assert!(record.canonical_refusal.is_none());
+    assert!(plain.canonical_refusal.is_none());
+    assert_eq!(record.label, plain.label);
+    assert_eq!(record.basis, plain.basis);
+    assert_eq!(record.execution, plain.execution);
+    assert_eq!(record.truth, plain.truth);
+    assert_eq!(record.method, plain.method);
+    assert_eq!(record.depth, plain.depth);
+    assert_eq!(record.limits, plain.limits);
+    assert_eq!(record.limit_reached, plain.limit_reached);
+    assert_eq!(record.counterexample, plain.counterexample);
+    assert_eq!(record.hints, plain.hints);
+    assert!(record.warnings.is_empty());
+    assert!(plain.warnings.is_empty());
+    assert!(record.load_buffering_diagnostics.is_none());
+    assert!(plain.load_buffering_diagnostics.is_none());
+    assert_eq!(
+        record
+            .verdict_cancellation()
+            .map(|snapshot| snapshot.cause()),
+        plain
+            .verdict_cancellation()
+            .map(|snapshot| snapshot.cause())
+    );
+    assert_eq!(record.memory_bound, plain.memory_bound);
+    assert_eq!(record.instance_bound, plain.instance_bound);
+    assert_eq!(record.checker, plain.checker);
     assert_eq!(Some(counterexample), plain.counterexample.as_ref());
 
     let states = world.positions(counterexample);

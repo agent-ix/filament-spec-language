@@ -449,6 +449,7 @@ impl World {
         path: ModelPath,
         source: WitnessSource,
         keys: &[&str],
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> GraphReplayResult {
         self.replay_evidence(
             claim,
@@ -458,6 +459,7 @@ impl World {
             },
             keys,
             ReplayLimits::default(),
+            output_owner,
         )
         .expect("the state-graph witness replays")
     }
@@ -470,6 +472,7 @@ impl World {
         evidence: GraphEvidence,
         keys: &[&str],
         limits: ReplayLimits,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let document = crate::fixture_ids::evidence_document(
             &self.package,
@@ -477,7 +480,7 @@ impl World {
             claim,
             &evidence,
         );
-        self.replay_document(claim, document, keys, limits)
+        self.replay_document(claim, document, keys, limits, output_owner)
     }
 
     /// Recompile and replay the evidence document `document` as written, so
@@ -488,6 +491,7 @@ impl World {
         document: Vec<u8>,
         keys: &[&str],
         limits: ReplayLimits,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let occurrence = claim
             .occurrence()
@@ -499,6 +503,7 @@ impl World {
             document,
             keys,
             limits,
+            output_owner,
         )
     }
 
@@ -533,15 +538,26 @@ impl World {
         document: Vec<u8>,
         keys: &[&str],
         limits: ReplayLimits,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let original_source = self.package.graph().source();
+        let source_bytes = fsl_analyze::analyze::copy_replay_documents(
+            std::iter::once(self.source.as_slice()),
+            output_owner,
+        )?
+        .into_iter()
+        .next()
+        .expect("one original source document");
         let byte_provision = vec![(
             original_source.authority().to_owned(),
             original_source.identity().to_owned(),
-            self.source.clone(),
+            source_bytes,
         )];
-        let mut documents = vec![self.document.clone()];
-        documents.extend(self.snapshots.values().cloned());
+        let documents = fsl_analyze::analyze::copy_replay_documents(
+            std::iter::once(self.document.as_slice())
+                .chain(self.snapshots.values().map(Vec::as_slice)),
+            output_owner,
+        )?;
         let obligation = crate::fixture_ids::obligation_identity();
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),

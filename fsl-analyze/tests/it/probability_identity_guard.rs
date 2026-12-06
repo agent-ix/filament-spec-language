@@ -47,10 +47,10 @@ fn the_identity_the_claim_derives_is_accepted() {
 fn an_identity_with_a_wrong_ordinal_is_refused() {
     let item = actual();
     let wrong = ObligationIdentity::new(item.node().clone(), None, item.ordinal() + 1);
-    assert_eq!(
+    assert!(matches!(
         check_as(&wrong),
         Err(ProbabilityDocumentError::IdentityMismatch)
-    );
+    ));
 }
 
 #[trace("FR-1051-AC-24")]
@@ -62,10 +62,10 @@ fn an_identity_naming_an_owning_model_is_refused_in_process() {
         Some(ModelIdentity::new("M")),
         item.ordinal(),
     );
-    assert_eq!(
+    assert!(matches!(
         check_as(&held),
         Err(ProbabilityDocumentError::IdentityMismatch)
-    );
+    ));
 }
 
 #[trace("FR-1051-AC-24")]
@@ -77,8 +77,8 @@ fn an_identity_with_a_different_node_is_refused() {
         .expect("a well-formed node key");
     assert_ne!(&other, node);
     let wrong = ObligationIdentity::new(other, None, item.ordinal());
-    assert_eq!(
+    assert!(matches!(
         check_as(&wrong),
         Err(ProbabilityDocumentError::IdentityMismatch)
-    );
+    ));
 }

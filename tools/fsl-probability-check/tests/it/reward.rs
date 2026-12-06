@@ -557,7 +557,7 @@ fn two_step_named_reward_checks_minimum_maximum_and_both_workload_bounds() {
         assert!(
             matches!(&settlement,
             fsl_analyze::analyze::Settlement::Terminal(terminal)
-                if terminal.value() == &fsl_replay::TerminalValue::Refuted),
+                if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted)),
             "a failing expected-reward claim is refuted by a replayed certificate (FR-202): {settlement:?}"
         );
         if scheduler == "Even" {

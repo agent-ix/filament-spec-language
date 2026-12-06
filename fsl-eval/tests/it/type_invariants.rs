@@ -22,6 +22,7 @@ use filament_semantic_value::value_path::{
 use fsl_eval::value::{
     CheckedPackageEvaluation, QualifiedName, ValueInvariantEvaluation, ValueInvariantOutcome,
 };
+use fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -56,6 +57,56 @@ fn invariant_output_owner() -> fsl_foundation::budget::OutputAdmission {
         work_units: 1_000_000,
         output_bytes: 1_000_000,
     })
+}
+
+fn assert_rows_equal(
+    actual: &[(String, RuntimeValuePath, bool)],
+    expected: &[(String, RuntimeValuePath, bool)],
+) {
+    assert_eq!(actual.len(), expected.len());
+    let mut owner = invariant_output_owner();
+    for (
+        (actual_name, actual_path, actual_holds),
+        (expected_name, expected_path, expected_holds),
+    ) in actual.iter().zip(expected)
+    {
+        assert_eq!(actual_name, expected_name);
+        assert_eq!(actual_holds, expected_holds);
+        assert!(
+            runtime_value_path_equal_with_funding(actual_path, expected_path, &mut owner)
+                .expect("finite path-comparison funding")
+        );
+    }
+}
+
+fn path_has_steps(path: &RuntimeValuePath, steps: &[ValuePathStep]) -> bool {
+    let expected = RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps: steps.to_vec(),
+    };
+    let mut owner = invariant_output_owner();
+    runtime_value_path_equal_with_funding(path, &expected, &mut owner)
+        .expect("finite path-comparison funding")
+}
+
+fn path_first_step_is(path: &RuntimeValuePath, step: &ValuePathStep) -> bool {
+    let Some(first) = path.steps.first() else {
+        return false;
+    };
+    let first_path = RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps: vec![first.clone()],
+    };
+    let expected = RuntimeValuePath {
+        observation: path.observation.clone(),
+        subject: path.subject.clone(),
+        steps: vec![step.clone()],
+    };
+    let mut owner = invariant_output_owner();
+    runtime_value_path_equal_with_funding(&first_path, &expected, &mut owner)
+        .expect("finite path-comparison funding")
 }
 
 fn view_of(document: &Value) -> EffectiveView {
@@ -957,28 +1008,28 @@ fn every_reachable_money_value_has_one_result_at_its_path() {
     let (documents, observations) = step_one(|fields| fields);
     let evaluation = evaluate(&documents, &observations);
     let at = |steps| object_path(&observations, "s1", "o1", steps);
-    assert_eq!(
-        rows(&evaluation),
-        [
+    assert_rows_equal(
+        &rows(&evaluation),
+        &[
             (
                 non_negative(),
                 at(vec![member("discount"), ValuePathStep::OptionValue]),
-                false
+                false,
             ),
             (
                 non_negative(),
                 at(vec![member("history"), ValuePathStep::Index(0)]),
-                true
+                true,
             ),
             (
                 non_negative(),
                 at(vec![member("history"), ValuePathStep::Index(1)]),
-                false
+                false,
             ),
             (non_negative(), at(vec![member("quoted")]), false),
             (non_negative(), at(vec![member("total")]), true),
             (non_negative(), parameter_path("s2", "i1", "amount"), false),
-        ]
+        ],
     );
     assert_eq!(evaluation.outcome, ValueInvariantOutcome::False);
     for result in &evaluation.results {
@@ -1029,11 +1080,11 @@ fn a_result_depends_on_its_value_alone() {
     let (documents, observations) = step_one(|fields| fields);
     let (first, charges) = run(&documents, &observations);
     let (again, charges_again) = run(&documents, &observations);
-    assert_eq!(first, again);
+    assert_rows_equal(&first, &again);
     assert_eq!(charges, charges_again);
 
     let (listed_documents, listed) = step_one(reversed);
-    assert_eq!(run(&listed_documents, &listed).0, first);
+    assert_rows_equal(&run(&listed_documents, &listed).0, &first);
 
     // `history[0]` changes; the other results stand.
     let mut changed = documents_with(&fixture_f(|_| {}), &order_unit("requote"));
@@ -1048,7 +1099,7 @@ fn a_result_depends_on_its_value_alone() {
     let (after, _) = run(&changed, &observations_changed);
     let holds_at = |rows: &[(String, RuntimeValuePath, bool)], steps: &[ValuePathStep]| {
         rows.iter()
-            .find(|(_, path, _)| path.steps == steps)
+            .find(|(_, path, _)| path_has_steps(path, steps))
             .map(|(_, _, holds)| *holds)
     };
     assert_eq!(
@@ -1109,7 +1160,7 @@ fn holds_where(
     evaluation
         .results
         .iter()
-        .filter(|result| result.clause.node == clause && result.path.steps == steps)
+        .filter(|result| result.clause.node == clause && path_has_steps(&result.path, steps))
         .map(|result| result.holds())
         .collect()
 }
@@ -1236,13 +1287,13 @@ fn an_event_value_is_evaluated_at_the_parameter_binding_it_is_bound_to() {
         .into_iter()
         .filter(|(clause, _, _)| *clause == id("OrderPlaced/Occurred"))
         .collect();
-    assert_eq!(
-        occurred,
-        [(
+    assert_rows_equal(
+        &occurred,
+        &[(
             id("OrderPlaced/Occurred"),
             parameter_path("s2", "i4", "placed"),
-            false
-        )]
+            false,
+        )],
     );
 }
 
@@ -1327,19 +1378,19 @@ fn a_reference_is_not_followed() {
         .into_iter()
         .filter(|(_, _, holds)| !holds)
         .collect();
-    assert_eq!(
-        violations,
-        [(
+    assert_rows_equal(
+        &violations,
+        &[(
             non_negative(),
             object_path(&observations, "s1", "o2", vec![member("quoted")]),
-            false
-        )]
+            false,
+        )],
     );
     assert!(
         evaluation
             .results
             .iter()
-            .all(|result| result.path.steps.first() != Some(&member("buddy"))),
+            .all(|result| !path_first_step_is(&result.path, &member("buddy"))),
         "nothing is located under the reference field"
     );
 }
@@ -1375,18 +1426,18 @@ fn one_budget_is_shared_and_a_denied_charge_stops_the_evaluation() {
             &mut invariant_output_owner(),
         )
         .expect("the evaluation returns");
-    assert_eq!(
-        rows(&fourth),
-        [(
+    assert_rows_equal(
+        &rows(&fourth),
+        &[(
             non_negative(),
             object_path(
                 &observations,
                 "s1",
                 "o1",
-                vec![member("discount"), ValuePathStep::OptionValue]
+                vec![member("discount"), ValuePathStep::OptionValue],
             ),
-            false
-        )]
+            false,
+        )],
     );
     let ValueInvariantOutcome::Incomplete(incomplete) = &fourth.outcome else {
         panic!("a denied charge is Incomplete, got {:?}", fourth.outcome);
@@ -1499,20 +1550,20 @@ fn a_process_invariant_has_one_result_for_each_run() {
     );
     let evaluation = evaluate(&documents, &observations);
     let clause = id("Fulfilment/NonNegativeAttempts");
-    assert_eq!(
-        rows(&evaluation),
-        [
+    assert_rows_equal(
+        &rows(&evaluation),
+        &[
             (
                 clause.clone(),
                 object_path(&observations, "s1", "r1", vec![]),
-                true
+                true,
             ),
             (
                 clause,
                 object_path(&observations, "s1", "r2", vec![]),
-                false
+                false,
             ),
-        ]
+        ],
     );
     assert_eq!(evaluation.outcome, ValueInvariantOutcome::False);
 
@@ -1609,14 +1660,14 @@ fn a_state_machine_invariant_is_evaluated_over_each_side_of_the_invocation() {
     };
     let extra = id("OrderLifecycle/Extra");
     let consistent = id("OrderLifecycle/Consistent");
-    assert_eq!(
-        rows(&evaluation),
-        [
+    assert_rows_equal(
+        &rows(&evaluation),
+        &[
             (consistent.clone(), receiver("p1"), true),
             (extra.clone(), receiver("p1"), true),
             (consistent, receiver("q1"), false),
             (extra, receiver("q1"), true),
-        ]
+        ],
     );
     assert!(
         rows(&evaluation)
@@ -1816,13 +1867,12 @@ fn a_context_selection_locates_the_machine_at_the_receiver_binding() {
         assert!(admitted.current.is_some() && admitted.pre.is_none() && admitted.post.is_none());
         let evaluation = evaluate(&documents, &admitted);
         let extra = id("OrderLifecycle/Extra");
-        assert_eq!(
-            rows(&evaluation)
+        assert_rows_equal(
+            &rows(&evaluation)
                 .into_iter()
                 .filter(|(clause, _, _)| *clause == extra)
                 .collect::<Vec<_>>(),
-            [(extra, receiver(label), extra_holds)],
-            "{label}"
+            &[(extra, receiver(label), extra_holds)],
         );
         assert!(
             rows(&evaluation)

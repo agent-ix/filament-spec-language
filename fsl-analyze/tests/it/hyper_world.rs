@@ -1006,6 +1006,11 @@ impl World {
         meter: ScalarLimits,
         cancel: &Cancel,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+        let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_owner =
+            crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
         let evaluator_clause = self.clause.evaluator_view();
         check_single_existential(
@@ -1021,6 +1026,7 @@ impl World {
                 seed,
                 meter,
             },
+            &mut output_owner,
             cancel,
         )
     }
@@ -1043,6 +1049,11 @@ impl World {
         spill_memory_ceiling_bytes: Option<u64>,
         seed: Option<u64>,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+        let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_owner =
+            crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
         let evaluator_clause = self.clause.evaluator_view();
         check_single_existential(
@@ -1058,6 +1069,7 @@ impl World {
                 seed,
                 meter: UNLIMITED,
             },
+            &mut output_owner,
             &Cancel::new(),
         )
     }

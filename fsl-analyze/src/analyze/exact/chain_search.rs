@@ -800,16 +800,13 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
         }
         Search::NotFound => return None,
         Search::Limit(limit, value) => {
-            return request.required.then(|| {
-                settled(
-                    &ExactProbBuildIssue::Limit { limit, value },
-                    request.subject,
-                )
-            });
+            return request
+                .required
+                .then(|| settled(ExactProbBuildIssue::Limit { limit, value }, request.subject));
         }
         Search::Cancelled(cause) => {
             return Some(settled(
-                &ExactProbBuildIssue::Cancelled(cause),
+                ExactProbBuildIssue::Cancelled(cause),
                 request.subject,
             ));
         }
@@ -872,7 +869,7 @@ pub(super) fn refute(request: &Refutation<'_, '_, '_>) -> Option<EngineReport> {
         // `exact_prob.max_states`. Any other refusal of the producer's own
         // chain is a disagreement between the two.
         Err(ProbabilityDocumentError::Chain(fsl_replay::ChainRefusal::LimitReached)) => settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxStates,
                 value: u64::try_from(request.document_limits.states).unwrap_or(u64::MAX),
             },

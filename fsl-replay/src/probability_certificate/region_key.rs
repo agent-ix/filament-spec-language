@@ -1297,10 +1297,10 @@ mod tests {
         let (stopped, used) = funded(u64::MAX, accounting, &cancel, |budget| {
             source.encode_general_with_budget(&control, None, identity, budget, &cancel)
         });
-        assert_eq!(
+        assert!(matches!(
             stopped,
             Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-        );
+        ));
         assert_eq!(used, 0);
     }
 

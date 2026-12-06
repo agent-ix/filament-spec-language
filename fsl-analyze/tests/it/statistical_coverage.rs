@@ -147,7 +147,7 @@ fn clopper_pearson_witness_replays() {
     assert_eq!(verdict.basis.method, StatisticalMethod::ClopperPearson);
     assert!(!verdict.witnesses.is_empty(), "the sample has a witness");
     for witness in &verdict.witnesses {
-        assert_eq!(
+        assert!(matches!(
             crate::statistical_witness_support::replay(
                 &world,
                 "CoinGone",
@@ -155,7 +155,7 @@ fn clopper_pearson_witness_replays() {
                 witness,
             ),
             Ok(fsl_replay::statistical::SampledWitnessReplay::Reproduced)
-        );
+        ));
     }
 }
 

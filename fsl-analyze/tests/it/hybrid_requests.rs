@@ -1097,14 +1097,23 @@ fn grow_replay(certificate: Option<Value>) -> fsl_replay::ReplayRequestWire {
 #[trace("TC-3035", "FR-750-AC-15")]
 #[trace("FSpec-TC-2049", "FSpec-FR-323-AC-48")]
 fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
-    let row = |certificate: Option<Value>| -> Value {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
+    let mut row = |certificate: Option<Value>| -> Value {
         let result = replay(
             grow_replay(certificate),
             fsl_replay::ReplayLimits::default(),
         )
         .expect("the Grow counterexample settles as a row");
-        serde_json::from_str(&result.to_function_json().expect("the row serializes"))
-            .expect("the row is JSON")
+        serde_json::from_str(
+            &result
+                .to_function_json(Some(&mut output_owner))
+                .expect("the row serializes"),
+        )
+        .expect("the row is JSON")
     };
     let accepted = row(Some(grow_witness(9)));
     assert_eq!(
@@ -1167,6 +1176,11 @@ fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
 #[test]
 #[trace("TC-3035", "FR-750-AC-10")]
 fn a_refuted_hybrid_item_replays_through_fr_098() {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let request = hybrid_replay_request(&braking_pair(), point_counterexample());
     let result = replay(request, fsl_replay::ReplayLimits::default())
         .expect("the hybrid counterexample replays");
@@ -1179,7 +1193,7 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
     );
     let wire: Value = serde_json::from_str(
         &result
-            .to_function_json()
+            .to_function_json(Some(&mut output_owner))
             .expect("the hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -1206,7 +1220,7 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
     .expect("a valid trace that does not violate TooSlow settles as a row");
     let non_reproducing_wire: Value = serde_json::from_str(
         &non_reproducing
-            .to_function_json()
+            .to_function_json(Some(&mut output_owner))
             .expect("the inconclusive hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -1884,6 +1898,11 @@ fn exact_replay_decides_nondeterministic_reset_fairness_claims() {
 #[test]
 #[trace("TC-3037", "FR-750-AC-12")]
 fn exact_replay_decides_activation_state_claims() {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let run = |name: &str, claim: &str| {
         let (fixture, _) = answering("hybrid-fixture", entry_answer(shuttle_lasso_entry()));
         first_item(
@@ -1919,7 +1938,7 @@ fn exact_replay_decides_activation_state_claims() {
     .expect("the hybrid counterexample replays");
     let wire: Value = serde_json::from_str(
         &result
-            .to_function_json()
+            .to_function_json(Some(&mut output_owner))
             .expect("the hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -2107,11 +2126,20 @@ fn braking_witness_missing_start() -> Value {
 #[test]
 #[trace("TC-3035", "FR-750-AC-16")]
 fn exact_replay_settles_before_any_witness_and_a_bad_witness_refuses() {
-    let row = |wire: fsl_replay::ReplayRequestWire| -> Value {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
+    let mut row = |wire: fsl_replay::ReplayRequestWire| -> Value {
         let result = replay(wire, fsl_replay::ReplayLimits::default())
             .expect("the request settles as a row");
-        serde_json::from_str(&result.to_function_json().expect("the row serializes"))
-            .expect("the row is JSON")
+        serde_json::from_str(
+            &result
+                .to_function_json(Some(&mut output_owner))
+                .expect("the row serializes"),
+        )
+        .expect("the row is JSON")
     };
     let mut reproduced = hybrid_replay_request(&braking_pair(), point_counterexample());
     reproduced.certificate = Some(braking_witness_missing_start());

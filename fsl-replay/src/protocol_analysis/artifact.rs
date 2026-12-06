@@ -200,7 +200,7 @@ pub enum ProjectionDecision {
 }
 
 /// A minimal counterexample (PA-11, PA-25).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ProjectionCounterexample {
     /// The structural key.
     pub key: ProtocolAnalysisKey,
@@ -398,7 +398,7 @@ impl AssessedRoot {
 
 /// The evidence a `ReplaySource::ProtocolAnalysis` request carries: the
 /// counterexample to re-walk (PA-20).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ProtocolAnalysisEvidence {
     /// The counterexample.
     pub counterexample: ProjectionCounterexample,

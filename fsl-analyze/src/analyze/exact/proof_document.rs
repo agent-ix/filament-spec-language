@@ -239,7 +239,7 @@ pub(super) fn proof_base(
         }),
         Err(error)
             if may_retry(&error)
-                || (error == ProbabilityDocumentError::ObjectiveMismatch
+                || (matches!(error, ProbabilityDocumentError::ObjectiveMismatch)
                     && state_event(claim).is_some()) =>
         {
             Ok(Base {
@@ -285,7 +285,7 @@ pub(super) fn may_retry(error: &ProbabilityDocumentError) -> bool {
             | ProbabilityDocumentError::UndefinedPredicate(_)
             | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle)
     ) || matches!(error, ProbabilityDocumentError::Build(issue)
-            if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_)))
+            if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)))
 }
 
 pub(super) fn is_eventual(claim: &CheckedProbabilisticClaim) -> bool {
@@ -1025,7 +1025,7 @@ pub(super) fn outcome(
             Some(PredicateReading::True) => Ok(true),
             Some(PredicateReading::False) => Ok(false),
             Some(PredicateReading::Refused(outcome)) => Err(ProbabilityDocumentError::Build(
-                Box::new(ExactProbBuildIssue::Predicate(outcome)),
+                Box::new(ExactProbBuildIssue::PredicateShared(outcome)),
             )),
             Some(PredicateReading::Undefined { cause, .. }) => {
                 Err(ProbabilityDocumentError::UndefinedPredicate(cause))
@@ -1626,7 +1626,9 @@ mod charge_tests {
             &cancel,
             None,
         );
-        assert_eq!(classify_pass(&mut cx, false), Ok(Vec::new()));
+        assert!(classify_pass(&mut cx, false)
+            .expect("the actual classification completes")
+            .is_empty());
     }
 
     /// The certificate walk over the same shape with `c` in the union: three

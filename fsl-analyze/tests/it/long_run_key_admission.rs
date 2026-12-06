@@ -117,7 +117,11 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
             required: None,
         },
     );
-    let wire = serde_json::to_value(OutcomeItem::from_terminal(&record)).unwrap();
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let wire = OutcomeItem::wire_from_terminal_using(&record, &mut output_owner).unwrap();
     assert_eq!(
         wire["cause"],
         serde_json::json!({"kind":"limit-reached","limit":"input_bytes","setting":"identity.input_bytes","value":0})
@@ -261,7 +265,7 @@ fn producer_cancellation_observes_real_larger_candidate_representation() {
             // The fixture's post `1 mod 0` has no value, so the uncancelled
             // build ends on the undefined contract (ADR-018 UE-6).
             (None,Err(BudgetedProductError::Undefined(_)))=>{},
-            (Some(cause),Err(BudgetedProductError::Key(error)))=>assert_eq!(budget.inner.refusal(error),ProbabilityDocumentError::Cancelled(cause)),
+            (Some(cause),Err(BudgetedProductError::Key(error)))=>assert!(matches!(budget.inner.refusal(error), ProbabilityDocumentError::Cancelled(actual) if actual == cause)),
             (Some(cause),Err(BudgetedProductError::Product(fsl_analyze::exact_probabilistic::ProductRefusal::Stopped(fsl_analyze::exact_probabilistic::ProductStop::Cancelled(actual)))))=>assert_eq!(actual,cause),
             (cause,other)=>panic!("candidate control {cause:?} must retain actual undecided/cancellation semantics, got {other:?}"),
         }

@@ -186,23 +186,27 @@ fn assert_long_run_dense_limit(name: &str) {
 
     let mut request = world.request(name, ModelCheckLimits::default());
     request.limits = limits;
-    let records = analyze_items(
-        &engines,
-        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let terminal = records[0]
         .terminal()
         .unwrap_or_else(|| panic!("{name} must settle incomplete: {:?}", records[0].settlement));
-    assert_eq!(
-        terminal.value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: bound,
-            required: None,
-        }),
-        "{name}",
+    assert!(
+        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached { limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, required: None }) if *value == bound),
+        "{name}"
     );
 }
 pub(super) fn availability() -> World {
@@ -227,15 +231,24 @@ pub(super) fn availability_with_claims(claims: String, extra: &str) -> World {
 }
 
 pub(super) fn produce(world: &World, name: &str) -> Vec<u8> {
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            world.request(name, ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request(name, ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let terminal = records[0].terminal().unwrap();
     terminal
         .exact_certificate_document()
@@ -316,15 +329,24 @@ fn fair_long_run_holds_with_an_independently_checked_component_document() {
         under every scheduler fair strong Proc::flip on origin \
         { long_run_fraction holds(p.done) >= rational(99,100) }\n";
     let world = World::new(&prob_world::process(claim));
-    let records = analyze_items(
-        &Engines::fsl().expect("FSL engines"),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            world.request("FairLongRun", ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("FSL engines"),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request("FairLongRun", ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let terminal = records[0].terminal().unwrap_or_else(|| {
         panic!(
             "fair long-run claim did not settle: {:?}",
@@ -371,15 +393,24 @@ fn long_run_zero_weight_component() {
         claims.to_owned(),
         "reward duration on Server::tick = 0;\nreward duration on Server::repair = 0;\n",
     );
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            world.request("Zero", ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request("Zero", ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let terminal = records[0]
         .terminal()
         .unwrap_or_else(|| panic!("the zero-weight component must settle: {:?}", records[0]));
@@ -486,9 +517,8 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        assert_eq!(
-            check(&world, "Lower", &bytes, &cancel, limits()),
-            Err(ProbabilityDocumentError::Cancelled(cause))
+        assert!(
+            matches!(check(&world, "Lower", &bytes, &cancel, limits()), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
         );
     }
     let mut capped = limits();
@@ -556,7 +586,9 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
-            assert_eq!(stopped, Err(ProbabilityDocumentError::Cancelled(cause)));
+            assert!(
+                matches!(stopped, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
+            );
         }
     }
 }
@@ -616,21 +648,29 @@ fn an_event_position_workload_claim_settles_as_its_infinite_trace_twin_does() {
     for profile in ["ev", "inf"] {
         let source = format!("probabilistic Below using {profile} on M over (s: M::Server) under Steady on origin {{ long_run_fraction holds(s.phase = 0) >= rational(1,2) }}");
         let world = World::new(&prob_world::service(&source));
-        let records = analyze_items(
-            &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(
-                RequestIndex::new(0),
-                world.request("Below", ModelCheckLimits::default()),
-            )],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
+        let records = {
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &Engines::fsl().unwrap(),
+                vec![exact_probabilistic_item(
+                    RequestIndex::new(0),
+                    world.request("Below", ModelCheckLimits::default()),
+                )],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        };
         let terminal = records[0]
             .terminal()
             .unwrap_or_else(|| panic!("{profile} settles: {:?}", records[0].settlement));
-        assert_eq!(
-            terminal.value(),
-            &fsl_replay::TerminalValue::Refuted,
+        assert!(
+            matches!(terminal.value(), fsl_replay::TerminalValue::Refuted),
             "{profile}"
         );
         assert!(terminal.exact_certificate_document().is_none(), "{profile}");
@@ -669,19 +709,31 @@ fn an_event_position_workload_claim_settles_as_its_infinite_trace_twin_does() {
 fn every_scheduler_long_run_claims_settle_instead_of_unsupported() {
     let source = "probabilistic Settles using inf on M over (s: M::Server) under every scheduler on origin { long_run_fraction holds(s.phase = 0) >= rational(1,2) }";
     let world = World::new(&prob_world::service(source));
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            world.request("Settles", ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request("Settles", ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let terminal = records[0]
         .terminal()
         .unwrap_or_else(|| panic!("expected a settlement: {:?}", records[0].settlement));
-    assert_eq!(terminal.value(), &fsl_replay::TerminalValue::Refuted);
+    assert!(matches!(
+        terminal.value(),
+        fsl_replay::TerminalValue::Refuted
+    ));
     assert!(terminal.exact_certificate_document().is_none());
     assert!(records[0].probabilistic_counterexample.is_some());
 }
@@ -692,22 +744,31 @@ fn every_scheduler_long_run_claims_settle_instead_of_unsupported() {
 fn no_bound_instance_produces_no_document_or_fabricated_probability() {
     let source="probabilistic Empty using inf on M over (s: M::Server) under Steady on origin { long_run_fraction holds(s.phase = 0) >= rational(1,2) }";
     let world = World::with_objects(&prob_world::service(source), &[]);
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            world.request("Empty", ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
-    assert_eq!(
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request("Empty", ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
+    assert!(matches!(
         records[0]
             .terminal()
             .expect("no instance is a terminal record")
             .value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
-    );
+        fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    ));
     assert!(records[0].exact_probabilistic.is_none());
     assert!(records[0].counterexample().is_none());
 }
@@ -720,10 +781,10 @@ fn changed_optimization_refuses_the_checked_objective() {
     let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     document["objective"]["optimization"] = serde_json::json!("minimum");
     let bytes = serde_json::to_vec(&document).unwrap();
-    assert_eq!(
+    assert!(matches!(
         check(&world, "Lower", &bytes, &Cancel::new(), limits()),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
-    );
+    ));
 }
 
 #[trace("TC-1401", "FR-201-AC-29")]
@@ -748,14 +809,8 @@ fn missing_long_run_evidence_members_reject_at_their_public_member_locus() {
             "components"
         };
         let bytes = serde_json::to_vec(&document).unwrap();
-        assert_eq!(
-            check(&world, "Lower", &bytes, &Cancel::new(), limits()),
-            Ok(ExactProbabilityCertificateCheck::Rejected(
-                ProbabilityCertificateRejection {
-                    rule: ProbabilityCertificateRule::Malformed,
-                    at: ProbabilityCertificateLocus::Member(locus)
-                }
-            )),
+        assert!(
+            matches!(check(&world, "Lower", &bytes, &Cancel::new(), limits()), Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection { rule: ProbabilityCertificateRule::Malformed, at: ProbabilityCertificateLocus::Member(at) })) if at == locus),
             "missing {member}"
         );
     }
@@ -779,7 +834,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
     let subject = world.checker();
     let item = claim_identity(world.claim("Lower")).unwrap();
     let mut probe = PhaseProbe::watching();
-    assert_eq!(
+    assert!(matches!(
         subject.check_long_run_observing(
             world.package.graph().probabilistic_model().claims(),
             &item,
@@ -789,7 +844,7 @@ fn conflicting_long_run_identity_refuses_before_key_enumeration() {
             &mut probe
         ),
         Err(ProbabilityDocumentError::IdentityMismatch)
-    );
+    ));
     assert!(
         !probe.has_reached(Phase::Key),
         "foreign identity must stop before the first key is enumerated"
@@ -1216,16 +1271,28 @@ fn failed_at(check: &ExactProbabilityCertificateCheck) -> bool {
 }
 
 fn refuted_by_analysis(world: &World, name: &str) -> bool {
-    let records = analyze_items(
-        &Engines::fsl().unwrap(),
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            world.request(name, ModelCheckLimits::default()),
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
-    records[0].terminal().map(|t| t.value()) == Some(&fsl_replay::TerminalValue::Refuted)
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().unwrap(),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                world.request(name, ModelCheckLimits::default()),
+            )],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
+    matches!(
+        records[0].terminal().map(|t| t.value()),
+        Some(fsl_replay::TerminalValue::Refuted)
+    )
 }
 
 /// A component state may leave for a better component: phase 0 loops on

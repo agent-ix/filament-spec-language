@@ -63,12 +63,83 @@ fn only(
     records.remove(0)
 }
 
-fn value(record: &fsl_analyze::analyze::AnalyzeRecord) -> TerminalValue {
-    record
-        .terminal()
-        .expect("a terminal record")
-        .value()
-        .clone()
+fn value(record: &fsl_analyze::analyze::AnalyzeRecord) -> &TerminalValue {
+    record.terminal().expect("a terminal record").value()
+}
+
+fn assert_same_measured_record(
+    actual: &fsl_replay::TerminalRecord,
+    expected: &fsl_replay::TerminalRecord,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_eq!(actual.request_index(), expected.request_index());
+    assert_eq!(actual.protocol_analysis_key(), expected.protocol_analysis_key());
+    assert!(actual.protocol_analysis_root().is_none() && expected.protocol_analysis_root().is_none());
+    assert!(actual.exact_certificate().is_none() && expected.exact_certificate().is_none());
+    assert_eq!(actual.exact_certificate_document(), expected.exact_certificate_document());
+    assert_eq!(actual.exact_counterpart_document(), expected.exact_counterpart_document());
+    assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
+    assert_eq!(actual.verdict_cancellation(), expected.verdict_cancellation());
+    assert_eq!(actual.replay_result().is_some(), expected.replay_result().is_some());
+    assert_eq!(actual.settled_by_disposition(), expected.settled_by_disposition());
+    assert_eq!(actual.disposition_detail(), expected.disposition_detail());
+    let actual_terminal = actual;
+    let expected_terminal = expected;
+    assert_eq!(actual_terminal.backend(), expected_terminal.backend());
+    assert_eq!(actual_terminal.diagnostic(), expected_terminal.diagnostic());
+    assert_eq!(
+        actual_terminal.diagnostic_detail(),
+        expected_terminal.diagnostic_detail()
+    );
+    assert_eq!(
+        actual_terminal.load_buffering_diagnostics().is_some(),
+        expected_terminal.load_buffering_diagnostics().is_some()
+    );
+    let actual_warnings: Vec<_> = actual_terminal.warnings().collect();
+    let expected_warnings: Vec<_> = expected_terminal.warnings().collect();
+    assert_eq!(actual_warnings.len(), expected_warnings.len());
+    for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
+        assert!(actual.equal_using(expected, output_admission).unwrap());
+    }
+    let (TerminalValue::Measured(actual), TerminalValue::Measured(expected)) =
+        (actual_terminal.value(), expected_terminal.value())
+    else {
+        panic!("both records must carry measured values");
+    };
+    assert_eq!(actual, expected);
+}
+
+fn assert_same_limited_value(
+    actual: &fsl_replay::TerminalRecord,
+    expected: &fsl_replay::TerminalRecord,
+) {
+    assert_eq!(actual.request_index(), expected.request_index());
+    assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
+    assert_eq!(actual.verdict_cancellation(), expected.verdict_cancellation());
+    assert_eq!(actual.settled_by_disposition(), expected.settled_by_disposition());
+    assert_eq!(actual.disposition_detail(), expected.disposition_detail());
+    assert_eq!(
+        actual.backend(),
+        expected.backend()
+    );
+    let (
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: actual_limit,
+            value: actual_value,
+            required: actual_required,
+        }),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: expected_limit,
+            value: expected_value,
+            required: expected_required,
+        }),
+    ) = (actual.value(), expected.value())
+    else {
+        panic!("both records must carry an incomplete limit result");
+    };
+    assert_eq!(actual_limit, expected_limit);
+    assert_eq!(actual_value, expected_value);
+    assert_eq!(actual_required, expected_required);
 }
 
 /// TC-762 step 2 for EN-1's deadlock-freedom item, which the Counter subject
@@ -79,20 +150,29 @@ fn value(record: &fsl_analyze::analyze::AnalyzeRecord) -> TerminalValue {
 #[test]
 fn a_broken_item_settles_refuted_and_its_counterexample_replays() {
     let case = case(&counter_body(""), &[0]);
-    let record = only(analyze_items(
-        &en1(),
-        vec![derived_deadlock(case.model_item())],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    ));
-    assert_eq!(value(&record), TerminalValue::Refuted);
+    let record = only({
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &en1(),
+            vec![derived_deadlock(case.model_item())],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    });
+    assert!(matches!(value(&record), TerminalValue::Refuted));
     let terminal = record.terminal().expect("a terminal record");
     assert_eq!(terminal.backend().map(BackendId::as_str), Some("en-1"));
     assert_eq!(terminal.value().category(), Category::Violation);
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.clone())
+        .and_then(|model| model.counterexample.as_deref())
         .expect("the record carries the counterexample");
     assert_eq!(counterexample.kind, CounterexampleKind::Deadlock);
     let replayed = replay(&case, counterexample, &filament_exact::Cancel::new())
@@ -120,26 +200,35 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
     let world = world("", &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let broken = case(&counter_body(""), &[0]);
-    let records = analyze_items(
-        &Engines::fsl().expect("the layer-A manifests register"),
-        vec![
-            AnalyzeItem::unadapted(
-                index(0),
-                Capability::Monitorability,
-                Some(DeclarationFamily::Protocol),
-            ),
-            derived_deadlock(broken.model_item()),
-            model_item(
-                index(2),
-                invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
-                    panic!("a proved item replays nothing")
-                }),
-            )
-            .expect("a clause run"),
-        ],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the layer-A manifests register"),
+            vec![
+                AnalyzeItem::unadapted(
+                    index(0),
+                    Capability::Monitorability,
+                    Some(DeclarationFamily::Protocol),
+                ),
+                derived_deadlock(broken.model_item()),
+                model_item(
+                    index(2),
+                    invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
+                        panic!("a proved item replays nothing")
+                    }),
+                )
+                .expect("a clause run"),
+            ],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     assert_eq!(
         records.iter().map(|r| r.request_index).collect::<Vec<_>>(),
         [index(0), index(1), index(2)]
@@ -158,14 +247,14 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
         diagnostic.payload,
         Payload::Kind(Capability::Monitorability)
     );
-    assert_eq!(value(&records[1]), TerminalValue::Refuted);
-    assert_eq!(
+    assert!(matches!(value(&records[1]), TerminalValue::Refuted));
+    assert!(matches!(
         value(&records[2]),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
-    );
+    ));
 }
 
 /// FR-281-AC-9: the analyze route refuses an undeclared population before
@@ -300,27 +389,36 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
     let world = world(CONTRACT, &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let run = |item| {
-        only(analyze_items(
-            &en1(),
-            vec![model_item(index(0), item).expect("a clause run")],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        ))
+        only({
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &en1(),
+                vec![model_item(index(0), item).expect("a clause run")],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        })
     };
     let accepted = run(
-        invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
+        invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
             panic!("a proved item replays nothing")
         }),
     );
-    assert_eq!(
+    assert!(matches!(
         value(&accepted),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
-    );
+    ));
 
-    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
+    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
         panic!("a proved item replays nothing")
     });
     foreign.certificate =
@@ -352,16 +450,25 @@ fn a_proof_with_no_core_checker_settles_proved_uncertified_naming_its_engine() {
     let world = world(CONTRACT, &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let run = |reduced: bool| {
-        let mut item = invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
+        let mut item = invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
             panic!("a proved item replays nothing")
         });
         item.request.reductions.partial_order = reduced;
-        only(analyze_items(
-            &en1(),
-            vec![model_item(index(0), item).expect("a clause run")],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        ))
+        only({
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &en1(),
+                vec![model_item(index(0), item).expect("a clause run")],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        })
     };
     let reduced = run(true);
     let TerminalValue::Proved {
@@ -371,17 +478,17 @@ fn a_proof_with_no_core_checker_settles_proved_uncertified_naming_its_engine() {
     else {
         panic!("expected a reduced proof: {:?}", value(&reduced));
     };
-    assert_eq!(certification, Certification::Uncertified);
+    assert_eq!(*certification, Certification::Uncertified);
     let terminal = reduced.terminal().expect("a terminal record");
     assert_eq!(terminal.value().category(), Category::Success);
     assert_eq!(terminal.backend().map(BackendId::as_str), Some("en-1"));
-    assert_eq!(
+    assert!(matches!(
         value(&run(false)),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
-    );
+    ));
 }
 
 /// FR-281-AC-5 (TC-763 step 3), over EN-1's refuted deadlock item: a
@@ -394,26 +501,35 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
     let case = case(&counter_body(""), &[0]);
     let run = |alter: fn(&mut TemporalCounterexample)| {
         let mut item = case.model_item();
-        item.replay = Box::new(|payload, cancel| {
+        item.replay = Box::new(|payload, cancel, _output_admission| {
             let mut payload = payload.clone();
             alter(&mut payload);
             replay(&case, payload, cancel)
         });
-        value(&only(analyze_items(
-            &en1(),
-            vec![derived_deadlock(item)],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        )))
+        only({
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &en1(),
+                vec![derived_deadlock(item)],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        })
     };
 
     assert!(matches!(
-        run(|payload| {
+        value(&run(|payload| {
             payload.prefix.pop();
-        }),
+        })),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
-    assert_eq!(run(|_| {}), TerminalValue::Refuted);
+    assert!(matches!(value(&run(|_| {})), TerminalValue::Refuted));
 }
 
 /// FR-281-AC-6 (TC-763 step 4), over EN-1: the proved item with its
@@ -432,45 +548,63 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
         },
         ..ModelCheckLimits::default()
     };
-    let record = only(analyze_items(
-        &en1(),
-        vec![model_item(
-            index(0),
-            invariant.model_item(&world, limits, |_, _| panic!("nothing to replay")),
+    let record = only({
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &en1(),
+            vec![model_item(
+                index(0),
+                invariant.model_item(&world, limits, |_, _, _| panic!("nothing to replay")),
+            )
+            .expect("a clause run")],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
-        .expect("a clause run")],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    ));
-    assert_eq!(
+        .expect("the declared analysis output allowance admits this request")
+    });
+    assert!(matches!(
         value(&record),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let records = analyze_items(
-        &en1(),
-        vec![model_item(
-            index(0),
-            invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
-                panic!("a cancelled item runs nothing")
-            }),
+    let records = {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &en1(),
+            vec![model_item(
+                index(0),
+                invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
+                    panic!("a cancelled item runs nothing")
+                }),
+            )
+            .expect("a clause run")],
+            &cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
-        .expect("a clause run")],
-        &cancel,
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
-    assert_eq!(
+        .expect("the declared analysis output allowance admits this request")
+    };
+    assert!(matches!(
         value(&records[0]),
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })
-    );
+    ));
 }
 
 /// FR-281-AC-7 (TC-763 step 5): an EN-1 refutation by an undefined claim
@@ -513,15 +647,21 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
     };
     counterexample.kind = CounterexampleKind::UndefinedEvaluation(evaluation.clone());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let settled = settle_model_check(
-        &ModelCheckOutcome::Violated {
+        ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample.clone()),
             stats: RunStats::default(),
         },
         &ModelCheckLimits::default(),
         &case.request(),
+        &mut output_admission,
         &Cancel::new(),
-        |payload| {
+        |payload, _output_owner| {
             let mut result = replay(
                 &case,
                 crate::model_settle_support::counterexample(&case),
@@ -535,11 +675,11 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         },
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(settled.value, TerminalValue::Refuted);
+    assert!(matches!(settled.value, TerminalValue::Refuted));
     // The undefined counterexample rides the record `analyze` settles for an
     // EN-1 item whose run violated it and whose replay reproduced it.
     let mut item = case.model_item();
-    item.replay = Box::new(|payload, cancel| {
+    item.replay = Box::new(|payload, cancel, _output_owner| {
         let mut result = replay(
             &case,
             crate::model_settle_support::counterexample(&case),
@@ -551,13 +691,17 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         };
         Ok(result)
     });
-    let mut record = only(analyze_items(
-        &en1(),
-        vec![derived_deadlock(item)],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    ));
-    assert_eq!(value(&record), TerminalValue::Refuted);
+    let mut record = only({
+        analyze_items(
+            &en1(),
+            vec![derived_deadlock(item)],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    });
+    assert!(matches!(value(&record), TerminalValue::Refuted));
     record
         .model_check
         .as_mut()
@@ -574,7 +718,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         node, origin,
     ));
     let item = record
-        .outcome_item(case.checked())
+        .outcome_item(case.checked(), &mut output_admission)
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);
@@ -614,13 +758,22 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     assert_eq!(evaluation.site.position, 2);
     assert!(evaluation.site.transition.is_some());
 
-    let mut record = only(analyze_items(
-        &en1(),
-        vec![derived_deadlock(case.model_item())],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    ));
-    assert_eq!(value(&record), TerminalValue::Refuted);
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut record = only({
+        analyze_items(
+            &en1(),
+            vec![derived_deadlock(case.model_item())],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    });
+    assert!(matches!(value(&record), TerminalValue::Refuted));
     let counterexample = record
         .model_check
         .as_ref()
@@ -638,7 +791,7 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     ));
 
     let item = record
-        .outcome_item(case.checked())
+        .outcome_item(case.checked(), &mut output_admission)
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);
@@ -877,7 +1030,8 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
     .records
     .remove(0);
 
-    assert_eq!(analyzed, served);
+    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    assert_same_measured_record(&analyzed, &served, &mut comparison_output);
     assert_eq!(analyzed.backend().map(BackendId::as_str), Some("en-4"));
     let TerminalValue::Measured(verdict) = analyzed.value() else {
         panic!("expected measured, got {:?}", analyzed.value());
@@ -1055,12 +1209,12 @@ fn provider_entry_settles_a_zero_millisecond_deadline_as_incomplete() {
 
     assert_eq!(records.len(), 1);
     assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
-    assert_eq!(
+    assert!(matches!(
         records[0].value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Deadline,
         })
-    );
+    ));
 }
 
 /// TC-763: the finite deadline is request-wide; a prior result survives, and
@@ -1097,7 +1251,8 @@ fn finite_deadline_preserves_settled_records_and_cancels_each_open_item() {
     let records = run_provider(&world, &items, &limits, &cancel);
 
     assert_eq!(records.len(), 3);
-    assert_eq!(records[0], completed[0]);
+    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    assert_same_measured_record(&records[0], &completed[0], &mut comparison_output);
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
@@ -1139,7 +1294,8 @@ fn caller_cancellation_preserves_settled_records_and_cause_for_open_items() {
     let records = run_provider(&world, &items, &limits, &cancel);
 
     assert_eq!(records.len(), 3);
-    assert_eq!(records[0], completed[0]);
+    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    assert_same_measured_record(&records[0], &completed[0], &mut comparison_output);
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
@@ -1197,7 +1353,7 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
     let records = run_provider(&world, &items, &limits, &cancel);
 
     assert_eq!(records.len(), 3);
-    assert_eq!(records[0], limited[0]);
+    assert_same_limited_value(&records[0], &limited[0]);
     for record in &records[1..] {
         assert!(matches!(
             record.value(),

@@ -14,6 +14,13 @@ use crate::counter::{document, package_with_clauses, subject, Documents, CONTRAC
 const DIRECT_DENSE: &str =
     "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n";
 
+fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 16_777_216,
+    })
+}
+
 /// FR-230-AC-63's model-union clock carrier, with `p.Armed` as a clock place.
 fn phase_clock_document() -> Vec<u8> {
     use fsl_semantics::model::intake::meaning;
@@ -706,7 +713,7 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     let over = system
         .bound_reference(reach.over().expect("over").object.clone(), &instance)
         .expect("bound c");
-    assert_eq!(
+    assert!(matches!(
         fsl_replay::check_zone_certificate(
             fsl_replay::ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&(request.clone()), Vec::new())
@@ -725,15 +732,17 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         )
         .expect("valid certificate checked"),
         fsl_replay::ZoneCertificateVerdict::Accepted
-    );
+    ));
     let fsl_replay::ReplayResult::ModelGraph(actual) =
         replay(reach, valid.clone(), None).expect("intact coverage admits")
     else {
         panic!("graph result");
     };
-    assert_ne!(
-        actual.settlement,
-        fsl_replay::GraphReplaySettlement::Reproduced,
+    assert!(
+        !matches!(
+            actual.settlement,
+            fsl_replay::GraphReplaySettlement::Reproduced
+        ),
         "the reachable phase-1 target defeats the forged trap"
     );
     let mut missing_initial = valid.clone();
@@ -761,9 +770,11 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     else {
         panic!("graph result");
     };
-    assert_eq!(
-        actual.settlement,
-        fsl_replay::GraphReplaySettlement::Reproduced,
+    assert!(
+        matches!(
+            actual.settlement,
+            fsl_replay::GraphReplaySettlement::Reproduced
+        ),
         "complete graph coverage still replays a genuine false claim"
     );
 
@@ -772,12 +783,14 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     let fsl_replay::ReplayResult::ModelGraph(bounded) = bounded else {
         panic!("graph result");
     };
-    assert_eq!(
-        bounded.settlement,
-        fsl_replay::GraphReplaySettlement::Stopped(fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
-            value: 1,
-        }),
+    assert!(
+        matches!(
+            bounded.settlement,
+            fsl_replay::GraphReplaySettlement::Stopped(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
+                value: 1,
+            })
+        ),
         "graph replay rechecks its certificate under the caller's byte limit"
     );
 }
@@ -1359,8 +1372,11 @@ fn a_package_route_deadlock_settles_and_replays_as_the_source_deadlock() {
         }],
         &[("c", serde_json::json!({"value": {"integer": "0"}}))],
     );
-    let replayed = deadlock_parity(&world, "Refuted");
-    assert!(!replayed.contains("Undefined"), "{replayed}");
+    let replayed = deadlock_parity(&world, true);
+    assert!(matches!(
+        replayed,
+        Some(fsl_replay::ModelTraceValue::Truth(false))
+    ));
 }
 
 /// FR-411, FR-940, FR-128-AC-6: under `terminal when q(3 - self.value) = 0`
@@ -1384,14 +1400,20 @@ fn a_package_route_undefined_terminal_replays_as_the_source_undefined_terminal()
         }],
         &[("c", serde_json::json!({"value": {"integer": "0"}}))],
     );
-    let replayed = deadlock_parity(&world, "Refuted");
-    assert!(replayed.contains("Undefined"), "{replayed}");
+    let replayed = deadlock_parity(&world, true);
+    assert!(matches!(
+        replayed,
+        Some(fsl_replay::ModelTraceValue::Undefined(_))
+    ));
 }
 
 /// The deadlock-freedom item over `world`, settled and replayed on both
 /// routes, which must agree; the source replay's settlement.
-fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
-    deadlock_parity_with_terminal_variant(world, settles, None)
+fn deadlock_parity(
+    world: &crate::model_world::World,
+    expects_refuted: bool,
+) -> Option<fsl_replay::ModelTraceValue> {
+    deadlock_parity_with_terminal_variant(world, expects_refuted, None)
 }
 
 /// FSpec TC-523's typed ModelTrace oracle: preserve the full counterexample,
@@ -1404,15 +1426,18 @@ fn typed_model_subject_replays_deadlock_and_detects_enabled_inc_parity() {
     let terminal = counter_with(&format!(
         "{CONTRACT}terminal Done using v on M when {{ self.value = 3 }};\n"
     ));
-    let result = deadlock_parity_with_terminal_variant(&base, "Refuted", Some(&terminal));
-    assert!(result.contains("Reproduced"), "{result}");
+    let result = deadlock_parity_with_terminal_variant(&base, true, Some(&terminal));
+    assert!(matches!(
+        result,
+        Some(fsl_replay::ModelTraceValue::Truth(false))
+    ));
 }
 
 fn deadlock_parity_with_terminal_variant(
     world: &crate::model_world::World,
-    settles: &str,
+    expects_refuted: bool,
     terminal_variant: Option<&crate::model_world::World>,
-) -> String {
+) -> Option<fsl_replay::ModelTraceValue> {
     use filament_exact::Cancel;
     use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{
@@ -1469,34 +1494,132 @@ fn deadlock_parity_with_terminal_variant(
         .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
         .expect("one engine");
     let settled = |item: fsl_analyze::analyze::ModelItem<'_>| {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
         let item = derived_model_item(derived, obligation, item).expect("the join admits");
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let mut records = analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
-        format!("{:?}", records.remove(0))
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request");
+        records.remove(0)
     };
     let from_source = settled(source_item());
-    assert_eq!(settled(package_item()), from_source);
-    assert!(from_source.contains(settles), "{from_source}");
+    let from_package = settled(package_item());
+    let (Some(source_terminal), Some(package_terminal)) =
+        (from_source.terminal(), from_package.terminal())
+    else {
+        panic!("source and package routes both produce terminal records");
+    };
+    assert_eq!(
+        source_terminal.request_index(),
+        package_terminal.request_index()
+    );
+    assert_eq!(
+        matches!(source_terminal.value(), fsl_replay::TerminalValue::Refuted),
+        expects_refuted
+    );
+    assert_eq!(
+        matches!(package_terminal.value(), fsl_replay::TerminalValue::Refuted),
+        expects_refuted
+    );
+    assert_eq!(
+        matches!(
+            source_terminal.value(),
+            fsl_replay::TerminalValue::Proved { .. }
+        ),
+        !expects_refuted
+    );
+    assert_eq!(
+        matches!(
+            package_terminal.value(),
+            fsl_replay::TerminalValue::Proved { .. }
+        ),
+        !expects_refuted
+    );
+    assert_eq!(source_terminal.backend(), package_terminal.backend());
+    assert_eq!(source_terminal.diagnostic(), package_terminal.diagnostic());
+    let (Some(source_check), Some(package_check)) = (
+        from_source.model_check.as_deref(),
+        from_package.model_check.as_deref(),
+    ) else {
+        panic!("source and package routes both retain their model-check records");
+    };
+    assert_eq!(
+        matches!(&source_check.value, fsl_replay::TerminalValue::Refuted),
+        expects_refuted
+    );
+    assert_eq!(
+        matches!(&package_check.value, fsl_replay::TerminalValue::Refuted),
+        expects_refuted
+    );
+    assert_eq!(
+        matches!(
+            &source_check.value,
+            fsl_replay::TerminalValue::Proved { .. }
+        ),
+        !expects_refuted
+    );
+    assert_eq!(
+        matches!(
+            &package_check.value,
+            fsl_replay::TerminalValue::Proved { .. }
+        ),
+        !expects_refuted
+    );
+    assert_eq!(source_check.label, package_check.label);
+    assert_eq!(source_check.basis, package_check.basis);
+    assert_eq!(source_check.execution, package_check.execution);
+    assert_eq!(source_check.truth, package_check.truth);
+    assert_eq!(source_check.method, package_check.method);
+    assert_eq!(source_check.depth, package_check.depth);
+    assert_eq!(source_check.limits, package_check.limits);
+    assert_eq!(source_check.limit_reached, package_check.limit_reached);
+    assert_eq!(source_check.counterexample, package_check.counterexample);
+    assert_eq!(source_check.exploration, package_check.exploration);
 
     let outcome = fsl_analyze::model_check::check_model(source_item().request, &Cancel::new())
         .expect("checked");
     let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
-        assert_eq!(settles, "Proved", "a violation is expected: {outcome:?}");
-        return String::new();
+        assert!(
+            !expects_refuted && matches!(outcome, fsl_replay::ModelCheckOutcome::Holds { .. }),
+            "outcome disagrees with the expected route disposition: {outcome:?}"
+        );
+        return None;
     };
     let replay_cancel = filament_exact::Cancel::new();
+    let mut source_output_owner = fixture_output_admission();
     let source_replay =
-        (source_item().replay)(&counterexample, &replay_cancel).expect("the source replays");
+        (source_item().replay)(&counterexample, &replay_cancel, &mut source_output_owner)
+            .expect("the source replays");
+    let mut package_output_owner = fixture_output_admission();
     let package_replay =
-        (package_item().replay)(&counterexample, &replay_cancel).expect("the bytes replay");
-    assert_eq!(
-        format!("{:?}", package_replay.settlement),
-        format!("{:?}", source_replay.settlement)
-    );
+        (package_item().replay)(&counterexample, &replay_cancel, &mut package_output_owner)
+            .expect("the bytes replay");
+    let (
+        fsl_replay::ModelTraceSettlement::Reproduced {
+            value: source_value,
+            trace_position: source_position,
+        },
+        fsl_replay::ModelTraceSettlement::Reproduced {
+            value: package_value,
+            trace_position: package_position,
+        },
+    ) = (&source_replay.settlement, &package_replay.settlement)
+    else {
+        panic!(
+            "source and package replays settle as reproduced: {:?} vs {:?}",
+            source_replay.settlement, package_replay.settlement
+        );
+    };
+    assert_eq!(source_value, package_value);
+    assert_eq!(source_position, package_position);
     assert_eq!(package_replay.hints, source_replay.hints);
     assert_eq!(
         source_replay.terminals.mismatch(&package_replay.terminals),
@@ -1529,8 +1652,10 @@ fn deadlock_parity_with_terminal_variant(
             &form,
         )
         .model_item();
-        let terminal_replay = (terminal_item.replay)(&counterexample, &replay_cancel)
-            .expect("the typed package route replays the same model trace");
+        let mut terminal_output_owner = fixture_output_admission();
+        let terminal_replay =
+            (terminal_item.replay)(&counterexample, &replay_cancel, &mut terminal_output_owner)
+                .expect("the typed package route replays the same model trace");
         let violated = fsl_replay::Verdict::from_category(
             filament_semantic_value::catalog::Category::Violation,
         );
@@ -1551,12 +1676,15 @@ fn deadlock_parity_with_terminal_variant(
             .prefix
             .pop()
             .expect("the deadlock trace reaches terminal value 3 via inc");
-        for replay in [
-            (source_item().replay)(&enabled_inc, &replay_cancel)
-                .expect("the source prefix replays"),
-            (package_item().replay)(&enabled_inc, &replay_cancel)
-                .expect("the package prefix replays"),
-        ] {
+        let mut source_output_owner = fixture_output_admission();
+        let source_prefix =
+            (source_item().replay)(&enabled_inc, &replay_cancel, &mut source_output_owner)
+                .expect("the source prefix replays");
+        let mut package_output_owner = fixture_output_admission();
+        let package_prefix =
+            (package_item().replay)(&enabled_inc, &replay_cancel, &mut package_output_owner)
+                .expect("the package prefix replays");
+        for replay in [source_prefix, package_prefix] {
             assert!(matches!(
                 replay.settlement,
                 fsl_replay::ModelTraceSettlement::Inconclusive(
@@ -1568,7 +1696,11 @@ fn deadlock_parity_with_terminal_variant(
             ));
         }
     }
-    format!("{:?}", source_replay.settlement)
+    let fsl_replay::ModelTraceSettlement::Reproduced { value, .. } = source_replay.settlement
+    else {
+        panic!("the source replay reproduces its counterexample");
+    };
+    Some(value)
 }
 
 /// The Counter world under `body`, with one clause and one counter at 0.
@@ -1600,7 +1732,7 @@ fn a_package_route_deadlock_item_joins_a_terminal_declaration_as_the_source_does
     let world = counter_with(&format!(
         "{CONTRACT}terminal Done using v on M when {{ self.value = 3 }};\n"
     ));
-    deadlock_parity(&world, "Proved");
+    deadlock_parity(&world, false);
 }
 
 /// FR-411-AC-5 (package route): for a derived deadlock-freedom item written

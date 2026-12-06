@@ -30,7 +30,7 @@
 //!   item's `max_states` and `max_transitions` bound its states and edges.
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
 use fsl_route::Mode;
@@ -72,8 +72,165 @@ pub enum ProofVerdict {
     Uncertified,
     /// A limit or a cancel stopped the pass.
     Stopped(fsl_replay::IncompleteCause),
+    /// The original pass stop retained with its terminal settlement.
+    StoppedShared(std::sync::Arc<fsl_replay::IncompleteCause>),
+    /// The original checker stop retained with its terminal settlement.
+    CheckedStoppedShared(std::sync::Arc<fsl_replay::IncompleteCause>),
+    /// The original checker rejection and its admitted shared locus.
+    CheckedRejectedShared {
+        /// The failed checker rule.
+        rule: fsl_replay::CertificateRule,
+        /// The original typed locus retained beside terminal output.
+        at: fsl_replay::SharedCertificateLocus,
+    },
     /// The engine or the checker could not run: a tool fault, never a verdict.
     Fault,
+}
+
+impl TaskProof {
+    /// Move a deciding stop into its one request-funded shared source.
+    ///
+    /// # Errors
+    /// Returns this complete original proof when its request owner refuses storage.
+    #[implements("FR-235-AC-1", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
+    pub(super) fn into_settlement(
+        self,
+        outcome: &crate::zone_check::TaskProductSearchOutcome,
+        owner: &mut OutputAdmission,
+    ) -> Result<(Self, Option<fsl_replay::TerminalValue>), (Self, OutputAdmissionFailure)> {
+        use fsl_replay::{TerminalValue, ZoneCertificateVerdict};
+        let closed = matches!(
+            outcome,
+            crate::zone_check::TaskProductSearchOutcome::Stopped {
+                cause: crate::zone_check::TaskProductSearchStop::RegionClosureRequired,
+                ..
+            }
+        );
+        let bytes = match &self.verdict {
+            ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(_)) => Some(shared_stop_bytes()),
+            ProofVerdict::Stopped(_) if closed => Some(shared_stop_bytes()),
+            ProofVerdict::CheckedStoppedShared(_) => Some(std::mem::size_of::<
+                std::sync::Arc<fsl_replay::IncompleteCause>,
+            >()),
+            ProofVerdict::StoppedShared(_) if closed => Some(std::mem::size_of::<
+                std::sync::Arc<fsl_replay::IncompleteCause>,
+            >()),
+            ProofVerdict::Checked(
+                ZoneCertificateVerdict::Accepted | ZoneCertificateVerdict::Rejected(_),
+            )
+            | ProofVerdict::Stopped(_)
+            | ProofVerdict::StoppedShared(_)
+            | ProofVerdict::CheckedRejectedShared { .. }
+            | ProofVerdict::Uncertified
+            | ProofVerdict::Fault => None,
+        };
+        if let Some(bytes) = bytes {
+            if let Err(failure) = owner
+                .admit_work(1)
+                .and_then(|()| owner.admit_output_materialization(bytes))
+            {
+                return Err((self, failure));
+            }
+        }
+        let Self {
+            verdict,
+            certificate,
+            native_certificate,
+        } = self;
+        let (verdict, value) = match verdict {
+            ProofVerdict::Checked(ZoneCertificateVerdict::Accepted) => (
+                ProofVerdict::Checked(ZoneCertificateVerdict::Accepted),
+                Some(TerminalValue::Proved {
+                    basis: fsl_replay::ProofBasis::ZoneCertified,
+                    certification: fsl_replay::Certification::Certified,
+                }),
+            ),
+            ProofVerdict::Checked(ZoneCertificateVerdict::Rejected(rejection)) => {
+                let rule = rejection.rule;
+                let at = match fsl_replay::SharedCertificateLocus::try_new(rejection.at, owner) {
+                    Ok(at) => at,
+                    Err((at, failure)) => {
+                        return Err((
+                            Self {
+                                verdict: ProofVerdict::Checked(ZoneCertificateVerdict::Rejected(
+                                    fsl_replay::CertificateRejection { rule, at },
+                                )),
+                                certificate,
+                                native_certificate,
+                            },
+                            failure,
+                        ));
+                    }
+                };
+                let value = TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CertificateRejected {
+                        rule,
+                        at: at.clone(),
+                    },
+                );
+                (
+                    ProofVerdict::CheckedRejectedShared { rule, at },
+                    Some(value),
+                )
+            }
+            ProofVerdict::CheckedRejectedShared { rule, at } => {
+                let value = TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CertificateRejected {
+                        rule,
+                        at: at.clone(),
+                    },
+                );
+                (
+                    ProofVerdict::CheckedRejectedShared { rule, at },
+                    Some(value),
+                )
+            }
+            ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(cause)) => {
+                let cause = std::sync::Arc::new(cause);
+                let value = TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause));
+                (ProofVerdict::CheckedStoppedShared(cause), Some(value))
+            }
+            ProofVerdict::Stopped(cause) if closed => {
+                let cause = std::sync::Arc::new(cause);
+                let value = TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause));
+                (ProofVerdict::StoppedShared(cause), Some(value))
+            }
+            ProofVerdict::CheckedStoppedShared(cause) => {
+                let value = TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause));
+                (ProofVerdict::CheckedStoppedShared(cause), Some(value))
+            }
+            ProofVerdict::StoppedShared(cause) if closed => {
+                let value = TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause));
+                (ProofVerdict::StoppedShared(cause), Some(value))
+            }
+            ProofVerdict::Fault if closed => (ProofVerdict::Fault, Some(TerminalValue::Failed)),
+            verdict @ (ProofVerdict::Stopped(_)
+            | ProofVerdict::StoppedShared(_)
+            | ProofVerdict::Fault
+            | ProofVerdict::Uncertified) => (verdict, None),
+        };
+        Ok((
+            Self {
+                verdict,
+                certificate,
+                native_certificate,
+            },
+            value,
+        ))
+    }
+}
+
+fn shared_stop_bytes() -> usize {
+    std::alloc::Layout::new::<(
+        std::sync::atomic::AtomicUsize,
+        std::sync::atomic::AtomicUsize,
+    )>()
+    .extend(std::alloc::Layout::new::<fsl_replay::IncompleteCause>())
+    .expect("the shared counters and fixed cause cell fit address space")
+    .0
+    .pad_to_align()
+    .size()
+        + 2 * std::mem::size_of::<std::sync::Arc<fsl_replay::IncompleteCause>>()
 }
 
 /// The bounded task-product result retained for FR-621 settlement.
@@ -133,17 +290,18 @@ pub(super) fn item<'a>(
     let claim = claim.clone();
     let max_work = options.max_task_product_work;
     let bounds = bounds(limits.engines, options);
-    Some(AnalyzeItem::new(
+    Some(AnalyzeItem::new_with_output_admission(
         index,
         Capability::Schedulability,
         Some(DeclarationFamily::RealTime),
         Mode::Bounded,
         crate::zone_check::manifest::BACKEND_ID,
-        move |cancel| {
+        move |cancel, _engine, _claim, _diagnostic, output_admission| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
                 let simulation = super::request::simulation(&analysis.model, binding, &limits);
-                let Some(replay_subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
+                let Some(replay_subject) = fsl_replay::checked_subject(&simulation, Vec::new())
+                else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let certificate_simulation = simulation.clone();
@@ -223,10 +381,7 @@ pub(super) fn item<'a>(
                     &proof.verdict
                 {
                     accounting::update(&mut accounting, |record| {
-                        accounting::value_stop(
-                            record,
-                            &fsl_replay::TerminalValue::Incomplete(cause.clone()),
-                        )
+                        accounting::incomplete_stop(record, cause)
                     });
                 }
                 if matches!(
@@ -333,18 +488,50 @@ pub(super) fn item<'a>(
                         return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
                     }
                 }
-                EngineReport::TaskProduct(Box::new(TaskProductReport {
-                    outcome,
-                    counterexample,
-                    task_search,
-                    backend_counterexample,
-                    backend_task_search,
-                    backend_certificate,
-                    temporal_counterexample,
-                    proof: Some(proof),
-                }))
+                EngineReport::TaskProduct(
+                    Box::new(TaskProductReport {
+                        outcome,
+                        counterexample,
+                        task_search,
+                        backend_counterexample,
+                        backend_task_search,
+                        backend_certificate,
+                        temporal_counterexample,
+                        proof: Some(proof),
+                    }),
+                    None,
+                )
             })();
-            report.with_accounting(accounting)
+            let report = match report {
+                EngineReport::TaskProduct(mut report, _) => {
+                    let value = if report.counterexample.is_none() {
+                        match report.proof.take() {
+                            Some(proof) => {
+                                match proof.into_settlement(&report.outcome, output_admission) {
+                                    Ok((proof, value)) => {
+                                        report.proof = Some(proof);
+                                        value
+                                    }
+                                    Err((proof, failure)) => {
+                                        report.proof = Some(proof);
+                                        return Err(super::AnalyzeRefusal::TaskProofRetention {
+                                            failure,
+                                            report,
+                                            accounting,
+                                        });
+                                    }
+                                }
+                            }
+                            None => None,
+                        }
+                    } else {
+                        None
+                    };
+                    EngineReport::TaskProduct(report, value)
+                }
+                report => report,
+            };
+            Ok(report.with_accounting(accounting))
         },
     ))
 }

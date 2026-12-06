@@ -213,6 +213,11 @@ fn claim() -> Json {
 #[trace("TC-3219", "FR-181-AC-8", "FR-125-AC-19")]
 #[test]
 fn the_single_existential_instances_are_the_admitted_keys() {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let held = Pets::LAMP.initial();
     for body in [GUARD, READ] {
         let declaration = exists("Thing", &always(body));
@@ -245,12 +250,14 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 seed: None,
                 meter: UNLIMITED,
             },
+            &mut output_owner,
             &Cancel::new(),
         )
         .expect("the run is not refused");
-        let [decided] = run.instances.as_slice() else {
-            panic!("one instance: {:?}", run.instances.len());
-        };
+        let [decided]: [fsl_replay::ExistentialInstanceOutcome; 1] = run
+            .instances
+            .try_into()
+            .expect("one original native instance");
         assert_eq!(decided.instance, [("v".to_owned(), "l".to_owned())]);
         assert!(
             matches!(decided.outcome, ExistentialOutcome::Witnessed { .. }),
@@ -284,13 +291,33 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             seed: run.seed,
             state_constraint: false,
         };
-        let settled = settle_existential(&request, decided, &method, &Cancel::new())
-            .expect("the admitted instance settles");
+        // This independent malformed Witnessed fixture must fail binding validation
+        // before its deliberately absent witness/certificate evidence is examined.
+        let unadmitted = fsl_replay::ExistentialInstanceOutcome {
+            certificate: None,
+            instance: vec![("v".to_owned(), "m".to_owned())],
+            outcome: ExistentialOutcome::Witnessed { lassos: Vec::new() },
+            sampled: Vec::new(),
+            walks_stopped: decided.walks_stopped,
+            stats: decided.stats,
+        };
+        let settled = settle_existential(
+            &request,
+            decided,
+            &method,
+            &mut output_owner,
+            &Cancel::new(),
+        )
+        .expect("the admitted instance settles");
         assert_eq!(settled.record.label, ResultLabel::Proved, "{body}");
-        let mut unadmitted = decided.clone();
-        unadmitted.instance = vec![("v".to_owned(), "m".to_owned())];
         assert!(matches!(
-            settle_existential(&request, &unadmitted, &method, &Cancel::new()),
+            settle_existential(
+                &request,
+                unadmitted,
+                &method,
+                &mut output_owner,
+                &Cancel::new()
+            ),
             Err(ProductClosureRefusal::Input("HP-5-instance"))
         ));
         assert_eq!(
@@ -885,6 +912,7 @@ fn run_single(
     held: &World,
     package: &CheckedPackage,
     listed: &[(&str, &[&str])],
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     let [clause] = package.graph().hyper_clauses() else {
         panic!("one hyper clause");
@@ -908,6 +936,7 @@ fn run_single(
             seed: None,
             meter: UNLIMITED,
         },
+        output_owner,
         &Cancel::new(),
     )
 }
@@ -979,7 +1008,7 @@ fn accepted_members(
         &ModelCheckLimits::default(),
         &Cancel::new(),
     );
-    assert_eq!(checked, Ok(ProductClosureCheck::Accepted));
+    assert!(matches!(checked, Ok(ProductClosureCheck::Accepted)));
     let ProductClosure::Product(members) = &certificate.closure else {
         panic!("a product closure: {:?}", certificate.closure);
     };
@@ -1082,10 +1111,15 @@ fn a_forall_exists_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-645", "FR-163-AC-1")]
 #[test]
 fn a_single_existential_certificate_member_of_a_released_state_keeps_its_key() {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let held = Pets::LAMP.initial();
     let package = checked(&held, &exists("Thing", WINDOW));
-    let run =
-        run_single(&held, &package, &[("pets", &["l", "m"])]).expect("the run is not refused");
+    let run = run_single(&held, &package, &[("pets", &["l", "m"])], &mut output_owner)
+        .expect("the run is not refused");
     let [decided] = run.instances.as_slice() else {
         panic!("one instance: {}", run.instances.len());
     };
@@ -1136,13 +1170,18 @@ fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-3219", "FR-125-AC-21")]
 #[test]
 fn the_engine_reports_each_instancing_outcome_for_both_forms() {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let one = Pets::LAMP.initial();
     let single = checked(&one, &exists("Thing", &always(READ)));
     let pair = checked(&one, &universal("Thing", &always(READ)));
     let listed: &[(&str, &[&str])] = &[("pets", &["l"])];
 
     for refusal in [
-        run_single(&one, &single, &[]).map(|_| ()),
+        run_single(&one, &single, &[], &mut output_owner).map(|_| ()),
         run_universal(&one, &pair, &[]).map(|_| ()),
     ] {
         let Err(ModelCheckRefusal::RequiresBound(bound)) = refusal else {
@@ -1153,7 +1192,7 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
 
     let mut empty = Pets::LAMP.initial();
     empty.initial.clear();
-    let run = run_single(&empty, &single, listed).expect("not a fault");
+    let run = run_single(&empty, &single, listed, &mut output_owner).expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
         run_universal(&empty, &pair, listed).expect("not a fault"),
@@ -1164,7 +1203,8 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
     ));
 
     let unadmitted = world(&[("pets", &["Thing"])], &[("pets", &[])]);
-    let run = run_single(&unadmitted, &single, &[("pets", &["m"])]).expect("not a fault");
+    let run = run_single(&unadmitted, &single, &[("pets", &["m"])], &mut output_owner)
+        .expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
         run_universal(&unadmitted, &pair, &[("pets", &["m"])]).expect("not a fault"),
@@ -1179,8 +1219,13 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
         &[("P1", &[("l", "Lamp")]), ("P2", &[("l", "Switch")])],
     );
     let package = checked(&two, &exists("Thing", &always(READ)));
-    let refusal = run_single(&two, &package, &[("P1", &["l"]), ("P2", &["l"])])
-        .expect_err("one key has two types");
+    let refusal = run_single(
+        &two,
+        &package,
+        &[("P1", &["l"]), ("P2", &["l"])],
+        &mut output_owner,
+    )
+    .expect_err("one key has two types");
     let ModelCheckRefusal::Admission(failure) = refusal else {
         panic!("an admission refusal: {refusal:?}");
     };
@@ -1271,6 +1316,11 @@ const MAKE_UNIT: &str = "pre Disabled using v on M::Counter::inc { false }\n";
 #[trace("TC-3219", "FR-125-AC-20")]
 #[test]
 fn a_key_only_an_operation_creates_is_no_hyper_instance() {
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+
     let document = counter_with_make();
     let existential = "hyper H using t0 over behaviours (v: M::Counter) \
         exists trace a of M { always holds((v.value = 0) @ a) }\n";
@@ -1338,6 +1388,7 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             seed: None,
             meter: UNLIMITED,
         },
+        &mut output_owner,
         &Cancel::new(),
     )
     .expect("the run is not refused");
@@ -1606,13 +1657,18 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     }
     counterexample.kind = HyperCounterexampleKind::Lockstep { loop_entry: 0 };
     counterexample.trace_position = 0;
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
     let record = fsl_replay::settle_hyper_check(
-        &outcome,
+        outcome,
         &limits,
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| {
+        |counterexample, _| {
             let [(parameter, key)] = counterexample.instance.as_slice() else {
                 panic!("one binding: {:?}", counterexample.instance);
             };
@@ -1734,7 +1790,7 @@ fn an_hp5_item_with_an_undefined_read_is_refuted_with_its_evaluation() {
 /// The engine certifies them in that order and the checker accepts that
 /// scope; it refuses the scope with two certificates swapped, and a
 /// certificate for the key `z`, which no initial state holds.
-#[trace("TC-3219", "FR-125-AC-22")]
+#[trace("TC-3219", "FR-125-AC-22", "FSpec-FR-331-AC-87")]
 #[test]
 fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     let held = world(
@@ -1792,29 +1848,63 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         },
         meter: UNLIMITED,
     };
-    let settle = |outcome: &HyperOutcome| {
-        fsl_replay::settle_hyper_check(
+    let original_certificates = certificates.as_ptr();
+    let original_stats = outcome.stats();
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+    let settle = |outcome: HyperOutcome,
+                  output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+        fsl_replay::settle_hyper_check_with_source(
             outcome,
             &ModelCheckLimits::default(),
             &[],
             Some(&request),
+            output_owner,
             &Cancel::new(),
-            |_| unreachable!("a holding outcome has no counterexample"),
+            |_, _| unreachable!("a holding outcome has no counterexample"),
         )
     };
-    let record = settle(&outcome).expect("the checker's scope is the engine's");
-    assert_eq!(record.label, ResultLabel::Proved);
-
-    let mut unheld = certificates[0].clone();
-    unheld.instance = pair("z", "l");
-    let mut swapped = outcome.clone();
-    if let HyperOutcome::Holds { certificates, .. } = &mut swapped {
-        certificates.swap(1, 2);
-    }
-    assert!(
-        !matches!(settle(&swapped), Ok(record) if record.label == ResultLabel::Proved),
-        "a scope out of FR-125 order"
+    let settled = settle(outcome, &mut output_owner).expect("the checker's scope is the engine's");
+    assert_eq!(settled.record().label, ResultLabel::Proved);
+    let prefix = (output_owner.work_units(), output_owner.output_bytes());
+    let mut swapped = settled
+        .into_source()
+        .expect("restore the original holding source");
+    assert_eq!(swapped.stats(), original_stats);
+    let HyperOutcome::Holds { certificates, .. } = &mut swapped else {
+        panic!("the original holding variant is preserved");
+    };
+    assert_eq!(certificates.as_ptr(), original_certificates);
+    assert_eq!(
+        (output_owner.work_units(), output_owner.output_bytes()),
+        prefix
     );
+    certificates.swap(1, 2);
+    let original = match settle(swapped, &mut output_owner) {
+        Ok(settled) => {
+            assert_ne!(
+                settled.record().label,
+                ResultLabel::Proved,
+                "a scope out of FR-125 order"
+            );
+            settled
+                .into_source()
+                .expect("rejected holding source is restored")
+        }
+        Err((original, _)) => original,
+    };
+    assert_eq!(original.stats(), original_stats);
+    let HyperOutcome::Holds {
+        mut certificates, ..
+    } = original
+    else {
+        panic!("scope refusal preserves the original holding variant");
+    };
+    assert_eq!(certificates.as_ptr(), original_certificates);
+    let mut unheld = certificates.remove(0);
+    unheld.instance = pair("z", "l");
 
     assert!(matches!(
         fsl_replay::check_product_closure(
@@ -1825,4 +1915,91 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         ),
         Err(ProductClosureRefusal::Input("instance-key"))
     ));
+}
+
+/// A rejected certificate uses the same zero-byte request owner and returns its source.
+#[trace("FSpec-FR-331-AC-87")]
+#[test]
+fn certificate_retention_denial_returns_the_original_holding_source() {
+    let held = world(
+        &[("pets", &["Thing"])],
+        &[("pets", &[("l", "Lamp"), ("k", "Lamp")])],
+    );
+    let listed: &[(&str, &[&str])] = &[("pets", &["l", "k", "z"])];
+    let package = checked(
+        &held,
+        "hyper H using t0 over behaviours (v: M::Thing, w: M::Thing) \
+         forall trace a of M forall trace b of M { always holds((v = v) @ a) }\n",
+    );
+    let mut outcome = run_universal(&held, &package, listed).expect("the run is not refused");
+    let [clause] = package.graph().hyper_clauses() else {
+        panic!("one hyper clause");
+    };
+    let subjects = [held.subject(&package, universes(listed))];
+    let request = ProductClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: (clause)
+                .assembled_occurrence()
+                .expect("authored claim occurrence")
+                .clone(),
+            position_limit: u64::MAX,
+        },
+        meter: UNLIMITED,
+    };
+    let original_stats = outcome.stats();
+    let HyperOutcome::Holds { certificates, .. } = &mut outcome else {
+        panic!("the authentic fixture produces a holding source");
+    };
+    let original_certificates = certificates.as_ptr();
+    let original_instance = certificates[0].instance.as_ptr();
+    certificates[0].components = None;
+    let mut parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    parent_limits.emit.output_bytes = 0;
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+    let result = fsl_replay::settle_hyper_check_with_source(
+        outcome,
+        &ModelCheckLimits::default(),
+        &[],
+        Some(&request),
+        &mut output_owner,
+        &Cancel::new(),
+        |_, _| unreachable!("a holding source has no counterexample"),
+    );
+    let Err((source, fsl_replay::HyperSettleRefusal::CertificateRetention { rejection, failure })) =
+        result
+    else {
+        panic!("the original request cannot fund retention of the certificate rejection");
+    };
+    assert_eq!(rejection.rule, fsl_replay::CertificateRule::Malformed);
+    assert!(matches!(
+        rejection.at,
+        fsl_replay::CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Components)
+    ));
+    let fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+        limit,
+        consumed,
+        requested,
+    } = failure
+    else {
+        panic!("retention must report the actual output-byte denial");
+    };
+    assert_eq!((limit, consumed), (0, 0));
+    assert!(requested > 0);
+    assert_eq!(output_owner.output_bytes(), 0);
+    assert_eq!(source.stats(), original_stats);
+    let HyperOutcome::Holds { certificates, .. } = source else {
+        panic!("retention denial returns the original holding variant");
+    };
+    assert_eq!(certificates.as_ptr(), original_certificates);
+    assert_eq!(certificates[0].instance.as_ptr(), original_instance);
+    assert!(certificates[0].components.is_none());
 }

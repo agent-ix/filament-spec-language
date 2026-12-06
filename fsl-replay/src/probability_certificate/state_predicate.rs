@@ -134,6 +134,7 @@ pub(super) fn enumerate(
 
 /// Direct infinite-trace first-state outcome and explicit predicate-failure label.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-202-AC-22")]
 pub(super) fn outcome(
     system: &ModelSystem<'_>,
     target: &ReachTarget,
@@ -161,7 +162,7 @@ pub(super) fn outcome(
             Some(PredicateReading::True) => Ok(true),
             Some(PredicateReading::False) => Ok(false),
             Some(PredicateReading::Refused(outcome)) => Err(ProbabilityDocumentError::Build(
-                Box::new(crate::ExactProbBuildIssue::Predicate(outcome)),
+                Box::new(crate::ExactProbBuildIssue::PredicateShared(outcome)),
             )),
             Some(PredicateReading::Undefined { cause, .. }) => {
                 Err(ProbabilityDocumentError::UndefinedPredicate(cause))

@@ -260,18 +260,18 @@ fn the_match_conjuncts_are_evaluated_in_order_and_short_circuit() {
     let both = |a: StepLabel<'_>, b: StepLabel<'_>, meter: &mut Meter| {
         universal(&world, &[a, b], meter).expect("complete")
     };
-    assert_eq!(
+    assert!(matches!(
         both(
             StepLabel::Operation(&zero),
             StepLabel::Operation(&zero),
             &mut meter
         ),
         MatchReading::Holds
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         both(StepLabel::Stutter, StepLabel::Stutter, &mut meter),
         MatchReading::Holds
-    );
+    ));
     let work = |a: StepLabel<'_>, b: StepLabel<'_>| {
         let mut meter = Meter::new(UNLIMITED);
         let reading = both(a, b, &mut meter);
@@ -279,9 +279,9 @@ fn the_match_conjuncts_are_evaluated_in_order_and_short_circuit() {
     };
     let (differing_inputs, both_conjuncts) =
         work(StepLabel::Operation(&zero), StepLabel::Operation(&one));
-    assert_eq!(differing_inputs, MatchReading::Fails);
+    assert!(matches!(differing_inputs, MatchReading::Fails));
     let (differing_labels, first_conjunct) = work(StepLabel::Operation(&zero), StepLabel::Stutter);
-    assert_eq!(differing_labels, MatchReading::Fails);
+    assert!(matches!(differing_labels, MatchReading::Fails));
     // Over `(step(0), stutter)` the first conjunct is false, so the second is
     // neither evaluated nor charged: the work is that of a clause holding the
     // first conjunct alone, and less than both conjuncts' work.
@@ -292,7 +292,7 @@ fn the_match_conjuncts_are_evaluated_in_order_and_short_circuit() {
         &non_interference("match { a.step.op = b.step.op }"),
     );
     let mut single = Meter::new(UNLIMITED);
-    assert_eq!(
+    assert!(matches!(
         universal(
             &alone,
             &[StepLabel::Operation(&zero), StepLabel::Stutter],
@@ -300,7 +300,7 @@ fn the_match_conjuncts_are_evaluated_in_order_and_short_circuit() {
         )
         .expect("complete"),
         MatchReading::Fails
-    );
+    ));
     assert_eq!(first_conjunct, single.consumed(LimitKind::WorkUnits));
     assert!(first_conjunct < both_conjuncts);
 }
@@ -323,7 +323,7 @@ fn a_conjunct_without_a_value_or_a_budget_ends_the_reading_there() {
     );
     let (zero, one) = steps(&world);
     let mut meter = Meter::new(UNLIMITED);
-    assert_eq!(
+    assert!(matches!(
         universal(
             &world,
             &[StepLabel::Operation(&zero), StepLabel::Operation(&zero)],
@@ -334,7 +334,7 @@ fn a_conjunct_without_a_value_or_a_budget_ends_the_reading_there() {
             conjunct: 2,
             cause: UndefinedCause::Kernel(Undefined::DivisionByZero)
         }
-    );
+    ));
     // Over `(step(0), step(1))` the second conjunct fails first, and the
     // third charges nothing: the work equals that of the clause without it.
     let plain = World::new(
@@ -345,14 +345,14 @@ fn a_conjunct_without_a_value_or_a_budget_ends_the_reading_there() {
     );
     let labels = [StepLabel::Operation(&zero), StepLabel::Operation(&one)];
     let (mut with, mut without) = (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
-    assert_eq!(
+    assert!(matches!(
         universal(&world, &labels, &mut with).expect("complete"),
         MatchReading::Fails
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         universal(&plain, &labels, &mut without).expect("complete"),
         MatchReading::Fails
-    );
+    ));
     assert_eq!(
         with.consumed(LimitKind::WorkUnits),
         without.consumed(LimitKind::WorkUnits)
@@ -408,7 +408,7 @@ fn a_call_in_a_conjunct_receives_the_argument_as_an_option() {
     };
     assert_eq!(conjunct.slots().len(), 1);
     let mut meter = Meter::new(UNLIMITED);
-    assert_eq!(
+    assert!(matches!(
         universal(
             &world,
             &[StepLabel::Operation(&one), StepLabel::Operation(&one)],
@@ -416,8 +416,8 @@ fn a_call_in_a_conjunct_receives_the_argument_as_an_option() {
         )
         .expect("complete"),
         MatchReading::Holds
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         universal(
             &world,
             &[StepLabel::Stutter, StepLabel::Stutter],
@@ -425,7 +425,7 @@ fn a_call_in_a_conjunct_receives_the_argument_as_an_option() {
         )
         .expect("complete"),
         MatchReading::Fails
-    );
+    ));
 }
 
 /// The `Vault` operations out of the first initial state of a vault with

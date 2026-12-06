@@ -11,6 +11,7 @@ use fsl_eval::temporal::{
     InsufficientData, InsufficientDataEvaluation, TemporalOutcome, TemporalPosition,
     WindowLimitReached,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::{Port, PortRef};
 use fsl_replay::protocol_analysis::{
     ProtocolReplayResult, ProtocolReplaySettlement, WalkDisagreement,
@@ -41,9 +42,14 @@ fn charges() -> ScalarLimits {
 
 /// The `results` row `result` writes.
 fn row(result: &ReplayResult) -> Value {
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 10_000,
+        output_bytes: 65_536,
+    });
     let text = result
-        .to_function_json()
-        .expect("every replay-result arm writes its results row");
+        .to_function_json(Some(&mut output_owner))
+        .expect("every replay-result arm writes its row under the output owner");
+    assert!(output_owner.output_bytes() > 0);
     serde_json::from_str(&text).expect("the row is JSON")
 }
 
@@ -522,7 +528,7 @@ fn function_replay_rows_are_closed_per_arm() {
         success,
         Category::Success,
         Some(EvaluatedValue::Boolean(true)),
-        &WitnessCheck::Agrees(None),
+        WitnessCheck::Agrees(None),
         Vec::new(),
         charges(),
     ));

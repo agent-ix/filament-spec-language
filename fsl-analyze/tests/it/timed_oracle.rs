@@ -101,9 +101,8 @@ fn bounded_eventually_matches_hand_values_on_multiple_rational_grids() {
 
         let mut late = vec![false; stamps.len()];
         late[usize::try_from(divisions).expect("positive grid")] = true;
-        assert_eq!(
-            evaluate(&world, stamps, late),
-            TemporalOutcome::Holds,
+        assert!(
+            matches!(evaluate(&world, stamps, late), TemporalOutcome::Holds),
             "a hand-placed true letter at 1 ms must satisfy eventually on a {divisions}-part grid"
         );
     }
@@ -115,15 +114,15 @@ fn bounded_eventually_matches_hand_values_on_multiple_rational_grids() {
 #[test]
 fn equal_stamp_step_order_is_stutter_invariant_for_the_timed_value() {
     let world = world();
-    assert_eq!(
+    assert!(matches!(
         evaluate(
             &world,
             vec![exact(0, 1), exact(1, 1), exact(1, 1), exact(3, 1)],
             vec![false, false, true, false],
         ),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         evaluate(
             &world,
             vec![
@@ -136,5 +135,5 @@ fn equal_stamp_step_order_is_stutter_invariant_for_the_timed_value() {
             vec![false, false, false, true, false],
         ),
         TemporalOutcome::Holds
-    );
+    ));
 }

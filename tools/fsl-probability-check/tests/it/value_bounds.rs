@@ -386,14 +386,16 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
     let fsl_analyze::analyze::Settlement::Terminal(record) = settlement else {
         panic!("a stopped item settles terminal: {settlement:?}");
     };
-    assert_eq!(
-        record.value(),
-        &fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
-            value: 2,
-            required: None,
-        }),
-        "{record:?}"
+    assert!(
+        matches!(
+            record.value().incomplete_cause(),
+            Some(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
+                value: 2,
+                required: None,
+            })
+        ),
+        "the complete original max-states cause is retained: {record:?}"
     );
 }
 
@@ -1891,6 +1893,12 @@ fn from_two_initials(source: &str, second: (u64, bool), exact: ExactProbLimits) 
         meter: fsl_replay::AccountingLimits::default().0,
         emit: limits.package.emit(),
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: simulation.meter.work_units,
+            output_bytes: simulation.meter.projection_bytes,
+        },
+    );
     let item = fsl_analyze::analyze::exact_probabilistic_item(
         fsl_foundation::RequestIndex::new(0),
         fsl_analyze::exact_probabilistic::ProductRequest {
@@ -1908,7 +1916,9 @@ fn from_two_initials(source: &str, second: (u64, bool), exact: ExactProbLimits) 
         vec![item],
         &filament_exact::Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_owner,
     )
+    .expect("the explicit fixture output owner admits analysis")
     .remove(0)
     .settlement
 }

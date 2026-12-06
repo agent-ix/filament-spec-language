@@ -46,13 +46,73 @@ use crate::por_world::{
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::units::World;
 
-const ACCEPTED: TemporalCertificateCheck = TemporalCertificateCheck::Accepted;
+fn output_admission() -> fsl_foundation::budget::OutputAdmission {
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    crate::analyze_cli_support::output_admission_for_limits(&limits)
+}
 
 fn rejected(rule: CertificateRule, at: &ProductStateRef) -> TemporalCertificateCheck {
     TemporalCertificateCheck::Rejected(CertificateRejection {
         rule,
         at: CertificateLocus::ProductState(at.clone()),
     })
+}
+
+fn assert_check(actual: &TemporalCertificateCheck, expected: &TemporalCertificateCheck) {
+    match (actual, expected) {
+        (TemporalCertificateCheck::Accepted, TemporalCertificateCheck::Accepted) => {}
+        (
+            TemporalCertificateCheck::Rejected(actual),
+            TemporalCertificateCheck::Rejected(expected),
+        ) => {
+            assert_eq!(actual.rule, expected.rule);
+            let (CertificateLocus::ProductState(actual), CertificateLocus::ProductState(expected)) =
+                (&actual.at, &expected.at)
+            else {
+                panic!("these component fixtures expect product-state loci");
+            };
+            assert_eq!(actual.model_state, expected.model_state);
+            assert_eq!(actual.automaton_state, expected.automaton_state);
+        }
+        (
+            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+                limit: actual_limit,
+                value: actual_value,
+                required: actual_required,
+            }),
+            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+                limit: expected_limit,
+                value: expected_value,
+                required: expected_required,
+            }),
+        ) => {
+            assert_eq!(actual_limit, expected_limit);
+            assert_eq!(actual_value, expected_value);
+            assert_eq!(actual_required, expected_required);
+        }
+        (
+            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: actual }),
+            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: expected }),
+        ) => assert_eq!(actual, expected),
+        (
+            TemporalCertificateCheck::MemoryBoundReached {
+                bound: actual_bound,
+                states: actual_states,
+            },
+            TemporalCertificateCheck::MemoryBoundReached {
+                bound: expected_bound,
+                states: expected_states,
+            },
+        ) => {
+            assert_eq!(actual_bound, expected_bound);
+            assert_eq!(actual_states, expected_states);
+        }
+        (actual, expected) => {
+            panic!("the typed certificate checks differ: {actual:?} / {expected:?}")
+        }
+    }
 }
 
 fn held(
@@ -157,7 +217,10 @@ fn the_weak_each_proof_is_a_certificate_the_checker_accepts() {
             (3, weak(1)),
         ]
     );
-    assert_eq!(accepts(&world, &certificate), ACCEPTED);
+    assert!(matches!(
+        accepts(&world, &certificate),
+        TemporalCertificateCheck::Accepted
+    ));
 }
 
 /// FR-339-AC-2: the vectors that alter AC-1's certificate. Naming the other
@@ -176,12 +239,12 @@ fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
 
     let mut wrong = certificate.clone();
     wrong.components[1].witness = weak(1);
-    assert_eq!(
-        accepts(&world, &wrong),
-        rejected(
+    assert_check(
+        &accepts(&world, &wrong),
+        &rejected(
             CertificateRule::WitnessFails,
-            &wrong.components[1].states[0]
-        )
+            &wrong.components[1].states[0],
+        ),
     );
 
     let mut early = certificate.clone();
@@ -199,9 +262,9 @@ fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
     let mut twice = certificate.clone();
     let shared = twice.components[1].states[0].clone();
     twice.components[2].states.push(shared.clone());
-    assert_eq!(
-        accepts(&world, &twice),
-        rejected(CertificateRule::NotPartition, &shared)
+    assert_check(
+        &accepts(&world, &twice),
+        &rejected(CertificateRule::NotPartition, &shared),
     );
 
     let fixture = counter(
@@ -213,17 +276,17 @@ fn an_altered_certificate_is_rejected_at_the_rule_the_alteration_breaks() {
     let last = terminal.components.len() - 1;
     terminal.components[last].witness = ComponentWitness::Trivial;
     let letters = fixture.letters(is_three);
-    assert_eq!(
-        check(
+    assert_check(
+        &check(
             &fixture.certificate_request(&letters, UNLIMITED),
             &terminal,
             &ModelCheckLimits::default(),
             &Cancel::new(),
         ),
-        rejected(
+        &rejected(
             CertificateRule::WitnessFails,
-            &terminal.components[last].states[0]
-        )
+            &terminal.components[last].states[0],
+        ),
     );
 }
 
@@ -253,12 +316,12 @@ fn r34_a_weak_fairness_certificate_retargeted_to_the_unfair_claim_is_rejected() 
     // The analysis refutes the claim: it never settles it proved.
     violated(&decide(&unfair));
     let checked = accepts(&unfair, &certificate);
-    assert_eq!(
-        checked,
-        rejected(
+    assert_check(
+        &checked,
+        &rejected(
             CertificateRule::WitnessFails,
-            &certificate.components[1].states[0]
-        )
+            &certificate.components[1].states[0],
+        ),
     );
 }
 
@@ -353,8 +416,9 @@ pub(crate) fn assert_written_rejection(
     rule: &str,
     locus: &str,
     at: &serde_json::Value,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
-    let cause = written_cause(value);
+    let cause = written_cause(value, output_owner);
     assert_eq!(
         cause,
         json!({"type": "certificate-rejected", "rule": rule, "at": at})
@@ -370,8 +434,13 @@ pub(crate) fn assert_written_rejection(
 /// `value` is written as a `backward-edge` rejection at `source`, in FSpec
 /// FR-331's `locus` form; the same cause at a `{source, target}` pair is not a
 /// cause FR-331 admits.
-fn assert_backward_edge_at(value: TerminalValue, locus: &str, source: serde_json::Value) {
-    let cause = written_cause(value);
+fn assert_backward_edge_at(
+    value: TerminalValue,
+    locus: &str,
+    source: serde_json::Value,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    let cause = written_cause(value, output_owner);
     assert_eq!(
         cause,
         json!({"type": "certificate-rejected", "rule": "backward-edge", "at": source})
@@ -395,25 +464,31 @@ fn assert_backward_edge_at(value: TerminalValue, locus: &str, source: serde_json
 #[trace("TC-646", "FR-163-AC-2")]
 #[test]
 fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let fixture = weakly_fair_counter();
     let (certificate, stats) = fixture.certified(is_three);
     let letters = fixture.letters(is_three);
     let request = fixture.certificate_request(&letters, UNLIMITED);
     let (swapped, source, _) = swap_with_terminal_predecessor(&request, &certificate);
     let record = settle_model_check(
-        &ModelCheckOutcome::Holds {
+        ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Component(swapped),
             stats,
         },
         &ModelCheckLimits::default(),
         &request,
+        &mut output_admission,
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     let mut at = serde_json::to_value(&source).expect("the source state serializes");
     at["model_state"] = json!({"key": at["model_state"].take()});
-    assert_backward_edge_at(record.value, "ProductStateLocus", at);
+    assert_backward_edge_at(record.value, "ProductStateLocus", at, &mut output_admission);
 
     let world = hyper_world::World::new(
         Vault::Secure,
@@ -466,15 +541,26 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
         },
         meter: UNLIMITED,
     };
-    let record = settle_hyper_check(&forged, &limits, &[], Some(&request), &cancel, |_| {
-        panic!("a holding outcome has no counterexample to replay")
-    })
+    let record = settle_hyper_check(
+        forged,
+        &limits,
+        &[],
+        Some(&request),
+        &mut output_admission,
+        &cancel,
+        |_, _| panic!("a holding outcome has no counterexample to replay"),
+    )
     .expect("a settled core check");
     let mut at = serde_json::to_value(&cycle[1]).expect("the source key serializes");
     for state in at["states"].as_array_mut().expect("component keys") {
         *state = json!({"key": state.take()});
     }
-    assert_backward_edge_at(record.value, "HyperProductStateLocus", at);
+    assert_backward_edge_at(
+        record.value,
+        "HyperProductStateLocus",
+        at,
+        &mut output_admission,
+    );
 }
 
 /// FR-126-AC-13 (TC-1085): the weak `each` claim, whose second phase finds no
@@ -496,26 +582,29 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     let letters = reaches_two(&world);
     let claim = first_claim(&world);
     let request = config_request(&world, &letters, &claim, UNLIMITED);
-    let settle = |outcome: &ModelCheckOutcome| {
-        settle_model_check(
-            outcome,
-            &ModelCheckLimits::default(),
-            &request,
-            &Cancel::new(),
-            |_| panic!("a proof replays nothing"),
-        )
-        .expect("the fixture native construction succeeds")
-    };
-    let proved = settle(&outcome);
-    assert_eq!(
-        proved.value,
+    let mut output_admission = output_admission();
+    let proved = fsl_replay::settle_model_check_with_source(
+        outcome,
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_admission,
+        &Cancel::new(),
+        |_, _output_owner| panic!("a proof replays nothing"),
+    )
+    .expect("the fixture native construction succeeds");
+    assert!(matches!(
+        proved.record().value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
-    );
+    ));
     assert_eq!(
-        (proved.label, proved.basis, proved.execution),
+        (
+            proved.record().label,
+            proved.record().basis,
+            proved.record().execution
+        ),
         (
             ResultLabel::Proved,
             SettlementBasis::ClosedScope,
@@ -524,18 +613,28 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     );
 
     // A rejected component certificate never settles proved.
-    let ModelCheckOutcome::Holds {
-        certificate: ProofCertificate::Component(mut tampered),
-        stats,
-    } = outcome
+    let ModelCheckOutcome::Holds { certificate, stats } = proved
+        .into_source()
+        .expect("the original holding source is retained")
     else {
         unreachable!("matched above");
     };
+    let ProofCertificate::Component(mut tampered) = certificate else {
+        unreachable!("the original source carried a component certificate");
+    };
     tampered.components[1].witness = weak(1);
-    let record = settle(&ModelCheckOutcome::Holds {
-        certificate: ProofCertificate::Component(tampered),
-        stats,
-    });
+    let record = settle_model_check(
+        ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(tampered),
+            stats,
+        },
+        &ModelCheckLimits::default(),
+        &request,
+        &mut output_admission,
+        &Cancel::new(),
+        |_, _output_owner| panic!("a proof replays nothing"),
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Inconclusive);
 }
 
@@ -735,28 +834,31 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
     exact.limits.max_states = 5;
     exact.limits.max_transitions = 9;
     exact.max_automaton_states = 2;
-    assert_eq!(unit(&exact, UNLIMITED, &Cancel::new()), ACCEPTED);
-    assert_eq!(
+    assert!(matches!(
+        unit(&exact, UNLIMITED, &Cancel::new()),
+        TemporalCertificateCheck::Accepted
+    ));
+    assert!(matches!(
         unit(&ModelCheckLimits::default(), UNLIMITED, &Cancel::new()),
-        ACCEPTED
-    );
+        TemporalCertificateCheck::Accepted
+    ));
     let mut states = exact;
     states.limits.max_states = 4;
-    assert_eq!(
-        unit(&states, UNLIMITED, &Cancel::new()),
-        limit(ModelCheckLimit::MaxStates, 4)
+    assert_check(
+        &unit(&states, UNLIMITED, &Cancel::new()),
+        &limit(ModelCheckLimit::MaxStates, 4),
     );
     let mut edges = exact;
     edges.limits.max_transitions = 8;
-    assert_eq!(
-        unit(&edges, UNLIMITED, &Cancel::new()),
-        limit(ModelCheckLimit::MaxTransitions, 8)
+    assert_check(
+        &unit(&edges, UNLIMITED, &Cancel::new()),
+        &limit(ModelCheckLimit::MaxTransitions, 8),
     );
     let mut automaton = exact;
     automaton.max_automaton_states = 1;
-    assert_eq!(
-        unit(&automaton, UNLIMITED, &Cancel::new()),
-        limit(ModelCheckLimit::MaxAutomatonStates, 1)
+    assert_check(
+        &unit(&automaton, UNLIMITED, &Cancel::new()),
+        &limit(ModelCheckLimit::MaxAutomatonStates, 1),
     );
 
     // The meter stop is the closure check's own: a certificate with no
@@ -787,7 +889,7 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
         ),
         "{stopped:?}"
     );
-    assert_eq!(unit(&defaults, ZERO, &Cancel::new()), stopped);
+    assert_check(&unit(&defaults, ZERO, &Cancel::new()), &stopped);
     let TemporalCertificateCheck::Rejected(CertificateRejection {
         rule: CertificateRule::NotPartition,
         ..
@@ -817,11 +919,11 @@ fn component_work_charges_no_budget_and_the_closure_check_stops_first() {
     };
     let components_start = count(&closure_only);
     assert!(count(&certificate) > components_start);
-    assert_eq!(
-        unit(&defaults, UNLIMITED, &cancelled_after(components_start)),
-        TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+    assert_check(
+        &unit(&defaults, UNLIMITED, &cancelled_after(components_start)),
+        &TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }),
     );
 }
 
@@ -900,7 +1002,7 @@ fn components_are_listed_by_the_least_vertex_whose_predecessors_are_listed() {
             .collect::<Vec<_>>(),
         [q0, q1, q0, q0, q1]
     );
-    assert_eq!(
+    assert!(matches!(
         unit_check(
             &fixture,
             fork_atoms(),
@@ -909,8 +1011,8 @@ fn components_are_listed_by_the_least_vertex_whose_predecessors_are_listed() {
             UNLIMITED,
             &Cancel::new()
         ),
-        ACCEPTED
-    );
+        TemporalCertificateCheck::Accepted
+    ));
     let bytes = certificate.canonical_bytes().expect("ordered bytes");
     let document: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON bytes");
     assert_eq!(document["components"].as_array().unwrap().len(), 5);
@@ -1085,39 +1187,53 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
     let accepted = |certificate: &ComponentCertificate| {
         with_production_letters(&world, |production| production.check(certificate))
     };
-    assert_eq!(accepted(&certificate), ACCEPTED);
-    let record = with_production_letters(&world, |production| {
-        settle_model_check(
-            &ModelCheckOutcome::Holds {
-                certificate: ProofCertificate::Component(certificate.clone()),
+    assert!(matches!(
+        accepted(&certificate),
+        TemporalCertificateCheck::Accepted
+    ));
+    let settled = with_production_letters(&world, |production| {
+        let mut output_admission = output_admission();
+        fsl_replay::settle_model_check_with_source(
+            ModelCheckOutcome::Holds {
+                certificate: ProofCertificate::Component(certificate),
                 stats,
             },
             &ModelCheckLimits::default(),
             &production.request(production.letters),
+            &mut output_admission,
             &Cancel::new(),
-            |_| panic!("a proof replays nothing"),
+            |_, _output_owner| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds")
     });
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(settled.record().label, ResultLabel::Proved);
+    let ModelCheckOutcome::Holds {
+        certificate: ProofCertificate::Component(certificate),
+        ..
+    } = settled
+        .into_source()
+        .expect("the original component proof source is retained")
+    else {
+        panic!("the original holding component proof is restored");
+    };
 
     let mut waiting_unfair = certificate.clone();
     waiting_unfair.components[0].witness = weak(0);
-    assert_eq!(
-        accepted(&waiting_unfair),
-        rejected(
+    assert_check(
+        &accepted(&waiting_unfair),
+        &rejected(
             CertificateRule::WitnessFails,
-            &waiting_unfair.components[0].states[0]
-        )
+            &waiting_unfair.components[0].states[0],
+        ),
     );
     let mut active_accepting = certificate.clone();
     active_accepting.components[1].witness = MISSING;
-    assert_eq!(
-        accepted(&active_accepting),
-        rejected(
+    assert_check(
+        &accepted(&active_accepting),
+        &rejected(
             CertificateRule::WitnessFails,
-            &active_accepting.components[1].states[0]
-        )
+            &active_accepting.components[1].states[0],
+        ),
     );
 
     // Binding `a`'s active state at `(1,0)`: its model state is the
@@ -1155,9 +1271,9 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         .clone();
     let mut gap = certificate.clone();
     gap.closure.states.retain(|at| *at != removed);
-    assert_eq!(
-        accepted(&gap),
-        rejected(CertificateRule::SuccessorMissing, &removed)
+    assert_check(
+        &accepted(&gap),
+        &rejected(CertificateRule::SuccessorMissing, &removed),
     );
 
     let unmet = guarded_world(
@@ -1176,7 +1292,7 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
         .iter()
         .any(|component| component.witness == MISSING));
     let accepts_never = with_production_letters(&unmet, |production| production.check(&never));
-    assert_eq!(accepts_never, ACCEPTED);
+    assert!(matches!(accepts_never, TemporalCertificateCheck::Accepted));
 }
 
 // ---------------------------------------------------------------------------
@@ -1232,12 +1348,14 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
     assert!(forged.closure.states.len() >= 4);
 
     let settle = |certificate: ProofCertificate, request: &CertificateRequest<'_>| {
+        let mut output_admission = output_admission();
         settle_model_check(
-            &ModelCheckOutcome::Holds { certificate, stats },
+            ModelCheckOutcome::Holds { certificate, stats },
             &ModelCheckLimits::default(),
             request,
+            &mut output_admission,
             &Cancel::new(),
-            |_| panic!("a proof replays nothing"),
+            |_, _| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -1258,13 +1376,13 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
         ProofCertificate::Component(honest),
         &fixture.certificate_request(&honest_letters, UNLIMITED),
     );
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        record.value.native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
-    );
+    ));
 }
 
 /// FR-339: components offered for an item that is not a TP-4 clause are
@@ -1327,19 +1445,21 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
         matches!(checked, Err(ClosureRefusal::NoInitialState)),
         "{checked:?}"
     );
+    let mut output_admission = output_admission();
     let record = settle_model_check(
-        &ModelCheckOutcome::Holds {
+        ModelCheckOutcome::Holds {
             certificate: ProofCertificate::Component(empty),
             stats: RunStats::default(),
         },
         &ModelCheckLimits::default(),
         &request,
+        &mut output_admission,
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
+        |_, _| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
-        record.value,
+    assert!(matches!(
+        record.value.native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
-    );
+    ));
 }

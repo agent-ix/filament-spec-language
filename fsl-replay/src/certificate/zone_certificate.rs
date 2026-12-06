@@ -790,6 +790,8 @@ pub enum ZoneCertificateRefusal<O> {
     TimedSubject(Box<TimedSubjectRefusal>),
     /// The claim's task product does not lower: FR-418's plan refusal.
     TaskProductPlan(Box<fsl_eval::simulation::model::TaskProductPlanRefusal>),
+    /// Original source-model identity construction refusal, retained by move.
+    SourceKey(fsl_eval::simulation::model::ModelKeyError),
     /// The item is not one this checker reads yet (see the module).
     UnsupportedItem,
     /// The clause item has no initial state or no instance (FR-125
@@ -802,6 +804,43 @@ pub enum ZoneCertificateRefusal<O> {
     Undecided,
     /// The checker broke an invariant of its own.
     Fault(CheckerFault),
+}
+
+fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
+    use filament_semantic_value::model_transition::TransitionCause;
+    use filament_semantic_value::semantic_node::IdentityRefusal;
+    use fsl_eval::simulation::model::ModelKeyError;
+    use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as OriginError;
+
+    match error {
+        ModelKeyError::Denied | ModelKeyError::SizeOverflow => Code::ResourceExhausted,
+        ModelKeyError::Cancelled(_) => Code::Cancelled,
+        ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
+        ModelKeyError::Encoding(error) => match error {
+            fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
+            fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
+            fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::UnknownRequiredFeature,
+        },
+        ModelKeyError::Origins(error) => match error {
+            OriginError::Denied | OriginError::Allocation { .. } | OriginError::SizeOverflow => {
+                Code::ResourceExhausted
+            }
+            OriginError::Unavailable { .. } => Code::WrongSnapshot,
+            OriginError::InvalidPrefix { .. } => Code::RuntimeInvariant,
+        },
+        ModelKeyError::Transition(error) => match error.cause() {
+            TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver => {
+                Code::InvalidRuntimeInput
+            }
+            TransitionCause::InputBytes { .. } => Code::StageLimitExceeded,
+            TransitionCause::Allocation { .. } => Code::ResourceExhausted,
+        },
+        ModelKeyError::TransitionIdentity(error) => match error {
+            IdentityRefusal::NonCanonical => Code::InvalidRuntimeInput,
+            IdentityRefusal::InputBytes { .. } => Code::StageLimitExceeded,
+            IdentityRefusal::Allocation { .. } => Code::ResourceExhausted,
+        },
+    }
 }
 
 impl<O> ZoneCertificateRefusal<O> {
@@ -819,6 +858,7 @@ impl<O> ZoneCertificateRefusal<O> {
             | Self::IdentityMismatch { .. }
             | Self::RefinementMismatch { .. } => Code::StaleDependency,
             Self::Package(refusal) => refusal.code(),
+            Self::SourceKey(error) => source_key_code(error),
             Self::UnsupportedItem => Code::UnsupportedConstruct,
             Self::Fault(_) => Code::RuntimeInvariant,
             Self::TaskProductPlan(_)

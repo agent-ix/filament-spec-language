@@ -68,8 +68,8 @@ pub use finite_window::{
     Assessment, Basis, ClockCover, Containment, IndeterminateReason, LateCutoff, LateObservation,
     Lateness, LowerBoundary, OrderKey, Premises, ProgressedRefusal, ResultIdentity, SampleProgress,
     StampInterval, SupportPair, TimestampedObservation, TimestampedTrace, Valuation, Watermark,
-    WindowCharge, WindowClock, WindowEvaluation, WindowProgress, WindowState, WindowUnit,
-    WindowVerdict,
+    WindowCharge, WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowState,
+    WindowUnit, WindowVerdict,
 };
 pub use input::TemporalTrace;
 pub use ledger::{
@@ -98,7 +98,8 @@ pub use observed::{
 };
 pub use observed_window::{ObservedWindowExpressions, ObservedWindowSource};
 pub use outcome::{
-    InsufficientDataEvaluation, TemporalOutcome, TemporalRefusal, UndefinedEvaluation,
+    InsufficientDataEvaluation, TemporalOutcome, TemporalOutcomeView, TemporalRefusal,
+    UndefinedEvaluation,
 };
 pub use position::{PositionRefusal, TemporalPosition};
 pub use stream::{ClauseStream, StreamStop};

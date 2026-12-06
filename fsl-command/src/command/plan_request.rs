@@ -502,8 +502,10 @@ pub fn plan_outcome(
     plan: Option<&RenderedPlan>,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
-    if let Some(PlanStopCause::NativeFailure(original)) = &result.cause {
-        return Err(original.clone());
+    if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
+        if let Some(PlanStopCause::NativeFailure(original)) = result.cause.take() {
+            return Err(original);
+        }
     }
     let reported = result.plan.is_some();
     let objective_value = result
@@ -590,7 +592,7 @@ pub fn plan_outcome(
         "cause".to_owned(),
         result
             .cause
-            .as_mut()
+            .take()
             .map(|cause| cause_member(cause, output_owner.as_deref_mut()))
             .transpose()?
             .unwrap_or(Value::Null),
@@ -649,11 +651,11 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
 #[implements("FR-1010-AC-4", "FR-1021-AC-3")]
 #[implements("FR-262-AC-14")]
 fn cause_member(
-    cause: &mut PlanStopCause,
+    cause: PlanStopCause,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
     Ok(match cause {
-        PlanStopCause::NativeFailure(original) => return Err(original.clone()),
+        PlanStopCause::NativeFailure(original) => return Err(original),
         PlanStopCause::LimitReached {
             limit,
             value,
@@ -664,7 +666,7 @@ fn cause_member(
             CancelCause::Deadline => "deadline",
         }}),
         PlanStopCause::GridExhausted { dwell_grid } => {
-            json!({"type": "grid-exhausted", "dwell_grid": rational(dwell_grid)})
+            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid)})
         }
         PlanStopCause::CertificateRejected { rule, entry } => {
             json!({"type": "certificate-rejected", "rule": rule.name(), "entry": entry})
@@ -675,7 +677,7 @@ fn cause_member(
         PlanStopCause::InvariantUndetermined { invariant, .. } => {
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
-        PlanStopCause::FamilySemanticIncomplete(cause) => {
+        PlanStopCause::FamilySemanticIncomplete(mut cause) => {
             let mut value = json!({
                 "type": "family-semantic-incomplete",
                 "code": cause.code,
@@ -750,6 +752,28 @@ fn cause_member(
             }
             value
         }
+        PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
+            let cause = cause.cause();
+            let owner = output_owner
+                .as_deref_mut()
+                .ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
+            let mut value = json!({
+                "type": "family-semantic-incomplete",
+                "code": cause.code,
+                "cause": cause.cause,
+            });
+            if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner)? {
+                value["fields"] = fields;
+            }
+            if let Some(index) = cause.occurrence_index {
+                value["occurrence_index"] = json!(index);
+            }
+            if let Some(path) = cause.source_value_path() {
+                value["value_path"] =
+                    fsl_replay::runtime_value_path_json(path, Some(owner))?;
+            }
+            value
+        }
         PlanStopCause::MeterIncomplete(incomplete) => json!({
             "type": "limit-reached",
             "limit": incomplete.limit_kind.as_str(),
@@ -774,15 +798,15 @@ mod tests {
         use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause, RuleStop};
         let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
         let original = PlanSearchError::Expansion(stop);
-        assert_eq!(
-            cause_member(&mut PlanStopCause::NativeFailure(original.clone()), None),
-            Err(original),
-        );
+        assert!(matches!(
+            cause_member(PlanStopCause::NativeFailure(original), None),
+            Err(PlanSearchError::Expansion(_)),
+        ));
         let original = PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop));
-        assert_eq!(
-            cause_member(&mut PlanStopCause::NativeFailure(original.clone()), None),
-            Err(original),
-        );
+        assert!(matches!(
+            cause_member(PlanStopCause::NativeFailure(original), None),
+            Err(PlanSearchError::RuleStopped(_)),
+        ));
     }
 
     fn refusal(member: Value) -> (String, &'static str) {
@@ -936,8 +960,28 @@ mod tests {
     /// FR-090-AC-27: planning's stopped cause retains dynamic family strings,
     /// arbitrary fields and occurrence identity.
     #[test]
-    #[ix_trace_rs::trace("FR-090-AC-27")]
+    #[trace("FR-090-AC-27")]
     fn family_incomplete_plan_stop_preserves_owned_snapshot() {
+        #[derive(Debug)]
+        struct DynamicFields;
+
+        impl filament_semantic_value::incomplete::IncompleteCoded for DynamicFields {
+            fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "unavailable_observation",
+                    "missing-required-valuation",
+                )
+            }
+
+            fn project_incomplete_fields(
+                &self,
+                output: &mut filament_semantic_value::catalog::projection::FieldFormatter<'_>,
+            ) -> Result<Option<()>, filament_semantic_value::catalog::projection::ProjectionFailure>
+            {
+                output.text("dynamic-key", "field-value")?;
+                Ok(Some(()))
+            }
+        }
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: 256,
@@ -945,14 +989,14 @@ mod tests {
             },
         );
         let value = cause_member(
-            &mut fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
+            fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
                     code: "unavailable_observation".to_owned(),
                     cause: "missing-required-valuation".to_owned(),
-                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                    fields: fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected,
                     occurrence_index: Some(2),
                     value_path: None,
-                    source: None,
+                    source: Some(Box::new(DynamicFields)),
                 },
             ),
             Some(&mut owner),
@@ -976,9 +1020,10 @@ mod tests {
             charge_point: filament_exact::ChargePoint::FunctionCall,
         };
         assert_eq!(
-            cause_member(&fsl_analyze::plan_search::PlanStopCause::MeterIncomplete(
-                meter_incomplete,
-            ))
+            cause_member(
+                fsl_analyze::plan_search::PlanStopCause::MeterIncomplete(meter_incomplete),
+                Some(&mut owner),
+            )
             .unwrap(),
             json!({
                 "type": "limit-reached",

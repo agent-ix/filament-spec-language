@@ -96,13 +96,15 @@ fn f2_obligation_named_for_another_clause_is_rejected() {
             &Cancel::new(),
         )
     };
-    assert_eq!(
+    assert!(matches!(
         check_as_b(&forged),
-        Err(ZoneCertificateRefusal::IdentityMismatch {
-            certificate: Box::new(ItemIdentity::Clause(a)),
-            recompiled: Box::new(ItemIdentity::Clause(b.clone())),
-        })
-    );
+        Err(ZoneCertificateRefusal::IdentityMismatch { certificate, recompiled })
+            if certificate.as_ref() == &ItemIdentity::Clause(a)
+                && recompiled.as_ref() == &ItemIdentity::Clause(b.clone())
+    ));
     let honest = proved(run(&world, 1, ObligationKind::Authored(b)));
-    assert_eq!(check_as_b(&honest), Ok(ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        check_as_b(&honest),
+        Ok(ZoneCertificateVerdict::Accepted)
+    ));
 }

@@ -24,6 +24,7 @@ use fsl_semantics::check::{
     UnaryTemporal,
 };
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits, Provisions};
+use ix_trace_rs::implements;
 
 use super::{
     front_end, ClauseDisposition, ClauseRunRefusal, ClauseRunReport, ClauseRunSource,
@@ -36,7 +37,7 @@ pub struct TraceSubjectClauseRequest {
     /// The package manifest's top-level name.
     pub package_name: String,
     /// FR-056 package input.
-    pub packages: fsl_semantics::model::intake::PackageInput,
+    pub packages: fsl_semantics::model::intake::ModelPackageInput,
     /// FR-099 dependency input.
     pub dependencies: super::DependencyInput,
     /// The selected temporal clause.
@@ -184,7 +185,7 @@ pub struct PackageTraceSubjectRequest<'a> {
     /// The unit's and each library's source the package was checked from.
     pub sources: &'a [fsl_foundation::source::Source],
     /// FR-056's package input.
-    pub packages: &'a fsl_semantics::model::intake::PackageInput,
+    pub packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     /// The limits the domain packages are re-normalized under.
     pub model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     /// The selected temporal clause.
@@ -478,21 +479,27 @@ pub(super) fn run_subject_observing(
     {
         let mut report = subject_report(
             node,
-            Ok(TemporalOutcome::Pending),
+            Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(
+                TemporalOutcome::Pending,
+            )),
             false,
             None,
             &BTreeMap::new(),
             usage,
         );
-        report.disposition =
-            super::temporal::refused_disposition(evaluation, package.graph(), run.sources);
+        report.disposition = super::temporal::refused_disposition(
+            evaluation,
+            package.graph(),
+            run.sources,
+            &mut meter,
+        );
         report.basis = super::undecided_basis(&report.disposition);
         report.refused_at = Some(at.index());
         return report;
     }
     subject_report(
         node,
-        result,
+        result.map(fsl_eval::temporal::TemporalOutcomeView::Owned),
         inactive,
         letters.undefined_atom,
         &letters.atom_values,
@@ -505,16 +512,17 @@ pub(super) fn run_subject_observing(
 /// inactive, the last data-shortfall atom it read, the atom
 /// values it read (by node and position) for the decisive aggregate, and
 /// `usage`. The batch run and FR-820's carried state build it alike.
+#[implements("FR-330-AC-17")]
 pub(crate) fn subject_report(
     node: &TemporalClauseNode,
-    result: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+    result: Result<fsl_eval::temporal::TemporalOutcomeView, fsl_eval::temporal::TemporalRefusal>,
     inactive: bool,
     undefined_atom: Option<usize>,
     atom_values: &BTreeMap<(usize, u64), Option<bool>>,
     usage: ClauseRunUsage,
 ) -> ClauseRunReport {
     let (disposition, decisive) = match result {
-        Ok(outcome) => {
+        Ok(fsl_eval::temporal::TemporalOutcomeView::Owned(outcome)) => {
             let decisive = decisive_aggregate(node, &outcome, atom_values);
             (
                 ClauseDisposition::Temporal(if inactive {
@@ -525,6 +533,10 @@ pub(crate) fn subject_report(
                 decisive,
             )
         }
+        Ok(fsl_eval::temporal::TemporalOutcomeView::FamilyIncomplete(cause)) => (
+            ClauseDisposition::Temporal(super::TemporalVerdict::SharedFamilyIncomplete(cause)),
+            None,
+        ),
         Err(_) => (
             ClauseDisposition::EvaluateFault(InternalFault::new(
                 "FR-330",
@@ -996,6 +1008,7 @@ fn refuse(cause: &'static str, fields: BTreeMap<&'static str, String>) -> Clause
     )
 }
 
+#[implements("FR-330-AC-17", "FSpec-FR-331-AC-87")]
 fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super::TemporalVerdict {
     use super::TemporalVerdict;
     match outcome {
@@ -1029,6 +1042,9 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
         TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
+        TemporalOutcome::FamilyIncompleteShared(cause) => {
+            TemporalVerdict::SharedFamilyIncomplete(cause)
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
@@ -1498,7 +1514,7 @@ mod tests {
     use super::*;
     use filament_exact::FieldValue;
     use fsl_foundation::SourceIdentity;
-    use fsl_semantics::model::intake::PackageInput;
+    use fsl_semantics::model::intake::ModelPackageInput;
 
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -1577,7 +1593,7 @@ mod tests {
         )
         .expect("source parses")
         .into_value();
-        let packages = PackageInput::default();
+        let packages = ModelPackageInput::default();
         let models = front_end::select(&parsed, &packages, limits.model, &cancel)
             .expect("no models selected")
             .into_value();
@@ -1606,11 +1622,11 @@ mod tests {
         (composite("Counter"), composite("Other"))
     }
 
-    fn model_subject() -> (String, PackageInput, ValueType) {
+    fn model_subject() -> (String, ModelPackageInput, ValueType) {
         let parser_context = fsl_cst::ParserContext::new();
         let document = serde_json::to_vec(&model_fixture::document(&[], &[]))
             .expect("model fixture serializes");
-        let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        let packages = fsl_model_intake::package_input([document.as_slice()])
             .expect("model fixture is admitted");
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
@@ -1673,7 +1689,7 @@ mod tests {
                 SOURCE
             }),
             package_name: "fixture".to_owned(),
-            packages: PackageInput::default(),
+            packages: ModelPackageInput::default(),
             dependencies: super::super::super::DependencyInput::default(),
             name: name.to_owned(),
             subject,
@@ -1989,5 +2005,37 @@ mod deep_formula_tests {
             .expect("the thread starts")
             .join()
             .expect("the walk does not overflow the stack");
+    }
+}
+
+#[cfg(test)]
+mod shared_outcome_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    #[test]
+    #[trace("FR-330-AC-17", "FSpec-FR-331-AC-87")]
+    fn trace_subject_moves_the_original_shared_incomplete_cause() {
+        let original = Arc::new(fsl_eval::semantic_incomplete::snapshot(Box::new(
+            filament_semantic_value::incomplete::UnavailableObservation::new(3),
+        )));
+        let verdict = map_outcome(
+            TemporalOutcome::FamilyIncompleteShared(Arc::clone(&original)),
+            None,
+        );
+        assert_eq!(
+            verdict.category(),
+            filament_semantic_value::catalog::Category::Incomplete
+        );
+        let super::super::TemporalVerdict::SharedFamilyIncomplete(actual) = verdict else {
+            panic!("the shared cause must remain a semantic incomplete stop");
+        };
+        assert!(Arc::ptr_eq(&actual, &original));
+        assert_eq!(actual.occurrence_index, Some(3));
+        assert!(matches!(
+            actual.fields,
+            fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+        ));
     }
 }

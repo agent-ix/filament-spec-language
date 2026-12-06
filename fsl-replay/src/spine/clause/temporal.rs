@@ -12,8 +12,8 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
     evaluate_observed_decisive, DecisiveAtom, DecisiveSearch, DecisiveStop, FirstUndefined,
     HoldsStop, ObservedPositions, PositionRefusal, ProgressedRefusal, TemporalOutcome,
-    TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
-    UndefinedEvaluation, WindowRefusal,
+    TemporalOutcomeView, TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedTrace,
+    UndefinedCause, UndefinedEvaluation, WindowRefusal,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::Source;
@@ -1729,7 +1729,7 @@ fn package_refused_disposition(
     evaluation: filament_eval::Evaluation,
     meter: &mut Meter,
 ) -> ClauseDisposition {
-    match super::super::call::convert_outcome_resolving(evaluation, |_| None, &[], meter) {
+    match super::super::call::convert_outcome_resolving(evaluation, |_| None, &[]) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
         Err(refusal) => refusal_disposition(*refusal),
     }
@@ -2105,7 +2105,7 @@ pub(crate) fn streamed_sample_report(
     package: &fsl_package::CheckedPackage,
     sources: &[Source],
     node: &fsl_semantics::check::TemporalClauseNode,
-    observed: fsl_eval::temporal::ObservedRun,
+    observed: fsl_eval::temporal::ObservedRun<TemporalOutcomeView>,
     usage: ClauseRunUsage,
     meter: &mut Meter,
     trace: impl FnOnce() -> TraceInput,
@@ -2116,7 +2116,7 @@ pub(crate) fn streamed_sample_report(
     };
     let inactive = observed.inactive;
     let (disposition, refused_at) =
-        observed_disposition(stopped, observed.result, package.graph(), sources, meter);
+        observed_view_disposition(stopped, observed.result, package.graph(), sources, meter);
     let disposition = if inactive {
         ClauseDisposition::Temporal(TemporalVerdict::Inactive)
     } else {
@@ -2180,6 +2180,7 @@ pub(crate) fn with_subject_counterexample(
         ClauseDisposition::Temporal(TemporalVerdict::Undefined { cause, .. }) => {
             !matches!(cause, TemporalUndefinedCause::InsufficientData { .. })
         }
+        ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(_)) => true,
         _ => false,
     };
     if needs {
@@ -3132,6 +3133,29 @@ pub(super) fn observed_disposition(
     sources: &[Source],
     meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
+    observed_result_disposition(stopped, result, graph, sources, meter, verdict)
+}
+
+#[implements("FR-100-AC-8")]
+fn observed_view_disposition(
+    stopped: Option<HoldsStop>,
+    result: Result<TemporalOutcomeView, TemporalRefusal>,
+    graph: &CheckedGraph,
+    sources: &[Source],
+    meter: &mut Meter,
+) -> (ClauseDisposition, Option<u64>) {
+    observed_result_disposition(stopped, result, graph, sources, meter, verdict_view)
+}
+
+#[implements("FR-100-AC-8")]
+fn observed_result_disposition<O>(
+    stopped: Option<HoldsStop>,
+    result: Result<O, TemporalRefusal>,
+    graph: &CheckedGraph,
+    sources: &[Source],
+    meter: &mut Meter,
+    outcome: impl FnOnce(O) -> TemporalVerdict,
+) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
             refused_disposition(evaluation, graph, sources, meter),
@@ -3175,7 +3199,7 @@ pub(super) fn observed_disposition(
             },
             None,
         ),
-        (None, Ok(outcome)) => (ClauseDisposition::Temporal(verdict(outcome)), None),
+        (None, Ok(result)) => (ClauseDisposition::Temporal(outcome(result)), None),
         (None, Err(TemporalRefusal::Fault(fault))) => {
             (ClauseDisposition::EvaluateFault(fault), None)
         }
@@ -3196,7 +3220,7 @@ pub(super) fn refused_disposition(
     sources: &[Source],
     meter: &mut Meter,
 ) -> ClauseDisposition {
-    match convert_outcome(evaluation, graph, sources, meter) {
+    match convert_outcome(evaluation, graph, sources) {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),
         Err(refusal) => refusal_disposition(*refusal),
     }
@@ -3432,7 +3456,7 @@ fn run_finite_window_core<E>(
             .iter()
             .map(|position| position.stamp)
             .collect();
-        report.late = screened.late.as_ref().map(|entries| {
+        *report.late_mut() = screened.late.as_ref().map(|entries| {
             entries
                 .iter()
                 .map(|entry| LateEntry {
@@ -3446,8 +3470,10 @@ fn run_finite_window_core<E>(
                 })
                 .collect()
         });
-        report.admitted_late.clone_from(&screened.admitted);
-        report.unmatched_admissions.clone_from(&screened.unmatched);
+        report.admitted_late_mut().clone_from(&screened.admitted);
+        report
+            .unmatched_admissions_mut()
+            .clone_from(&screened.unmatched);
     }
     Ok(window)
 }
@@ -3556,6 +3582,12 @@ fn run_window(
             })
         }
         (None, Ok(evaluation)) => {
+            let evaluation = match evaluation {
+                fsl_eval::temporal::WindowEvaluationView::Owned(evaluation) => evaluation,
+                fsl_eval::temporal::WindowEvaluationView::Shared(evaluation) => {
+                    return shared_window_run(run, node, evaluation, undefined);
+                }
+            };
             let regions = std::cell::RefCell::new(BTreeMap::new());
             let named_region = std::cell::RefCell::new(None);
             let names = |atom: fsl_semantics::check::FormulaNodeId| {
@@ -3600,7 +3632,7 @@ fn run_window(
             WindowRun {
                 disposition: ClauseDisposition::Temporal(verdict),
                 visits,
-                report: Some(report),
+                report: Some(FiniteWindowReportView::Owned(report)),
                 undefined,
                 refused_at: None,
             }
@@ -3611,6 +3643,71 @@ fn run_window(
         (None, Err(refusal)) => {
             WindowRun::stopped(ClauseDisposition::TemporalRefusal(trace_refusal(refusal)))
         }
+    }
+}
+
+#[implements("FR-100-AC-8")]
+fn shared_window_run(
+    run: &CompiledRun<'_>,
+    node: &fsl_semantics::check::TemporalClauseNode,
+    evaluation: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>,
+    undefined: Option<FirstUndefined>,
+) -> WindowRun {
+    let regions = std::cell::RefCell::new(BTreeMap::new());
+    let named_region = std::cell::RefCell::new(None);
+    let names = |atom: fsl_semantics::check::FormulaNodeId| {
+        let rendered = source_render::atom_name(run.package, run.sources, node, atom)?;
+        regions.borrow_mut().insert(atom, rendered.region.clone());
+        *named_region.borrow_mut() = Some(rendered.region);
+        Ok::<_, Box<RunRefusal>>(rendered.name)
+    };
+    let verdict = match shared_window_verdict(&evaluation, &names, guard_location(node)) {
+        Ok(Some(verdict)) => verdict,
+        Ok(None) => {
+            return WindowRun::stopped(ClauseDisposition::EvaluateFault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "temporal",
+                    "named-window-evaluation-retains-its-attribution",
+                ),
+            ));
+        }
+        Err(refusal) => return WindowRun::stopped(refusal_disposition(*refusal)),
+    };
+    let key = match evidence_key(run, node) {
+        Ok(key) => key,
+        Err(refusal) => return WindowRun::stopped(refusal_disposition(*refusal)),
+    };
+    let named_atom_region = named_region.into_inner();
+    let mut atom_names = BTreeMap::new();
+    let mut atom_regions = regions.into_inner();
+    for pair in &evaluation.support {
+        let atom = source_formula_node_id(pair.atom);
+        if atom_names.contains_key(&atom) {
+            continue;
+        }
+        let rendered = match source_render::atom_name(run.package, run.sources, node, atom) {
+            Ok(rendered) => rendered,
+            Err(refusal) => return WindowRun::stopped(refusal_disposition(*refusal)),
+        };
+        atom_names.insert(atom, rendered.name);
+        atom_regions.insert(atom, rendered.region);
+    }
+    WindowRun {
+        disposition: ClauseDisposition::Temporal(verdict),
+        visits: evaluation.visits,
+        report: Some(FiniteWindowReportView::Shared(SharedFiniteWindowReport {
+            evaluation,
+            atom_names,
+            atom_regions,
+            named_atom_region,
+            late: None,
+            admitted_late: Vec::new(),
+            unmatched_admissions: Vec::new(),
+            correction: None,
+            key,
+        })),
+        undefined,
+        refused_at: None,
     }
 }
 
@@ -3630,7 +3727,7 @@ struct WindowRun {
     /// The `temporal.visit` charges made.
     visits: u64,
     /// FR-501's result report, for a verdict.
-    report: Option<FiniteWindowReport>,
+    report: Option<FiniteWindowReportView>,
     /// The first undefined reading.
     undefined: Option<FirstUndefined>,
     /// The position of the refused condition the run stopped at.
@@ -3938,11 +4035,7 @@ fn with_counterexample(
     let needed = matches!(
         &disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })
-    ) || matches!(
-        &disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Undefined { cause, .. })
-            if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. })
-    );
+    ) || undefined_violation_at(&disposition).is_some();
     match counterexample(clause, trace, &disposition, undefined) {
         Some(counterexample) => (disposition, Some(counterexample)),
         None if needed => (
@@ -3980,6 +4073,7 @@ pub(super) fn step_interval(
 /// disposition, and for an `Undefined` result whose first undefined reading
 /// the evaluator did not record at its position.
 #[ix_trace_rs::string_edge]
+#[implements("FR-330-AC-18")]
 fn counterexample(
     clause: &fsl_semantics::check::CheckedTemporalClause,
     trace: &TraceInput,
@@ -4018,10 +4112,9 @@ fn counterexample(
                 trace_position: TemporalPosition::new(*at),
             })
         }
-        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
-            if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
-        {
-            let first = undefined.filter(|first| first.position.index() == *at)?;
+        disposition if undefined_violation_at(disposition).is_some() => {
+            let at = undefined_violation_at(disposition)?;
+            let first = undefined.filter(|first| first.position.index() == at)?;
             // A lasso position past its represented positions re-enters the
             // loop.
             let (prefix_len, loop_len) = match trace {
@@ -4035,7 +4128,7 @@ fn counterexample(
                     prefix_len + (index - prefix_len) % loop_len
                 }
             };
-            let last = usize::try_from(*at).ok()?;
+            let last = usize::try_from(at).ok()?;
             let prefix = (0..=last)
                 .map(|index| {
                     let slot = slot(index);
@@ -4051,8 +4144,27 @@ fn counterexample(
                     locus: first.locus,
                     cause: first.cause,
                 },
-                trace_position: TemporalPosition::new(*at),
+                trace_position: TemporalPosition::new(at),
             })
+        }
+        _ => None,
+    }
+}
+
+#[implements("FR-330-AC-18")]
+fn undefined_violation_at(disposition: &ClauseDisposition) -> Option<u64> {
+    match disposition {
+        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
+            if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
+        {
+            Some(*at)
+        }
+        ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(evaluation)) => {
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            else {
+                return None;
+            };
+            Some(undefined.at.index())
         }
         _ => None,
     }
@@ -4424,6 +4536,90 @@ fn verdict_of_undefined(undefined: UndefinedEvaluation) -> TemporalVerdict {
     verdict(TemporalOutcome::Undefined(undefined))
 }
 
+#[implements("FR-100-AC-8")]
+fn shared_window_verdict<E>(
+    evaluation: &std::sync::Arc<fsl_eval::temporal::WindowEvaluation>,
+    names: &dyn Fn(fsl_semantics::check::FormulaNodeId) -> Result<String, E>,
+    guard: Option<filament_semantic_value::location::ExpressionLocation>,
+) -> Result<Option<TemporalVerdict>, E> {
+    use fsl_eval::temporal::{IndeterminateReason, WindowVerdict};
+    Ok(Some(match &evaluation.verdict {
+        WindowVerdict::Holds => TemporalVerdict::Holds,
+        WindowVerdict::Inactive => TemporalVerdict::Inactive,
+        WindowVerdict::ActivationUnknown => TemporalVerdict::Pending,
+        WindowVerdict::Violated { at } => TemporalVerdict::Violated { at: at.index() },
+        WindowVerdict::Pending { at, deadline } => TemporalVerdict::PendingWindow {
+            at: at.index(),
+            deadline: *deadline,
+        },
+        WindowVerdict::PendingNextEvent { at } => {
+            TemporalVerdict::PendingNextEvent { at: at.index() }
+        }
+        WindowVerdict::Indeterminate { at, reason } => TemporalVerdict::Indeterminate {
+            at: at.index(),
+            reason: match reason {
+                IndeterminateReason::MissingValuation { position, atom } => {
+                    TemporalIndeterminateReason::MissingValuation {
+                        position: position.index(),
+                        atom: names(source_formula_node_id(*atom))?,
+                        instance: None,
+                        also_held_by: Vec::new(),
+                    }
+                }
+                IndeterminateReason::ConflictingValuation { position, atom } => {
+                    TemporalIndeterminateReason::ConflictingValuation {
+                        position: position.index(),
+                        atom: names(source_formula_node_id(*atom))?,
+                    }
+                }
+                IndeterminateReason::IncompleteInput => {
+                    TemporalIndeterminateReason::IncompleteInput
+                }
+                IndeterminateReason::MissingHistory => TemporalIndeterminateReason::MissingHistory,
+                IndeterminateReason::StraddlesBound => TemporalIndeterminateReason::StraddlesBound,
+            },
+        },
+        WindowVerdict::Undefined(UndefinedEvaluation {
+            at,
+            cause: UndefinedCause::InsufficientData(data),
+        }) => {
+            let Some(atom) = evaluation.undefined_atom.map(source_formula_node_id) else {
+                return Ok(None);
+            };
+            names(atom)?;
+            TemporalVerdict::Undefined {
+                at: at.index(),
+                cause: TemporalUndefinedCause::InsufficientData {
+                    atom: atom.index(),
+                    count: data.count,
+                    min_count: data.min_count,
+                },
+            }
+        }
+        WindowVerdict::Undefined(_) => {
+            TemporalVerdict::SharedWindowUndefined(std::sync::Arc::clone(evaluation))
+        }
+        WindowVerdict::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete.clone()),
+        WindowVerdict::FamilyIncomplete(_) => {
+            TemporalVerdict::SharedWindowFamilyIncomplete(std::sync::Arc::clone(evaluation))
+        }
+        WindowVerdict::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
+            limit: "max_window_values",
+            value: reached.limit,
+            setting: reached.setting,
+        },
+        WindowVerdict::ActivationIncomplete { at } => {
+            let Some(guard) = guard else {
+                return Ok(None);
+            };
+            TemporalVerdict::ActivationIncomplete {
+                at: at.index(),
+                guard,
+            }
+        }
+    }))
+}
+
 /// The declared cover of a trace's stamps (FR-501 Inputs).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimestampedCover {
@@ -4519,8 +4715,169 @@ pub struct FiniteWindowReport {
     pub key: super::correction::EvidenceKey,
 }
 
+/// A finite-window report that retains a carried terminal instead of copying it.
+#[derive(Debug)]
+pub enum FiniteWindowReportView {
+    /// The report produced by an ordinary evaluation.
+    Owned(FiniteWindowReport),
+    /// The original carried evaluation and its resolved attribution.
+    Shared(SharedFiniteWindowReport),
+}
+
+/// Attribution beside the original retained finite-window evaluation.
+#[derive(Debug)]
+pub struct SharedFiniteWindowReport {
+    /// The original support, premises, identity and terminal cause.
+    pub evaluation: std::sync::Arc<fsl_eval::temporal::WindowEvaluation>,
+    /// Names already resolved for this report, indexed by producer formula id.
+    pub atom_names: BTreeMap<fsl_semantics::check::FormulaNodeId, String>,
+    /// Source regions already resolved for the named atoms.
+    pub atom_regions: BTreeMap<
+        fsl_semantics::check::FormulaNodeId,
+        fsl_foundation::source::provenance::SourceRegion,
+    >,
+    /// Region of the atom named by an indeterminate verdict.
+    pub named_atom_region: Option<fsl_foundation::source::provenance::SourceRegion>,
+    /// Observations excluded by the selected late-data cutoff.
+    pub late: Option<Vec<LateEntry>>,
+    /// Late observations admitted by a superseding repair.
+    pub admitted_late: Vec<AdmittedLate>,
+    /// Admission names that match no late observation.
+    pub unmatched_admissions: Vec<String>,
+    /// This report's correction-chain record, when settled.
+    pub correction: Option<super::correction::CorrectionRecord>,
+    /// The obligation instance whose evidence this report retains.
+    pub key: super::correction::EvidenceKey,
+}
+
+impl FiniteWindowReportView {
+    /// The retained cutoff entries without copying their identities.
+    pub fn late(&self) -> Option<&[LateEntry]> {
+        match self {
+            Self::Owned(report) => report.late.as_deref(),
+            Self::Shared(report) => report.late.as_deref(),
+        }
+    }
+
+    /// The retained repair admissions without copying their identities.
+    pub fn admitted_late(&self) -> &[AdmittedLate] {
+        match self {
+            Self::Owned(report) => &report.admitted_late,
+            Self::Shared(report) => &report.admitted_late,
+        }
+    }
+
+    /// What the original verdict rests on.
+    pub fn basis(&self) -> SettlementBasis {
+        match self {
+            Self::Owned(report) => report.basis,
+            Self::Shared(report) => window_basis(report.evaluation.basis),
+        }
+    }
+
+    /// The original content identity, borrowed without materialization.
+    pub fn identity(&self) -> &str {
+        match self {
+            Self::Owned(report) => &report.identity,
+            Self::Shared(report) => &report.evaluation.identity.0,
+        }
+    }
+
+    /// Source regions of the checked atoms named by this report.
+    pub fn atom_regions(
+        &self,
+    ) -> &BTreeMap<
+        fsl_semantics::check::FormulaNodeId,
+        fsl_foundation::source::provenance::SourceRegion,
+    > {
+        match self {
+            Self::Owned(report) => &report.atom_regions,
+            Self::Shared(report) => &report.atom_regions,
+        }
+    }
+
+    /// The obligation instance of this report.
+    pub fn key(&self) -> &super::correction::EvidenceKey {
+        match self {
+            Self::Owned(report) => &report.key,
+            Self::Shared(report) => &report.key,
+        }
+    }
+
+    /// The names that do not identify a late observation.
+    pub fn unmatched_admissions(&self) -> &[String] {
+        match self {
+            Self::Owned(report) => &report.unmatched_admissions,
+            Self::Shared(report) => &report.unmatched_admissions,
+        }
+    }
+
+    /// The retained correction-chain record.
+    pub fn correction(&self) -> Option<&super::correction::CorrectionRecord> {
+        match self {
+            Self::Owned(report) => report.correction.as_ref(),
+            Self::Shared(report) => report.correction.as_ref(),
+        }
+    }
+
+    /// The correction-chain slot owned by this report's attribution.
+    pub fn correction_mut(&mut self) -> &mut Option<super::correction::CorrectionRecord> {
+        match self {
+            Self::Owned(report) => &mut report.correction,
+            Self::Shared(report) => &mut report.correction,
+        }
+    }
+
+    /// The original assessment-execution disposition.
+    pub fn assessment(&self) -> FiniteWindowAssessment {
+        match self {
+            Self::Owned(report) => report.premises.assessment,
+            Self::Shared(report) => match report.evaluation.premises.assessment {
+                fsl_eval::temporal::Assessment::Completed => FiniteWindowAssessment::Completed,
+                fsl_eval::temporal::Assessment::Failed => FiniteWindowAssessment::Failed,
+            },
+        }
+    }
+
+    /// The late-data cutoff rows owned by this report's attribution.
+    pub fn late_mut(&mut self) -> &mut Option<Vec<LateEntry>> {
+        match self {
+            Self::Owned(report) => &mut report.late,
+            Self::Shared(report) => &mut report.late,
+        }
+    }
+
+    /// The admitted late-data rows owned by this report's attribution.
+    pub fn admitted_late_mut(&mut self) -> &mut Vec<AdmittedLate> {
+        match self {
+            Self::Owned(report) => &mut report.admitted_late,
+            Self::Shared(report) => &mut report.admitted_late,
+        }
+    }
+
+    /// The unmatched admission names owned by this report's attribution.
+    pub fn unmatched_admissions_mut(&mut self) -> &mut Vec<String> {
+        match self {
+            Self::Owned(report) => &mut report.unmatched_admissions,
+            Self::Shared(report) => &mut report.unmatched_admissions,
+        }
+    }
+}
+
+fn window_basis(basis: fsl_eval::temporal::Basis) -> SettlementBasis {
+    match basis {
+        fsl_eval::temporal::Basis::ClosedScope => SettlementBasis::ClosedScope,
+        fsl_eval::temporal::Basis::DecisiveWitness => SettlementBasis::DecisiveWitness,
+        fsl_eval::temporal::Basis::DecisiveCounterexample => {
+            SettlementBasis::DecisiveCounterexample
+        }
+        fsl_eval::temporal::Basis::Unsettled => SettlementBasis::Unsettled,
+        fsl_eval::temporal::Basis::Unavailable => SettlementBasis::Unavailable,
+    }
+}
+
 /// The spine's own form of the evaluator's outcome (FR-100-AC-8).
-/// The spine's own form of the evaluator's outcome (FR-100-AC-8).
+#[implements("FR-100-AC-8", "FSpec-FR-331-AC-87")]
 pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
     match outcome {
         TemporalOutcome::Holds => TemporalVerdict::Holds,
@@ -4555,11 +4912,24 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
         TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
+        TemporalOutcome::FamilyIncompleteShared(cause) => {
+            TemporalVerdict::SharedFamilyIncomplete(cause)
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
             setting: reached.setting,
         },
+    }
+}
+
+#[implements("FR-100-AC-8")]
+fn verdict_view(outcome: TemporalOutcomeView) -> TemporalVerdict {
+    match outcome {
+        TemporalOutcomeView::Owned(outcome) => verdict(outcome),
+        TemporalOutcomeView::FamilyIncomplete(cause) => {
+            TemporalVerdict::SharedFamilyIncomplete(cause)
+        }
     }
 }
 

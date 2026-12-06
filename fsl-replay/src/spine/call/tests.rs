@@ -1967,27 +1967,36 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
         SpineLimits::default(),
     )
     .unwrap();
-    let mut meter = filament_exact::Meter::new(crate::test_support::scalar_limits());
     let outcome = convert_outcome(
         evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
             Box::new(ProjectedIncomplete),
         ))),
         compiled.package.graph(),
         &[],
-        &mut meter,
     )
     .expect("funded projection maps to a semantic family incomplete");
-    let CallOutcome::FamilyIncomplete(snapshot) = outcome else {
+    let CallOutcome::FamilyIncomplete(mut snapshot) = outcome else {
         panic!("expected semantic family incomplete, got {outcome:?}");
     };
-    assert_eq!(
+    assert!(matches!(
         snapshot.fields,
-        Some(BTreeMap::from([("member".to_owned(), "sender".to_owned())]))
+        fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+    ));
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
     );
-    assert!(meter.consumed(filament_exact::LimitKind::ProjectionBytes) > 0);
+    snapshot
+        .project_fields(&mut |request| owner.admit_value_funding(request))
+        .expect("the retained source projects through the supplied output owner");
+    let fields = snapshot.projected_fields().unwrap().unwrap();
+    assert_eq!(fields.iter().collect::<Vec<_>>(), [("member", "sender")]);
+    assert!(owner.output_bytes() > 0);
 }
 
-/// FSpec FR-461: a denied projection is returned as the original typed meter incomplete.
+/// FSpec FR-461: retained source projection preserves the output owner's typed denial.
 #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
 #[test]
 fn convert_outcome_returns_typed_projection_exhaustion() {
@@ -2000,31 +2009,58 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
         SpineLimits::default(),
     )
     .unwrap();
-    let mut limits = crate::test_support::scalar_limits();
-    limits.projection_bytes = 0;
-    let mut meter = filament_exact::Meter::new(limits);
     let outcome = convert_outcome(
         evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
             Box::new(ProjectedIncomplete),
         ))),
         compiled.package.graph(),
         &[],
-        &mut meter,
     )
     .expect("projection exhaustion stays an incomplete result");
-    let CallOutcome::Incomplete(incomplete) = outcome else {
-        panic!("expected typed incomplete, got {outcome:?}");
+    let CallOutcome::FamilyIncomplete(mut snapshot) = outcome else {
+        panic!("conversion retains the original family source");
     };
-    assert_eq!(
-        incomplete.record.limit_kind,
-        filament_exact::LimitKind::ProjectionBytes
+    assert!(matches!(
+        snapshot.fields,
+        fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+    ));
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 0,
+        },
     );
-    assert_eq!(incomplete.record.limit, 0);
-    assert!(incomplete.record.next_charge > filament_exact::Integer::zero());
+    let mut original_denial = None;
+    let projection = snapshot.project_fields(&mut |request| {
+        owner.admit_value_funding(request).inspect_err(|failure| {
+            original_denial = Some(*failure);
+        })
+    });
+    let original_denial = original_denial.expect("the actual request owner denied projection");
     assert_eq!(
-        meter.consumed(filament_exact::LimitKind::ProjectionBytes),
-        0
+        projection,
+        Err(
+            fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
+                filament_exact::ValueFundingError::Policy(original_denial)
+            )
+        )
     );
+    let fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+        limit,
+        consumed,
+        requested,
+    } = original_denial
+    else {
+        panic!("the output byte limit is the denied resource");
+    };
+    assert_eq!(limit, 0);
+    assert_eq!(consumed, 0);
+    assert!(requested > 0);
+    assert_eq!(owner.output_bytes(), 0);
+    assert!(matches!(
+        snapshot.fields,
+        fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
+    ));
 }
 
 /// FR-100-AC-9 (TC-452 step 4): the outcome mapping converts every S6a
@@ -2051,14 +2087,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     )
     .unwrap()];
 
-    let convert = |outcome: FamilyOutcome<Value>| {
-        convert_outcome(
-            evaluation(outcome),
-            graph,
-            &sources,
-            &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
-        )
-    };
+    let convert =
+        |outcome: FamilyOutcome<Value>| convert_outcome(evaluation(outcome), graph, &sources);
 
     // Completed: each value kind.
     for (value, expected) in [
@@ -2692,13 +2722,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             Some(&sum_node),
             "{elements:?}: located at the sum node"
         );
-        let outcome = convert_outcome(
-            evaluation,
-            package.graph(),
-            &[],
-            &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
-        )
-        .unwrap();
+        let outcome = convert_outcome(evaluation, package.graph(), &[]).unwrap();
         assert_eq!(outcome.category().exit_code(), 10, "{elements:?}");
         match outcome {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, "sum-out-of-domain"),
@@ -2706,13 +2730,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         }
     }
 
-    let completed = convert_outcome(
-        evaluate(q(vec![4])),
-        package.graph(),
-        &[],
-        &mut filament_exact::Meter::new(crate::test_support::scalar_limits()),
-    )
-    .unwrap();
+    let completed = convert_outcome(evaluate(q(vec![4])), package.graph(), &[]).unwrap();
     assert_eq!(completed.category().exit_code(), 0);
     match completed {
         CallOutcome::Completed(CallValue::Integer(value)) => assert_eq!(value.to_string(), "4"),

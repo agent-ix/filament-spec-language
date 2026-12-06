@@ -2334,7 +2334,7 @@ fn the_open_scope_reading_and_the_lower_boundary_reach_the_state() {
     let decided = advance.decided.expect("decided");
     assert_eq!(decided.category(), Category::Success);
     assert_eq!(
-        decided.finite_window.as_ref().map(|window| window.basis),
+        decided.finite_window.as_ref().map(|window| window.basis()),
         Some(fsl_replay::SettlementBasis::DecisiveWitness)
     );
 
@@ -2373,7 +2373,7 @@ fn the_open_scope_reading_and_the_lower_boundary_reach_the_state() {
             .report
             .finite_window
             .as_ref()
-            .map(|window| window.basis),
+            .map(|window| window.basis()),
         Some(fsl_replay::SettlementBasis::DecisiveCounterexample)
     );
     assert_eq!(
@@ -2951,8 +2951,8 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             limited.report.disposition
         );
         assert_ne!(
-            full.report.finite_window.as_ref().unwrap().identity,
-            limited.report.finite_window.as_ref().unwrap().identity,
+            full.report.finite_window.as_ref().unwrap().identity(),
+            limited.report.finite_window.as_ref().unwrap().identity(),
             "{clock}: the changed ceiling keeps its own result identity"
         );
         let trace = if kind == ClauseTraceKind::Timestamped {

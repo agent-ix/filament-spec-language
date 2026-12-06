@@ -33,17 +33,28 @@ fn ratio(a: i64, b: i64) -> Rational {
 }
 fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
     let engines = Engines::fsl().unwrap();
+    let analysis_request = world.request(claim, ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            world.request(claim, ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        &(record.terminal().unwrap().value()),
+        TerminalValue::Refuted
+    ));
     assert!(record.exact_probabilistic.is_none());
     record
         .probabilistic_counterexample
@@ -90,16 +101,25 @@ fn real_link_refutations_replay_target_hits_and_terminal_nonreach() {
 fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
     let world = World::new(&prob_world::link(CLAIMS));
     let engines = Engines::fsl().unwrap();
+    let analysis_request = world.request("TooMuch", ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &engines,
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            world.request("TooMuch", ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
-    let (terminals, counterexamples) = fsl_analyze::analyze::split_records(records, &world.package);
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
+    let (mut terminals, counterexamples) =
+        fsl_analyze::analyze::split_records(records, &world.package);
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -150,8 +170,12 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
             entry["choice"]["operation"].as_str(),
             Some("ix://test/link/Msg/send_a" | "ix://test/link/Msg/send_b")
         )));
-    let document = fsl_analyze::analyze::analyze_document(&terminals, &counterexamples)
-        .expect("the refuted item carries its counterexample");
+    let document = fsl_analyze::analyze::analyze_document(
+        &mut terminals,
+        &counterexamples,
+        &mut output_admission,
+    )
+    .expect("the refuted item carries its counterexample");
     let written = serde_json::to_value(&document).expect("serializes");
     assert_eq!(written["items"][0]["counterexample"], *wire);
     // Replay reproduces the spelled evidence's path set.
@@ -412,20 +436,28 @@ fn witness_limits_and_final_acceptance_cancellation_never_yield_tokens() {
         let cancel = Cancel::new();
         cancel.cancel(cause);
         let engines = Engines::fsl().unwrap();
+        let analysis_request = world.request("TooMuch", ModelCheckLimits::default());
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &engines,
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                world.request("TooMuch", ModelCheckLimits::default()),
+                analysis_request,
             )],
             &cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
-        );
+        assert!(matches!(
+            &(record.terminal().unwrap().value()),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
+        ));
         assert!(record.probabilistic_counterexample.is_none());
     }
 }
@@ -572,9 +604,13 @@ fn replay_parity_and_refusal_settle_inconclusive_without_evidence() {
     let world = World::new(&prob_world::link(CLAIMS));
     let engines = Engines::fsl().unwrap();
     for duplicate in [true, false] {
+        let analysis_request = world.request("TooMuch", ModelCheckLimits::default());
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
         let item = exact_probabilistic_item_witness_tampered(
             RequestIndex::new(0),
-            world.request("TooMuch", ModelCheckLimits::default()),
+            analysis_request,
             move |witness| {
                 if duplicate {
                     witness.paths.push(witness.paths[0].clone());
@@ -588,12 +624,16 @@ fn replay_parity_and_refusal_settle_inconclusive_without_evidence() {
                 }
             },
         );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0);
         if duplicate {
             assert!(matches!(
@@ -610,10 +650,11 @@ fn replay_parity_and_refusal_settle_inconclusive_without_evidence() {
         }
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());
-        let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(
+        let outcome = fsl_replay::OutcomeItem::wire_from_terminal_using(
             record.terminal().unwrap(),
-        ))
-        .unwrap();
+            &mut output_admission,
+        )
+        .expect("the same request owner admits the retained terminal wire");
         assert!(outcome.get("measured").is_none(), "{outcome}");
     }
 }
@@ -713,23 +754,31 @@ fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
     let world = World::new(&prob_world::link(CLAIMS));
     let engines = Engines::fsl().unwrap();
     let run = |cancel: &Cancel| {
+        let analysis_request = world.request("TooMuch", ModelCheckLimits::default());
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                world.request("TooMuch", ModelCheckLimits::default()),
+                analysis_request,
             )],
             cancel,
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     };
     let live = Cancel::new();
     let _count = live.count_charges();
-    assert_eq!(
-        run(&live).terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        &(run(&live).terminal().unwrap().value()),
+        TerminalValue::Refuted
+    ));
     let final_poll = live.charges();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let slot = Arc::new(OnceLock::<Cancel>::new());
@@ -743,10 +792,10 @@ fn cancellation_at_the_en5_replay_acceptance_boundary_has_no_evidence() {
         });
         slot.set(cancel.clone()).unwrap();
         let record = run(&cancel);
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
-        );
+        assert!(matches!(
+            &(record.terminal().unwrap().value()),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
+        ));
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());
         assert_eq!(seen.load(Ordering::Relaxed), final_poll);
@@ -780,21 +829,32 @@ fn merged_draws_expand_into_actual_vectors_with_a_witness_storage_limit() {
     let engines = Engines::fsl().unwrap();
     let mut request = world.request("TooMuch", ModelCheckLimits::default());
     request.limits.max_witness_paths = 1;
+    let analysis_request = request;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
-        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+        )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record.terminal().unwrap().value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+    assert!(matches!(
+        &(record.terminal().unwrap().value()),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
             value: 1,
             required: None,
         })
-    );
+    ));
     assert!(record.probabilistic_counterexample.is_none());
 }
 
@@ -835,24 +895,35 @@ fn fix_round_producer_path_exhaustion_settles_incomplete_without_evidence() {
     let engines = Engines::fsl().unwrap();
     let mut request = world.request("TooMuch", ModelCheckLimits::default());
     request.limits.max_witness_paths = 0;
+    let analysis_request = request;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
-        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+        )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record
+    assert!(matches!(
+        &(record
             .terminal()
             .expect("producer exhaustion must settle an incomplete terminal record")
-            .value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            .value()),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
             value: 0,
             required: None,
         })
-    );
+    ));
     assert!(record.probabilistic_counterexample.is_none());
     assert!(record.exact_probabilistic.is_none());
 }
@@ -1028,20 +1099,28 @@ fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
         }),
     };
     let world = World::new(&model);
+    let analysis_request = world.request("FairMaximum", ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the exact engine is admitted"),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            world.request("FairMaximum", ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
-        record.terminal().expect("the fair maximum settles").value(),
-        &TerminalValue::Refuted
-    );
+    assert!(matches!(
+        &(record.terminal().expect("the fair maximum settles").value()),
+        TerminalValue::Refuted
+    ));
     let token = record
         .probabilistic_counterexample
         .as_ref()
@@ -1174,19 +1253,27 @@ fn an_unfair_witness_settles_inconclusive_replay_parity() {
         Ok(ProbabilityWitnessReplay::Parity)
     ));
     let engines = Engines::fsl().unwrap();
+    let analysis_request = world.request("TooMuchFair", ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item_witness_tampered(
         RequestIndex::new(0),
-        world.request("TooMuchFair", ModelCheckLimits::default()),
+        analysis_request,
         |witness| {
             witness.scheduler.remove(0);
         },
     );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     assert!(matches!(
         record.terminal().unwrap().value(),
@@ -1321,15 +1408,23 @@ fn source_object_wire(profile: &str, measure: &str) -> serde_json::Value {
          under every scheduler on origin\n{{ {measure} }}\n"
     )));
     world.add_source_object("lamps", "Lamp", "l", &json!({"lit": {"boolean": false}}));
+    let analysis_request = world.request("Seen", ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            world.request("Seen", ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     record
         .probabilistic_counterexample
@@ -1388,15 +1483,23 @@ fn a_source_enum_draw_is_spelled_in_an_undefined_counterexample() {
          { probability >= 0.5 [ always[0,1] holds(c.v = 0) ] }\n",
     ));
     world.add_source_object("lamps", "Lamp", "l", &json!({"lit": {"boolean": false}}));
+    let analysis_request = world.request("Seen", ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            world.request("Seen", ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     let wire = record
         .probabilistic_counterexample

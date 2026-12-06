@@ -57,10 +57,11 @@ fn a_seeded_counterexample_shrinks_to_the_shortest_failing_prefix() {
             violates_small(&shrunk),
             "shrinking preserves the same claim failure"
         );
-        assert!(fsl_eval::simulation::replay(
+        assert!(fsl_eval::simulation::replay_with(
             &system,
             &shrunk.trace,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            |actual, recorded| system.findings_equal(actual, recorded),
         )
         .is_ok());
         let shorter =

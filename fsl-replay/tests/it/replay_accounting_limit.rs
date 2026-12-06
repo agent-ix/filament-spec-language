@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use filament_exact::ScalarLimits;
 use filament_semantic_value::catalog::Category;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::spine::SpineStage;
 use fsl_replay::{
@@ -135,13 +136,11 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
         .expect("the request is admitted");
     assert!(result.pre_call_limit().is_none());
     assert_eq!(result.category(), Category::Incomplete);
-    assert_eq!(
-        result.disagreement(),
-        Some(&DisagreementCause::NoValue {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Incomplete),
-        })
-    );
+    let Some(DisagreementCause::NoValue { proved, replayed }) = result.disagreement() else {
+        panic!("accounting exhaustion preserves its no-value disagreement");
+    };
+    assert_eq!(*proved, Verdict::from_category(Category::Violation));
+    assert_eq!(*replayed, Verdict::from_category(Category::Incomplete));
     let fsl_replay::ReplayResult::Input(input) = &result else {
         panic!("accounting exhaustion returns an input arm, got {result:?}");
     };
@@ -155,12 +154,15 @@ fn accounting_work_limit_stops_execution_and_s3_limit_stays_a_stage_refusal() {
         limit.charge_point,
         filament_exact::ChargePoint::OrderingOperands
     );
-    let written: serde_json::Value = serde_json::from_str(
-        &result
-            .to_function_json()
-            .expect("the incomplete result serializes"),
-    )
-    .expect("the result is JSON");
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000,
+        output_bytes: 16_384,
+    });
+    let json = result
+        .to_function_json(Some(&mut output_owner))
+        .expect("the incomplete result serializes under its output owner");
+    assert!(output_owner.output_bytes() > 0);
+    let written: serde_json::Value = serde_json::from_str(&json).expect("the result is JSON");
     assert_eq!(written["arm"], "input");
     assert_eq!(written["category"], "incomplete");
     assert_eq!(written["value"], serde_json::Value::Null);

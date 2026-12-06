@@ -142,6 +142,7 @@ pub(super) fn delays_of(
 
 /// The position the claim is read from: a later one for `on each`, and for an
 /// elapsed measure whose `from` is false at some initial state.
+#[implements("FR-921-AC-5")]
 fn position_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -172,7 +173,10 @@ fn position_of(
                 cancel,
             )
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-        if readings.contains(&PredicateReading::False) {
+        if readings
+            .iter()
+            .any(|reading| matches!(reading, PredicateReading::False))
+        {
             return Ok(ReadFrom::Later);
         }
     }

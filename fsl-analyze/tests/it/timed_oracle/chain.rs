@@ -289,10 +289,10 @@ fn each_alteration_of_a_sound_chain_is_refused_by_its_cause() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     // The control: the unaltered chain replays and refutes.
     let sound = chain_of(&world, &ratio(49, 25), ratio(98, 25));
-    assert_eq!(
+    assert!(matches!(
         verdict(&world, ProbabilityObjective::Maximum, sound.clone()),
-        Ok(ratio(98, 25))
-    );
+        Ok(actual) if actual == ratio(98, 25)
+    ));
     for (name, alter, cause) in alterations() {
         let mut chain = sound.clone();
         alter(&mut chain);
@@ -311,10 +311,10 @@ fn each_alteration_of_a_sound_chain_is_refused_by_its_cause() {
 fn a_policy_beside_a_chain_is_refused_as_extra_evidence() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
-    assert_eq!(
+    assert!(matches!(
         verdict_edited(&world, ProbabilityObjective::Maximum, chain.clone(), |_| {}),
-        Ok(ratio(98, 25))
-    );
+        Ok(actual) if actual == ratio(98, 25)
+    ));
     // Failure rows cannot be written without an event, and an event is its
     // own `ObjectiveMismatch`, so the policy is the reachable extra evidence.
     let with_policy = verdict_edited(&world, ProbabilityObjective::Maximum, chain, |document| {
@@ -392,7 +392,7 @@ fn a_foreign_claim_list_is_refused_by_both_chain_entries() {
     let (identity, bytes) = chain_document(&world, ProbabilityObjective::Maximum, chain, |_| {});
     let claims = foreign.package.graph().probabilistic_model().claims();
     let checker = world.checker();
-    assert_eq!(
+    assert!(matches!(
         checker.check_timed_chain_refutation(
             claims,
             &identity,
@@ -402,7 +402,7 @@ fn a_foreign_claim_list_is_refused_by_both_chain_entries() {
             None,
         ),
         Err(ProbabilityDocumentError::IdentityMismatch)
-    );
+    ));
     assert!(matches!(
         checker.reproduce_timed_chain_refutation(
             claims,
@@ -727,18 +727,28 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
         limits,
     };
     let engines = Engines::fsl().expect("the linked engines are admitted");
+    let analysis_request = request;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
-        vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+        )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
-    record
-        .terminal()
-        .expect("a terminal record")
-        .value()
-        .clone()
+    match record.settlement {
+        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
+        other => panic!("a terminal record: {other:?}"),
+    }
 }
 
 /// The typed outcome of a refuting-chain search that the work limit stopped.
@@ -759,7 +769,14 @@ fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
         max_iterations: 100,
         ..Default::default()
     };
-    assert_eq!(settled_under("<= 3.9 ms", limits), iteration_limit(100));
+    assert!(matches!(
+        settled_under("<= 3.9 ms", limits),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxIterations,
+            value: 100,
+            required: None
+        })
+    ));
 }
 
 /// A claim whose largest constant is a million milliseconds has a delay list
@@ -773,10 +790,14 @@ fn row_h4_retry_loop_a_huge_horizon_stops_at_the_work_limit() {
         max_iterations: 1000,
         ..Default::default()
     };
-    assert_eq!(
+    assert!(matches!(
         settled_under(">= 1000000 ms", limits),
-        iteration_limit(1000)
-    );
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxIterations,
+            value: 1000,
+            required: None
+        })
+    ));
 }
 
 /// A horizon past `i64` (the grid would run `0..=i64::MAX`) stops at the
@@ -788,10 +809,14 @@ fn row_h4_retry_loop_an_overflowing_horizon_stops_at_the_work_limit() {
         max_iterations: 1000,
         ..Default::default()
     };
-    assert_eq!(
+    assert!(matches!(
         settled_under(">= 9223372036854775807 ms", limits),
-        iteration_limit(1000)
-    );
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxIterations,
+            value: 1000,
+            required: None
+        })
+    ));
 }
 
 /// The boundary phase offers delays within `1/M` of a whole unit and the

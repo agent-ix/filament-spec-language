@@ -13,7 +13,7 @@ use crate::{
 use super::{refinement_step_rows, RefinementQueryRequest};
 
 /// Why CG's run-record handoff produced no refinement certificate.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RefinementHandoffRefusal {
     /// Unknown tag, truncated or nonrepresentable field, or trailing bytes.
@@ -317,10 +317,10 @@ mod tests {
                 proof: None,
             }),
         ] {
-            assert_eq!(
+            assert!(matches!(
                 assemble_parts(&[part], &budget),
                 Err(RefinementHandoffRefusal::Shape)
-            );
+            ));
         }
     }
     #[trace("TC-1275", "FR-492-AC-11")]
@@ -347,20 +347,20 @@ mod tests {
         // the complete base has been assembled, without exposing any prefix.
         for successful_reservations in [0, 1, 3] {
             FAIL_RESERVATION_AFTER.with(|pending| pending.set(Some(successful_reservations)));
-            assert_eq!(
+            assert!(matches!(
                 assemble_parts(&parts, &budget),
                 Err(RefinementHandoffRefusal::Stopped(
                     IncompleteCause::ResourceExhausted
                 ))
-            );
+            ));
             assert_eq!(
                 FAIL_RESERVATION_AFTER.with(std::cell::Cell::get),
                 None,
                 "the real reservation path consumed its one-shot fault"
             );
             assert_eq!(
-                assemble_parts(&parts, &budget),
-                Ok(expected.clone()),
+                assemble_parts(&parts, &budget).unwrap(),
+                expected,
                 "the next assembly must preserve every original byte"
             );
         }

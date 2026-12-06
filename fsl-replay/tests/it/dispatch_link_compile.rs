@@ -1677,12 +1677,9 @@ fn a_synthesized_owners_application_item_is_not_replayable() {
             fsl_replay::PluginReplayRefusal::NotReplayable { key: key.clone() }
         );
         let settled = refusal.record(fsl_replay::RequestIndex::new(0), plugin.clone());
-        assert_eq!(
-            settled.value(),
-            &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
+        assert!(matches!((settled.value()).native_value(), fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
                 Code::UnknownRequiredFeature
-            ))
-        );
+            ))));
     }
     // The unit's own function is replayable.
     for (key, _) in inc {

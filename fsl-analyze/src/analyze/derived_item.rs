@@ -168,7 +168,9 @@ pub fn deadlock_model_item<'a>(
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
     let replay: Box<CounterexampleReplayFn<'a>> = Box::new(
-        move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
+        move |payload: &TemporalCounterexample,
+              cancel: &filament_exact::Cancel,
+              output_owner: &mut fsl_foundation::budget::OutputAdmission| {
             replay_derived(
                 &ReplayInputs {
                     cancel,
@@ -185,6 +187,7 @@ pub fn deadlock_model_item<'a>(
                 },
                 &claim,
                 payload,
+                output_owner,
             )
         },
     );
@@ -204,6 +207,7 @@ fn replay_derived(
     inputs: &ReplayInputs<'_, '_>,
     claim: &OccurrenceKey,
     payload: &TemporalCounterexample,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
     super::clause_item::poll_replay_cancel(inputs.cancel)?;
     let emission = crate::provider::emit_selected(
@@ -225,6 +229,7 @@ fn replay_derived(
         },
         claim,
         payload,
+        output_owner,
     )?;
     fsl_replay::replay_model_subject(
         wire,
@@ -363,8 +368,10 @@ impl<'a> PackageDeadlockSubject<'a> {
             certificate,
             engines: self.limits.engines,
             replay: Box::new(
-                move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
-                    self.replay(payload, cancel)
+                move |payload: &TemporalCounterexample,
+                      cancel: &filament_exact::Cancel,
+                      output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+                    self.replay(payload, cancel, output_owner)
                 },
             ),
         }
@@ -413,6 +420,7 @@ impl<'a> PackageDeadlockSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
         cancel: &filament_exact::Cancel,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
         super::clause_item::poll_replay_cancel(cancel)?;
         let package = super::clause_item::read_package(self.package_bytes, &self.limits)?;
@@ -428,6 +436,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             },
             &self.claim,
             payload,
+            output_owner,
         )?;
         fsl_replay::replay_model_subject_from_package(
             wire,

@@ -1489,7 +1489,7 @@ impl Shared<'_, '_, '_> {
                 }
                 // As EN-5 returns it (FR-196 `PredicateRefused`).
                 PredicateReading::Refused(outcome) => {
-                    return Err(SampleHalt::PredicateRefused(outcome));
+                    return Err(SampleHalt::PredicateShared(outcome));
                 }
             }
         }
@@ -2186,7 +2186,7 @@ impl ModelWalk<'_, '_, '_> {
             )
             .map_err(|_| broken())?;
         let key = (walk.binding, discrete.0.to_vec());
-        let readings = match truths.get(&key) {
+        let mut readings = match truths.get(&key) {
             Some(known) => known.clone(),
             None => {
                 let over = bindings
@@ -2228,7 +2228,7 @@ impl ModelWalk<'_, '_, '_> {
                 let PredicateReading::Refused(outcome) = readings.remove(0) else {
                     unreachable!("the first reading was refused")
                 };
-                return Err(SampleHalt::PredicateRefused(outcome).into());
+                return Err(SampleHalt::PredicateShared(outcome).into());
             }
         };
         if let Some(cause) = cancel.cause() {
@@ -2481,6 +2481,9 @@ impl From<SampleHalt> for WitnessReadStop {
             SampleHalt::FamilyIncomplete(cause) => {
                 return Self::FamilyIncomplete(cause);
             }
+            SampleHalt::FamilyIncompleteShared(cause) => {
+                return Self::FamilyIncompleteShared(cause)
+            }
             SampleHalt::GeneratorMismatch { supplied } => {
                 SampleStop::GeneratorMismatch { supplied }
             }
@@ -2490,6 +2493,9 @@ impl From<SampleHalt> for WitnessReadStop {
             }
             SampleHalt::PredicateRefused(outcome) => {
                 return Self::PredicateRefused(Box::new(outcome));
+            }
+            SampleHalt::PredicateShared(outcome) => {
+                return Self::PredicateShared(outcome);
             }
             SampleHalt::NotStochastic { .. }
             | SampleHalt::NotStochasticIdleTail { .. }

@@ -208,7 +208,7 @@ fn enumerate_controlled(
             PredicateReading::True => Ok(true),
             PredicateReading::False => Ok(false),
             PredicateReading::Refused(outcome) => {
-                failure(crate::ExactProbBuildIssue::Predicate(outcome));
+                failure(crate::ExactProbBuildIssue::PredicateShared(outcome));
                 Err(ExactProbabilityGraphError::ExpansionRefused.into())
             }
             PredicateReading::Undefined { cause, .. } => {

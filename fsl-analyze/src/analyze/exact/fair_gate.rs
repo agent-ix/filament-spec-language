@@ -34,9 +34,7 @@ pub(super) fn admit(
     let claim = request.claim;
     let premise = || {
         Box::new(settled(
-            &ExactProbBuildIssue::RegionNotBuilt(
-                fsl_eval::simulation::model::RegionCause::Fairness,
-            ),
+            ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness),
             subject,
         ))
     };
@@ -123,7 +121,7 @@ pub(super) fn admit(
                 Some(PredicateReading::False) => false,
                 Some(PredicateReading::Refused(outcome)) => {
                     return Err(Box::new(build_refusal(
-                        ProductRefusal::PredicateRefused(outcome.clone()),
+                        ProductRefusal::PredicateShared(outcome.clone()),
                         subject,
                     )))
                 }

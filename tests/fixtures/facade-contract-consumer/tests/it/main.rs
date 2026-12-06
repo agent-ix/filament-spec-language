@@ -395,7 +395,7 @@ function f using v(x: Integer): Integer pure { x }\n";
         );
         let result = fsl_replay::ClosedFormResult {
             originating_obligation: obligation.clone(),
-            outcome: outcome.clone(),
+            outcome,
         };
 
         let wrong_obligation = fsl_package::ObligationIdentity::new(
@@ -417,7 +417,7 @@ function f using v(x: Integer): Integer pure { x }\n";
 
         let wrong_result = fsl_replay::ClosedFormResult {
             originating_obligation: wrong_obligation.clone(),
-            outcome,
+            ..result
         };
         assert!(matches!(
             fsl_replay::check_closed_form(
@@ -430,6 +430,11 @@ function f using v(x: Integer): Integer pure { x }\n";
             ),
             Err(fsl_replay::CertificateRefusal::ObligationIdentityMismatch { .. }),
         ));
+
+        let result = fsl_replay::ClosedFormResult {
+            originating_obligation: obligation.clone(),
+            ..wrong_result
+        };
 
         assert!(matches!(
             fsl_replay::check_closed_form(

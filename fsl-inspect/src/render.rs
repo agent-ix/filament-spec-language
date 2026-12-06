@@ -1446,6 +1446,14 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
                 value: reached.value,
             }),
         },
+        fsl_replay::RunEnd::StoppedShared { cause, limit } => RunEndJson {
+            kind: "stopped",
+            cause: Some(cause.as_str()),
+            limit: limit.as_ref().map(|reached| ModelCheckLimitJson {
+                limit: reached.limit.as_str(),
+                value: reached.value,
+            }),
+        },
     };
     ModelCheckGraphJson {
         nodes: view
@@ -2016,7 +2024,7 @@ mod tests {
     fn proved_document() -> OutcomeDocument {
         use fsl_replay::{OutcomeItem, RequestIndex, TerminalRecord};
         let backend = || fsl_foundation::backend::BackendId::new("plugin");
-        let item = |record: TerminalRecord| OutcomeItem::from_terminal(&record);
+        let item = |mut record: TerminalRecord| OutcomeItem::from_terminal(&mut record);
         OutcomeDocument::new(fsl_replay::Operation::Prove, None, Category::Success).with_items(
             vec![
                 item(TerminalRecord::proved_by_provider(

@@ -294,14 +294,9 @@ fn weak_and_strong_stay_apart_and_strong_needs_an_infinite_trace() {
     let start = text
         .find(&constraint)
         .expect("the constraint is in the unit");
-    assert_eq!(
-        *cause,
-        TemporalCause::FairnessUnderBoundedProfile {
-            span: Span {
-                start,
-                end: start + constraint.len(),
-            }
-        }
+    assert!(
+        matches!(cause.as_ref(), TemporalCause::FairnessUnderBoundedProfile { span }
+        if *span == Span { start, end: start + constraint.len() })
     );
     assert_eq!(cause.code(), Code::UnsupportedConstruct);
     assert_eq!(cause.tag(), "expression-form");

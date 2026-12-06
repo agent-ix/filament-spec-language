@@ -1565,7 +1565,7 @@ type Retained<S> = RetainedGraph<
 >;
 
 /// What an expansion found, beside its successors.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 enum Finding<T> {
     /// A contract conjunction, or a protocol step's constraint, the
     /// subject's expansion evaluated undefined or refused.
@@ -3664,7 +3664,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         {
             *concretisation_stopped = true;
         }
-        if let Ending::Stopped(cause, limit) = &run.ending {
+        if let Ending::Stopped(..) = &run.ending {
             // A stopped binding can still settle its own canonical
             // finding, but cannot be used to rank or cap another binding.
             let mut canonical = live.is_some();
@@ -3706,7 +3706,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     };
                     Ok(hit_verdict(hit))
                 }
-                _ => Ok(stop_verdict(cause.clone(), *limit)),
+                _ => {
+                    let Ending::Stopped(cause, limit) = run.ending else {
+                        return Err(fault("a-stopped-binding-retains-its-ending"));
+                    };
+                    Ok(stop_verdict(cause, limit))
+                }
             };
         }
         let dead = self.dead_phase(&run, live.as_ref().map(|(depth, _)| *depth), totals)?;
@@ -3732,11 +3737,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             (None, None) => {}
         }
         let horizon = run.dead_cut
-            || run
-                .graph
-                .states()
-                .iter()
-                .any(|state| state.findings.contains(&Finding::HorizonCut));
+            || run.graph.states().iter().any(|state| {
+                state
+                    .findings
+                    .iter()
+                    .any(|finding| matches!(finding, Finding::HorizonCut))
+            });
         let mut reduced_refutation = None;
         let mut ignored_fairness_lasso = false;
         match self.second_phase(&run)? {
@@ -3816,12 +3822,26 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut instance_limited = StateKeySet::default();
         for state in run.graph.states() {
             for (finding, set) in [
-                (&Finding::BoundLimited, &mut limited),
-                (&Finding::MessagesBoundLimited, &mut message_limited),
-                (&Finding::ConstraintBoundary, &mut constrained),
-                (&Finding::InstanceBoundLimited, &mut instance_limited),
+                (&Finding::<Tr<S>>::BoundLimited, &mut limited),
+                (
+                    &Finding::<Tr<S>>::MessagesBoundLimited,
+                    &mut message_limited,
+                ),
+                (&Finding::<Tr<S>>::ConstraintBoundary, &mut constrained),
+                (
+                    &Finding::<Tr<S>>::InstanceBoundLimited,
+                    &mut instance_limited,
+                ),
             ] {
-                if state.findings.contains(finding) {
+                if state.findings.iter().any(|actual| {
+                    matches!(
+                        (actual, finding),
+                        (Finding::BoundLimited, Finding::BoundLimited)
+                            | (Finding::MessagesBoundLimited, Finding::MessagesBoundLimited)
+                            | (Finding::ConstraintBoundary, Finding::ConstraintBoundary)
+                            | (Finding::InstanceBoundLimited, Finding::InstanceBoundLimited)
+                    )
+                }) {
                     set.insert(state.reconstruction.model_key.clone());
                 }
             }
@@ -4061,7 +4081,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let automaton_states = widen(product.automaton.borrow().reached_states());
         totals.add::<S>(&exploration.graph, transitions, automaton_states);
         for state in exploration.graph.states() {
-            if state.findings.contains(&Finding::InstanceBoundLimited) {
+            if state
+                .findings
+                .iter()
+                .any(|finding| matches!(finding, Finding::InstanceBoundLimited))
+            {
                 totals
                     .instance_limited
                     .insert(state.reconstruction.model_key.clone());

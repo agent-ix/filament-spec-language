@@ -110,26 +110,35 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
     );
 
     let engines = Engines::fsl().expect("the linked engines are admitted");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let request = exact_probabilistic_item(
         RequestIndex::new(0),
         world.request("Likely", ModelCheckLimits::default()),
     );
-    let records = analyze_items(
-        &engines,
-        vec![request],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![request],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let [record] = records.as_slice() else {
         panic!("a subject with no initial state settles exactly one item: {records:?}");
     };
     let terminal = record
         .terminal()
         .expect("no initial state settles a terminal record, not a disposition");
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
-    );
+        fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
+    ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.counterexample().is_none());
 }
@@ -140,26 +149,35 @@ fn a_subject_with_no_initial_state_is_that_outcome_on_both_sides() {
 fn an_en5_item_over_no_instances_settles_no_instance_without_proof_or_counterexample() {
     let world = World::with_objects(&prob_world::link(CLAIM), &[]);
     let engines = Engines::fsl().expect("the linked engines are admitted");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(
         RequestIndex::new(0),
         world.request("Likely", ModelCheckLimits::default()),
     );
-    let records = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    );
+    let records = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    };
     let [record] = records.as_slice() else {
         panic!("the empty population must still settle exactly one item: {records:?}");
     };
     let terminal = record
         .terminal()
         .expect("an empty population settles a terminal record, not a disposition");
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
-    );
+        fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.counterexample().is_none());
 }
@@ -195,7 +213,10 @@ fn the_document_form_called_directly_returns_the_instancing_outcome() {
                 document_limits(),
                 &Cancel::new(),
             );
-            assert_eq!(checked, Ok(expected), "{body}");
+            assert!(
+                matches!(checked, Ok(actual) if actual == expected),
+                "{body}"
+            );
         }
     }
 }
@@ -212,16 +233,25 @@ fn an_unadmitted_form_over_no_initial_state_settles_no_initial_state() {
          { probability >= 0.95 [ always holds(true) ] }\n";
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let settle = |world: &World| {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             world.request("Likely", ModelCheckLimits::default()),
         );
-        let mut records = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
+        let mut records = {
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        };
         records.remove(0)
     };
     for body in [OVER, NO_OVER] {
@@ -236,11 +266,13 @@ fn an_unadmitted_form_over_no_initial_state_settles_no_initial_state() {
             "{body}: {admitted:?}"
         );
         let record = settle(&World::with_initials(&model, &[]));
-        assert_eq!(
-            record.terminal().map(|terminal| terminal.value()),
-            Some(&fsl_replay::TerminalValue::Inconclusive(
-                fsl_replay::InconclusiveCause::NoInitialState
-            )),
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(fsl_replay::TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::NoInitialState
+                ))
+            ),
             "{body}: {record:?}"
         );
     }

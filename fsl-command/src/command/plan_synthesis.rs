@@ -541,7 +541,7 @@ pub(super) fn run(
     };
     let document = plan_request::plan_outcome(
         header,
-        &result,
+        &mut result,
         rendered.as_ref(),
         Some(&mut fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
@@ -648,7 +648,7 @@ fn run_hybrid_plan(
             return Ok((plan_request::exit_code(result.status), outcome));
         }
         Err(ScheduleFailure::Cancelled(cause)) => {
-            let result = PlanResult {
+            let mut result = PlanResult {
                 status: PlanStatus::Incomplete,
                 plan: None,
                 objective: None,
@@ -659,8 +659,8 @@ fn run_hybrid_plan(
                 cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
                 negative_step: None,
             };
-            let outcome =
-                plan_request::plan_outcome(header, &result, None).map_err(plan_failure)?;
+            let outcome = plan_request::plan_outcome(header, &mut result, None, None)
+                .map_err(plan_failure)?;
             return Ok((plan_request::exit_code(result.status), outcome));
         }
         Err(ScheduleFailure::Unsupported) => {
@@ -905,22 +905,32 @@ fn source_failure(
     }
 }
 
-/// A plan search that could not produce a result: a replay that fails is a
-/// method failure (FSpec FR-650), everything else an invariant fault.
-#[implements("FR-262-AC-14")]
+/// Keep native allocation requests and locations; replay failures are method
+/// failures (FSpec FR-650), and other search failures remain invariant faults.
+#[implements("FR-262-AC-14", "FR-286-AC-43")]
 fn plan_failure(error: PlanSearchError) -> RunCause {
-    if let PlanSearchError::NativeEvaluation(
-        fsl_eval::simulation::model::ClauseOutcome::Allocation {
-            requested,
-            location,
-        },
-    ) = &error
-    {
-        return RunCause::NativeConstruction {
-            requested: *requested,
-            location: location.clone(),
-        };
-    }
+    let error = match error {
+        PlanSearchError::NativeEvaluation(
+            fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            },
+        ) => {
+            return RunCause::NativeConstruction {
+                requested,
+                location,
+            }
+        }
+        PlanSearchError::RetainedNativeEvaluation(original)
+            if matches!(
+                &*original,
+                fsl_eval::simulation::model::ClauseOutcome::Allocation { .. }
+            ) =>
+        {
+            return RunCause::NativeConstructionRetained(original);
+        }
+        other => other,
+    };
     if let PlanSearchError::RuleStopped(fsl_analyze::plan_search::RuleStop::NativeConstruction(
         stop,
     )) = &error
@@ -1149,6 +1159,194 @@ mod tests {
                 },
             ));
         }
+    }
+
+    #[test]
+    #[trace("FR-262-AC-14", "FR-286-AC-43")]
+    fn retained_native_plan_failure_preserves_allocation_denial() {
+        use std::sync::Arc;
+
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
+
+        let point = ExpressionLocation::at(ExpressionOwner::Expression, &[2, 1]);
+        let original = Arc::new(ClauseOutcome::Allocation {
+            requested: 8193,
+            location: Some(point.clone()),
+        });
+        let retained = SharedClauseOutcome::from_shared("goal".to_owned(), original);
+        let error = super::super::RunError {
+            cause: plan_failure(PlanSearchError::RetainedNativeEvaluation(retained)),
+            sources: crate::Sources::default(),
+        };
+        let RunCause::NativeConstructionRetained(retained) = &error.cause else {
+            panic!("retained allocation must keep its whole native owner: {error:?}");
+        };
+        let ClauseOutcome::Allocation {
+            requested,
+            location: Some(location),
+        } = &**retained
+        else {
+            panic!("the native owner must retain its original allocation payload");
+        };
+        assert_eq!(*requested, 8193);
+        assert_eq!(location, &point);
+        assert!(location.shares_chain_with(&point));
+        let document = serde_json::to_value(error.outcome_document(fsl_replay::Operation::Execute))
+            .expect("native error output");
+        assert_eq!(document["category"], "incomplete");
+        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
+        assert_eq!(document["diagnostics"][0]["details"]["requested"], "8193");
+        assert!(document["diagnostics"][0]["details"]
+            .get("location")
+            .is_some());
+        assert!(document["diagnostics"][0]["details"].get("bound").is_none());
+        assert!(document["diagnostics"][0]["details"]
+            .get("setting")
+            .is_none());
+    }
+
+    #[test]
+    #[trace("FR-262-AC-14", "FR-286-AC-43")]
+    fn retained_native_plan_failure_sufficient_control_keeps_nonallocation_errors() {
+        use std::sync::Arc;
+
+        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
+
+        let original = Arc::new(ClauseOutcome::NotBoolean);
+        let retained = SharedClauseOutcome::from_shared("goal".to_owned(), original);
+        assert!(matches!(
+            plan_failure(PlanSearchError::RetainedNativeEvaluation(retained)),
+            RunCause::SynthesisRequest {
+                code: Code::RuntimeInvariant,
+                cause: "search-failed",
+                ..
+            }
+        ));
+        let owned = PlanSearchError::NativeEvaluation(ClauseOutcome::NotBoolean);
+        assert!(matches!(
+            plan_failure(owned),
+            RunCause::SynthesisRequest {
+                code: Code::RuntimeInvariant,
+                cause: "search-failed",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    #[trace("FR-262-AC-14", "FR-286-AC-43")]
+    fn native_plan_allocations_preserve_owned_and_retained_location_storage() {
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
+        use std::sync::Arc;
+
+        for retained in [false, true] {
+            let location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);
+            let original_chain = location.chain_address();
+            let original = Arc::new(ClauseOutcome::Allocation {
+                requested: 4096,
+                location: Some(location),
+            });
+            let original_pointer = Arc::as_ptr(&original);
+            let cause = if retained {
+                let source =
+                    SharedClauseOutcome::from_shared("clause/pre".into(), Arc::clone(&original));
+                plan_failure(PlanSearchError::RetainedNativeEvaluation(source))
+            } else {
+                let location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);
+                let original_chain = location.chain_address();
+                let cause = plan_failure(PlanSearchError::NativeEvaluation(
+                    ClauseOutcome::Allocation {
+                        requested: 4096,
+                        location: Some(location),
+                    },
+                ));
+                let RunCause::NativeConstruction {
+                    requested: 4096,
+                    location: Some(location),
+                } = &cause
+                else {
+                    panic!("the owned native allocation moves without changing classification");
+                };
+                assert_eq!(location.chain_address(), original_chain);
+                cause
+            };
+            assert_eq!(cause.code(), Code::ResourceExhausted);
+            let error = super::super::RunError {
+                cause,
+                sources: crate::Sources::default(),
+            };
+            if retained {
+                let RunCause::NativeConstructionRetained(actual) = &error.cause else {
+                    panic!("the complete original conjunction handle must be retained");
+                };
+                assert!(std::ptr::eq(&**actual, original_pointer));
+                let ClauseOutcome::Allocation {
+                    requested,
+                    location: Some(location),
+                } = &**actual
+                else {
+                    panic!("the retained payload is the original physical failure");
+                };
+                assert_eq!(*requested, 4096);
+                assert_eq!(location.chain_address(), original_chain);
+                assert_eq!(location.origin, ExpressionOwner::Expression);
+                assert_eq!(location.depth(), 2);
+                assert_eq!(location.last_index(), Some(1));
+            }
+            let document =
+                serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze))
+                    .unwrap();
+            assert_eq!(document["last_stage"], serde_json::Value::Null);
+            assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+            assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
+            assert_eq!(document["diagnostics"][0]["details"]["requested"], "4096");
+            assert!(document["diagnostics"][0]["details"]["location"].is_object());
+            let rendered = super::super::output::error(&error, false)
+                .expect("the original allocation has its native codec");
+            assert_eq!(rendered["stage"], "evaluate");
+            assert_eq!(rendered["code"], "resource_exhausted");
+            assert_eq!(rendered["cause"], "allocation-failed");
+            assert_eq!(rendered["details"], document["diagnostics"][0]["details"]);
+        }
+    }
+
+    #[test]
+    #[trace("FR-262-AC-14", "FR-286-AC-43")]
+    fn retained_nonallocation_plan_sources_never_become_allocator_failures() {
+        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
+        use std::sync::Arc;
+        let original = Arc::new(ClauseOutcome::NotBoolean);
+        let source =
+            || SharedClauseOutcome::from_shared("clause/pre".into(), Arc::clone(&original));
+        assert!(matches!(
+            plan_failure(PlanSearchError::RetainedNativeEvaluation(source())),
+            RunCause::SynthesisRequest {
+                code: Code::RuntimeInvariant,
+                cause: "search-failed",
+                ..
+            }
+        ));
+        let error = super::super::RunError {
+            cause: RunCause::NativeConstructionRetained(source()),
+            sources: crate::Sources::default(),
+        };
+        assert_eq!(error.cause.code(), Code::RuntimeInvariant);
+        let RunCause::NativeConstructionRetained(actual) = &error.cause else {
+            unreachable!()
+        };
+        assert!(std::ptr::eq(&**actual, Arc::as_ptr(&original)));
+        assert!(super::super::output::error(&error, false).is_err());
+        let document =
+            serde_json::to_value(error.outcome_document(fsl_replay::Operation::Analyze)).unwrap();
+        assert_eq!(document["category"], "internal-failure");
+        assert_eq!(document["diagnostics"][0]["code"], "runtime_invariant");
+        assert_eq!(
+            document["diagnostics"][0]["cause"],
+            "established-invariant-broken"
+        );
     }
 
     #[test]

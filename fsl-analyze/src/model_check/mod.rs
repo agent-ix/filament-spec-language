@@ -33,6 +33,7 @@ mod product;
 mod quotient;
 mod reduce;
 mod refine;
+pub(crate) mod refinement_kernel;
 mod relation;
 mod request;
 mod scc;
@@ -43,6 +44,7 @@ mod spill;
 mod state_graph;
 #[cfg(test)]
 mod state_key_index;
+mod zero_progress;
 
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]
@@ -65,7 +67,8 @@ pub(crate) use check::{
 };
 #[cfg(feature = "test-support")]
 pub use check::{
-    check_protocol_finalizing_published, check_protocol_with_cycle_reads, ProtocolFinalizer,
+    check_protocol_finalizing_published, check_protocol_with_cycle_reads,
+    every_protocol_step_is_visible_for_test, ProtocolFinalizer,
 };
 pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
 pub use fsl_replay::SubjectIdentity;

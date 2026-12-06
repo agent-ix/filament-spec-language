@@ -31,7 +31,7 @@ use fsl_semantics::check::{AbstractSide, Capability, CheckedRefinement, Declarat
 use fsl_semantics::model::state::ModelState;
 use serde_json::{json, Value};
 
-use super::items::model_refusal;
+use super::items::{model_refusal, model_settlement_refusal};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::{
@@ -92,13 +92,13 @@ pub(super) fn refinement_item<'a>(
     let form = form.clone();
     let output_claim = claim.clone();
     Some(
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             Some(DeclarationFamily::RelationClaim),
             fsl_route::Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel| {
+            move |cancel, _engine, _claim, _diagnostic, output_owner| {
                 run(
                     index,
                     RefinementTarget {
@@ -110,6 +110,7 @@ pub(super) fn refinement_item<'a>(
                     abstract_initial,
                     &form,
                     &limits,
+                    output_owner,
                     cancel,
                 )
             },
@@ -136,8 +137,9 @@ fn run(
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
     limits: &AnalyzeLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
-) -> EngineReport {
+) -> Result<EngineReport, super::AnalyzeRefusal> {
     let RefinementTarget {
         refinement,
         package,
@@ -186,15 +188,17 @@ fn run(
             Err(ModelCheckRefusal::Fault(fault)) => {
                 let record = settle_refinement_refusal(&fault, &form.limits).record;
                 super::accounting::update(&mut accounting, |core| {
-                    super::accounting::model_parameters(core, &record)
+                    super::accounting::model_parameters(core, &record, output_owner)
                 });
-                return EngineReport::Model(Box::new(record));
+                return Ok(EngineReport::Model(Box::new(record)));
             }
-            Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
+            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
         };
         // The checker reads the concrete subject's model input from its package.
         let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
-            return EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN));
+            return Ok(EngineReport::Refused(super::Refusal::Failed(
+                super::items::BROKEN,
+            )));
         };
         let replay_request = RefinementReplayRequest {
             cancel,
@@ -211,7 +215,6 @@ fn run(
         // the abstract image of each of its positions.
         let mut steps = None;
         let mut output = Ok(None);
-        let mut replay_settlement = None;
         let replay = |payload: &TemporalCounterexample| {
             let settled = replay_refinement_trace(&replay_request, payload)?;
             if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
@@ -248,30 +251,33 @@ fn run(
                     },
                 ).map_err(|_| reopen())??;
             }
-            replay_settlement = Some(settled.clone());
             Ok(settled)
         };
         let settled = match settle_refinement(
-            &outcome,
+            outcome,
             &form.limits,
             &replay_request.subject,
+            output_owner,
             cancel,
             replay,
         ) {
             Ok(settled) => settled,
-            Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+            Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
         };
         super::accounting::update(&mut accounting, |core| {
-            super::accounting::model_parameters(core, &settled.record)
+            super::accounting::model_parameters(core, &settled.record, output_owner)
         });
-        match output {
-            Ok(output) => {
-                EngineReport::Refinement(Box::new(settled.record), steps, output, replay_settlement)
-            }
+        Ok(match output {
+            Ok(output) => EngineReport::Refinement(
+                Box::new(settled.record),
+                steps,
+                output,
+                settled.replay_settlement,
+            ),
             Err(cause) => EngineReport::Refused(cause),
-        }
+        })
     })();
-    report.with_accounting(accounting)
+    Ok(report?.with_accounting(accounting))
 }
 
 /// A reproduced refinement counterexample's members: `steps`, for each position, from
@@ -442,13 +448,13 @@ impl<'a> PackageRefinementSubject<'a> {
 
     pub(super) fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.claim.clone();
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             Some(DeclarationFamily::RelationClaim),
             fsl_route::Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel| {
+            move |cancel, _engine, _claim, _diagnostic, output_owner| {
                 let concrete = ModelSimulationRequest {
                     input: self.input.input(),
                     packages: self.binding.packages,
@@ -474,6 +480,7 @@ impl<'a> PackageRefinementSubject<'a> {
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
                     &self.limits,
+                    output_owner,
                     cancel,
                 )
             },

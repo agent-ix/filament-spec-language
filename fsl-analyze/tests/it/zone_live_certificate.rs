@@ -7,9 +7,9 @@
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::ZoneCheckLimits;
 use fsl_replay::{
-    CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
-    CertificateRule, ComponentReason, Components, DivergenceWitness, DivergentTarget,
-    FairnessMember, NonZeno, ZoneCertificateVerdict,
+    CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRule, ComponentReason,
+    Components, DivergenceWitness, DivergentTarget, FairnessMember, NonZeno,
+    ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::ObligationKind;
 use ix_trace_rs::trace;
@@ -24,8 +24,48 @@ fn verdict(world: &World, certificate: &Certificate) -> ZoneCertificateVerdict {
     check(world, certificate, CertificateCheckLimits::default()).expect("the check runs")
 }
 
-fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdict {
-    ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })
+fn assert_rejection(
+    actual: ZoneCertificateVerdict,
+    expected_rule: CertificateRule,
+    expected_locus: CertificateLocus,
+) {
+    let ZoneCertificateVerdict::Rejected(actual) = actual else {
+        panic!("expected {expected_rule:?} at {expected_locus:?}, got {actual:?}");
+    };
+    assert_eq!(actual.rule, expected_rule);
+    let locus_matches = match (&actual.at, &expected_locus) {
+        (
+            CertificateLocus::ZoneEdge {
+                edge: actual,
+                verdict: None,
+            },
+            CertificateLocus::ZoneEdge {
+                edge: expected,
+                verdict: None,
+            },
+        ) => actual == expected,
+        (
+            CertificateLocus::ZoneComponent { component: actual },
+            CertificateLocus::ZoneComponent {
+                component: expected,
+            },
+        ) => actual == expected,
+        (
+            CertificateLocus::ZoneNode { node: actual },
+            CertificateLocus::ZoneNode { node: expected },
+        ) => actual == expected,
+        (
+            CertificateLocus::CertificateMember(actual),
+            CertificateLocus::CertificateMember(expected),
+        ) => actual == expected,
+        (CertificateLocus::NonZenoMember, CertificateLocus::NonZenoMember) => true,
+        _ => false,
+    };
+    assert!(
+        locus_matches,
+        "expected locus {expected_locus:?}, got {:?}",
+        actual.at
+    );
 }
 
 fn components(certificate: &Certificate) -> &Components {
@@ -85,10 +125,10 @@ fn a_liveness_proof_carries_components_with_reasons() {
     assert!(numbered(&certificate));
     assert!(certificate.nodes.iter().all(|node| node.product.is_some()));
     assert_eq!(certificate, proved(decide(&rpc)));
-    assert_eq!(
+    assert!(matches!(
         verdict(&rpc, &certificate),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
 
     let fair = serve(">= 1 ms", "fair weak M::Call::serve;");
     let certificate = proved(decide(&fair));
@@ -105,10 +145,10 @@ fn a_liveness_proof_carries_components_with_reasons() {
         "{:?}",
         components(&certificate).reasons
     );
-    assert_eq!(
+    assert!(matches!(
         verdict(&fair, &certificate),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
 }
 
 /// FR-244-AC-3 and FR-245-AC-1: the time-lock-freedom item over the
@@ -134,10 +174,10 @@ fn a_time_lock_proof_carries_a_divergence_part() {
         );
     }
     assert_eq!(certificate, proved(time_lock_item(&world)));
-    assert_eq!(
+    assert!(matches!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
 }
 
 /// FR-282-AC-3: a zone certificate produced by ADR-026 zone search for the
@@ -157,10 +197,10 @@ fn a_dense_zone_certificate_is_rejected_when_a_zone_is_removed() {
         ZoneCheckLimits::default(),
         &Cancel::new(),
     ));
-    assert_eq!(
+    assert!(matches!(
         verdict(&dense_rpc, &certificate),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
 
     let mut one_zone_removed = certificate.clone();
     one_zone_removed
@@ -201,15 +241,13 @@ fn a_tampered_component_part_is_rejected() {
         .iter()
         .position(|edge| renumbered[edge.to] < renumbered[edge.from])
         .expect("a backward edge");
-    assert_eq!(
+    assert_rejection(
         verdict(&rpc, &backward),
-        rejected(
-            CertificateRule::BackwardEdge,
-            CertificateLocus::ZoneEdge {
-                edge: u64::try_from(first).expect("a small index"),
-                verdict: None,
-            }
-        )
+        CertificateRule::BackwardEdge,
+        CertificateLocus::ZoneEdge {
+            edge: u64::try_from(first).expect("a small index"),
+            verdict: None,
+        },
     );
 
     // Under `fair weak serve; fair weak idle`, the `idle` loop's component
@@ -219,10 +257,10 @@ fn a_tampered_component_part_is_rejected() {
         "fair weak M::Call::serve; fair weak M::Call::idle;",
     );
     let certificate = proved(decide(&fair));
-    assert_eq!(
+    assert!(matches!(
         verdict(&fair, &certificate),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
     let weak_serve = ComponentReason::Weak(FairnessMember {
         constraint: 0,
         transition: None,
@@ -237,27 +275,29 @@ fn a_tampered_component_part_is_rejected() {
             constraint: 1,
             transition: None,
         });
-    assert_eq!(
+    assert_rejection(
         verdict(&fair, &wrong),
-        rejected(
-            CertificateRule::WitnessFails,
-            CertificateLocus::ZoneComponent {
-                component: u64::try_from(index).expect("a small index"),
-            }
-        )
+        CertificateRule::WitnessFails,
+        CertificateLocus::ZoneComponent {
+            component: u64::try_from(index).expect("a small index"),
+        },
     );
 
     // Without its component part, before any successor is recomputed: the
     // same verdict with every edge's target removed too.
     let mut missing = certificate.clone();
     missing.components = None;
-    let expected = rejected(
+    assert_rejection(
+        verdict(&fair, &missing),
         CertificateRule::Malformed,
         CertificateLocus::CertificateMember(CertificateMember::Components),
     );
-    assert_eq!(verdict(&fair, &missing), expected);
     missing.edges.clear();
-    assert_eq!(verdict(&fair, &missing), expected);
+    assert_rejection(
+        verdict(&fair, &missing),
+        CertificateRule::Malformed,
+        CertificateLocus::CertificateMember(CertificateMember::Components),
+    );
 }
 
 /// `Lock` with a `back` step from `B` to `A` guarded `x < 1 ms`: at `B`
@@ -335,9 +375,10 @@ fn a_divergence_part_must_cover_every_valuation() {
     let at = |node: usize| CertificateLocus::ZoneNode {
         node: u64::try_from(node).expect("a small index"),
     };
-    assert_eq!(
+    assert_rejection(
         verdict(&world, &forged),
-        rejected(CertificateRule::WitnessFails, at(b))
+        CertificateRule::WitnessFails,
+        at(b),
     );
 
     let honest = rpc(4);
@@ -345,18 +386,17 @@ fn a_divergence_part_must_cover_every_valuation() {
     let mut moved = certificate.clone();
     let witnesses = moved.divergence.as_mut().expect("a divergence part");
     witnesses[1] = witnesses[0].clone();
-    assert_eq!(
+    assert_rejection(
         verdict(&honest, &moved),
-        rejected(CertificateRule::WitnessFails, at(1))
+        CertificateRule::WitnessFails,
+        at(1),
     );
     let mut missing = certificate;
     missing.divergence = None;
-    assert_eq!(
+    assert_rejection(
         verdict(&honest, &missing),
-        rejected(
-            CertificateRule::Malformed,
-            CertificateLocus::CertificateMember(CertificateMember::Divergence),
-        )
+        CertificateRule::Malformed,
+        CertificateLocus::CertificateMember(CertificateMember::Divergence),
     );
 }
 
@@ -371,10 +411,10 @@ fn a_divergence_part_must_cover_every_valuation() {
 fn a_strong_nesting_deeper_than_its_nodes_is_malformed() {
     let fair = serve(">= 1 ms", "fair strong M::Call::serve;");
     let certificate = proved(decide(&fair));
-    assert_eq!(
+    assert!(matches!(
         verdict(&fair, &certificate),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
     let (index, constraints, nested) = components(&certificate)
         .reasons
         .iter()
@@ -408,12 +448,10 @@ fn a_strong_nesting_deeper_than_its_nodes_is_malformed() {
         constraints,
         nested: Box::new(chain),
     };
-    assert_eq!(
+    assert_rejection(
         verdict(&fair, &deep),
-        rejected(
-            CertificateRule::Malformed,
-            CertificateLocus::CertificateMember(CertificateMember::Components),
-        )
+        CertificateRule::Malformed,
+        CertificateLocus::CertificateMember(CertificateMember::Components),
     );
 }
 
@@ -436,25 +474,28 @@ fn padding_edges_are_charged_against_the_edge_limit() {
     for _ in 0..64 {
         padded.edges.push(junk.clone());
     }
-    assert_eq!(verdict(&rpc, &padded), ZoneCertificateVerdict::Accepted);
+    assert!(matches!(
+        verdict(&rpc, &padded),
+        ZoneCertificateVerdict::Accepted
+    ));
     let limits = CertificateCheckLimits {
         max_certificate_edges: own,
         ..CertificateCheckLimits::default()
     };
-    assert_eq!(
+    assert!(matches!(
         check(&rpc, &certificate, limits),
         Ok(ZoneCertificateVerdict::Accepted)
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         check(&rpc, &padded, limits),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::CertificateMaxEdges,
-                value: own,
+                value,
                 required: None,
             }
-        ))
-    );
+        )) if value == own
+    ));
 }
 
 /// FR-245 (SR-1647001 FND-004): a component numbering nested 200,000
@@ -507,10 +548,10 @@ fn the_non_zeno_premise_is_recomputed_over_the_zones_a_fair_proof_reads() {
         "fair weak M::Call::serve; fair weak M::Call::idle;",
     );
     let certificate = proved(decide(&fair));
-    assert_eq!(
+    assert!(matches!(
         verdict(&fair, &certificate),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
     let stated = certificate.non_zeno.expect("a stated premise");
     for flipped in [NonZeno::NotRequired, NonZeno::Assumed, NonZeno::Refuted] {
         if flipped == stated {
@@ -518,13 +559,10 @@ fn the_non_zeno_premise_is_recomputed_over_the_zones_a_fair_proof_reads() {
         }
         let mut tampered = certificate.clone();
         tampered.non_zeno = Some(flipped);
-        assert_eq!(
+        assert_rejection(
             verdict(&fair, &tampered),
-            rejected(
-                CertificateRule::NonZenoMismatch,
-                CertificateLocus::NonZenoMember
-            ),
-            "{stated:?} stated as {flipped:?}"
+            CertificateRule::NonZenoMismatch,
+            CertificateLocus::NonZenoMember,
         );
     }
 }
@@ -552,10 +590,10 @@ fn r29_a_strong_fairness_certificate_retargeted_to_the_weakly_fair_claim_is_reje
     let strong = crate::zone_dense::blink("fair strong M::Call::fire;");
     let weak = crate::zone_dense::blink("fair weak M::Call::fire;");
     let certificate = proved(decide(&strong));
-    assert_eq!(
+    assert!(matches!(
         verdict(&strong, &certificate),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
     assert!(
         matches!(
             components(&certificate).reasons.first(),
@@ -565,11 +603,9 @@ fn r29_a_strong_fairness_certificate_retargeted_to_the_weakly_fair_claim_is_reje
         components(&certificate).reasons
     );
     violated(decide(&weak));
-    assert_eq!(
+    assert_rejection(
         verdict(&weak, &certificate),
-        rejected(
-            CertificateRule::WitnessFails,
-            CertificateLocus::ZoneComponent { component: 0 }
-        )
+        CertificateRule::WitnessFails,
+        CertificateLocus::ZoneComponent { component: 0 },
     );
 }

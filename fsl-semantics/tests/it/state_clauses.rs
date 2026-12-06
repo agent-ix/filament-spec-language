@@ -157,10 +157,12 @@ fn nested_pre_keeps_ineligible_leaf_and_binding_refusal_locations() {
             );
             let refusals = check_refusals(&document, &body).expect_err("the leaf is ineligible");
             assert_eq!(refusals.len(), 1, "{body}");
-            assert_eq!(
-                refusals[0].cause.as_ref(),
-                &CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
-                "{body}",
+            assert!(
+                matches!(
+                    refusals[0].cause.as_ref(),
+                    CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
+                ),
+                "{body}"
             );
             let mut expected = path_prefix;
             expected.extend(std::iter::repeat_n(0, depth - 1));
@@ -171,10 +173,10 @@ fn nested_pre_keeps_ineligible_leaf_and_binding_refusal_locations() {
         pre(let s = self in pre(s.versionNumber)) = 1 }\n";
     let refusals = check_refusals(&document, body).expect_err("a let changes the boundary");
     assert_eq!(refusals.len(), 1);
-    assert_eq!(
+    assert!(matches!(
         refusals[0].cause.as_ref(),
-        &CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
-    );
+        CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
+    ));
     assert_eq!(refusals[0].location.path(), vec![0, 0, 1]);
 }
 
@@ -617,13 +619,9 @@ fn result_outside_a_postcondition_refuses_wrong_anchor() {
         // at `result`, the whole body here, so the locus is the root.
         let refusals = check_refusals(&document, body).expect_err("check-stage refusal");
         assert_eq!(refusals.len(), 1);
-        assert_eq!(
-            refusals[0].cause.as_ref(),
-            &CheckCause::UnanchoredResult {
-                clause: expected_kind,
-                operation: expected_operation.map(str::to_owned),
-            }
-        );
+        assert!(matches!(refusals[0].cause.as_ref(),
+            CheckCause::UnanchoredResult { clause, operation }
+                if *clause == expected_kind && operation.as_deref() == expected_operation));
         assert_eq!(
             refusals[0].location.path(),
             Vec::<usize>::new(),
@@ -1021,9 +1019,11 @@ fn pre_in_an_invariant_or_a_precondition_refuses_forbidden_pre_read_at_the_pre()
     for body in cases {
         let refusals = check_refusals(&document, body).expect_err("pre refuses outside a post");
         assert_eq!(refusals.len(), 1, "{body}");
-        assert_eq!(
-            refusals[0].cause.as_ref(),
-            &CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
+        assert!(
+            matches!(
+                refusals[0].cause.as_ref(),
+                CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead)
+            ),
             "{body}"
         );
         // `= 1`'s left child (index 0) is the `pre`.

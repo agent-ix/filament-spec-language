@@ -191,7 +191,10 @@ mod value_parity;
 pub use value_parity::{replay_value_parity, ValueParityReport, ValueParityResult};
 
 mod state_clause;
-pub(crate) use state_clause::{prepare_state_clause, separation_refusal};
+pub(crate) use state_clause::{
+    clone_witness_with_funding, prepare_state_clause, separating_records_equal_with_funding,
+    separation_refusal,
+};
 pub use state_clause::{replay_state_clause, ClauseIdentityMismatch, StateClauseReplayResult};
 #[cfg(test)]
 pub(crate) use state_clause::{separate, settle_separation, stopped_reason, SeparationOutcome};
@@ -241,6 +244,36 @@ pub enum ReplayRefusal {
     /// The request's output owner refused exact typed path comparison.
     #[error("runtime value path comparison refused: {0:?}")]
     RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),
+    /// A checked value copy could not be materialized under its request owner.
+    #[error("value materialization refused: {0:?}")]
+    ValueMaterialization(
+        filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
+    ),
+    /// The protocol witness cause codec refused while reading or retaining its typed payload.
+    #[error(transparent)]
+    WitnessCodec(#[from] crate::CauseCodecError),
+    /// The request output owner refused retaining a hybrid certificate rejection.
+    #[error("hybrid certificate rejection {rejection:?} retention refused: {failure:?}")]
+    CertificateRetention {
+        /// The original rejected certificate rule and pointer.
+        rejection: crate::hybrid_replay::Rejection,
+        /// The exact request-owner refusal, including its counters.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// The request's output owner refused retaining replay's byte materialization.
+    #[error("replay output materialization refused: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// The host allocator refused the replay materialization's byte copy.
+    #[error(
+        "host allocation failed while materializing replay payload: requested {requested} bytes"
+    )]
+    ReplayMaterializationHostAllocationFailed {
+        /// Bytes requested from the host allocator.
+        requested: usize,
+    },
+    /// The replay materialization's reservation size overflowed `usize`.
+    #[error("replay materialization reservation size overflowed")]
+    ReplayMaterializationReservationSizeOverflow,
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
@@ -803,10 +836,49 @@ pub enum ReplayRefusal {
 }
 
 impl ReplayRefusal {
-    /// Borrow the original native construction's physical allocator request.
-    /// Transport admission records retain their separate typed payloads.
+    /// Return the original output-owner refusal, including one retained by a
+    /// protocol witness cause codec.
+    #[implements("FR-286-AC-21")]
+    pub fn output_admission_failure(
+        &self,
+    ) -> Option<&fsl_foundation::budget::OutputAdmissionFailure> {
+        match self {
+            Self::OutputAdmission(failure) | Self::CertificateRetention { failure, .. } => {
+                Some(failure)
+            }
+            Self::RuntimeValuePathComparison(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::Admission(
+                    failure,
+                ),
+            ) => Some(failure),
+            Self::RuntimeValuePathComparison(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
+                    filament_exact::ValueFundingError::Policy(failure),
+                ),
+            ) => Some(failure),
+            Self::ValueMaterialization(filament_exact::ValueFundingError::Policy(failure)) => {
+                Some(failure)
+            }
+            Self::WitnessCodec(error) => error.output_admission_failure(),
+            _ => None,
+        }
+    }
+
+    /// Borrow the original native or codec physical allocation request.
+    /// Output-owner denials retain their separate typed payloads.
+    #[implements("FR-286-AC-43")]
     pub fn native_allocation_requested(&self) -> Option<usize> {
         match self {
+            Self::RuntimeValuePathComparison(
+                fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
+                    filament_exact::ValueFundingError::Allocation { requested },
+                ),
+            )
+            | Self::ReplayMaterializationHostAllocationFailed { requested } => Some(*requested),
+            Self::WitnessCodec(error) => error.native_allocation_requested(),
+            Self::ValueMaterialization(filament_exact::ValueFundingError::Allocation {
+                requested,
+            }) => Some(*requested),
             Self::Admission(failure) => failure.allocation_requested(),
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
                 .allocation_stop()
@@ -839,7 +911,22 @@ impl ReplayRefusal {
             Self::PackageWithIdentity { refusal, .. } => refusal.code(),
             Self::PackageEvidence(refusal) => refusal.code(),
             Self::LimitAboveReader(_) => Code::InvalidRequest,
-            Self::RuntimeValuePathComparison(_) => Code::ResourceExhausted,
+            Self::RuntimeValuePathComparison(failure) => {
+                runtime_value_path_comparison_catalog(failure).0
+            }
+            Self::ValueMaterialization(failure) => value_materialization_catalog(failure).0,
+            Self::WitnessCodec(error) => error.catalog().0,
+            Self::CertificateRetention { failure, .. } => output_admission_catalog(failure).0,
+            Self::OutputAdmission(failure) => output_admission_catalog(failure).0,
+            Self::ReplayMaterializationHostAllocationFailed { .. } => {
+                replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation).0
+            }
+            Self::ReplayMaterializationReservationSizeOverflow => {
+                replay_materialization_catalog(
+                    ReplayMaterializationFailure::ReservationSizeOverflow,
+                )
+                .0
+            }
             Self::SourceCount(_) => Code::InvalidRequest,
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
@@ -1092,10 +1179,25 @@ impl ReplayRefusal {
             | Self::NotAPredicate { .. }
             | Self::NotAValueFunction { .. }
             | Self::ParityBound(_)
-            | Self::RuntimeValuePathComparison(_)
             | Self::UnsupportedHelper(_)
             | Self::Cancelled(_)
             | Self::Fault(_) => None,
+            Self::RuntimeValuePathComparison(failure) => {
+                Some(runtime_value_path_comparison_catalog(failure).1)
+            }
+            Self::ValueMaterialization(failure) => Some(value_materialization_catalog(failure).1),
+            Self::WitnessCodec(error) => Some(error.catalog().1),
+            Self::CertificateRetention { failure, .. } => Some(output_admission_catalog(failure).1),
+            Self::OutputAdmission(failure) => Some(output_admission_catalog(failure).1),
+            Self::ReplayMaterializationHostAllocationFailed { .. } => {
+                Some(replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation).1)
+            }
+            Self::ReplayMaterializationReservationSizeOverflow => Some(
+                replay_materialization_catalog(
+                    ReplayMaterializationFailure::ReservationSizeOverflow,
+                )
+                .1,
+            ),
         }
     }
 
@@ -1212,6 +1314,68 @@ impl ReplayRefusal {
             }
         }
         None
+    }
+}
+
+fn runtime_value_path_comparison_catalog(
+    failure: &fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure,
+) -> (Code, &'static str) {
+    use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure as CompareFailure;
+
+    match failure {
+        CompareFailure::Admission(failure) => output_admission_catalog(failure),
+        CompareFailure::ValueFunding(failure) => value_materialization_catalog(failure),
+        CompareFailure::IncomparableMapKey => (Code::InvalidRuntimeInput, "invalid-value"),
+        CompareFailure::InvalidStepRank => (Code::RuntimeInvariant, "established-invariant-broken"),
+    }
+}
+
+fn value_materialization_catalog(
+    failure: &filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>,
+) -> (Code, &'static str) {
+    match failure {
+        filament_exact::ValueFundingError::Policy(failure) => output_admission_catalog(failure),
+        filament_exact::ValueFundingError::Allocation { .. } => {
+            replay_materialization_catalog(ReplayMaterializationFailure::HostAllocation)
+        }
+        filament_exact::ValueFundingError::Capacity { .. } => {
+            replay_materialization_catalog(ReplayMaterializationFailure::ReservationSizeOverflow)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ReplayMaterializationFailure {
+    HostAllocation,
+    ReservationSizeOverflow,
+}
+
+fn replay_materialization_catalog(failure: ReplayMaterializationFailure) -> (Code, &'static str) {
+    match failure {
+        ReplayMaterializationFailure::HostAllocation => {
+            (Code::ResourceExhausted, "allocation-failed")
+        }
+        ReplayMaterializationFailure::ReservationSizeOverflow => {
+            (Code::ResourceExhausted, "reservation-size-overflow")
+        }
+    }
+}
+
+/// Classify a request output-owner denial with its existing native catalog pair.
+///
+/// Callers retain the original failure separately when the diagnostic needs
+/// its work/output counters or requested amount.
+#[must_use]
+pub fn output_admission_catalog(
+    failure: &fsl_foundation::budget::OutputAdmissionFailure,
+) -> (Code, &'static str) {
+    match failure {
+        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
+            (Code::StageLimitExceeded, "output-bytes-exceeded")
+        }
     }
 }
 
@@ -2228,6 +2392,9 @@ fn hybrid_runtime_refusal(refusal: HybridReplayRefusal) -> ReplayRefusal {
             "replay",
             "hybrid-resource-exhaustion-settles-incomplete",
         )),
+        HybridReplayRefusal::CertificateRetention { rejection, failure } => {
+            ReplayRefusal::CertificateRetention { rejection, failure }
+        }
     }
 }
 

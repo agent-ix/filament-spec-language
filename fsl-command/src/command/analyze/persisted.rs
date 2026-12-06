@@ -637,8 +637,18 @@ impl<'a> AnalyzeReadContext<'a> {
                     .map(|route| (record.request_index(), route))
             })
             .collect();
-        let native =
-            fsl_analyze::analyze::analyze_document_routed(&records, &counterexamples, &routes)?;
+        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: self.inputs.limits.accounting.work_units,
+                output_bytes: self.inputs.limits.emit.output_bytes,
+            },
+        );
+        let native = fsl_analyze::analyze::analyze_document_routed(
+            &mut records,
+            &counterexamples,
+            &routes,
+            &mut output_admission,
+        )?;
         let native_json = serde_json::to_value(&native)?;
         if document.as_json()["last_stage"] != native_json["last_stage"] {
             return Err(AnalyzeReadError::Context("/last_stage"));

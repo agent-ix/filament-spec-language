@@ -630,7 +630,7 @@ fn an_evaluator_that_runs_out_while_confirming_stops_the_item() {
     let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
         panic!("expected the item to stop, got {outcome:?}");
     };
-    assert_eq!(cause, IncompleteCause::ResourceExhausted);
+    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         limit.map(|reached| reached.limit),
         Some(ModelCheckLimit::EvaluationMeter {

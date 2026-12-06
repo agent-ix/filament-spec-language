@@ -705,10 +705,7 @@ mod formula_admission_tests {
     }
 
     /// Storage reserved after admitting `count` distinct formula keys.
-    fn admitted_storage(
-        count: usize,
-        storage_bytes: u64,
-    ) -> Result<u64, ProbabilityDocumentError> {
+    fn admitted_storage(count: usize, storage_bytes: u64) -> Result<u64, ProbabilityDocumentError> {
         let mut limits = crate::probability_certificate::document::tests::limits();
         limits.storage_bytes = storage_bytes;
         let keys = (0..count).map(monitor_key).collect::<Vec<_>>();
@@ -10839,16 +10836,16 @@ mod quiescent_infinity_tests {
         assert!(reaches_initial(&reaching));
         let forged = value_free();
         assert_eq!(
-            quiescent_finite_verdict(reaching.initial.clone(), &forged),
-            Ok(rejected(
+            (quiescent_finite_verdict(reaching.initial.clone(), &forged)).unwrap(),
+            rejected(
                 ProbabilityCertificateRule::Malformed,
                 reaching.initial.clone()
-            ))
+            )
         );
-        assert_eq!(
+        assert!(matches!(
             quiescent_finite_verdict(reaching.initial.clone(), &document()),
             Err(ProbabilityDocumentError::Unsupported)
-        );
+        ));
 
         let stuck = graph(false);
         assert!(!reaches_initial(&stuck));

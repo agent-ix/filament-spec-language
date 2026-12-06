@@ -433,6 +433,12 @@ fn assert_reproduces_keeping_identities(case: Case, clause: &str) -> StateClause
 #[trace("TC-517", "FR-122-AC-1", "FSpec-V1-EXPR-020")]
 #[test]
 fn a_violated_postcondition_reproduces_keeping_its_identities() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let documents = changed_version();
     let expected = comparison_witness("VersionUnchanged", &documents);
     let result = assert_reproduces_keeping_identities(
@@ -444,7 +450,11 @@ fn a_violated_postcondition_reproduces_keeping_its_identities() {
         ),
         "VersionUnchanged",
     );
-    assert_eq!(witness_arm(&result).record(), Some(&expected));
+    assert!(super::witness::records_equal(
+        witness_arm(&result).record(),
+        Some(&expected),
+        &mut comparison_owner
+    ));
     assert_eq!(result.documents().len(), 3);
 }
 
@@ -481,6 +491,12 @@ fn an_input_arm_envelope_reproduces_without_a_witness() {
 #[trace("TC-517", "FR-122-AC-1", "FSpec-V1-EXPR-018")]
 #[test]
 fn a_violated_invariant_reproduces_keeping_its_snapshot() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let documents = violating_parent();
     let expected = comparison_witness("ParentOrder", &documents);
     let result = assert_reproduces_keeping_identities(
@@ -492,7 +508,11 @@ fn a_violated_invariant_reproduces_keeping_its_snapshot() {
         ),
         "ParentOrder",
     );
-    assert_eq!(witness_arm(&result).record(), Some(&expected));
+    assert!(super::witness::records_equal(
+        witness_arm(&result).record(),
+        Some(&expected),
+        &mut comparison_owner
+    ));
     assert_eq!(result.documents().len(), 1);
 }
 
@@ -500,15 +520,22 @@ fn a_violated_invariant_reproduces_keeping_its_snapshot() {
 /// proved and `success` replayed, with the evaluated `true` and no FR-351
 /// record.
 fn assert_inconclusive_by_verdicts(result: &StateClauseReplayResult) {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let arm = witness_arm(result);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
-    assert_eq!(
+    assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::Verdicts {
             proved: Verdict::from_category(Category::Violation),
             replayed: Verdict::from_category(Category::Success),
-        })
-    );
+        }),
+        &mut comparison_owner
+    ));
     assert_eq!(arm.value(), Some(EvaluatedValue::Boolean(true)));
     assert!(
         arm.record().is_none(),
@@ -546,6 +573,12 @@ fn a_holding_invariant_is_inconclusive_by_verdicts() {
 #[trace("TC-517", "FR-122-AC-2")]
 #[test]
 fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let result = replay(case_with(
         config_version_unit(),
         "ParentOrder",
@@ -556,13 +589,14 @@ fn an_exhausted_evaluation_budget_is_inconclusive_with_no_value() {
     .expect("the replay settles");
     let arm = witness_arm(&result);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
-    assert_eq!(
+    assert!(super::witness::disagreements_equal(
         arm.disagreement(),
         Some(&DisagreementCause::NoValue {
             proved: Verdict::from_category(Category::Violation),
             replayed: Verdict::from_category(Category::Incomplete),
-        })
-    );
+        }),
+        &mut comparison_owner
+    ));
     assert_eq!(arm.value(), None);
     assert!(arm.record().is_none());
 }
@@ -929,7 +963,28 @@ fn replaying_one_envelope_twice_gives_equal_results() {
         ObservationForm::Invocation
     );
     let second = case(config_version_unit(), "VersionUnchanged", changed_version());
-    assert_eq!(replay(first).unwrap(), replay(second).unwrap());
+    let first = replay(first).unwrap();
+    let second = replay(second).unwrap();
+    let mut result_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
+    assert_eq!(first.source(), second.source());
+    assert_eq!(first.package_name(), second.package_name());
+    assert_eq!(first.clause(), second.clause());
+    assert_eq!(first.clause_node(), second.clause_node());
+    assert_eq!(first.occurrence_key(), second.occurrence_key());
+    assert_eq!(first.observation(), second.observation());
+    assert_eq!(first.documents(), second.documents());
+    assert!(first.range_violations().is_empty());
+    assert!(second.range_violations().is_empty());
+    super::witness::assert_replay_witness_fields(
+        first.result(),
+        second.result(),
+        &mut result_owner,
+    );
     let forms: Vec<ObservationForm> = [
         healthy_parent().observation,
         pre_call("a").observation,
@@ -1235,6 +1290,12 @@ fn an_out_of_range_pre_state_value_still_refuses() {
 #[trace("TC-517", "FR-122-AC-7")]
 #[test]
 fn an_in_range_post_state_reports_no_range_violation() {
+    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 16_777_216,
+        },
+    );
     let documents = changed_version();
     let expected = comparison_witness("VersionUnchanged", &documents);
     let result = assert_reproduces_keeping_identities(
@@ -1246,7 +1307,11 @@ fn an_in_range_post_state_reports_no_range_violation() {
         ),
         "VersionUnchanged",
     );
-    assert_eq!(witness_arm(&result).record(), Some(&expected));
+    assert!(super::witness::records_equal(
+        witness_arm(&result).record(),
+        Some(&expected),
+        &mut comparison_owner
+    ));
     assert!(result.range_violations().is_empty());
     let holding = replay(case(
         config_version_unit(),

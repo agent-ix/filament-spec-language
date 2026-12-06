@@ -19,7 +19,9 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use super::{BudgetRefusal, InconclusiveCause, SolverBudget};
-use crate::proof_result::{read_plugin_inconclusive_cause, PluginResultRefusal, TerminalRecord};
+use crate::proof_result::{
+    read_plugin_inconclusive_cause, PluginInconclusiveRefused, PluginResultRefusal, TerminalRecord,
+};
 
 /// A package document that may nest as deeply as the admitted package does;
 /// dropped without recursing.
@@ -179,7 +181,7 @@ const CONTRACT_VERSION: &str = "filament.backend-provider/v1";
 const CAPABILITY_VOCABULARY: &str = "filament.capability-kind/v1";
 
 /// Why a process hybrid request could not be composed or read.
-#[derive(Clone, Debug, Eq, Error, PartialEq)]
+#[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum HybridProcessRequestRefusal {
     /// The request JSON or one of its required members is malformed.
@@ -212,6 +214,9 @@ pub enum HybridProcessRequestRefusal {
     /// The plugin result cause reader refused the supplied cause.
     #[error("the plugin result cause was refused: {0}")]
     ResultCause(#[from] PluginResultRefusal),
+    /// The typed plugin cause was refused, retaining its exact original native source.
+    #[error("the plugin result cause was refused: {0}")]
+    ResultInconclusive(#[from] PluginInconclusiveRefused),
 }
 
 /// The serialized FR-331 request body for a process hybrid provider.
@@ -539,11 +544,11 @@ impl AdmittedHybridProcessRequest {
                 .get("cause")
                 .ok_or(HybridProcessRequestRefusal::ResultMismatch)?,
         )?;
-        if cause != InconclusiveCause::NoInitialState {
+        if !matches!(&cause, InconclusiveCause::NoInitialState) {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
         TerminalRecord::from_plugin_inconclusive(item.request_index, backend, cause)
-            .map_err(HybridProcessRequestRefusal::ResultCause)
+            .map_err(HybridProcessRequestRefusal::ResultInconclusive)
     }
 }
 
@@ -738,7 +743,7 @@ mod claim_position_tests {
     fn an_unknown_claim_is_a_mismatch_and_an_unparseable_claim_is_malformed() {
         let (nodes, graph) = fixture();
         let occurrence = json!({"role": "claim", "ordinal": 0});
-        assert_eq!(
+        assert!(matches!(
             claim_position(
                 &graph,
                 &nodes,
@@ -746,11 +751,11 @@ mod claim_position_tests {
                 &occurrence
             ),
             Err(HybridProcessRequestRefusal::ClaimMismatch)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             claim_position(&graph, &nodes, &json!("not-an-id"), &occurrence),
             Err(HybridProcessRequestRefusal::MalformedRequest)
-        );
+        ));
     }
 
     #[test]
@@ -758,22 +763,86 @@ mod claim_position_tests {
         let (nodes, graph) = fixture();
         let occurrence = json!({"role": "claim", "ordinal": 0});
         assert_eq!(nodes[0]["node_id"], nodes[1]["node_id"]);
-        assert_eq!(
+        assert!(matches!(
             claim_position(&graph, &nodes, &nodes[0]["node_id"], &occurrence),
             Err(HybridProcessRequestRefusal::ClaimMismatch)
-        );
+        ));
         for position in 0..2 {
             let id = graph.wire_value(&graph.keys()[position]).unwrap();
-            assert_eq!(
+            assert!(matches!(
                 claim_position(&graph, &nodes, &id, &occurrence),
-                Ok(position)
-            );
+                Ok(actual) if actual == position
+            ));
             let mut wrong_role = nodes.clone();
             wrong_role[position]["occurrences"][0]["role"] = json!("anchor");
-            assert_eq!(
+            assert!(matches!(
                 claim_position(&graph, &wrong_role, &id, &occurrence),
                 Err(HybridProcessRequestRefusal::ClaimMismatch)
-            );
+            ));
         }
+    }
+}
+
+#[cfg(test)]
+mod retained_plugin_cause_tests {
+    use super::*;
+    use crate::proof_result::{Certification, FslOnlyCause, ProofBasis};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1052-AC-4")]
+    fn hybrid_plugin_refusal_keeps_its_original_policy_cause_and_reader_classification() {
+        let basis = Box::new(ProofBasis::BoundedComplete { depth: 4 });
+        let original_basis = std::ptr::from_ref(basis.as_ref());
+        let refused = TerminalRecord::from_plugin_inconclusive(
+            RequestIndex::new(7),
+            BackendId::new("hybrid-plugin"),
+            InconclusiveCause::ProofNotCertified {
+                basis: Some(basis),
+                certification: Certification::Trusted,
+            },
+        )
+        .expect_err("the genuine plugin boundary refuses the core policy cause");
+        let refused: HybridProcessRequestRefusal = refused.into();
+        let HybridProcessRequestRefusal::ResultInconclusive(refused) = refused else {
+            panic!("an owning native refusal must retain its original source");
+        };
+        assert_eq!(
+            refused.refusal,
+            PluginResultRefusal::FslOnlyCause(FslOnlyCause::ProofNotCertified)
+        );
+        assert_eq!(
+            refused.refusal.catalog(),
+            ("invalid_result", "unknown-cause", Some("/cause/type"))
+        );
+        let InconclusiveCause::ProofNotCertified {
+            basis: Some(basis),
+            certification,
+        } = refused.original
+        else {
+            panic!("the exact native policy payload is preserved");
+        };
+        assert!(std::ptr::eq(basis.as_ref(), original_basis));
+        assert!(matches!(
+            basis.as_ref(),
+            ProofBasis::BoundedComplete { depth: 4 }
+        ));
+        assert_eq!(certification, Certification::Trusted);
+
+        let refused =
+            read_plugin_inconclusive_cause(&serde_json::json!({"type":"proof-not-certified"}))
+                .expect_err("the wire reader rejects the same FSL-only cause");
+        let refused: HybridProcessRequestRefusal = refused.into();
+        let HybridProcessRequestRefusal::ResultCause(refused) = refused else {
+            panic!("the static wire-reader refusal remains a distinct route");
+        };
+        assert_eq!(
+            refused,
+            PluginResultRefusal::FslOnlyCause(FslOnlyCause::ProofNotCertified)
+        );
+        assert_eq!(
+            refused.catalog(),
+            ("invalid_result", "unknown-cause", Some("/cause/type"))
+        );
     }
 }

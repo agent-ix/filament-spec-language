@@ -211,7 +211,16 @@ mod tests {
             .iter()
             .all(|step| matches!(step, ValuePathStep::OptionValue)));
         if compare {
-            assert_eq!(Some(located), machine.located_recursive(root));
+            let recursive = machine
+                .located_recursive(root)
+                .expect("the recursive oracle has the same read path");
+            assert_eq!(located.observation, recursive.observation);
+            assert_eq!(located.subject, recursive.subject);
+            assert_eq!(recursive.steps.len(), depth);
+            assert!(recursive
+                .steps
+                .iter()
+                .all(|step| matches!(step, ValuePathStep::OptionValue)));
         }
         // A non-attribute leaf must stay false, even at a witnessed location.
         let root = Chain {

@@ -421,16 +421,28 @@ fn prefix(body: &str) -> TemporalOutcome {
 #[trace("TC-837", "FR-327-AC-1", "FR-043-AC-1")]
 #[test]
 fn a_closed_trace_settles_bounded_clauses_with_false_extension_past_its_end() {
-    assert_eq!(
-        closed("eventually[0,2] holds(c.level = 2)"),
+    assert!(matches!(
+        &(closed("eventually[0,2] holds(c.level = 2)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(closed("eventually[0,1] holds(c.level = 2)"), violated(0));
-    assert_eq!(closed("always[0,3] holds(c.level <= 2)"), violated(0));
-    assert_eq!(
-        closed("always[0,3] not holds(c.level > 2)"),
+    ));
+    {
+        let actual = &(closed("eventually[0,1] holds(c.level = 2)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    {
+        let actual = &(closed("always[0,3] holds(c.level <= 2)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(closed("always[0,3] not holds(c.level > 2)")),
         TemporalOutcome::Holds
-    );
+    ));
 }
 
 /// The outcome of `fixture` on the closed trace `c.level` 0 to 4, the steps
@@ -458,35 +470,59 @@ fn counted(fixture: &Fixture) -> TemporalOutcome {
 #[test]
 fn an_uncounted_step_moves_the_position_and_not_the_distance() {
     let holds = |body: &str| counted(&counter(EVENT, body));
-    assert_eq!(
-        holds("eventually[0,1] holds(c.level = 3)"),
+    assert!(matches!(
+        &(holds("eventually[0,1] holds(c.level = 3)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(holds("eventually[0,1] holds(c.level = 4)"), violated(0));
-    assert_eq!(
-        holds("eventually[1,1] holds(c.level = 3)"),
+    ));
+    {
+        let actual = &(holds("eventually[0,1] holds(c.level = 4)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(holds("eventually[1,1] holds(c.level = 3)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(holds("eventually[1,1] holds(c.level = 4)"), violated(0));
-    assert_eq!(
-        holds("always[0,1] holds(c.level <= 3)"),
+    ));
+    {
+        let actual = &(holds("eventually[1,1] holds(c.level = 4)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(holds("always[0,1] holds(c.level <= 3)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(holds("always[0,1] holds(c.level <= 2)"), violated(0));
+    ));
+    {
+        let actual = &(holds("always[0,1] holds(c.level <= 2)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     let each = fixture(
         EVENT,
         "c: Counter",
         "on each (q: Counter)",
         "holds(c.level = 3) implies once[0,0] holds(c.level = 2)",
     );
-    assert_eq!(counted(&each), TemporalOutcome::Holds);
+    assert!(matches!(&(counted(&each)), TemporalOutcome::Holds));
     let farther = fixture(
         EVENT,
         "c: Counter",
         "on each (q: Counter)",
         "holds(c.level = 4) implies once[0,0] holds(c.level = 3)",
     );
-    assert_eq!(counted(&farther), violated(4));
+    {
+        let actual = &(counted(&farther));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(4));
+    };
 }
 
 /// ADR-027 PB-3 (FR-338): a lasso with an uncounted step is read in counted
@@ -517,11 +553,23 @@ fn a_lasso_with_an_uncounted_step_is_read_in_counted_steps() {
         )
         .expect("the lasso is readable")
     };
-    assert_eq!(at(vec![1], false), TemporalOutcome::Holds);
-    assert_eq!(at(vec![], false), violated(0));
+    assert!(matches!(&(at(vec![1], false)), TemporalOutcome::Holds));
+    {
+        let actual = &(at(vec![], false));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     // The loop-closing step counts or not as its letter says.
-    assert_eq!(at(vec![], true), violated(0));
-    assert_eq!(at(vec![1], true), TemporalOutcome::Holds);
+    {
+        let actual = &(at(vec![], true));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(&(at(vec![1], true)), TemporalOutcome::Holds));
 }
 
 /// Reading a lasso in counted steps pays one unit per trace position, named
@@ -579,19 +627,24 @@ fn a_loop_without_a_counted_step_meets_no_interval_that_needs_one() {
     };
     // Steps 1 and 2 are the prefix's step into the loop and the loop's own;
     // the closing step is the third.
-    assert_eq!(
-        verdict("eventually[1,1] holds(c.level = 2)", vec![1, 2], true),
-        violated(0)
-    );
-    assert_eq!(
-        verdict("eventually[1,1] holds(c.level = 2)", vec![1], true),
-        TemporalOutcome::Holds,
+    {
+        let actual = &(verdict("eventually[1,1] holds(c.level = 2)", vec![1, 2], true));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(
+        matches!(
+            &(verdict("eventually[1,1] holds(c.level = 2)", vec![1], true)),
+            TemporalOutcome::Holds
+        ),
         "position 2 is one counted step from position 0 once step 2 counts"
     );
-    assert_eq!(
-        verdict("always[1,1] holds(c.level = 9)", vec![1, 2], true),
+    assert!(matches!(
+        &(verdict("always[1,1] holds(c.level = 9)", vec![1, 2], true)),
         TemporalOutcome::Holds
-    );
+    ));
 }
 
 /// The outcome of `fixture` on the lasso `0 | 1 2` of `c.level`, with every
@@ -621,22 +674,29 @@ fn zero_loop(fixture: &Fixture) -> TemporalOutcome {
 #[test]
 fn a_past_window_over_a_loop_without_a_counted_step_reads_distance_zero() {
     let holds = |body: &str| zero_loop(&counter(INFINITE, body));
-    assert_eq!(
-        holds("always (holds(c.level = 2) implies once[0,2] holds(c.level = 0))"),
+    assert!(matches!(
+        &(holds("always (holds(c.level = 2) implies once[0,2] holds(c.level = 0))")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        holds("always (holds(c.level = 2) implies once[1,2] holds(c.level = 0))"),
-        violated(0)
-    );
-    assert_eq!(
-        holds("always (holds(c.level = 2) implies historically[1,2] not holds(c.level = 9))"),
+    ));
+    {
+        let actual = &(holds("always (holds(c.level = 2) implies once[1,2] holds(c.level = 0))"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(holds("always (holds(c.level = 2) implies historically[1,2] not holds(c.level = 9))")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        holds("always (holds(c.level = 2) implies historically[0,1] holds(c.level >= 1))"),
-        violated(0)
-    );
+    ));
+    {
+        let actual =
+            &(holds("always (holds(c.level = 2) implies historically[0,1] holds(c.level >= 1))"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// ADR-027 PB-3 (FR-338): `until` and `release` over a loop with no counted
@@ -647,22 +707,28 @@ fn a_past_window_over_a_loop_without_a_counted_step_reads_distance_zero() {
 #[test]
 fn until_and_release_over_a_loop_without_a_counted_step_read_distance_zero() {
     let holds = |body: &str| zero_loop(&counter(INFINITE, body));
-    assert_eq!(
-        holds("holds(c.level <= 1) until[0,2] holds(c.level = 2)"),
+    assert!(matches!(
+        &(holds("holds(c.level <= 1) until[0,2] holds(c.level = 2)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        holds("holds(c.level <= 1) until[1,2] holds(c.level = 2)"),
-        violated(0)
-    );
-    assert_eq!(
-        holds("holds(c.level = 9) release[1,2] holds(c.level = 8)"),
+    ));
+    {
+        let actual = &(holds("holds(c.level <= 1) until[1,2] holds(c.level = 2)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(holds("holds(c.level = 9) release[1,2] holds(c.level = 8)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        holds("holds(c.level = 9) release[0,2] holds(c.level = 8)"),
-        violated(0)
-    );
+    ));
+    {
+        let actual = &(holds("holds(c.level = 9) release[0,2] holds(c.level = 8)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// ADR-027 PB-3 (FR-338): an `on each` activation reads its window over a
@@ -679,11 +745,17 @@ fn an_each_activation_over_a_loop_without_a_counted_step_reads_distance_zero() {
             body,
         ))
     };
-    assert_eq!(each("always[0,1] holds(c.level <= 1)"), violated(0));
-    assert_eq!(
-        each("always[1,1] holds(c.level <= 1)"),
+    {
+        let actual = &(each("always[0,1] holds(c.level <= 1)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(each("always[1,1] holds(c.level <= 1)")),
         TemporalOutcome::Holds
-    );
+    ));
 }
 
 /// ADR-027 PB-3 (FR-338), STD-254: a bounded-profile `eventually` and
@@ -693,16 +765,28 @@ fn an_each_activation_over_a_loop_without_a_counted_step_reads_distance_zero() {
 #[test]
 fn a_bounded_profile_lasso_without_a_counted_step_is_read_in_distance_zero() {
     let holds = |body: &str| zero_loop(&counter(EVENT, body));
-    assert_eq!(
-        holds("eventually[0,5] holds(c.level = 2)"),
+    assert!(matches!(
+        &(holds("eventually[0,5] holds(c.level = 2)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(holds("eventually[1,5] holds(c.level = 2)"), violated(0));
-    assert_eq!(
-        holds("always[1,5] holds(c.level = 9)"),
+    ));
+    {
+        let actual = &(holds("eventually[1,5] holds(c.level = 2)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(holds("always[1,5] holds(c.level = 9)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(holds("always[0,5] holds(c.level <= 1)"), violated(0));
+    ));
+    {
+        let actual = &(holds("always[0,5] holds(c.level <= 1)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-327-AC-2: `always[0,0] holds(c.level <= 1)` with activation `on each`
@@ -716,7 +800,13 @@ fn an_each_activation_names_the_first_activating_position_that_fails() {
         "on each (q: Counter)",
         "always[0,0] holds(c.level <= 1)",
     );
-    assert_eq!(outcome(&each, finite(3), counters(&[0, 1, 2])), violated(2));
+    {
+        let actual = &(outcome(&each, finite(3), counters(&[0, 1, 2])));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(2));
+    };
 }
 
 /// FR-327-AC-3: `TracePosition` descriptors `0` and `2` decode; `02`, `-1`,
@@ -759,7 +849,7 @@ fn positions_decode_from_decimal_ascii_and_refuse_everything_else() {
 fn work_is_charged_per_visit_and_exhaustion_returns_no_truth_value() {
     let fx = counter(EVENT, "eventually[0,2] holds(c.level = 2)");
     let (settled, spent, reads) = run(&fx, finite(3), counters(&[0, 1, 2]), limits(4));
-    assert_eq!(settled, TemporalOutcome::Holds);
+    assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert_eq!(spent, 4);
     assert_eq!(reads, [0, 1, 2]);
 
@@ -799,7 +889,17 @@ fn an_undefined_atom_at_a_position_the_clause_reads_is_returned_with_its_cause()
         counters(&[0, 1, 2]),
         SCALAR_LIMITS_UNLIMITED,
     );
-    assert_eq!(settled, undefined_at(2, Undefined::DivisionByZero));
+    {
+        let actual = &(settled);
+        let TemporalOutcome::Undefined(undefined) = actual else {
+            panic!("expected undefined, got {actual:?}");
+        };
+        assert_eq!(undefined.at, TemporalPosition::new(2));
+        assert_eq!(
+            undefined.cause,
+            UndefinedCause::Kernel(Undefined::DivisionByZero)
+        );
+    };
     assert_eq!(settled.category(), Category::Violation);
 
     let fx = counter(EVENT, "eventually[0,1] holds(2 / (2 - c.level) = 2)");
@@ -809,7 +909,7 @@ fn an_undefined_atom_at_a_position_the_clause_reads_is_returned_with_its_cause()
         counters(&[0, 1, 2]),
         SCALAR_LIMITS_UNLIMITED,
     );
-    assert_eq!(settled, TemporalOutcome::Holds);
+    assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert_eq!(reads, [0, 1]);
 }
 
@@ -821,19 +921,25 @@ fn an_undefined_atom_at_a_position_the_clause_reads_is_returned_with_its_cause()
 #[trace("TC-838", "FR-328-AC-1")]
 #[test]
 fn a_prefix_reports_a_bad_prefix_of_a_safety_formula_and_pends_the_rest() {
-    assert_eq!(prefix("always holds(c.level <= 1)"), violated(0));
-    assert_eq!(
-        prefix("always holds(c.level <= 5)"),
+    {
+        let actual = &(prefix("always holds(c.level <= 1)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(prefix("always holds(c.level <= 5)")),
         TemporalOutcome::Pending
-    );
-    assert_eq!(
-        prefix("eventually holds(c.level = 2)"),
+    ));
+    assert!(matches!(
+        &(prefix("eventually holds(c.level = 2)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        prefix("eventually holds(c.level = 9)"),
+    ));
+    assert!(matches!(
+        &(prefix("eventually holds(c.level = 9)")),
         TemporalOutcome::Pending
-    );
+    ));
 }
 
 /// FR-328-AC-2: a response property with an interval under `always` is false
@@ -842,14 +948,18 @@ fn a_prefix_reports_a_bad_prefix_of_a_safety_formula_and_pends_the_rest() {
 #[trace("TC-838", "FR-328-AC-2")]
 #[test]
 fn an_interval_response_is_refuted_by_present_positions_and_pends_on_unknown_ones() {
-    assert_eq!(
-        prefix("always (holds(c.level = 1) implies eventually[0,1] holds(c.level = 3))"),
-        violated(0)
-    );
-    assert_eq!(
-        prefix("always (holds(c.level = 2) implies eventually[0,1] holds(c.level = 3))"),
+    {
+        let actual =
+            &(prefix("always (holds(c.level = 1) implies eventually[0,1] holds(c.level = 3))"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(prefix("always (holds(c.level = 2) implies eventually[0,1] holds(c.level = 3))")),
         TemporalOutcome::Pending
-    );
+    ));
 }
 
 /// FR-328-AC-3: `once[1,1]` at position 0 reads before position 0, where
@@ -857,10 +967,13 @@ fn an_interval_response_is_refuted_by_present_positions_and_pends_on_unknown_one
 #[trace("TC-838", "FR-328-AC-3")]
 #[test]
 fn a_past_operator_reads_atoms_as_false_before_position_zero() {
-    assert_eq!(
-        prefix("always (holds(c.level = 0) implies once[1,1] holds(c.level = 9))"),
-        violated(0)
-    );
+    {
+        let actual = &(prefix("always (holds(c.level = 0) implies once[1,1] holds(c.level = 9))"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-328-AC-4: none of the AC-1 to AC-3 clauses is `tested`; each pending
@@ -898,10 +1011,17 @@ fn a_prefix_never_settles_tested_and_pending_is_inconclusive() {
 #[trace("TC-847", "FR-328-AC-5")]
 #[test]
 fn an_undefined_letter_in_a_prefix_is_undefined_whatever_the_fragment() {
-    assert_eq!(
-        prefix("eventually holds(2 / (2 - c.level) = 3)"),
-        undefined_at(2, Undefined::DivisionByZero)
-    );
+    {
+        let actual = &(prefix("eventually holds(2 / (2 - c.level) = 3)"));
+        let TemporalOutcome::Undefined(undefined) = actual else {
+            panic!("expected undefined, got {actual:?}");
+        };
+        assert_eq!(undefined.at, TemporalPosition::new(2));
+        assert_eq!(
+            undefined.cause,
+            UndefinedCause::Kernel(Undefined::DivisionByZero)
+        );
+    };
 }
 
 /// The one constraint of `fixture`'s fairness set, which must be
@@ -927,16 +1047,32 @@ fn the_weak_whole_increment(
 fn a_fairness_set_over_a_supplied_prefix_is_a_missing_premise_and_evaluates_nothing() {
     let fair = modelled("fair weak M::Counter::increment; always holds(c.level <= 1)");
     let (settled, spent, reads) = run(&fair, finite(3), counters(&[0, 1, 2]), limits(0));
-    assert_eq!(
-        settled,
-        TemporalOutcome::MissingFairnessPremise {
-            constraint: the_weak_whole_increment(&fair)
-        }
-    );
+    {
+        let actual = &(settled);
+        let expected = TemporalOutcome::MissingFairnessPremise {
+            constraint: the_weak_whole_increment(&fair),
+        };
+        let (
+            TemporalOutcome::MissingFairnessPremise { constraint: actual },
+            TemporalOutcome::MissingFairnessPremise {
+                constraint: expected,
+            },
+        ) = (actual, &expected)
+        else {
+            panic!("expected missing fairness premise, got {actual:?}");
+        };
+        assert_eq!(actual, expected);
+    };
     assert_eq!(settled.category(), Category::Unsupported);
     assert_eq!((spent, reads), (0, Vec::new()));
 
-    assert_eq!(prefix("always holds(c.level <= 1)"), violated(0));
+    {
+        let actual = &(prefix("always holds(c.level <= 1)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 pub(crate) fn lasso(prefix: u64, loop_len: u64) -> TemporalTrace {
@@ -952,30 +1088,33 @@ const RECURRENT_ZERO_AFTER_TWO: &str =
 #[test]
 fn a_lasso_is_evaluated_exactly_including_a_past_condition_across_the_loop_edge() {
     let observations = || versions(&[0, 1, 2]);
-    assert_eq!(
-        outcome(
+    assert!(matches!(
+        &(outcome(
             &config(RECURRENT_ZERO_AFTER_TWO),
             lasso(0, 3),
             observations()
-        ),
+        )),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        outcome(
+    ));
+    assert!(matches!(
+        &(outcome(
             &config("always eventually holds(a.versionNumber = 2)"),
             lasso(0, 3),
             observations()
-        ),
+        )),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        outcome(
+    ));
+    {
+        let actual = &(outcome(
             &config("eventually always holds(a.versionNumber = 0)"),
             lasso(0, 3),
-            observations()
-        ),
-        violated(0)
-    );
+            observations(),
+        ));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-329-AC-2: on the observed lasso with prefix `a.versionNumber` 5 and
@@ -985,24 +1124,27 @@ fn a_lasso_is_evaluated_exactly_including_a_past_condition_across_the_loop_edge(
 #[test]
 fn a_past_operator_on_a_lasso_reads_back_into_the_prefix() {
     let observations = || versions(&[5, 0, 1, 2]);
-    assert_eq!(
-        outcome(
+    assert!(matches!(
+        &(outcome(
             &config("always (holds(a.versionNumber = 0) implies once holds(a.versionNumber = 5))"),
             lasso(1, 3),
             observations()
-        ),
+        )),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        outcome(
+    ));
+    {
+        let actual = &(outcome(
             &config(
-                "always (holds(a.versionNumber = 0) implies once[1,1] holds(a.versionNumber = 2))"
+                "always (holds(a.versionNumber = 0) implies once[1,1] holds(a.versionNumber = 2))",
             ),
             lasso(1, 3),
-            observations()
-        ),
-        violated(0)
-    );
+            observations(),
+        ));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-329 "Lasso shape": a lasso with an empty loop refuses
@@ -1015,13 +1157,13 @@ fn a_lasso_with_an_empty_loop_and_an_empty_finite_trace_are_refused() {
     let mut letters = Letters::new(&fx, Vec::new());
     let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     let refused = evaluate(&fx.clause, lasso(2, 0), &mut letters, &mut meter);
-    assert_eq!(refused, Err(TemporalRefusal::EmptyLoop));
+    assert!(matches!(&(refused), Err(TemporalRefusal::EmptyLoop)));
     assert_eq!(
         TemporalRefusal::EmptyLoop.catalog_code(),
         CatalogCode::new("invalid_runtime_input", "invalid-value")
     );
     let refused = evaluate(&fx.clause, finite(0), &mut letters, &mut meter);
-    assert_eq!(refused, Err(TemporalRefusal::EmptyTrace));
+    assert!(matches!(&(refused), Err(TemporalRefusal::EmptyTrace)));
     assert!(letters.reads.is_empty());
     assert_eq!(work(&meter), 0);
 }
@@ -1038,7 +1180,7 @@ fn a_lasso_one_work_unit_short_returns_incomplete() {
         versions(&[0, 1, 2]),
         SCALAR_LIMITS_UNLIMITED,
     );
-    assert_eq!(settled, TemporalOutcome::Holds);
+    assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert!(total > 0);
     let (short, spent, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), limits(total - 1));
     let TemporalOutcome::Incomplete(incomplete) = short else {
@@ -1048,7 +1190,7 @@ fn a_lasso_one_work_unit_short_returns_incomplete() {
     assert_eq!(incomplete.consumed, total - 1);
     assert_eq!(spent, total - 1);
     let (whole, _, _) = run(&fx, lasso(0, 3), versions(&[0, 1, 2]), limits(total));
-    assert_eq!(whole, TemporalOutcome::Holds);
+    assert!(matches!(&(whole), TemporalOutcome::Holds));
 }
 
 /// FR-329-AC-6: on the observed `Counter` lasso with an empty prefix and loop
@@ -1059,7 +1201,17 @@ fn a_lasso_one_work_unit_short_returns_incomplete() {
 fn an_undefined_atom_in_a_lasso_loop_is_returned_at_its_first_position() {
     let fx = counter(INFINITE, "always eventually holds(2 / (2 - c.level) = 2)");
     let settled = outcome(&fx, lasso(0, 3), counters(&[0, 1, 2]));
-    assert_eq!(settled, undefined_at(2, Undefined::DivisionByZero));
+    {
+        let actual = &(settled);
+        let TemporalOutcome::Undefined(undefined) = actual else {
+            panic!("expected undefined, got {actual:?}");
+        };
+        assert_eq!(undefined.at, TemporalPosition::new(2));
+        assert_eq!(
+            undefined.cause,
+            UndefinedCause::Kernel(Undefined::DivisionByZero)
+        );
+    };
     assert_eq!(settled.category(), Category::Violation);
 }
 
@@ -1079,19 +1231,32 @@ fn a_fairness_set_over_an_observed_lasso_is_a_missing_premise_and_evaluates_noth
     let clause = "always eventually holds(b.versionNumber = 2)";
     let fair = modelled(&format!("fair weak M::Counter::increment; {clause}"));
     let (settled, spent, reads) = run(&fair, lasso(0, 3), observations(), limits(0));
-    assert_eq!(
-        settled,
-        TemporalOutcome::MissingFairnessPremise {
-            constraint: the_weak_whole_increment(&fair)
-        }
-    );
+    {
+        let actual = &(settled);
+        let expected = TemporalOutcome::MissingFairnessPremise {
+            constraint: the_weak_whole_increment(&fair),
+        };
+        let (
+            TemporalOutcome::MissingFairnessPremise { constraint: actual },
+            TemporalOutcome::MissingFairnessPremise {
+                constraint: expected,
+            },
+        ) = (actual, &expected)
+        else {
+            panic!("expected missing fairness premise, got {actual:?}");
+        };
+        assert_eq!(actual, expected);
+    };
     assert_eq!(settled.category(), Category::Unsupported);
     assert_eq!((spent, reads), (0, Vec::new()));
 
-    assert_eq!(
-        outcome(&config(clause), lasso(0, 3), observations()),
-        violated(0)
-    );
+    {
+        let actual = &(outcome(&config(clause), lasso(0, 3), observations()));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-125-AC-3 (the lasso reading of SM-8): on the lasso with an empty prefix
@@ -1120,9 +1285,16 @@ fn a_formula_is_read_at_a_position_by_wrapping_and_by_false_before_the_origin() 
     // Three atom reads (the loop's positions), the one operator visit, and
     // one unit for the window position the trace does not represent (position
     // 3 by wrapping, position -1 before the origin).
-    assert_eq!(at(&future, 2), (TemporalOutcome::Holds, 5));
+    let (settled, spent) = at(&future, 2);
+    assert!(matches!(settled, TemporalOutcome::Holds));
+    assert_eq!(spent, 5);
     let past = config("once[0,3] holds(a.versionNumber = 2)");
-    assert_eq!(at(&past, 1), (violated(1), 5));
+    let (settled, spent) = at(&past, 1);
+    let TemporalOutcome::Violated { at } = settled else {
+        panic!("expected the past-window violation, got {settled:?}");
+    };
+    assert_eq!(at, TemporalPosition::new(1));
+    assert_eq!(spent, 5);
 }
 
 /// FR-125-AC-5: `always eventually (holds(a.versionNumber = 0) and
@@ -1135,17 +1307,19 @@ fn a_formula_is_read_at_a_position_by_wrapping_and_by_false_before_the_origin() 
 fn the_unrolling_follows_the_past_reach_and_reads_past_it_by_congruence() {
     let whole = config(RECURRENT_ZERO_AFTER_TWO);
     assert_eq!(
-        unrolling(&whole.clause, lasso(0, 3)),
-        Ok(Unrolling {
+        (unrolling(&whole.clause, lasso(0, 3)))
+            .as_ref()
+            .expect("the original temporal request succeeds"),
+        &(Unrolling {
             past_reach: 1,
             copies: 2,
             positions: 6,
         })
     );
-    assert_eq!(
-        outcome(&whole, lasso(0, 3), versions(&[0, 1, 2])),
+    assert!(matches!(
+        &(outcome(&whole, lasso(0, 3), versions(&[0, 1, 2]))),
         TemporalOutcome::Holds
-    );
+    ));
 
     let conjunction = config("holds(a.versionNumber = 0) and once[1,1] holds(a.versionNumber = 2)");
     let at = |position: u64| {
@@ -1160,9 +1334,15 @@ fn the_unrolling_follows_the_past_reach_and_reads_past_it_by_congruence() {
         )
         .expect("the lasso is readable")
     };
-    assert_eq!(at(0), violated(0));
-    assert_eq!(at(3), TemporalOutcome::Holds);
-    assert_eq!(at(9), TemporalOutcome::Holds);
+    {
+        let actual = &(at(0));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(&(at(3)), TemporalOutcome::Holds));
+    assert!(matches!(&(at(9)), TemporalOutcome::Holds));
 }
 
 /// FR-327-AC-15: the letter of `always holds(6 / (2 - c.level) >= 0)` under
@@ -1180,7 +1360,17 @@ fn the_letter_is_read_up_to_its_first_undefined_position_and_a_bounded_origin_to
         counters(&[0, 1, 2, 3]),
         SCALAR_LIMITS_UNLIMITED,
     );
-    assert_eq!(settled, undefined_at(2, Undefined::DivisionByZero));
+    {
+        let actual = &(settled);
+        let TemporalOutcome::Undefined(undefined) = actual else {
+            panic!("expected undefined, got {actual:?}");
+        };
+        assert_eq!(undefined.at, TemporalPosition::new(2));
+        assert_eq!(
+            undefined.cause,
+            UndefinedCause::Kernel(Undefined::DivisionByZero)
+        );
+    };
     assert_eq!(reads, [0, 1, 2]);
 
     let fx = counter(EVENT, "eventually[0,1] holds(6 / (2 - c.level) = 6)");
@@ -1190,7 +1380,7 @@ fn the_letter_is_read_up_to_its_first_undefined_position_and_a_bounded_origin_to
         counters(&[0, 1, 2, 3]),
         SCALAR_LIMITS_UNLIMITED,
     );
-    assert_eq!(settled, TemporalOutcome::Holds);
+    assert!(matches!(&(settled), TemporalOutcome::Holds));
     assert_eq!(reads, [0, 1]);
 }
 
@@ -1199,14 +1389,17 @@ fn the_letter_is_read_up_to_its_first_undefined_position_and_a_bounded_origin_to
 /// required only from the lower bound to the witness.
 #[test]
 fn until_with_a_lower_bound_does_not_require_its_left_operand_before_the_bound() {
-    assert_eq!(
-        closed("holds(c.level = 9) until[1,2] holds(c.level = 1)"),
+    assert!(matches!(
+        &(closed("holds(c.level = 9) until[1,2] holds(c.level = 1)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        closed("holds(c.level = 9) until[1,2] holds(c.level = 2)"),
-        violated(0)
-    );
+    ));
+    {
+        let actual = &(closed("holds(c.level = 9) until[1,2] holds(c.level = 2)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// Open-ended windows under infinite-trace: `eventually[2,*]` reads
@@ -1215,14 +1408,17 @@ fn until_with_a_lower_bound_does_not_require_its_left_operand_before_the_bound()
 fn an_open_window_reads_from_its_lower_bound_on_or_back_from_it() {
     let wanted = "holds(a.versionNumber = 1)";
     let later = config(&format!("eventually[2,*] {wanted}"));
-    assert_eq!(
-        outcome(&later, lasso(4, 1), versions(&[0, 0, 0, 1, 0])),
+    assert!(matches!(
+        &(outcome(&later, lasso(4, 1), versions(&[0, 0, 0, 1, 0]))),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        outcome(&later, lasso(4, 1), versions(&[0, 1, 0, 0, 0])),
-        violated(0)
-    );
+    ));
+    {
+        let actual = &(outcome(&later, lasso(4, 1), versions(&[0, 1, 0, 0, 0])));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     let earlier = config(&format!("once[2,*] {wanted}"));
     let at = |position: u64, values: &[i64]| {
         let mut letters = Letters::new(&earlier, versions(values));
@@ -1236,8 +1432,14 @@ fn an_open_window_reads_from_its_lower_bound_on_or_back_from_it() {
         )
         .expect("the lasso is readable")
     };
-    assert_eq!(at(1, &[0, 1, 0, 0, 0]), violated(1));
-    assert_eq!(at(3, &[0, 1, 0, 0, 0]), TemporalOutcome::Holds);
+    {
+        let actual = &(at(1, &[0, 1, 0, 0, 0]));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(1));
+    };
+    assert!(matches!(&(at(3, &[0, 1, 0, 0, 0])), TemporalOutcome::Holds));
 }
 
 /// An observed lasso under a bounded profile refuses without reading an atom.
@@ -1276,7 +1478,13 @@ fn a_node_visit_is_charged_once_per_position() {
         counters(&[0, 1, 2]),
         SCALAR_LIMITS_UNLIMITED,
     );
-    assert_eq!(settled, violated(0));
+    {
+        let actual = &(settled);
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     assert_eq!(reads, [0, 1, 2]);
     // The innermost visit at position 2 scans position 3, past the trace,
     // which costs one more unit.
@@ -1309,20 +1517,23 @@ fn a_window_over_unrepresented_positions_is_paid_per_step_and_stops_on_the_meter
 #[test]
 fn an_open_until_requires_its_left_operand_from_the_lower_bound_to_the_witness() {
     let holds = config("holds(a.versionNumber = 1) until[1,*] holds(a.versionNumber = 2)");
-    assert_eq!(
-        outcome(&holds, lasso(0, 3), versions(&[0, 1, 2])),
+    assert!(matches!(
+        &(outcome(&holds, lasso(0, 3), versions(&[0, 1, 2]))),
         TemporalOutcome::Holds
-    );
+    ));
     let fails = config("holds(a.versionNumber = 0) until[1,*] holds(a.versionNumber = 2)");
-    assert_eq!(
-        outcome(&fails, lasso(0, 3), versions(&[0, 1, 2])),
-        violated(0)
-    );
+    {
+        let actual = &(outcome(&fails, lasso(0, 3), versions(&[0, 1, 2])));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     let unbounded = config("holds(a.versionNumber = 0) until[0,*] holds(a.versionNumber = 1)");
-    assert_eq!(
-        outcome(&unbounded, lasso(0, 3), versions(&[0, 1, 2])),
+    assert!(matches!(
+        &(outcome(&unbounded, lasso(0, 3), versions(&[0, 1, 2]))),
         TemporalOutcome::Holds
-    );
+    ));
 }
 
 /// The past limit: `p since[1,*] q` at position 2 requires `p` over
@@ -1344,14 +1555,17 @@ fn an_open_since_requires_its_left_operand_up_to_the_lower_bound_back_from_the_a
         )
         .expect("the lasso is readable")
     };
-    assert_eq!(
-        at("holds(a.versionNumber = 1) since[1,*] holds(a.versionNumber = 0)"),
+    assert!(matches!(
+        &(at("holds(a.versionNumber = 1) since[1,*] holds(a.versionNumber = 0)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        at("holds(a.versionNumber = 0) since[1,*] holds(a.versionNumber = 0)"),
-        violated(2)
-    );
+    ));
+    {
+        let actual = &(at("holds(a.versionNumber = 0) since[1,*] holds(a.versionNumber = 0)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(2));
+    };
 }
 
 /// The shape of one checked fairness constraint.
@@ -1425,7 +1639,13 @@ fn a_fairness_constraint_over_a_supplied_lasso_names_the_first_constraint() {
 #[test]
 fn an_empty_fairness_set_over_a_supplied_lasso_is_evaluated() {
     let (_, settled) = mutex_outcome("");
-    assert_eq!(settled, violated(0));
+    {
+        let actual = &(settled);
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     assert_eq!(settled.category(), Category::Violation);
 }
 
@@ -1446,9 +1666,21 @@ fn closed_each(body: &str) -> TemporalOutcome {
 #[trace("TC-837", "FR-327-AC-8", "FR-043-AC-1")]
 #[test]
 fn a_temporal_constant_keeps_its_value_past_closure_and_through_grouping() {
-    assert_eq!(closed("always[0,3] true"), TemporalOutcome::Holds);
-    assert_eq!(closed("always[0,3] (true)"), TemporalOutcome::Holds);
-    assert_eq!(closed("always[0,3] holds(c.level <= 2)"), violated(0));
+    assert!(matches!(
+        &(closed("always[0,3] true")),
+        TemporalOutcome::Holds
+    ));
+    assert!(matches!(
+        &(closed("always[0,3] (true)")),
+        TemporalOutcome::Holds
+    ));
+    {
+        let actual = &(closed("always[0,3] holds(c.level <= 2)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-327-AC-9: `until[1,2]` requires its left operand only from the lower
@@ -1457,22 +1689,28 @@ fn a_temporal_constant_keeps_its_value_past_closure_and_through_grouping() {
 #[trace("TC-837", "FR-327-AC-9", "FR-043-AC-4")]
 #[test]
 fn until_and_release_with_a_lower_bound_settle_on_the_witness() {
-    assert_eq!(
-        closed("holds(c.level = 1) until[1,2] holds(c.level = 2)"),
+    assert!(matches!(
+        &(closed("holds(c.level = 1) until[1,2] holds(c.level = 2)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        closed("holds(c.level = 1) until[1,2] holds(c.level = 3)"),
-        violated(0)
-    );
-    assert_eq!(
-        closed("holds(c.level = 9) release[1,2] holds(c.level <= 2)"),
+    ));
+    {
+        let actual = &(closed("holds(c.level = 1) until[1,2] holds(c.level = 3)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
+    assert!(matches!(
+        &(closed("holds(c.level = 9) release[1,2] holds(c.level <= 2)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        closed("holds(c.level = 9) release[1,2] holds(c.level = 1)"),
-        violated(0)
-    );
+    ));
+    {
+        let actual = &(closed("holds(c.level = 9) release[1,2] holds(c.level = 1)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-327-AC-10: strong previous (`once[1,1]`) holds where the antecedent
@@ -1481,14 +1719,17 @@ fn until_and_release_with_a_lower_bound_settle_on_the_witness() {
 #[trace("TC-837", "FR-327-AC-10")]
 #[test]
 fn a_strong_previous_is_read_at_the_activations_where_its_antecedent_holds() {
-    assert_eq!(
-        closed_each("holds(c.level = 1) implies once[1,1] holds(c.level = 0)"),
+    assert!(matches!(
+        &(closed_each("holds(c.level = 1) implies once[1,1] holds(c.level = 0)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        closed_each("holds(c.level = 1) implies once[1,1] holds(c.level = 5)"),
-        violated(1)
-    );
+    ));
+    {
+        let actual = &(closed_each("holds(c.level = 1) implies once[1,1] holds(c.level = 5)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(1));
+    };
 }
 
 /// FR-327-AC-11: `once[0,1]` over an always-true atom holds at every
@@ -1497,25 +1738,31 @@ fn a_strong_previous_is_read_at_the_activations_where_its_antecedent_holds() {
 #[trace("TC-837", "FR-327-AC-11")]
 #[test]
 fn once_and_historically_read_back_from_each_activation() {
-    assert_eq!(
-        closed_each("once[0,1] holds(c.level >= 0)"),
+    assert!(matches!(
+        &(closed_each("once[0,1] holds(c.level >= 0)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        closed_each("historically[0,1] holds(c.level >= 1)"),
-        violated(0)
-    );
+    ));
+    {
+        let actual = &(closed_each("historically[0,1] holds(c.level >= 1)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     // `historically` is not `once`: at position 2 the window holds levels 1
     // and 2, and `once[0,1] holds(c.level <= 1)` holds there while
     // `historically[0,1] holds(c.level <= 1)` does not.
-    assert_eq!(
-        closed_each("holds(c.level = 0) or once[0,1] holds(c.level <= 1)"),
+    assert!(matches!(
+        &(closed_each("holds(c.level = 0) or once[0,1] holds(c.level <= 1)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        closed_each("holds(c.level = 0) or historically[0,1] holds(c.level <= 1)"),
-        violated(2)
-    );
+    ));
+    {
+        let actual = &(closed_each("holds(c.level = 0) or historically[0,1] holds(c.level <= 1)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(2));
+    };
 }
 
 /// FR-327-AC-12: `since` and `triggered`, `until` and `release` are Boolean
@@ -1525,22 +1772,38 @@ fn once_and_historically_read_back_from_each_activation() {
 fn since_triggered_until_and_release_agree_with_their_duals() {
     let since = closed_each("holds(c.level >= 1) since[0,2] holds(c.level = 1)");
     let dual = closed_each("not (not holds(c.level >= 1) triggered[0,2] not holds(c.level = 1))");
-    assert_eq!(since, dual);
-    assert_eq!(since, violated(0));
+    let (TemporalOutcome::Violated { at: since_at }, TemporalOutcome::Violated { at: dual_at }) =
+        (&since, &dual)
+    else {
+        panic!("the since formula and its dual both violate: {since:?}, {dual:?}");
+    };
+    assert_eq!(since_at, dual_at);
+    {
+        let actual = &(since);
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 
     // `triggered` is not `since`: at position 2 `q` (level <= 1) is false and
     // `p` (level >= 1) has held only at the end, so `since` holds through
     // position 1 and `triggered` is false.
-    assert_eq!(
-        closed_each("holds(c.level = 0) or (holds(c.level >= 1) since[0,1] holds(c.level <= 1))"),
+    assert!(matches!(
+        &(closed_each(
+            "holds(c.level = 0) or (holds(c.level >= 1) since[0,1] holds(c.level <= 1))"
+        )),
         TemporalOutcome::Holds
-    );
-    assert_eq!(
-        closed_each(
-            "holds(c.level = 0) or (holds(c.level >= 1) triggered[0,1] holds(c.level <= 1))"
-        ),
-        violated(2)
-    );
+    ));
+    {
+        let actual = &(closed_each(
+            "holds(c.level = 0) or (holds(c.level >= 1) triggered[0,1] holds(c.level <= 1))",
+        ));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(2));
+    };
 
     for (operands, expected) in [
         (
@@ -1552,8 +1815,20 @@ fn since_triggered_until_and_release_agree_with_their_duals() {
         let (left, right) = operands;
         let release = closed(&format!("{left} release[1,2] {right}"));
         let dual = closed(&format!("not (not {left} until[1,2] not {right})"));
-        assert_eq!(release, dual, "{left} release {right}");
-        assert_eq!(release, expected, "{left} release {right}");
+        match (&release, &dual, &expected) {
+            (TemporalOutcome::Holds, TemporalOutcome::Holds, TemporalOutcome::Holds) => {}
+            (
+                TemporalOutcome::Violated { at: actual },
+                TemporalOutcome::Violated { at: dual },
+                TemporalOutcome::Violated { at: expected },
+            ) => {
+                assert_eq!(actual, dual, "{left} release {right}");
+                assert_eq!(actual, expected, "{left} release {right}");
+            }
+            other => panic!(
+                "the release formula and dual retain their expected native outcome: {other:?}"
+            ),
+        }
     }
 }
 
@@ -1563,11 +1838,17 @@ fn since_triggered_until_and_release_agree_with_their_duals() {
 #[trace("TC-837", "FR-327-AC-13", "FR-043-AC-6")]
 #[test]
 fn negation_is_pointwise_inside_a_window() {
-    assert_eq!(
-        closed("eventually[0,1] not holds(c.level = 9)"),
+    assert!(matches!(
+        &(closed("eventually[0,1] not holds(c.level = 9)")),
         TemporalOutcome::Holds
-    );
-    assert_eq!(closed("eventually[0,1] holds(c.level = 9)"), violated(0));
+    ));
+    {
+        let actual = &(closed("eventually[0,1] holds(c.level = 9)"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// [`run`] over a trace whose `holds` condition is refused at the positions
@@ -1603,26 +1884,53 @@ fn refused_at(index: u64) -> Result<TemporalOutcome, TemporalRefusal> {
 fn a_refused_condition_stops_reading_at_its_position_unless_an_earlier_activation_is_false() {
     let fx = counter(EVENT, "always[0,2] holds(c.level <= 1)");
     let (result, reads) = run_refusing(&fx, finite(3), counters(&[0, 0, 0]), &[1]);
-    assert_eq!(result, refused_at(1));
+    {
+        let actual = &(result);
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(1));
+    };
     assert_eq!(reads, [0, 1]);
 
     let (result, reads) = run_refusing(&fx, finite(3), counters(&[2, 0, 0]), &[1]);
-    assert_eq!(result, Ok(violated(0)));
+    {
+        let actual = &((result)
+            .as_ref()
+            .expect("the original temporal request succeeds"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     assert_eq!(
-        result.as_ref().map(TemporalOutcome::category),
-        Ok(Category::Violation)
+        (result.as_ref().map(TemporalOutcome::category))
+            .as_ref()
+            .expect("the original temporal request succeeds"),
+        &(Category::Violation)
     );
     assert_eq!(reads, [0, 1]);
 
     // A refusal at the first position is the result with nothing before it.
     let (result, reads) = run_refusing(&fx, finite(3), counters(&[0, 0, 0]), &[0]);
-    assert_eq!(result, refused_at(0));
+    {
+        let actual = &(result);
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
     assert_eq!(reads, [0]);
 
     // Without a refusal the same clause holds, so the refusal was the
     // condition's.
     let (result, _) = run_refusing(&fx, finite(3), counters(&[0, 0, 0]), &[]);
-    assert_eq!(result, Ok(TemporalOutcome::Holds));
+    assert!(matches!(
+        &((result)
+            .as_ref()
+            .expect("the original temporal request succeeds")),
+        TemporalOutcome::Holds
+    ));
 }
 
 /// FR-327-AC-6, evaluation order: an atom undefined at an earlier position
@@ -1634,17 +1942,36 @@ fn a_refused_condition_stops_reading_at_its_position_unless_an_earlier_activatio
 fn a_refused_condition_and_an_undefined_atom_are_returned_in_evaluation_order() {
     let fx = counter(EVENT, "always[0,2] holds(2 / (2 - c.level) >= 1)");
     let (result, _) = run_refusing(&fx, finite(3), counters(&[2, 0, 0]), &[1]);
-    assert_eq!(
-        result,
-        Ok(undefined_at(0, Undefined::DivisionByZero)),
-        "undefined at 0 precedes the refusal at 1"
-    );
+    {
+        let actual = &((result)
+            .as_ref()
+            .expect("the original temporal request succeeds"));
+        let TemporalOutcome::Undefined(undefined) = actual else {
+            panic!("expected undefined, got {actual:?}");
+        };
+        assert_eq!(
+            undefined.at,
+            TemporalPosition::new(0),
+            "undefined at 0 precedes the refusal at 1"
+        );
+        assert_eq!(
+            undefined.cause,
+            UndefinedCause::Kernel(Undefined::DivisionByZero),
+            "undefined at 0 precedes the refusal at 1"
+        );
+    };
     let (result, reads) = run_refusing(&fx, finite(3), counters(&[0, 2, 0]), &[0]);
-    assert_eq!(
-        result,
-        refused_at(0),
-        "the refusal at 0 precedes position 1"
-    );
+    {
+        let actual = &(result);
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(
+            *actual_at,
+            TemporalPosition::new(0),
+            "the refusal at 0 precedes position 1"
+        );
+    };
     assert_eq!(reads, [0]);
 
     let each = fixture(
@@ -1654,13 +1981,27 @@ fn a_refused_condition_and_an_undefined_atom_are_returned_in_evaluation_order() 
         "always[0,0] holds(c.level <= 1)",
     );
     let (result, _) = run_refusing(&each, finite(3), counters(&[0, 2, 0]), &[2]);
-    assert_eq!(
-        result,
-        Ok(violated(1)),
-        "the false activation at 1 precedes the refusal at 2"
-    );
+    {
+        let actual = &((result)
+            .as_ref()
+            .expect("the original temporal request succeeds"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(
+            *actual_at,
+            TemporalPosition::new(1),
+            "the false activation at 1 precedes the refusal at 2"
+        );
+    };
     let (result, _) = run_refusing(&each, finite(3), counters(&[0, 1, 0]), &[2]);
-    assert_eq!(result, refused_at(2));
+    {
+        let actual = &(result);
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(2));
+    };
 }
 
 /// FR-327-AC-6, the infinite-trace profile: the same refusal at position 1
@@ -1671,17 +2012,37 @@ fn a_refused_condition_and_an_undefined_atom_are_returned_in_evaluation_order() 
 fn a_refused_condition_stops_an_infinite_trace_prefix_and_lasso() {
     let fx = counter(INFINITE, "always holds(c.level <= 5)");
     let (result, _) = run_refusing(&fx, finite(3), counters(&[0, 1, 2]), &[1]);
-    assert_eq!(result, refused_at(1));
+    {
+        let actual = &(result);
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(1));
+    };
     let lasso = TemporalTrace::Lasso {
         prefix: 0,
         loop_len: 2,
     };
     let (result, reads) = run_refusing(&fx, lasso, counters(&[0, 1]), &[1]);
-    assert_eq!(result, refused_at(1));
+    {
+        let actual = &(result);
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(1));
+    };
     assert_eq!(reads, [0, 1]);
     // A false atom at position 0 decides the prefix before the refusal.
     let (result, _) = run_refusing(&fx, finite(3), counters(&[6, 1, 2]), &[1]);
-    assert_eq!(result, Ok(violated(0)));
+    {
+        let actual = &((result)
+            .as_ref()
+            .expect("the original temporal request succeeds"));
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// [`run_refusing`] with `forced` readings on atoms.
@@ -1714,10 +2075,13 @@ fn a_refused_condition_is_returned_over_an_atom_short_of_data_in_either_node_ord
         [(0, LOW, Forced::ShortOfData), (1, HIGH, Forced::Refused)],
     ];
     for forced in cases {
-        assert_eq!(
-            run_forced(&fx, counters(&[0, 0, 0]), &forced),
-            refused_at(1)
-        );
+        {
+            let actual = &(run_forced(&fx, counters(&[0, 0, 0]), &forced));
+            let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+                panic!("expected the original condition refusal, got {actual:?}");
+            };
+            assert_eq!(*actual_at, TemporalPosition::new(1));
+        };
     }
     // Without the refusal the short atom is the result, so the refusal above
     // is what it lost to.
@@ -1742,13 +2106,31 @@ fn an_undefined_atom_before_a_refused_atom_at_one_position_is_returned() {
         counters(&[0, 0, 0]),
         &[(1, LOW, Forced::Undefined), (1, HIGH, Forced::Refused)],
     );
-    assert_eq!(result, Ok(undefined_at(1, Undefined::DivisionByZero)));
+    {
+        let actual = &((result)
+            .as_ref()
+            .expect("the original temporal request succeeds"));
+        let TemporalOutcome::Undefined(undefined) = actual else {
+            panic!("expected undefined, got {actual:?}");
+        };
+        assert_eq!(undefined.at, TemporalPosition::new(1));
+        assert_eq!(
+            undefined.cause,
+            UndefinedCause::Kernel(Undefined::DivisionByZero)
+        );
+    };
     let result = run_forced(
         &fx,
         counters(&[0, 0, 0]),
         &[(1, LOW, Forced::Refused), (1, HIGH, Forced::Undefined)],
     );
-    assert_eq!(result, refused_at(1));
+    {
+        let actual = &(result);
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(1));
+    };
 }
 
 /// FR-327 "Refused condition": the refusal of an `on each` `when` guard
@@ -1769,8 +2151,23 @@ fn a_refused_when_guard_is_a_refused_condition_at_its_position() {
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate(&fx.clause, finite(3), &mut letters, &mut meter)
     };
-    assert_eq!(run(&[0, 0, 0]), refused_at(1));
-    assert_eq!(run(&[2, 0, 0]), Ok(violated(0)));
+    {
+        let actual = &(run(&[0, 0, 0]));
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(1));
+    };
+    {
+        let result = run(&[2, 0, 0]);
+        let actual = result
+            .as_ref()
+            .expect("the original temporal request succeeds");
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-327 "Refused condition": the refusal of a capture initializer at an
@@ -1790,8 +2187,23 @@ fn a_refused_capture_is_a_refused_condition_at_its_position() {
         let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         evaluate(&fx.clause, finite(3), &mut letters, &mut meter)
     };
-    assert_eq!(run(&[0, 0, 0]), refused_at(1));
-    assert_eq!(run(&[2, 0, 0]), Ok(violated(0)));
+    {
+        let actual = &(run(&[0, 0, 0]));
+        let Err(TemporalRefusal::ConditionRefused { at: actual_at }) = actual else {
+            panic!("expected the original condition refusal, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(1));
+    };
+    {
+        let result = run(&[2, 0, 0]);
+        let actual = result
+            .as_ref()
+            .expect("the original temporal request succeeds");
+        let TemporalOutcome::Violated { at: actual_at } = actual else {
+            panic!("expected violation, got {actual:?}");
+        };
+        assert_eq!(*actual_at, TemporalPosition::new(0));
+    };
 }
 
 /// FR-328-AC-7 (TC-2974): over the prefix 0, 1, 2 under infinite-trace, a
@@ -1806,7 +2218,10 @@ fn a_good_prefix_holds_and_the_rest_pends() {
         "holds(c.level <= 1) until holds(c.level = 2)",
         "eventually[0,2] holds(c.level = 2)",
     ] {
-        assert_eq!(prefix(formula), TemporalOutcome::Holds, "{formula}");
+        assert!(
+            matches!(&(prefix(formula)), TemporalOutcome::Holds),
+            "{formula}"
+        );
     }
     for formula in [
         "always eventually holds(c.level = 2)",
@@ -1814,6 +2229,9 @@ fn a_good_prefix_holds_and_the_rest_pends() {
         "eventually holds(c.level = 9) or always holds(c.level <= 1)",
         "always holds(c.level <= 5)",
     ] {
-        assert_eq!(prefix(formula), TemporalOutcome::Pending, "{formula}");
+        assert!(
+            matches!(&(prefix(formula)), TemporalOutcome::Pending),
+            "{formula}"
+        );
     }
 }

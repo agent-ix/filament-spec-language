@@ -90,9 +90,8 @@ const EVENT: &str = "record Event { id: UUID; moment: Timestamp; label: String; 
 fn refused_at_comparison(declarations: &str, function: &str, cause: IllTypedCause) {
     let refusals = check(declarations).expect_err("the unit does not check");
     assert_eq!(refusals.len(), 1, "{declarations}: {refusals:?}");
-    assert_eq!(
-        *refusals[0].cause,
-        CheckCause::IllTyped(cause),
+    assert!(
+        matches!(refusals[0].cause.as_ref(), CheckCause::IllTyped(found) if found == &(cause)),
         "{declarations}"
     );
     assert!(
@@ -318,9 +317,8 @@ fn a_uuid_against_a_reference_refuses_type_mismatch() {
         )
         .expect_err("the unit does not check");
     assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert_eq!(
-        *refusals[0].cause,
-        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    assert!(
+        matches!(refusals[0].cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch))
     );
     assert!(refusals[0].location.path().is_empty());
 }
@@ -343,9 +341,8 @@ fn bytes_against_a_reference_refuses_type_mismatch() {
         )
         .expect_err("the unit does not check");
     assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert_eq!(
-        *refusals[0].cause,
-        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    assert!(
+        matches!(refusals[0].cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch))
     );
 }
 
@@ -375,9 +372,11 @@ fn no_other_kind_is_a_source_of_a_reference() {
                 .iter()
                 .map(|refusal| refusal.cause.as_ref())
                 .collect();
-            assert_eq!(
-                causes,
-                [&CheckCause::IllTyped(IllTypedCause::TypeMismatch)],
+            assert!(
+                matches!(
+                    causes.as_slice(),
+                    [CheckCause::IllTyped(IllTypedCause::TypeMismatch)]
+                ),
                 "{other}: {comparison}"
             );
         }

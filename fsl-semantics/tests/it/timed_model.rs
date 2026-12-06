@@ -198,7 +198,11 @@ pub(super) fn refused(document: &[u8], body: &str) -> (TemporalCause, String) {
     };
     let (text, _) = config_unit_with_profiles(document, TEMPORAL, body);
     let span = cause.span();
-    ((**cause).clone(), text[span.start..span.end].to_owned())
+    let refusal = refusals.into_iter().next().expect("the sole timed refusal");
+    let CheckCause::Temporal(cause) = *refusal.cause else {
+        unreachable!("the sole refusal was checked as temporal")
+    };
+    (cause.into_inner(), text[span.start..span.end].to_owned())
 }
 
 /// The model attributes `node` reads, by name, in ascending order.
@@ -1365,12 +1369,10 @@ fn a_place_selected_by_a_clock_or_a_recursive_expansion_refuses() {
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal: {refusals:?}");
     };
-    assert_eq!(
-        refusal.cause.as_ref(),
-        &CheckCause::UnprovedDecrease {
-            cycle: vec!["loop".to_owned(), "loop".to_owned()],
-            obligation: MeasureObligation::MissingMeasure,
-        }
+    assert!(
+        matches!(refusal.cause.as_ref(), CheckCause::UnprovedDecrease {
+        cycle, obligation: MeasureObligation::MissingMeasure }
+        if cycle == &["loop", "loop"])
     );
     let region = regions.refusal_region(refusal).expect("a region");
     let (text, _) = config_unit_with_profiles(&document, TEMPORAL, &unmeasured);

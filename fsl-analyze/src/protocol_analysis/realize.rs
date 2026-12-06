@@ -81,6 +81,9 @@ pub struct RealizabilityRequest<'a> {
 /// A request the engine refuses before any analysis.
 #[derive(Debug, thiserror::Error)]
 pub enum RealizabilityRefusal {
+    /// The original typed refusal of request-funded observations or witness comparison.
+    #[error(transparent)]
+    Comparison(fsl_replay::ReplayRefusal),
     /// A key member or the assessed-subject root is absent.
     #[error(transparent)]
     Missing(#[from] MissingMember),
@@ -124,9 +127,20 @@ impl From<ExpansionStop> for RealizabilityRefusal {
 }
 
 impl From<ArenaError> for RealizabilityRefusal {
+    #[implements("FSpec-FR-331-AC-87")]
     fn from(error: ArenaError) -> Self {
         match error {
+            ArenaError::WitnessComparison(refusal) => Self::Comparison(refusal),
+            ArenaError::WitnessCodec(error) => {
+                Self::Comparison(fsl_replay::ReplayRefusal::WitnessCodec(error))
+            }
             ArenaError::Protocol(refusal) => Self::Protocol(refusal),
+            ArenaError::Admission(failure) => {
+                Self::Comparison(fsl_replay::ReplayRefusal::OutputAdmission(failure))
+            }
+            ArenaError::ValueCopy(original) => {
+                Self::Comparison(fsl_replay::ReplayRefusal::ValueMaterialization(original))
+            }
             ArenaError::View(refusal) => Self::View(refusal),
             ArenaError::Stopped(stop) => Self::Stopped(stop),
             ArenaError::UnnamedNode(path) => Self::UnnamedNode(path),
@@ -264,7 +278,11 @@ impl Game<'_, '_> {
 
     /// Explore the arena to the bounds and evaluate every node (PA-17).
     #[implements("FR-276-AC-7")]
-    fn explore(&self) -> Result<Result<Vec<Node>, RunLimit>, RealizabilityRefusal> {
+    #[implements("FSpec-FR-331-AC-87")]
+    fn explore(
+        &self,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Result<Vec<Node>, RunLimit>, RealizabilityRefusal> {
         let mut nodes: Vec<Node> = Vec::new();
         let mut edges = 0usize;
         let roles = self.arena.names.roles().len();
@@ -298,7 +316,7 @@ impl Game<'_, '_> {
             if let Some((from, at)) = parent {
                 nodes[from].moves[at].child = id;
             }
-            let seen = self.arena.bind(&state, seen)?;
+            let seen = self.arena.bind(&state, seen, output_admission)?;
             let max_live_instances = fsl_eval::simulation::protocol::live_instance_bound(None);
             let instance_bound_reached = self.arena.system.instance_limited(&state)?;
             let (expansion, terminal) = self.arena.system.successors_and_terminal(&state)?;
@@ -309,7 +327,7 @@ impl Game<'_, '_> {
                 lost: None,
                 leaf: true,
                 value: Value::Cut(Open::Horizon),
-                observations: seen.observations(),
+                observations: seen.observations(output_admission)?,
             };
             let finding = finding_value(&expansion.findings);
             if finding == Some(Value::Lose) {
@@ -347,13 +365,13 @@ impl Game<'_, '_> {
                     return Ok(Err(limit));
                 }
                 for (at, (transition, next)) in expansion.successors.into_iter().enumerate().rev() {
-                    let step = self.arena.classify(&transition)?;
+                    let step = self.arena.classify(&transition, output_admission)?;
                     stack.push((
                         next,
                         Some((id, at)),
                         initial,
                         depth + 1,
-                        seen.extended(step.as_ref()),
+                        seen.extended(step.as_ref(), output_admission)?,
                     ));
                     node.moves.push(Move {
                         step,
@@ -643,8 +661,9 @@ pub fn realize(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    realize_accounted(package, request, cancel, &mut |_| {})
+    realize_accounted(package, request, cancel, &mut |_| {}, output_admission)
 }
 
 #[implements("FR-621-AC-37")]
@@ -654,8 +673,9 @@ pub(super) fn realize_accounted(
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, cancel, &|_| {}, capture)
+    decide(package, request, cancel, &|_| {}, capture, output_admission)
 }
 
 /// [`realize`] with each forced refutation passed through `edit` before the
@@ -670,8 +690,16 @@ pub fn realize_tampered(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, &Cancel::new(), edit, &mut |_| {})
+    decide(
+        package,
+        request,
+        &Cancel::new(),
+        edit,
+        &mut |_| {},
+        output_admission,
+    )
 }
 
 /// `settled`, with an evaluation-meter stop settled `failed`, naming the
@@ -699,6 +727,7 @@ fn decide(
     cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     if cancel.poll() {
         return Err(RealizabilityRefusal::Cancelled(
@@ -713,7 +742,10 @@ fn decide(
     let key = admitted.key.clone();
     Ok(result(
         &key,
-        metered(&meter, search(admitted, budget, cancel, edit, capture))?,
+        metered(
+            &meter,
+            search(admitted, budget, cancel, edit, capture, output_admission),
+        )?,
     ))
 }
 
@@ -724,6 +756,7 @@ fn search(
     cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Settled, RealizabilityRefusal> {
     let key = &admitted.key;
     let root = &admitted.root;
@@ -742,7 +775,7 @@ fn search(
         budget,
         cancel: cancel.clone(),
     };
-    let nodes = match game.explore()? {
+    let nodes = match game.explore(output_admission)? {
         Ok(nodes) => nodes,
         Err(limit) => return Ok(Settled::Failed(limit)),
     };
@@ -756,7 +789,7 @@ fn search(
             return Ok(Settled::Inconclusive(InconclusiveCause::Unforced));
         };
         edit(&mut counterexample);
-        return game.replayed(key, root, counterexample);
+        return game.replayed(key, root, counterexample, output_admission);
     }
     let mut strategies = Vec::new();
     let mut unforced = false;
@@ -778,7 +811,7 @@ fn search(
             } else if let Some((a, b)) = forced_pair(&held) {
                 let mut counterexample = indistinguishable(&nodes, &game, key, root, role, a, b)?;
                 edit(&mut counterexample);
-                return game.replayed(key, root, counterexample);
+                return game.replayed(key, root, counterexample, output_admission);
             } else {
                 unforced = true;
             }
@@ -794,7 +827,7 @@ fn search(
     if unforced {
         return Ok(Settled::Inconclusive(InconclusiveCause::Unforced));
     }
-    game.gate(key, strategies, admitted.open_range)
+    game.gate(key, strategies, admitted.open_range, output_admission)
 }
 
 /// Settle the strategy table of `witness` over the request's arena by the
@@ -807,10 +840,12 @@ fn search(
 /// # Errors
 ///
 /// [`RealizabilityRefusal`] as [`realize`] refuses.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn replay_strategy(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     let budget = request.budget;
     let meter = request.subject.model.simulation.meter;
@@ -829,7 +864,12 @@ pub fn replay_strategy(
                 budget,
                 cancel: Cancel::new(),
             };
-            game.gate(&key, witness.strategies.clone(), admitted.open_range)
+            game.gate(
+                &key,
+                witness.strategies.clone(),
+                admitted.open_range,
+                output_admission,
+            )
         }
     };
     Ok(result(&key, metered(&meter, settled)?))
@@ -847,6 +887,7 @@ pub fn replay_counterexample(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Option<Result<(), RealizabilityDisagreement>>, RealizabilityRefusal> {
     let admitted = admit(package, &request)?;
     let Ok(system) = admitted.system else {
@@ -861,6 +902,7 @@ pub fn replay_counterexample(
         &admitted.key,
         &admitted.root,
         counterexample,
+        output_admission,
     )?))
 }
 
@@ -990,9 +1032,16 @@ impl Game<'_, '_> {
         key: &ProtocolAnalysisKey,
         root: &AssessedRoot,
         counterexample: RealizabilityCounterexample,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Settled, RealizabilityRefusal> {
         Ok(
-            match replay_realizability_counterexample(&self.arena, key, root, &counterexample)? {
+            match replay_realizability_counterexample(
+                &self.arena,
+                key,
+                root,
+                &counterexample,
+                output_admission,
+            )? {
                 Ok(()) => Settled::Refuted(counterexample),
                 Err(_) => Settled::Inconclusive(InconclusiveCause::ReplayDisagreed),
             },
@@ -1000,13 +1049,15 @@ impl Game<'_, '_> {
     }
 
     /// PA-19's gate over the finished table `strategies`.
+    #[implements("FSpec-FR-331-AC-87")]
     fn gate(
         &self,
         key: &ProtocolAnalysisKey,
         strategies: Vec<RoleStrategy>,
         open_range: bool,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Settled, RealizabilityRefusal> {
-        let closure = match self.walk(&strategies)? {
+        let closure = match self.walk(&strategies, output_admission)? {
             Ok(closure) => closure,
             Err(WalkFailure::Limit(limit)) => return Ok(Settled::Failed(limit)),
             Err(WalkFailure::NotShown) => {
@@ -1029,9 +1080,11 @@ impl Game<'_, '_> {
     /// selecting each role's action by its recomputed class, and check that
     /// every play wins with every committed action enabled.
     #[implements("FR-276-AC-7")]
+    #[implements("FSpec-FR-331-AC-87")]
     fn walk(
         &self,
         strategies: &[RoleStrategy],
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Result<Closure, WalkFailure>, RealizabilityRefusal> {
         let roles = self.arena.names.roles().len();
         let mut plays = 0u64;
@@ -1054,14 +1107,14 @@ impl Game<'_, '_> {
             {
                 return Ok(Err(WalkFailure::Limit(limit)));
             }
-            let seen = self.arena.bind(&state, seen)?;
+            let seen = self.arena.bind(&state, seen, output_admission)?;
             let (expansion, terminal) = self.arena.system.successors_and_terminal(&state)?;
             if finding_value(&expansion.findings).is_some() || self.too_long(&seen) {
                 return Ok(Err(WalkFailure::NotShown));
             }
             // A class the table lacks matters only where the role acts.
             let committed: Vec<Option<StrategyAction>> = seen
-                .observations()
+                .observations(output_admission)?
                 .iter()
                 .enumerate()
                 .map(|(role, class)| self.committed(strategies, role, class))
@@ -1071,7 +1124,7 @@ impl Game<'_, '_> {
             // act).
             let mut allowed = Vec::new();
             for (transition, next) in expansion.successors {
-                let step = self.arena.classify(&transition)?;
+                let step = self.arena.classify(&transition, output_admission)?;
                 if let Some(step) = &step {
                     match &committed[step.role] {
                         Some(action) if *action == step.action => {}
@@ -1095,7 +1148,11 @@ impl Game<'_, '_> {
                 return Ok(Err(WalkFailure::NotShown));
             }
             for (next, step) in allowed.into_iter().rev() {
-                stack.push((next, depth + 1, seen.extended(step.as_ref())));
+                stack.push((
+                    next,
+                    depth + 1,
+                    seen.extended(step.as_ref(), output_admission)?,
+                ));
             }
         }
         Ok(Ok(Closure {
@@ -1164,12 +1221,8 @@ mod tests {
             }))
         };
         let counter = filament_exact::LimitKind::WorkUnits;
-        assert_eq!(
-            metered(&meter, stop(Some(ExpansionLimit::EvaluationMeter(counter)))).ok(),
-            Some(Settled::Failed(RunLimit {
-                limit: ModelCheckLimit::EvaluationMeter { counter },
-                value: 7,
-            }))
+        assert!(
+            matches!(metered(&meter, stop(Some(ExpansionLimit::EvaluationMeter(counter)))).ok(), Some(Settled::Failed(RunLimit { limit: ModelCheckLimit::EvaluationMeter { counter: actual }, value: 7 })) if actual == counter)
         );
         assert!(matches!(
             metered(&meter, stop(Some(ExpansionLimit::MaxCandidates))),

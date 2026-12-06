@@ -158,6 +158,7 @@ impl ModelKeyBudget for SourceFunding<'_, '_> {
     }
 }
 
+#[implements("FR-249-AC-1")]
 fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
     match error {
         ModelKeyError::Denied | ModelKeyError::Cancelled(_) => {
@@ -171,6 +172,11 @@ fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
         | ModelKeyError::SizeOverflow => Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::ResourceExhausted,
         )),
+        error @ (ModelKeyError::Origins(_)
+        | ModelKeyError::Transition(_)
+        | ModelKeyError::TransitionIdentity(_)) => {
+            Halt::Refusal(ZoneCertificateRefusal::SourceKey(error))
+        }
     }
 }
 
@@ -1766,6 +1772,33 @@ pub(super) fn route<O>(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-249-AC-1")]
+    #[test]
+    fn source_identity_allocation_retains_its_original_requested_bytes() {
+        let cancel = Cancel::new();
+        let work = Work::new(8, &cancel);
+        let stop: Halt<()> = source_halt(
+            ModelKeyError::TransitionIdentity(
+                filament_semantic_value::semantic_node::IdentityRefusal::Allocation {
+                    requested: 43,
+                },
+            ),
+            &work,
+        );
+        let Halt::Refusal(refusal) = stop else {
+            panic!("native construction failure must remain a typed refusal");
+        };
+        assert_eq!(refusal.code(), fsl_foundation::Code::ResourceExhausted);
+        assert!(matches!(
+            refusal,
+            ZoneCertificateRefusal::SourceKey(ModelKeyError::TransitionIdentity(
+                filament_semantic_value::semantic_node::IdentityRefusal::Allocation {
+                    requested: 43
+                }
+            ))
+        ));
+    }
 
     /// A one-clock zone `low <= x <= high`.
     fn between(low: i64, high: i64) -> Zone {

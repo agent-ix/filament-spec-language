@@ -231,22 +231,22 @@ pub(super) fn protocol_clause_item<'a>(
         analysis.invocation.clone(),
     );
     Some(
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             family,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel| {
+            move |cancel, _engine, _claim, _diagnostic, output_owner| {
                 let Some((population, key)) = protocol.over.clone() else {
                     let mut detail = serde_json::Map::new();
                     detail.insert("member".to_owned(), serde_json::json!("over"));
-                    return EngineReport::Refused(Refusal::declined_with_detail(
+                    return Ok(EngineReport::Refused(Refusal::declined_with_detail(
                         ProofRefusalCause::InvalidInput,
                         DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
                         CatalogCode::new("invalid_runtime_input", "missing-member"),
                         detail,
-                    ));
+                    )));
                 };
                 let over = over_instance(&binding, &(population, key));
                 let subject = |max_candidates| {
@@ -274,7 +274,7 @@ pub(super) fn protocol_clause_item<'a>(
                 let (run_subject, certificate_subject) =
                     match (subject(form.max_candidates), subject(form.max_candidates)) {
                         (Ok(run), Ok(certificate)) => (run, certificate),
-                        (Err(refusal), _) | (_, Err(refusal)) => return refused(&refusal),
+                        (Err(refusal), _) | (_, Err(refusal)) => return Ok(refused(&refusal)),
                     };
                 let system = match ModelSystem::new(simulation(
                     &input,
@@ -283,14 +283,14 @@ pub(super) fn protocol_clause_item<'a>(
                     form.max_candidates,
                 )) {
                     Ok(system) => system,
-                    Err(failure) => return EngineReport::Refused(admission(&failure)),
+                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let clause_letters;
                 let letters: &dyn ModelLetters = match node {
                     Some(node) => {
                         clause_letters = match system.clause_letters(node) {
                             Ok(letters) => letters,
-                            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                            Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                         };
                         &clause_letters
                     }
@@ -346,8 +346,8 @@ pub(super) fn protocol_clause_item<'a>(
                     stutter_closure: false,
                     invocation: invocation.as_ref(),
                 };
-                let replay = |payload: &TemporalCounterexample<ProtocolTransition>| {
-                    replay_protocol(&inputs, &trace, node, &claim, payload)
+                let replay = |payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+                    replay_protocol(&inputs, &trace, node, &claim, payload, output_owner)
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(
                     certificate_subject,
@@ -358,9 +358,9 @@ pub(super) fn protocol_clause_item<'a>(
                     form.max_live_instances,
                     Some(&claim),
                 ) else {
-                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                settle_protocol_item(
+                Ok(settle_protocol_item(
                     index,
                     ProtocolItem {
                         request: ProtocolCheckRequest {
@@ -384,9 +384,11 @@ pub(super) fn protocol_clause_item<'a>(
                         engines: limits.engines,
                         replay: Box::new(replay),
                     },
+                    None,
                     &form.reductions,
+                    output_owner,
                     cancel,
-                )
+                )?)
             },
         )
         .claimed(anchored),
@@ -409,6 +411,7 @@ fn replay_protocol(
     node: Option<&TemporalClauseNode>,
     claim: &OccurrenceKey,
     payload: &TemporalCounterexample<ProtocolTransition>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let shape = match node {
@@ -437,7 +440,7 @@ fn replay_protocol(
             }
         }
     };
-    let (wire, envelope) = replay_wire(inputs, shape, payload)?;
+    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
     replay_protocol_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,

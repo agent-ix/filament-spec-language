@@ -2461,7 +2461,7 @@ fn absent_takes_the_option_type_its_context_expects() {
         assert!(
             refusals
                 .iter()
-                .any(|refusal| refusal.cause.as_ref() == &CheckCause::IllTyped(expected)),
+                .any(|refusal| matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if *found == expected)),
             "{function}: {refusals:?}"
         );
     }
@@ -3289,10 +3289,8 @@ fn a_ref_names_a_clock_place_of_its_owner() {
             "{UNITS}{DENSE}pre Named using v on Config::Call::reply {{ {term} = {term} }}\n"
         );
         let refusals = check(&document, &body).expect_err("the ref is refused");
-        let [refusal] = refusals.as_slice() else {
-            panic!("one refusal expected: {refusals:?}");
-        };
-        refusal.clone()
+        assert_eq!(refusals.len(), 1, "one refusal expected: {refusals:?}");
+        refusals.into_iter().next().expect("one refusal")
     };
     // The comparison is the clause body's root, and the left `ref` its first
     // operand: the refusal is located at the `ref`.
@@ -3573,10 +3571,8 @@ fn a_ref_selects_a_slot_by_index_and_no_map_place_has_an_id() {
             "{UNITS}{DENSE}pre Named using v on Config::Call::reply {{ {term} = {term} }}\n"
         );
         let refusals = check(&document, &body).expect_err("the ref is refused");
-        let [refusal] = refusals.as_slice() else {
-            panic!("one refusal expected: {refusals:?}");
-        };
-        refusal.clone()
+        assert_eq!(refusals.len(), 1, "one refusal expected: {refusals:?}");
+        refusals.into_iter().next().expect("one refusal")
     };
     let body = format!(
         "{UNITS}{DENSE}function accept using v(r: Reference<Clock>): Boolean pure {{ true }}\n\
@@ -3585,15 +3581,13 @@ fn a_ref_selects_a_slot_by_index_and_no_map_place_has_an_id() {
     check(&document, &body)
         .unwrap_or_else(|refusals| panic!("sequence place reference checks: {refusals:?}"));
     let text_index = refusal("ref(self.ts[\"a\"].x)");
-    assert_eq!(
-        *text_index.cause,
-        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    assert!(
+        matches!(text_index.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch))
     );
     assert_eq!(text_index.location.path(), vec![0, 0, 0, 1]);
     let keyed = refusal("ref(self.m[\"a\"].x)");
-    assert_eq!(
-        *keyed.cause,
-        CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    assert!(
+        matches!(keyed.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch))
     );
     assert_eq!(keyed.location.path(), vec![0]);
     // A longer path that names no place is a type mismatch even when it
@@ -4269,9 +4263,8 @@ fn a_ref_through_an_optional_reference_needs_value() {
     let [refusal] = refusals.as_slice() else {
         panic!("one refusal: {refusals:?}");
     };
-    assert_eq!(
-        refusal.cause.as_ref(),
-        &CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+    assert!(
+        matches!(refusal.cause.as_ref(), CheckCause::IllTyped(found) if found == &(IllTypedCause::TypeMismatch))
     );
     assert_eq!(refusal.location.path(), vec![0], "{refusal:?}");
     check(

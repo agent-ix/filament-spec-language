@@ -659,7 +659,10 @@ fn holds_at_every_initial(
                 &[(from, binding.as_ref())],
                 cancel,
             ) {
-                Ok(readings) if !readings.contains(&PredicateReading::False) => {}
+                Ok(readings)
+                    if !readings
+                        .iter()
+                        .any(|reading| matches!(reading, PredicateReading::False)) => {}
                 Err(stop) if stop.allocation_requested.is_some() => return Err(stop),
                 _ => return Ok(false),
             }

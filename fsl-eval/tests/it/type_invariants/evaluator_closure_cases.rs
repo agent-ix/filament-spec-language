@@ -36,10 +36,18 @@ fn value_invariants_change_with_the_actual_money_value_and_charge_each_compariso
             "discount, two history entries, quoted, total and parameter"
         );
         let quoted = object_path(&observations, "s1", "o1", vec![member("quoted")]);
+        let mut comparison_owner = invariant_output_owner();
         assert_eq!(
             results
                 .iter()
-                .filter(|(_, path, _)| *path == quoted)
+                .filter(|(_, path, _)| {
+                    fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                        path,
+                        &quoted,
+                        &mut comparison_owner,
+                    )
+                    .expect("actual invariant path comparison is funded")
+                })
                 .map(|(_, _, holds)| *holds)
                 .collect::<Vec<_>>(),
             [expected]

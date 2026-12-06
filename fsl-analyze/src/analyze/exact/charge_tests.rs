@@ -68,7 +68,7 @@ fn run(work: u64, storage: u64, pass: &Pass<'_>) -> Result<(), ProbabilityDocume
 
 /// The pass completes on exactly `units` and stops one below.
 pub(super) fn work_limit(units: u64, pass: &Pass<'_>) {
-    assert_eq!(run(units, u64::MAX, pass), Ok(()), "{units} units");
+    run(units, u64::MAX, pass).unwrap_or_else(|failure| panic!("{units} units: {failure:?}"));
     let short = run(units - 1, u64::MAX, pass);
     assert!(
         matches!(short, Err(ProbabilityDocumentError::Accounting(_))),
@@ -80,7 +80,7 @@ pub(super) fn work_limit(units: u64, pass: &Pass<'_>) {
 /// The pass completes on exactly `bytes` and stops one below.
 pub(super) fn storage_limit(bytes: usize, pass: &Pass<'_>) {
     let bytes = u64::try_from(bytes).expect("a small byte count");
-    assert_eq!(run(u64::MAX, bytes, pass), Ok(()), "{bytes} bytes");
+    run(u64::MAX, bytes, pass).unwrap_or_else(|failure| panic!("{bytes} bytes: {failure:?}"));
     let short = run(u64::MAX, bytes - 1, pass);
     assert!(
         matches!(

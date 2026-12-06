@@ -119,15 +119,10 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
             .clone(),
         delay: Some(exact(1, 1)),
     });
-    assert_eq!(
-        fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &native),
-        Err(
-            fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
-                pointer: "/prefix/2/transition".to_owned(),
-                supplied: "DeadlineMiss".to_owned(),
-                recomputed: "no enabled step with this action".to_owned(),
-            }
-        )
+    assert!(
+        matches!(fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &native),
+        Err(fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed })
+            if pointer == "/prefix/2/transition" && supplied == "DeadlineMiss" && recomputed == "no enabled step with this action")
     );
     // Give the forgery a continuation so claim settlement reaches the
     // decisive miss's semantic rule, rather than its missing-lasso guard.
@@ -137,33 +132,17 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         terminal_stutter: true,
         terminal_stutter_delay: Some(exact(1, 1)),
     });
-    assert_eq!(
-        fsl_replay::replay_task_product_counterexample(
-            &subject,
-            &claim,
-            max_clocks,
-            &proposed_refutation,
-        ),
-        Err(
-            fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
-                pointer: "/prefix/2/transition".to_owned(),
-                supplied: "DeadlineMiss".to_owned(),
-                recomputed: "no enabled step with this action".to_owned(),
-            }
-        )
+    assert!(
+        matches!(fsl_replay::replay_task_product_counterexample(&subject, &claim, max_clocks, &proposed_refutation),
+        Err(fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed })
+            if pointer == "/prefix/2/transition" && supplied == "DeadlineMiss" && recomputed == "no enabled step with this action")
     );
     let mut forged = genuine;
     forged.steps.push(step(
         exact(1, 1),
         TaskProductTransition::Task(Box::new(miss)),
     ));
-    assert_eq!(
-        product.replay_trace(&forged).err(),
-        Some(TaskProductReplayRefusal::Member {
-            step: Some(2),
-            member: "/transition".to_owned(),
-            supplied: "DeadlineMiss".to_owned(),
-            recomputed: "no enabled step with this action".to_owned(),
-        })
-    );
+    assert!(matches!(product.replay_trace(&forged).err(),
+        Some(TaskProductReplayRefusal::Member { step: Some(2), member, supplied, recomputed })
+            if member == "/transition" && supplied == "DeadlineMiss" && recomputed == "no enabled step with this action"));
 }

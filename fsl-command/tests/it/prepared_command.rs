@@ -173,7 +173,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
         for file in ["program.native", "library.native", "model.json", "run.json"] {
             std::fs::remove_file(directory.path().join(file)).unwrap();
         }
-        let result = spine::run(
+        let mut result = spine::run(
             input.source.identity().clone(),
             input.package_name,
             input.source.path(),
@@ -792,7 +792,7 @@ fn run_document(function: &str, arguments: Value) -> OutcomeDocument {
         panic!("a function selection remains a function");
     };
     let input = prepared.into_input();
-    let result = spine::run(
+    let mut result = spine::run(
         input.source.identity().clone(),
         input.package_name,
         input.source.path(),

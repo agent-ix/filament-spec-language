@@ -525,6 +525,11 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         abstract_subject: None,
         max_cases: None,
     });
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -535,7 +540,9 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         )],
         &filament_exact::Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
     )
+    .expect("the explicit analysis request admits its output")
     .remove(0);
     let (_, found) = fsl_analyze::analyze::split_records(vec![record], &package);
     let mut wire = found

@@ -21,7 +21,7 @@ fn backend() -> BackendId {
     BackendId::new("acme")
 }
 
-fn item(record: &TerminalRecord) -> OutcomeItem {
+fn item(record: &mut TerminalRecord) -> OutcomeItem {
     OutcomeItem::from_terminal(record)
 }
 
@@ -63,8 +63,12 @@ fn each_tool_failure_serializes_and_reads_back() {
     ];
     assert_eq!(cases.len(), 14);
     for (failure, defect) in cases {
-        let record = TerminalRecord::tool_failed(RequestIndex::new(0), backend(), failure);
-        let (document, written) = write(vec![item(&record)]);
+        let mut record = TerminalRecord::tool_failed(RequestIndex::new(0), backend(), failure);
+        let (document, written) = write(vec![item(&mut record)]);
+        assert!(matches!(
+            record.value(),
+            fsl_replay::TerminalValue::ToolFailed(actual) if *actual == failure
+        ));
         let entry = &written["items"][0];
         assert_eq!(entry["result"], "failed");
         assert_eq!(entry["category"], "internal-failure");
@@ -98,8 +102,12 @@ fn timed_out_and_cancelled_are_incomplete() {
             source: CancelCause::Requested,
         },
     ] {
-        let record = TerminalRecord::incomplete(RequestIndex::new(0), backend(), cause);
-        let (document, written) = write(vec![item(&record)]);
+        let mut record = TerminalRecord::incomplete(RequestIndex::new(0), backend(), cause);
+        let (document, written) = write(vec![item(&mut record)]);
+        assert!(matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Incomplete(_)
+        ));
         assert_eq!(written["items"][0]["result"], "incomplete");
         assert_eq!(written["items"][0]["category"], "incomplete");
         assert_eq!(document.category().exit_code(), 22);
@@ -112,9 +120,20 @@ fn timed_out_and_cancelled_are_incomplete() {
 fn a_plugin_failure_leaves_sibling_records_unchanged() {
     let proved =
         |index| TerminalRecord::proved(RequestIndex::new(index), BackendId::new("compile-time"), 2);
-    let failed = TerminalRecord::tool_failed(RequestIndex::new(0), backend(), ToolFailure::Crash);
-    let (document, mixed) = write(vec![item(&failed), item(&proved(1))]);
-    let (_, alone) = write(vec![item(&proved(1))]);
+    let mut failed =
+        TerminalRecord::tool_failed(RequestIndex::new(0), backend(), ToolFailure::Crash);
+    let mut sibling = proved(1);
+    let (document, mixed) = write(vec![item(&mut failed), item(&mut sibling)]);
+    assert_eq!(sibling.request_index(), RequestIndex::new(1));
+    assert!(matches!(
+        sibling.value(),
+        fsl_replay::TerminalValue::Proved {
+            basis: fsl_replay::ProofBasis::Checks { success_checks: 2 },
+            ..
+        }
+    ));
+    let mut alone_sibling = proved(1);
+    let (_, alone) = write(vec![item(&mut alone_sibling)]);
     assert_eq!(
         serde_json::to_vec(&mixed["items"][1]).expect("bytes"),
         serde_json::to_vec(&alone["items"][0]).expect("bytes"),

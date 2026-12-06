@@ -7,12 +7,44 @@
 
 use filament_exact::{LimitKind, Meter};
 use fsl_eval::temporal::{
-    evaluate, ClauseStream, TemporalOutcome, TemporalPosition, TemporalRefusal, TemporalTrace,
+    evaluate, ClauseStream, TemporalOutcome, TemporalOutcomeView, TemporalPosition,
+    TemporalRefusal, TemporalTrace,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding;
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
 use crate::temporal_trace::{counters, fixture, Fixture, Forced, Letters, EVENT, INFINITE};
+
+fn assert_stream_matches_batch(
+    actual: Result<TemporalOutcomeView, TemporalRefusal>,
+    expected: Result<TemporalOutcome, TemporalRefusal>,
+) {
+    match (actual, expected) {
+        (Ok(TemporalOutcomeView::Owned(actual)), Ok(expected)) => {
+            crate::temporal_laws::assert_temporal_outcome(&actual, &expected);
+        }
+        (
+            Ok(TemporalOutcomeView::FamilyIncomplete(actual)),
+            Ok(TemporalOutcome::FamilyIncomplete(expected)),
+        ) => {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            });
+            assert!(
+                semantic_incomplete_equal_with_funding(&actual, &expected, &mut owner)
+                    .expect("finite retained-cause comparison funding")
+            );
+        }
+        (
+            Err(TemporalRefusal::ConditionRefused { at: actual }),
+            Err(TemporalRefusal::ConditionRefused { at: expected }),
+        ) => assert_eq!(actual, expected),
+        _ => panic!("stream and batch outcomes differ"),
+    }
+}
 
 /// Every `c.level` sequence over 0, 1, 2 of `len` positions.
 fn sequences(len: u32) -> Vec<Vec<i64>> {
@@ -66,12 +98,7 @@ fn agree(fixture: &Fixture, levels: &[i64], forced: &[(u64, &'static str, Forced
             .expect("an unlimited meter");
         held = held.max(stream.held());
         let prefix = &levels[..=index];
-        assert_eq!(
-            stream.outcome(&mut meter),
-            batch(fixture, prefix, forced),
-            "{} over {prefix:?}",
-            fixture.text.lines().last().unwrap_or_default()
-        );
+        assert_stream_matches_batch(stream.outcome(&mut meter), batch(fixture, prefix, forced));
     }
     held
 }
@@ -326,11 +353,30 @@ fn a_stream_restored_from_its_state_form_reads_on_as_the_original() {
                     .push(&fixture.clause, &mut letters, at, &mut meter)
                     .expect("an unlimited meter");
             }
-            assert_eq!(
-                resumed.outcome(&mut meter),
-                whole.outcome(&mut meter),
-                "{body} over {levels:?}"
-            );
+            let resumed_outcome = resumed.outcome(&mut meter);
+            let whole_outcome = whole.outcome(&mut meter);
+            match (resumed_outcome, whole_outcome) {
+                (
+                    Ok(TemporalOutcomeView::Owned(resumed)),
+                    Ok(TemporalOutcomeView::Owned(whole)),
+                ) => {
+                    crate::temporal_laws::assert_temporal_outcome(&resumed, &whole);
+                }
+                (
+                    Ok(TemporalOutcomeView::FamilyIncomplete(resumed)),
+                    Ok(TemporalOutcomeView::FamilyIncomplete(whole)),
+                ) => {
+                    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                        work_units: 1_000_000,
+                        output_bytes: 1_000_000,
+                    });
+                    assert!(
+                        semantic_incomplete_equal_with_funding(&resumed, &whole, &mut owner)
+                            .expect("finite retained-cause comparison funding")
+                    );
+                }
+                _ => panic!("resumed and uninterrupted stream outcomes differ"),
+            }
         }
     }
 }

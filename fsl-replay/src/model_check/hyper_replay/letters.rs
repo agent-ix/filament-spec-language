@@ -132,11 +132,20 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                 .reference_model()
                 .type_key(object.clone())
                 .ok_or(LettersRefusal::OverTypeUndeclared)?;
+            let types = system.reference_model().type_environment();
             overlapping.push(
                 system
                     .populations()
                     .iter()
-                    .filter(|population| system.overlaps(population, object.clone()))
+                    .filter(|population| {
+                        population.member_types.iter().any(|member_type| {
+                            let Some(member) = system.type_identity(member_type) else {
+                                return false;
+                            };
+                            types.conforms(member.clone(), object.clone())
+                                || types.conforms(object.clone(), member)
+                        })
+                    })
                     .map(|population| population.key.clone())
                     .collect(),
             );
@@ -277,7 +286,7 @@ impl ReplayLetters<'_, '_, '_> {
             CallFailure::Fault(internal) => AtomStop::Fault(internal),
             _ => broken("the-evaluation-is-admitted"),
         })?;
-        match verdict(&evaluation.outcome, evaluation.location.as_ref(), meter) {
+        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::True => Ok(AtomReading::True),
             Verdict::False => Ok(AtomReading::False),
             Verdict::Undecided(outcome) => {
@@ -510,15 +519,20 @@ mod tests {
         };
         let (left, right) = (initial(&first), initial(&second));
         let mut spent = meter(&cancel);
-        assert_eq!(
+        assert!(matches!(
             letters.atom(atom_of(&clause), &bound, &[&left, &left], &mut spent),
             Ok(AtomReading::True)
-        );
+        ));
         assert!(spent.consumed(LimitKind::WorkUnits) > 0);
-        assert_eq!(
-            letters.atom(atom_of(&clause), &bound, &[&left, &right], &mut meter(&cancel)),
+        assert!(matches!(
+            letters.atom(
+                atom_of(&clause),
+                &bound,
+                &[&left, &right],
+                &mut meter(&cancel)
+            ),
             Ok(AtomReading::False)
-        );
+        ));
     }
 
     #[test]

@@ -37,7 +37,8 @@ pub(super) fn first_undefined(
 mod tests {
     use filament_canonical::Limits;
     use filament_exact::Undefined;
-    use fsl_eval::simulation::model::ClauseOutcome;
+    use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
+    use std::sync::Arc;
 
     use super::*;
 
@@ -52,7 +53,7 @@ mod tests {
             .expect("canonical identity"),
             candidate: None,
             clause: clause.to_owned(),
-            evaluation,
+            evaluation: SharedClauseOutcome::from_shared(clause.to_owned(), Arc::new(evaluation)),
         }
     }
 
@@ -71,7 +72,7 @@ mod tests {
         let refused = contract("R", ClauseOutcome::NotBoolean);
         let protocol = ModelFinding::ProtocolExpressionUndetermined {
             node: "n".to_owned(),
-            evaluation: ClauseOutcome::KernelUndefined(Undefined::DivisionByZero),
+            evaluation: Arc::new(ClauseOutcome::KernelUndefined(Undefined::DivisionByZero)),
         };
         assert!(first_undefined(&[]).is_none());
         assert!(first_undefined(&[refused.clone()]).is_none());

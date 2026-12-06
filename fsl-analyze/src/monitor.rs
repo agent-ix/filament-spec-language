@@ -451,10 +451,12 @@ impl MonitorRefusal {
             ])
         };
         match self {
-            Self::NativeConstruction(fsl_replay::spine::NativeConstructionFailure::Allocation {
-                requested,
-                location,
-            }) => OutcomeDocument::native_allocation(
+            Self::NativeConstruction(
+                fsl_replay::spine::NativeConstructionFailure::Allocation {
+                    requested,
+                    location,
+                },
+            ) => OutcomeDocument::native_allocation(
                 Operation::Monitor,
                 *requested,
                 location.as_ref(),
@@ -958,7 +960,14 @@ fn named_atom(
             report
                 .finite_window
                 .as_ref()
-                .and_then(|window| window.named_atom_region.clone()),
+                .and_then(|window| match window {
+                    fsl_replay::spine::FiniteWindowReportView::Owned(window) => {
+                        window.named_atom_region.clone()
+                    }
+                    fsl_replay::spine::FiniteWindowReportView::Shared(window) => {
+                        window.named_atom_region.clone()
+                    }
+                }),
         ))),
         TemporalVerdict::Undefined {
             cause: TemporalUndefinedCause::InsufficientData { atom, .. },
@@ -1028,6 +1037,7 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
 }
 
 /// The verdict `disposition` stands for, or the whole-request failure.
+#[implements("FR-283-AC-5")]
 pub(crate) fn verdict_of(
     clause: &str,
     disposition: &ClauseDisposition,
@@ -1057,7 +1067,33 @@ pub(crate) fn verdict_of(
             | V::ActivationIncomplete { .. }
             | V::ProgressLimitReached(_)
             | V::ExpansionLimitReached(_) => MonitorVerdict::Incomplete,
-            V::FamilyIncomplete(_) => MonitorVerdict::FamilyIncomplete,
+            V::FamilyIncomplete(_) | V::SharedFamilyIncomplete(_) => {
+                MonitorVerdict::FamilyIncomplete
+            }
+            V::SharedWindowFamilyIncomplete(window) => {
+                if !matches!(
+                    &window.verdict,
+                    fsl_eval::temporal::WindowVerdict::FamilyIncomplete(_)
+                ) {
+                    return Err(StageFailure::Fault(InternalFault::new(
+                        "monitor",
+                        "shared-window-family-verdict",
+                    )));
+                }
+                MonitorVerdict::FamilyIncomplete
+            }
+            V::SharedWindowUndefined(window) => {
+                if !matches!(
+                    &window.verdict,
+                    fsl_eval::temporal::WindowVerdict::Undefined(_)
+                ) {
+                    return Err(StageFailure::Fault(InternalFault::new(
+                        "monitor",
+                        "shared-window-undefined-verdict",
+                    )));
+                }
+                MonitorVerdict::Undefined
+            }
             V::WindowLimitReached { .. } => MonitorVerdict::WindowLimitReached,
         },
         D::TemporalRefusal(_) | D::TraceRefused(_) => MonitorVerdict::TraceRefused,

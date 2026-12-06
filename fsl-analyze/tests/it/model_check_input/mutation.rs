@@ -71,7 +71,12 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         fsl_replay::read_temporal_counterexample::<ModelTransition>(&parseable_document)
             .expect("the produced deadlock counterexample uses the byte-route schema");
     baseline_payload.kind = CounterexampleKind::Deadlock;
-    let baseline = (package_item().replay)(&baseline_payload, &filament_exact::Cancel::new());
+    let mut baseline_output_owner = fixture_output_admission();
+    let baseline = (package_item().replay)(
+        &baseline_payload,
+        &filament_exact::Cancel::new(),
+        &mut baseline_output_owner,
+    );
     assert!(
         matches!(
             baseline,
@@ -107,7 +112,12 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
                 return Verdict::Rejected;
             };
             payload.kind = CounterexampleKind::Deadlock;
-            match (package_item().replay)(&payload, &filament_exact::Cancel::new()) {
+            let mut output_owner = fixture_output_admission();
+            match (package_item().replay)(
+                &payload,
+                &filament_exact::Cancel::new(),
+                &mut output_owner,
+            ) {
                 Ok(replayed)
                     if matches!(
                         replayed.settlement,

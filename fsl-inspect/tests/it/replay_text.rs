@@ -36,7 +36,7 @@ fn a_replay_outcome_renders_one_result_line_per_entry() {
         success,
         Category::Success,
         Some(EvaluatedValue::Boolean(true)),
-        &WitnessCheck::Agrees(None),
+        WitnessCheck::Agrees(None),
         Vec::new(),
         ScalarLimits {
             integer_bits: 0,

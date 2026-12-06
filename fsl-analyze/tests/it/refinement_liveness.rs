@@ -94,7 +94,7 @@ fn the_compare_and_set_counter_holds_and_its_divergence_is_a_peek_loop() {
 
     let safety_only = check(&World::new(&without_ensure(&divergence_refinement())));
     assert!(matches!(safety_only.safety, SafetyOutcome::Holds { .. }));
-    assert_eq!(safety_only.liveness, None);
+    assert!(safety_only.liveness.is_none());
 }
 
 /// FR-126-AC-34: the refinement's safety exploration and its liveness phase
@@ -116,7 +116,36 @@ fn refinement_safety_and_liveness_spill_preserves_outcome() {
         vec![world.abstract_initial()],
         Some(1024),
     );
-    assert_eq!(spilled, exact);
+    let (
+        SafetyOutcome::Holds {
+            certificate: spilled_certificate,
+            stats: spilled_safety_stats,
+        },
+        SafetyOutcome::Holds {
+            certificate: exact_certificate,
+            stats: exact_safety_stats,
+        },
+    ) = (&spilled.safety, &exact.safety)
+    else {
+        panic!("the safety halves hold: {spilled:?} / {exact:?}");
+    };
+    assert_eq!(spilled_certificate, exact_certificate);
+    assert_eq!(spilled_safety_stats, exact_safety_stats);
+    let (
+        Some(LivenessHalf::Checked(ModelCheckOutcome::HoldsReduced {
+            reductions: spilled_reductions,
+            stats: spilled_liveness_stats,
+        })),
+        Some(LivenessHalf::Checked(ModelCheckOutcome::HoldsReduced {
+            reductions: exact_reductions,
+            stats: exact_liveness_stats,
+        })),
+    ) = (&spilled.liveness, &exact.liveness)
+    else {
+        panic!("the liveness halves hold: {spilled:?} / {exact:?}");
+    };
+    assert_eq!(spilled_reductions, exact_reductions);
+    assert_eq!(spilled_liveness_stats, exact_liveness_stats);
     assert!(matches!(spilled.safety, SafetyOutcome::Holds { .. }));
     assert!(matches!(spilled.liveness, Some(LivenessHalf::Checked(_))));
 }
@@ -174,7 +203,7 @@ fn a_concrete_halt_is_a_divergence_whatever_the_terminal_declarations() {
 
         let safety_only = check_aux(&unit.world(&halting_refinement(false)));
         assert!(matches!(safety_only.safety, SafetyOutcome::Holds { .. }));
-        assert_eq!(safety_only.liveness, None, "{terminals}");
+        assert!(safety_only.liveness.is_none(), "{terminals}");
 
         holds(&check_aux(
             &Unit::halting(2, &terminals).world(&halting_refinement(true)),
@@ -235,7 +264,7 @@ fn liveness_through_a_hidden_abstract_field_is_decided() {
     let outcome =
         check_aux(&unit.world(&ensured.replace("ensure fair weak Spec::Register::write;\n", "")));
     assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
-    assert_eq!(outcome.liveness, None);
+    assert!(outcome.liveness.is_none());
 }
 
 /// FR-899-AC-1 (TC-2536): a recurrent concrete `peek` loop has no candidate
@@ -464,7 +493,7 @@ fn a_strong_abstract_fairness_constraint_refutes_a_loop_that_never_takes_it() {
     );
     let outcome = check_aux(&unit.world(&violated));
     assert!(matches!(outcome.safety, SafetyOutcome::Violated { .. }));
-    assert_eq!(outcome.liveness, None);
+    assert!(outcome.liveness.is_none());
 }
 
 /// FR-899-AC-4 (TC-2537): concrete strong fairness removes the otherwise
@@ -591,10 +620,10 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
     .expect("the refinement is checked")
 }
 
-fn stopped(outcome: &RefinementOutcome) -> Option<(IncompleteCause, Option<ReachedLimit>)> {
+fn stopped(outcome: &RefinementOutcome) -> Option<(&IncompleteCause, Option<ReachedLimit>)> {
     match &outcome.liveness {
         Some(LivenessHalf::Checked(ModelCheckOutcome::Stopped { cause, limit, .. })) => {
-            Some((cause.clone(), *limit))
+            Some((cause, *limit))
         }
         _ => None,
     }
@@ -619,16 +648,16 @@ fn the_second_phase_stops_at_the_transition_budget() {
     };
     let outcome = peeker_run(limits, &Cancel::new());
     assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
-    assert_eq!(
+    assert!(matches!(
         stopped(&outcome),
         Some((
             IncompleteCause::ResourceExhausted,
             Some(ReachedLimit {
                 limit: ModelCheckLimit::MaxTransitions,
-                value: u64::try_from(used).expect("a count"),
+                value,
             })
-        ))
-    );
+        )) if value == u64::try_from(used).expect("a count")
+    ));
 }
 
 /// FR-143 Behavior (TC-548): a handle cancelled during the second phase
@@ -661,12 +690,12 @@ fn a_cancellation_during_the_second_phase_stops_it() {
     for at in 1..=total {
         let outcome = cancelled_at(at);
         if let Some((cause, limit)) = stopped(&outcome) {
-            assert_eq!(
+            assert!(matches!(
                 cause,
                 IncompleteCause::Cancelled {
                     source: CancelCause::Requested
                 }
-            );
+            ));
             assert_eq!(limit, None);
             assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
             live += 1;

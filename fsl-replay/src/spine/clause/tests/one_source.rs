@@ -115,16 +115,14 @@ fn a_hyper_clause_stops_at_an_s3_node_bound_of_one() {
 }
 
 /// The checked clause refusals of a unit the producer refused.
-fn causes(refused: crate::spine::FrontEndFailure) -> Vec<CheckCause> {
+fn causes(
+    refused: crate::spine::FrontEndFailure,
+) -> Vec<fsl_semantics::check::RetainedCheckRefusal> {
     let StageFailure::Refused(refusal) = refused else {
         panic!("a refusal, not {refused:?}");
     };
     match *refusal {
-        CompileRefusal::Check { refusals } => refusals
-            .into_refusals()
-            .into_iter()
-            .map(|refusal| *refusal.cause)
-            .collect(),
+        CompileRefusal::Check { refusals } => refusals.into_refusals(),
         other => panic!("a check refusal, not {other:?}"),
     }
 }
@@ -196,7 +194,10 @@ fn a_fairness_constraint_under_a_bounded_profile_is_refused_only_as_not_emitted(
         "a refusal carries no unit"
     );
     let found = causes(checked.expect_err("the unit is refused"));
-    let [CheckCause::Temporal(cause)] = found.as_slice() else {
+    let [refusal] = found.as_slice() else {
+        panic!("only a temporal refusal: {found:?}");
+    };
+    let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
         panic!("only a temporal refusal: {found:?}");
     };
     let TemporalCause::NotEmitted { name, span } = &**cause else {
@@ -217,7 +218,10 @@ fn a_faulty_hyper_clause_is_refused_with_its_own_cause_and_not_as_not_emitted() 
     let declarations = hyper("", "always holds(c.nope @ a = c.nope @ b)");
     let (_, checked) = produce(INFINITE, &declarations);
     let found = causes(checked.expect_err("the unit is refused"));
-    let [CheckCause::Hyper(cause)] = found.as_slice() else {
+    let [refusal] = found.as_slice() else {
+        panic!("only a hyper refusal: {found:?}");
+    };
+    let CheckCause::Hyper(cause) = refusal.cause.as_ref() else {
         panic!("only a hyper refusal: {found:?}");
     };
     assert!(

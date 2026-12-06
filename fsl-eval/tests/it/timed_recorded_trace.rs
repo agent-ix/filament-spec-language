@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use filament_checked::model::temporal::FormulaNodeId;
 use ix_trace_rs::trace;
 
+use crate::temporal_laws::assert_temporal_outcome;
 use filament_exact::{Integer, Meter, Rational};
 use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
@@ -173,14 +174,14 @@ fn a_timed_clause_over_a_record_trace_subject_is_checked_and_evaluated_pointwise
     };
 
     let finite = TimedTrace::new(vec![ms(0), ms(150)]).unwrap();
-    assert_eq!(
-        run(finite, vec![(true, false), (false, true)]),
-        TemporalOutcome::Pending
+    assert_temporal_outcome(
+        &run(finite, vec![(true, false), (false, true)]),
+        &TemporalOutcome::Pending,
     );
 
     let samples = vec![(true, false), (false, true), (true, false)];
     let held = TimedTrace::lasso(vec![ms(0), ms(100), ms(120)], 1, ms(200)).unwrap();
-    assert_eq!(run(held, samples.clone()), TemporalOutcome::Holds);
+    assert_temporal_outcome(&run(held, samples.clone()), &TemporalOutcome::Holds);
     let late = TimedTrace::lasso(vec![ms(0), ms(100), ms(120)], 1, ms(400)).unwrap();
     assert!(
         matches!(run(late, samples), TemporalOutcome::Violated { .. }),
@@ -241,7 +242,7 @@ fn timed_intervals_compare_rational_stamps_exactly() {
         )
         .expect("the trace is readable")
     };
-    assert_eq!(run(third(1)), TemporalOutcome::Holds);
+    assert_temporal_outcome(&run(third(1)), &TemporalOutcome::Holds);
     // FR-933-AC-1: the binding unit is `ms`, so `500 us` is `1/2`; the stamp
     // `2/3` completes the window `[0, 1/2]` with no `ack` in it.
     assert!(
@@ -285,13 +286,13 @@ fn a_later_stamp_completes_a_timed_window_without_through() {
         ),
         "the stamp 250 completes the window [0, 200], which holds no ack"
     );
-    assert_eq!(
-        run(vec![ms(0), ms(200)], vec![(true, false), (false, true)]),
-        TemporalOutcome::Pending
+    assert_temporal_outcome(
+        &run(vec![ms(0), ms(200)], vec![(true, false), (false, true)]),
+        &TemporalOutcome::Pending,
     );
-    assert_eq!(
-        run(vec![ms(0)], vec![(true, false)]),
-        TemporalOutcome::Pending
+    assert_temporal_outcome(
+        &run(vec![ms(0)], vec![(true, false)]),
+        &TemporalOutcome::Pending,
     );
 }
 
@@ -334,7 +335,10 @@ fn a_role_clock_clause_reads_its_bounds_in_its_binding_unit() {
     let bare = "eventually[0, 200] holds(r.ack)";
     for body in [named, bare] {
         // Bounds `0` and `200` in `ms`: a stamp 150 answers and 250 does not.
-        assert_eq!(outcome(body, vec![ms(0), ms(150)]), TemporalOutcome::Holds);
+        assert_temporal_outcome(
+            &outcome(body, vec![ms(0), ms(150)]),
+            &TemporalOutcome::Holds,
+        );
         assert!(matches!(
             outcome(body, vec![ms(0), ms(250)]),
             TemporalOutcome::Violated { .. }

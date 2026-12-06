@@ -26,13 +26,22 @@ fn settle_under(world: &World, work_units: u64) -> fsl_analyze::analyze::Analyze
     let engines = Engines::fsl().unwrap();
     let mut request = world.request("Up", ModelCheckLimits::default());
     request.subject.simulation.meter.work_units = work_units;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0)
 }
 
@@ -91,16 +100,16 @@ fn the_ten_step_fraction_mean_needs_exactly_the_measured_work_units() {
         TerminalValue::Proved { .. }
     ));
     let short = settle_under(&world, needed - 1);
-    assert_eq!(
-        short.terminal().unwrap().value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+    assert!(matches!(
+        short.terminal().unwrap().value().native_value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits
             },
-            value: needed - 1,
+            value,
             required: None,
-        })
-    );
+        }) if *value == needed - 1
+    ));
 }
 
 /// The checker's reading of a value-free `fraction` document under an edge
@@ -203,13 +212,22 @@ fn a_mean_ceiling_certified_by_bounds_takes_the_upper_document_as_the_claim() {
     let engines = Engines::fsl().unwrap();
     let mut request = world.request("Up", ModelCheckLimits::default());
     request.limits.max_rational_bits = 1;
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
     let item = exact_probabilistic_item(RequestIndex::new(0), request);
-    let record = analyze_items(
-        &engines,
-        vec![item],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    let record = {
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &engines,
+            vec![item],
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
     .remove(0);
     let TerminalValue::Proved {
         basis: ProofBasis::ValueBounds { lower, upper, .. },

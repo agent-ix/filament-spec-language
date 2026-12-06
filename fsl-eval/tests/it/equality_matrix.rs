@@ -8,6 +8,10 @@
 //! E20's source-order row and E26's `let`-bound rows run through the FR-146
 //! expression checker and evaluator, as do the scalar operator rows.
 
+#[macro_use]
+#[path = "support/cause_assertions.rs"]
+mod cause_assertions;
+
 use std::cell::Cell;
 use std::num::NonZeroU64;
 use std::sync::OnceLock;
@@ -2409,7 +2413,7 @@ fn x01_rational_arithmetic_evaluates_and_its_range_and_divisor_are_obligations()
     // `a + b` has numerator `[0,9] + [-4,4]` over `[1,6]`, outside `[0,3]/[1,6]`.
     let narrow = rational_type(0, 3, 1, 6);
     let sum = operation(BinaryOperator::Add, "a", "b");
-    assert_eq!(
+    assert_cause_eq!(
         refused(check_in(
             &package,
             &parameters,
@@ -2431,7 +2435,7 @@ fn x01_rational_arithmetic_evaluates_and_its_range_and_divisor_are_obligations()
         evaluation,
         filament_exact::Outcome::Refused(filament_exact::Refusal::RationalOutOfDomain { .. })
     ));
-    assert_eq!(
+    assert_cause_eq!(
         refused(check_in(
             &package,
             &parameters,
@@ -2467,7 +2471,7 @@ fn x02_decimal_arithmetic_takes_its_target_and_retains_the_loss() {
     // The divisor parameter `q` is no nonzero fact, whatever interval its
     // type declares (FR-093 "Decimal constructors"): the linked check keeps
     // the obligation.
-    assert_eq!(
+    assert_cause_eq!(
         refused(check_in(
             &package,
             &parameters,
@@ -2491,7 +2495,7 @@ fn x02_decimal_arithmetic_takes_its_target_and_retains_the_loss() {
 
     let zero_target = decimal_type_mode(0, 10_000, 2, 2, RoundingMode::NearestEven);
     let zero_divisor = [("p", zero_target.clone()), ("q", zero_target.clone())];
-    assert_eq!(
+    assert_cause_eq!(
         refused(check_in(
             &package,
             &zero_divisor,
@@ -2507,7 +2511,7 @@ fn x02_decimal_arithmetic_takes_its_target_and_retains_the_loss() {
     // "Decimal constructors"), not by a declared interval excluding zero.
     check_in(&package, &parameters, &quotient, None, CheckMode::Kernel)
         .expect("the quotient is typed by its operands' decimal type");
-    assert_eq!(
+    assert_cause_eq!(
         refused(check_in(
             &package,
             &parameters,
@@ -2536,7 +2540,7 @@ fn x03_text_orders_lexicographically_within_one_profile() {
     );
     completed_as(&evaluation, &Value::Boolean(true));
     assert!(!meter.admitted_charges().is_empty());
-    assert_eq!(
+    assert_cause_eq!(
         refused(check_in(
             &package,
             &[("s", nfc), ("t", binary)],
@@ -2606,7 +2610,7 @@ fn x04_quantities_order_and_add_only_in_one_unit() {
     // causes under their FR-272 tag, `type-mismatch`.
     for operator in [BinaryOperator::Less, BinaryOperator::Add] {
         for other in ["c", "s"] {
-            assert_eq!(
+            assert_cause_eq!(
                 cause(&operation(operator, "x", other)),
                 CheckCause::IllTyped(IllTypedCause::TypeMismatch)
             );
@@ -3583,7 +3587,7 @@ fn x05_ieee_arithmetic_records_flags_and_float_ordering_composes() {
     )
     .is_ok());
     let width_mismatch = cause(&package, &operation(BinaryOperator::Less, "f", "h"));
-    assert_eq!(
+    assert_cause_eq!(
         width_mismatch,
         CheckCause::OperandTypeMismatch {
             operator: BinaryOperator::Less,
@@ -3622,7 +3626,7 @@ fn x05_ieee_arithmetic_records_flags_and_float_ordering_composes() {
         &Value::Float(IeeeValue::binary64(0xbff0_0000_0000_0000)),
     );
     assert!(negated_losses.is_empty());
-    assert_eq!(
+    assert_cause_eq!(
         cause(&package, &operation(BinaryOperator::Add, "f", "h")),
         ill(IllTypedCause::TypeMismatch)
     );
@@ -3630,7 +3634,7 @@ fn x05_ieee_arithmetic_records_flags_and_float_ordering_composes() {
     // exact type is a mismatch.
     for operator in [BinaryOperator::Add, BinaryOperator::Less] {
         let exact_type_mismatch = cause(&package, &operation(operator, "f", "i"));
-        assert_eq!(
+        assert_cause_eq!(
             exact_type_mismatch,
             CheckCause::OperandTypeMismatch {
                 operator,
@@ -3646,7 +3650,7 @@ fn x05_ieee_arithmetic_records_flags_and_float_ordering_composes() {
             ))
         );
     }
-    assert_eq!(
+    assert_cause_eq!(
         cause(&plain_package(), &operation(BinaryOperator::Add, "f", "g")),
         CheckCause::IeeeProfileNotAdmitted
     );
@@ -3856,7 +3860,7 @@ fn e26_let_bound_conversions_are_ordinary_conversions() {
         Expression::convert(crate::support::type_form::type_form(&target), operand("e")),
         operand("d"),
     );
-    assert_eq!(
+    assert_cause_eq!(
         refused(check_in(
             &package,
             &thirds,

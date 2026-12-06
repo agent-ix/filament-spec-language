@@ -30,6 +30,13 @@ use crate::hyper_world::{
     busy_of, high, low, non_interference, opaque, Vault, World, EQUAL_INPUTS, STARTS,
 };
 
+fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 16_777_216,
+    })
+}
+
 mod certificate_boundary_cases;
 mod false_claim;
 
@@ -49,6 +56,67 @@ fn refusal(result: Result<ModelTraceSettlement, ReplayRefusal>) -> ModelTraceRef
     match result {
         Err(ReplayRefusal::ModelTrace(refusal)) => *refusal,
         other => panic!("expected a model-trace refusal, got {other:?}"),
+    }
+}
+
+fn assert_reproduced(
+    result: ModelTraceSettlement,
+    value: ModelTraceValue,
+    trace_position: Option<u64>,
+) {
+    let ModelTraceSettlement::Reproduced {
+        value: actual,
+        trace_position: position,
+    } = result
+    else {
+        panic!("the replay reproduces a value");
+    };
+    assert_eq!(actual, value);
+    assert_eq!(position, trace_position);
+}
+
+fn assert_same_settlement(left: ModelTraceSettlement, right: ModelTraceSettlement) {
+    match (left, right) {
+        (
+            ModelTraceSettlement::Reproduced {
+                value: left,
+                trace_position: left_position,
+            },
+            ModelTraceSettlement::Reproduced {
+                value: right,
+                trace_position: right_position,
+            },
+        ) => {
+            assert_eq!(left, right);
+            assert_eq!(left_position, right_position);
+        }
+        (
+            ModelTraceSettlement::Stopped {
+                reached: left,
+                count: left_count,
+            },
+            ModelTraceSettlement::Stopped {
+                reached: right,
+                count: right_count,
+            },
+        ) => {
+            assert_eq!(left, right);
+            assert_eq!(left_count, right_count);
+        }
+        (
+            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
+                proved: left_proved,
+                replayed: left_replayed,
+            }),
+            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts {
+                proved: right_proved,
+                replayed: right_replayed,
+            }),
+        ) => {
+            assert_eq!(left_proved, right_proved);
+            assert_eq!(left_replayed, right_replayed);
+        }
+        _ => panic!("repeated replay settles to the same typed result"),
     }
 }
 
@@ -101,14 +169,12 @@ fn the_leaky_lockstep_counterexample_replays_to_its_evaluated_witness() {
     let world = leaky();
     let counterexample = refuted(&world);
     let replayed = world.replay(&counterexample).expect("the replay settles");
-    assert_eq!(
-        replayed,
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Truth(false),
-            trace_position: Some(1),
-        }
+    assert_reproduced(replayed, ModelTraceValue::Truth(false), Some(1));
+    assert_reproduced(
+        world.replay(&counterexample).expect("settles"),
+        ModelTraceValue::Truth(false),
+        Some(1),
     );
-    assert_eq!(world.replay(&counterexample).expect("settles"), replayed);
 }
 
 /// FR-183 criterion 3, the refusals that settle no result: a counterexample with one
@@ -284,12 +350,10 @@ fn an_undefined_match_counterexample_replays_to_its_value() {
         claimed.cause,
         UndefinedCause::Kernel(Undefined::DivisionByZero)
     );
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::HyperUndefined(claimed.clone()),
-            trace_position: Some(1),
-        }
+        ModelTraceValue::HyperUndefined(claimed.clone()),
+        Some(1),
     );
 
     let mut elsewhere = counterexample;
@@ -339,12 +403,10 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
         undefined.cause,
         UndefinedCause::Kernel(Undefined::DivisionByZero)
     );
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::HyperUndefined(undefined.clone()),
-            trace_position: Some(1),
-        }
+        ModelTraceValue::HyperUndefined(undefined.clone()),
+        Some(1),
     );
 
     let mut letter_first = counterexample;
@@ -413,12 +475,10 @@ fn undefined_body_at_the_first_tuple_precedes_the_undefined_guard() {
         .all(|trace| trace.steps.is_empty()));
     assert_eq!(positions(&world, &counterexample, 0), [(0, 0)]);
     assert_eq!(positions(&world, &counterexample, 1), [(1, 0)]);
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::HyperUndefined(undefined.clone()),
-            trace_position: Some(0),
-        }
+        ModelTraceValue::HyperUndefined(undefined.clone()),
+        Some(0),
     );
 
     let defined_clause = format!(
@@ -500,12 +560,10 @@ fn the_leaky_witness_exhausted_counterexample_replays_to_its_empty_set() {
         (0, 0)
     );
     assert_eq!(members(start), [(1, 0)]);
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Truth(false),
-            trace_position: Some(1),
-        }
+        ModelTraceValue::Truth(false),
+        Some(1),
     );
 }
 
@@ -529,30 +587,31 @@ fn a_witness_envelope_whose_sets_disagree_is_inconclusive_and_a_small_budget_sto
         ),
         "{nonempty:?}"
     );
-    assert_eq!(
+    assert_same_settlement(
         secure.replay(&counterexample).expect("the replay settles"),
-        nonempty
+        nonempty,
     );
 
     let leaky = opaque_over(Vault::Leaky);
     let stopped = leaky
         .replay_under(&counterexample, 0)
         .expect("the replay settles");
+    let ModelTraceSettlement::Stopped { reached, count } = &stopped else {
+        panic!("the replay stops at the requested witness-set bound");
+    };
     assert_eq!(
-        stopped,
-        ModelTraceSettlement::Stopped {
-            reached: ReachedLimit {
-                limit: ModelCheckLimit::MaxWitnessSet,
-                value: 0
-            },
-            count: Some(1),
+        *reached,
+        ReachedLimit {
+            limit: ModelCheckLimit::MaxWitnessSet,
+            value: 0
         }
     );
-    assert_eq!(
+    assert_eq!(*count, Some(1));
+    assert_same_settlement(
         leaky
             .replay_under(&counterexample, 0)
             .expect("the replay settles"),
-        stopped
+        stopped,
     );
     assert!(matches!(
         leaky.replay_under(&counterexample, 1),
@@ -695,12 +754,10 @@ fn a_witness_exhausted_position_past_a_rotated_lasso_reads_around_the_loop() {
     };
     assert_eq!((loop_entry, position), (0, 2));
     assert_eq!(counterexample.steps(), 1);
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Truth(false),
-            trace_position: Some(2),
-        }
+        ModelTraceValue::Truth(false),
+        Some(2),
     );
 }
 
@@ -733,16 +790,18 @@ fn a_witness_set_emptied_by_a_refused_match_reproduces_nothing() {
     let replayed = replay_hyper_trace_tuple(&request, &counterexample);
     no_value_settlement(replayed);
 
+    let mut output_owner = fixture_output_admission();
     let record = settle_hyper_check(
-        &HyperOutcome::Violated {
+        HyperOutcome::Violated {
             counterexample: Box::new(counterexample),
             stats: RunStats::default(),
         },
         &ModelCheckLimits::default(),
         &[],
         None,
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| replay_hyper_trace_tuple(&request, counterexample),
+        |counterexample, _output_owner| replay_hyper_trace_tuple(&request, counterexample),
     )
     .expect("settles");
     assert!(matches!(
@@ -826,16 +885,18 @@ fn an_authored_existential_match_budget_stop_does_not_empty_the_witness_set() {
     let mut counterexample = exhausted();
     counterexample.traces[0].steps = vec![HyperStep::Model(a)];
     no_value_settlement(replay_hyper_trace_tuple(&request, &counterexample));
+    let mut output_owner = fixture_output_admission();
     let record = settle_hyper_check(
-        &HyperOutcome::Violated {
+        HyperOutcome::Violated {
             counterexample: Box::new(counterexample),
             stats: RunStats::default(),
         },
         &ModelCheckLimits::default(),
         &[],
         None,
+        &mut output_owner,
         &cancel,
-        |payload| replay_hyper_trace_tuple(&request, payload),
+        |payload, _output_owner| replay_hyper_trace_tuple(&request, payload),
     )
     .expect("the unfinished replay settles");
     assert!(matches!(
@@ -972,12 +1033,10 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
     let HyperCounterexampleKind::WitnessExhausted { .. } = counterexample.kind else {
         panic!("expected a witness-exhausted counterexample");
     };
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Truth(false),
-            trace_position: Some(counterexample.trace_position),
-        }
+        ModelTraceValue::Truth(false),
+        Some(counterexample.trace_position),
     );
     // The first post-state `a`'s first step has is not the one it took.
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
@@ -1075,13 +1134,10 @@ fn a_position_past_a_longer_or_late_loop_reads_the_state_it_goes_around_to() {
             ),
             "{clause}"
         );
-        assert_eq!(
+        assert_reproduced(
             world.replay(&counterexample).expect("the replay settles"),
-            ModelTraceSettlement::Reproduced {
-                value: ModelTraceValue::Truth(false),
-                trace_position: Some(position),
-            },
-            "{clause}"
+            ModelTraceValue::Truth(false),
+            Some(position),
         );
         // One position earlier or later is a different claim: the set is not
         // first empty there.
@@ -1229,12 +1285,10 @@ fn a_witness_set_beside_a_step_whose_universal_match_is_undefined_reproduces_not
         counterexample.kind,
         HyperCounterexampleKind::WitnessExhausted { .. }
     ));
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Truth(false),
-            trace_position: Some(counterexample.trace_position),
-        }
+        ModelTraceValue::Truth(false),
+        Some(counterexample.trace_position),
     );
     let partial_match = " and (if present(a.step.Vault::step.i) then q(1 - value(a.step.Vault::step.i)) else 0) = 0";
     let partial = World::new_with_kernel_function(
@@ -1304,14 +1358,12 @@ fn a_projected_counterexample_replays_to_its_evaluated_witness() {
             Some(if starts == &MID_OPERATION { &2 } else { &1 })
         );
         let replayed = world.replay(&counterexample).expect("the replay settles");
-        assert_eq!(
-            replayed,
-            ModelTraceSettlement::Reproduced {
-                value: ModelTraceValue::Truth(false),
-                trace_position: Some(1),
-            }
+        assert_reproduced(replayed, ModelTraceValue::Truth(false), Some(1));
+        assert_reproduced(
+            world.replay(&counterexample).expect("settles"),
+            ModelTraceValue::Truth(false),
+            Some(1),
         );
-        assert_eq!(world.replay(&counterexample).expect("settles"), replayed);
     }
 }
 
@@ -1475,12 +1527,10 @@ fn a_projected_prefix_that_is_bad_early_reproduces_at_the_position_that_fixes_it
         trace.marks.push(StepMark::Visible);
     }
     counterexample.trace_position = 2;
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Truth(false),
-            trace_position: Some(1),
-        }
+        ModelTraceValue::Truth(false),
+        Some(1),
     );
 }
 
@@ -1705,12 +1755,10 @@ fn an_instance_no_initial_state_admits_is_refused_before_replay() {
 
     let world = unadmitted_w(Vault::Leaky);
     let counterexample = refuted(&world);
-    assert_eq!(
+    assert_reproduced(
         world.replay(&counterexample).expect("`v` replays"),
-        ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Truth(false),
-            trace_position: Some(1),
-        }
+        ModelTraceValue::Truth(false),
+        Some(1),
     );
     let mut at_w = counterexample;
     at_w.instance = vec![("v".to_owned(), "w".to_owned())];

@@ -142,7 +142,7 @@ fn analyze_routes_an_authored_clause_to_en1_and_settles_refuted_with_replay() {
         through_analyze_with_counterexamples(&world, work(&world, "en-1", ClauseLimits::default())),
         through_run_with_counterexamples(&world, work(&world, "en-1", ClauseLimits::default())),
     ] {
-        assert_eq!(record.value(), &TerminalValue::Refuted);
+        assert!(matches!(record.value(), TerminalValue::Refuted));
         assert_eq!(record.value().category(), Category::Violation);
         assert_eq!(record.backend().map(BackendId::as_str), Some("en-1"));
         // FR-281: exactly one ItemCounterexample per refuted record, the
@@ -176,14 +176,14 @@ fn analyze_settles_an_authored_clause_under_one_state_incomplete() {
         ..ClauseLimits::default()
     };
     let record = through_analyze(&world, work(&world, "en-1", run));
-    assert_eq!(
+    assert!(matches!(
         record.value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
 }
 
 /// FR-281-AC-11 / TC-1393 step 1 (the EN-1 `RequiresBound` item): over a
@@ -204,10 +204,10 @@ fn an_unbounded_extent_clause_settles_unsupported_through_the_provider_entry() {
         through_run(&world, work(&world, "en-1", ClauseLimits::default())),
         through_analyze(&world, work(&world, "en-1", ClauseLimits::default())),
     ] {
-        assert_eq!(
+        assert!(matches!(
             record.value(),
-            &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
-        );
+            TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+        ));
         assert_eq!(
             record.diagnostic(),
             Some(CatalogCode::new(
@@ -324,10 +324,10 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         finite_bound_available: true,
     };
     let unsupported = through_analyze(&world, unbounded.clone());
-    assert_eq!(
+    assert!(matches!(
         unsupported.value(),
-        &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
-    );
+        TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+    ));
     assert_eq!(
         unsupported.diagnostic(),
         Some(CatalogCode::new(
@@ -371,10 +371,10 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
     );
 
     let unsupported_provider = through_run(&world, unbounded);
-    assert_eq!(
+    assert!(matches!(
         unsupported_provider.value(),
-        &TerminalValue::Unsupported(UnavailabilityCause::Disposition)
-    );
+        TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+    ));
     assert_eq!(
         unsupported_provider.diagnostic(),
         Some(CatalogCode::new(
@@ -417,13 +417,13 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
         Origin::new(Role::new("claim"), 99),
     );
     let record = through_analyze(&world, absent);
-    assert_eq!(
+    assert!(matches!(
         record.value(),
-        &TerminalValue::Declined {
+        TerminalValue::Declined {
             cause: ProofRefusalCause::InvalidInput,
             code: DeclineCode::Fsl(Code::InvalidRequest),
         }
-    );
+    ));
     assert_eq!(
         record.diagnostic(),
         Some(CatalogCode::new("invalid_capability", "inapplicable-kind"))

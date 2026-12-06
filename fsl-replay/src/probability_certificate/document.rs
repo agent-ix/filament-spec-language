@@ -14,16 +14,21 @@ thread_local! {
     static PRODUCT_KEY_MEMBERSHIP_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Reset the test-only count of product-key membership checks on this thread.
+/// Test-only access to the product-key membership count on the current thread.
 #[cfg(feature = "test-support")]
-pub fn reset_product_key_membership_checks() {
-    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(|count| count.set(0));
-}
+pub struct ProductKeyMembershipProbe;
 
-/// Return the test-only count of product-key membership checks on this thread.
 #[cfg(feature = "test-support")]
-pub fn product_key_membership_checks() -> usize {
-    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(std::cell::Cell::get)
+impl ProductKeyMembershipProbe {
+    /// Reset this thread's count before exercising the actual checker entry.
+    pub fn reset() {
+        PRODUCT_KEY_MEMBERSHIP_CHECKS.with(|count| count.set(0));
+    }
+
+    /// Return this thread's count of checks performed by the actual checker.
+    pub fn checks() -> usize {
+        PRODUCT_KEY_MEMBERSHIP_CHECKS.with(std::cell::Cell::get)
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -110,12 +115,13 @@ pub use long_run::{
 };
 pub use refutation::SubsystemBoundKind;
 mod timed;
+pub(crate) use timed::digital_key_clocks;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
 pub(in crate::probability_certificate) use timed::{
     activation_members, first_free_undefined_race, timed_prefix_without_operation,
 };
-pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
+pub use timed::{is_digital_timed_key, timed_certificate_model_state};
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
     replay_mean_subsystem, replay_timed_witness, replay_window_subsystem, replay_window_undefined,
@@ -455,7 +461,7 @@ pub struct ProbabilityDocumentWireLocus {
 }
 
 /// A document never becomes accepted evidence when one of these occurs.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ProbabilityDocumentError {
     /// Independent original-subject admission retained its native cause.
     #[error("probability certificate subject admission stopped: {0:?}")]
@@ -929,8 +935,8 @@ impl<N: Emit, M: Emit, O: Emit> Emit for WireIdentity<N, M, O> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "node_id", &self.node_id)?;
         member(writer, "model", &self.model)?;
+        member(writer, "node_id", &self.node_id)?;
         member(writer, "ordinal", &self.ordinal)?;
         writer.end_object()
     }
@@ -941,8 +947,8 @@ impl<N: Emit, D: Emit> Emit for WireRational<N, D> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "numerator", &self.numerator)?;
         member(writer, "denominator", &self.denominator)?;
+        member(writer, "numerator", &self.numerator)?;
         writer.end_object()
     }
 }
@@ -963,8 +969,8 @@ impl<St: Emit, R: Emit> Emit for WireRank<St, R> {
         writer: &mut filament_canonical::Writer<'_, S>,
     ) -> Result<(), filament_canonical::Error> {
         writer.begin_object()?;
-        member(writer, "state", &self.state)?;
         member(writer, "rank", &self.rank)?;
+        member(writer, "state", &self.state)?;
         writer.end_object()
     }
 }
@@ -2737,40 +2743,6 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
     )
 }
 
-/// Reject a formula monitor not reconstructed from this product before the
-/// generic certificate reader performs product-key membership checks.
-#[implements("FR-196-AC-9")]
-fn formula_monitors_belong_to_graph(
-    graph: &CheckerGraph,
-    values: &[ExactProbabilityValue],
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    storage: &mut u64,
-) -> Result<bool, ProbabilityDocumentError> {
-    let mut expected = BTreeSet::new();
-    for key in graph.states.keys() {
-        poll(cancel)?;
-        if let Some(monitor) = timed::formula_monitor_identity(key, limits)? {
-            timed::reserve_storage(storage, monitor.len(), limits)?;
-            expected.insert(monitor);
-        }
-    }
-    let expects_formula = !expected.is_empty();
-    for row in values {
-        poll(cancel)?;
-        let Some(monitor) = timed::formula_monitor_identity(&row.state, limits)? else {
-            if expects_formula {
-                return Ok(false);
-            }
-            continue;
-        };
-        if !expected.contains(&monitor) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-30")]
 fn check_document_with_control(
@@ -2860,6 +2832,9 @@ impl Offer<'_> {
 )]
 #[implements("FR-1042-AC-34")]
 #[implements("FR-921-AC-33")]
+#[implements("FR-201-AC-36", "FR-201-AC-38", "FR-201-AC-91")]
+#[implements("FR-196-AC-9")]
+#[implements("FR-201-AC-21", "FR-201-AC-22")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -3118,19 +3093,20 @@ fn check_document_bytes(
     if relation.misplaced(&bound) {
         return Ok(misplaced_kind());
     }
-    if document.cyclic_dtmc
-        && bound_side.is_none()
+    let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
+    if bound_side.is_none()
         && reward.is_some()
         && matches!(claim.form, ProbForm::ExpectedReward { .. })
+        && (document.cyclic_dtmc || graph.initial_states.len() != 1)
     {
         return check_dtmc_expected_reward_exact(
             &graph,
             objective,
             &bound,
             reward.as_ref().ok_or(ProbabilityDocumentError::Malformed)?,
-            &document.ranking,
             &document.values,
             &positive_infinity_values,
+            &ranks,
             bytes,
             limits,
             cancel,
@@ -3138,9 +3114,14 @@ fn check_document_bytes(
             control,
         );
     }
-    fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
-    let ranks: BTreeMap<_, _> = document.ranking.into_iter().collect();
-    if !formula_monitors_belong_to_graph(&graph, &document.values, limits, cancel, &mut storage)? {
+    if !timed::formula_keys_admitted(
+        &graph,
+        &document.values,
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )? {
         return Ok(ExactProbabilityCertificateCheck::Rejected(
             ProbabilityCertificateRejection {
                 rule: ProbabilityCertificateRule::Malformed,
@@ -3148,6 +3129,7 @@ fn check_document_bytes(
             },
         ));
     }
+    fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
     let certificate = ExactProbabilityCertificate {
         values: document.values,
     };
@@ -3244,25 +3226,15 @@ fn check_document_bytes(
         if document.cyclic_dtmc && reward.is_some() {
             control.phase(super::reward::RewardProbabilityPhase::Progress)?;
             let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-            let progress = if state.terminal == Some(true) {
-                *rank == 0
-            } else {
-                let mut progress = false;
-                for edge in state.choices.iter().flatten() {
-                    super::reward::visit(cancel, &mut meter)?;
-                    // A successor a partial `lower` omits has no rank row,
-                    // and progress goes through it: an expected reward
-                    // `lower` is sound without ranks (FR-1042 "Conditions").
-                    let omitted = partial && !named.contains(&edge.target);
-                    if edge.probability > rational(0)
-                        && (omitted || ranks.get(&edge.target).is_some_and(|next| next < rank))
-                    {
-                        progress = true;
-                        break;
-                    }
-                }
-                *rank > 0 && progress
-            };
+            let progress = reward_rank_progress(
+                state,
+                *rank,
+                &ranks,
+                partial.then_some(&named),
+                None,
+                &mut meter,
+                cancel,
+            )?;
             if !progress {
                 return Ok(rejected(
                     ProbabilityCertificateRule::RankBroken,
@@ -3327,6 +3299,37 @@ fn malformed_ranking() -> ExactProbabilityCertificateCheck {
         rule: ProbabilityCertificateRule::Malformed,
         at: ProbabilityCertificateLocus::Member("ranking"),
     })
+}
+
+#[implements("FR-201-AC-36", "FR-201-AC-91")]
+fn reward_rank_progress(
+    state: &CheckerState,
+    rank: u64,
+    ranks: &BTreeMap<ProbabilityProductKey, u64>,
+    named: Option<&BTreeSet<ProbabilityProductKey>>,
+    infinite: Option<&BTreeSet<ProbabilityProductKey>>,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<bool, ProbabilityDocumentError> {
+    if state.terminal == Some(true) {
+        return Ok(rank == 0);
+    }
+    let mut progress = false;
+    for edge in state.choices.iter().flatten() {
+        super::reward::visit(cancel, meter)?;
+        // A partial lower may progress through an omitted state; an exact
+        // finite row must progress within the independently finite region.
+        let omitted = named.is_some_and(|named| !named.contains(&edge.target));
+        let finite = infinite.is_none_or(|infinite| !infinite.contains(&edge.target));
+        if edge.probability > rational(0)
+            && finite
+            && (omitted || ranks.get(&edge.target).is_some_and(|next| *next < rank))
+        {
+            progress = true;
+            break;
+        }
+    }
+    Ok(rank > 0 && progress)
 }
 
 pub(super) fn document_admission_error(
@@ -3436,28 +3439,22 @@ fn action_sum(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements(
-    "FSpec-FR-412-AC-45",
-    "FR-203-AC-24",
-    "FR-201-AC-36",
-    "FR-201-AC-37",
-    "FR-201-AC-38"
-)]
+#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+#[implements("FR-201-AC-36", "FR-201-AC-37", "FR-201-AC-38", "FR-201-AC-91")]
 fn check_dtmc_expected_reward_exact(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
     bound: &Bound,
     reward: &super::reward::RewardGraph,
-    ranking: &[(ProbabilityProductKey, u64)],
     finite_rows: &[ExactProbabilityValue],
     infinity_rows: &[ProbabilityProductKey],
+    ranks: &BTreeMap<ProbabilityProductKey, u64>,
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     meter: &mut filament_exact::Meter,
     control: &super::reward::RewardControl<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let ranks = ranking.iter().cloned().collect::<BTreeMap<_, _>>();
     if ranks.len() != graph.states.len() || ranks.keys().any(|key| !graph.states.contains_key(key))
     {
         return Ok(malformed_ranking());
@@ -3570,36 +3567,16 @@ fn check_dtmc_expected_reward_exact(
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
 
-    // FR-201's cyclic expected-reward document proves properness separately
-    // from its Bellman equations. A finite value, including zero, does not
-    // prove target reachability: every live state needs a strictly descending
-    // positive-probability edge, and terminal targets have rank zero.
     for (key, state) in &graph.states {
         control.phase(super::reward::RewardProbabilityPhase::Ranks)?;
         super::reward::visit(cancel, meter)?;
         let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        if infinite.contains(key) {
+            continue;
+        }
         control.phase(super::reward::RewardProbabilityPhase::Progress)?;
         super::reward::visit(cancel, meter)?;
-        let progresses = if state.terminal == Some(true) {
-            *rank == 0
-        } else if *rank == 0 {
-            false
-        } else {
-            let mut descends = false;
-            for edge in state.choices.iter().flatten() {
-                super::reward::visit(cancel, meter)?;
-                if edge.probability > rational(0)
-                    && ranks
-                        .get(&edge.target)
-                        .is_some_and(|successor| successor < rank)
-                {
-                    descends = true;
-                    break;
-                }
-            }
-            descends
-        };
-        if !progresses {
+        if !reward_rank_progress(state, *rank, ranks, None, Some(&infinite), meter, cancel)? {
             return Ok(rejected(
                 ProbabilityCertificateRule::RankBroken,
                 key.clone(),
@@ -3971,10 +3948,10 @@ mod tests {
         slot.set(cancel.clone())
             .expect("the cancellation handle is initialized once");
 
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&bytes(), limits(), &cancel),
             Err(ProbabilityDocumentError::Cancelled(CancelCause::Requested))
-        );
+        ));
         assert_eq!(polls.load(Ordering::Relaxed), 3);
     }
 
@@ -4027,17 +4004,17 @@ mod tests {
         assert_eq!(wire["objective"].as_object().unwrap().len(), 6);
         wire["objective"]["event"] = json!("until");
         let mixed = serde_json::to_vec(&wire).unwrap();
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&mixed, limits(), &cancel),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
         wire["objective"].as_object_mut().unwrap().remove("event");
         wire["objective"].as_object_mut().unwrap().remove("unit");
         let missing = serde_json::to_vec(&wire).unwrap();
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&missing, limits(), &cancel),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
         assert_eq!(
             write_probability_certificate(&original, limits(), &cancel).unwrap(),
             probability
@@ -4213,16 +4190,13 @@ mod tests {
             .unwrap(),
             legacy
         );
-        assert_eq!(
-            decode_key(
+        assert!(matches!(decode_key(
                 &text,
                 ProbabilityDocumentLimits {
                     bytes: exact - 1,
                     ..limits()
                 }
-            ),
-            Err(exceeded(ProbabilityDocumentLimit::Bytes, exact - 1, exact))
-        );
+            ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::Bytes, exact - 1, exact)));
         for root in [0, 7] {
             let rooted = key::with_root_index(
                 &legacy,
@@ -4254,10 +4228,10 @@ mod tests {
             raw.as_array_mut().unwrap().truncate(8);
             raw.as_array_mut().unwrap().push(invalid);
             let bytes = canonical(&raw, limits().bytes).unwrap();
-            assert_eq!(
+            assert!(matches!(
                 decode_key(&URL_SAFE_NO_PAD.encode(bytes), limits()),
                 Err(ProbabilityDocumentError::Malformed)
-            );
+            ));
         }
     }
 
@@ -4265,46 +4239,72 @@ mod tests {
     #[test]
     fn key_transport_retains_original_allocation_and_limit_payloads() {
         for requested in [0, 4096] {
-            let expected = ProbabilityDocumentError::KeyEncoding(
-                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-            );
-            assert_eq!(
+            for actual in [
                 key_transport_read_error(filament_canonical::ReadError::Allocation { requested }),
-                expected
-            );
-            assert_eq!(
                 key_transport_write_error(filament_canonical::Error::Allocation { requested }),
-                expected
+            ] {
+                let ProbabilityDocumentError::KeyEncoding(
+                    fsl_eval::simulation::EncodingRefusal::Allocation { requested: actual },
+                ) = actual
+                else {
+                    panic!("transport must retain the native allocation refusal");
+                };
+                assert_eq!(actual, requested);
+            }
+        }
+        for (actual, expected_limit, expected_bound, expected_actual) in [
+            (
+                key_transport_read_error(filament_canonical::ReadError::Limit(
+                    filament_canonical::LimitExceeded {
+                        kind: filament_canonical::LimitKind::WorkingBytes,
+                        bound: 33,
+                        required: 34,
+                    },
+                )),
+                ProbabilityDocumentLimit::StorageBytes,
+                33,
+                34,
+            ),
+            (
+                key_transport_read_error(filament_canonical::ReadError::Limit(
+                    filament_canonical::LimitExceeded {
+                        kind: filament_canonical::LimitKind::InputBytes,
+                        bound: 17,
+                        required: 18,
+                    },
+                )),
+                ProbabilityDocumentLimit::Bytes,
+                17,
+                18,
+            ),
+            (
+                key_transport_write_error(filament_canonical::Error::Limit(
+                    filament_canonical::LimitExceeded {
+                        kind: filament_canonical::LimitKind::CanonicalBytes,
+                        bound: 42,
+                        required: 43,
+                    },
+                )),
+                ProbabilityDocumentLimit::Bytes,
+                42,
+                43,
+            ),
+        ] {
+            let ProbabilityDocumentError::Limit {
+                limit,
+                bound,
+                actual,
+            } = actual
+            else {
+                panic!("transport must retain the complete limit refusal");
+            };
+            assert_eq!(
+                (limit, bound, actual),
+                (expected_limit, expected_bound, expected_actual)
             );
         }
-        let denied = filament_canonical::LimitExceeded {
-            kind: filament_canonical::LimitKind::WorkingBytes,
-            bound: 33,
-            required: 34,
-        };
-        assert_eq!(
-            key_transport_read_error(filament_canonical::ReadError::Limit(denied)),
-            exceeded(ProbabilityDocumentLimit::StorageBytes, 33, 34)
-        );
-        let denied = filament_canonical::LimitExceeded {
-            kind: filament_canonical::LimitKind::InputBytes,
-            bound: 17,
-            required: 18,
-        };
-        assert_eq!(
-            key_transport_read_error(filament_canonical::ReadError::Limit(denied)),
-            exceeded(ProbabilityDocumentLimit::Bytes, 17, 18)
-        );
-        let denied = filament_canonical::LimitExceeded {
-            kind: filament_canonical::LimitKind::CanonicalBytes,
-            bound: 42,
-            required: 43,
-        };
-        assert_eq!(
-            key_transport_write_error(filament_canonical::Error::Limit(denied)),
-            exceeded(ProbabilityDocumentLimit::Bytes, 42, 43)
-        );
     }
+
     pub(super) fn large_key(size: usize) -> ProbabilityProductKey {
         let mut model: Value = serde_json::from_slice(model_bytes(0)).unwrap();
         // Object identities are caller-provided text; vary that identity in
@@ -4409,24 +4409,24 @@ mod tests {
         let control = canonical(&untouched, limits().bytes).unwrap();
         assert_eq!(control, bytes);
         assert_eq!(
-            read_probability_certificate(&control, limits(), &Cancel::new()),
-            Ok(chain_document())
+            (read_probability_certificate(&control, limits(), &Cancel::new())).unwrap(),
+            chain_document()
         );
         let mut value = untouched.clone();
         value["objective"]["timed"]["chain"]["extra"] = json!(1);
         let extra = canonical(&value, limits().bytes).unwrap();
         // The typed chain rejects the member it does not declare.
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&extra, limits(), &Cancel::new()),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
         let mut value = untouched;
         value["objective"]["timed"]["chain"]["value"]["numerator"] = json!("098");
         let padded = canonical(&value, limits().bytes).unwrap();
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&padded, limits(), &Cancel::new()),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
     }
 
     #[trace("FR-201-AC-9", "FR-1042-AC-19", "FR-1042-AC-25", "FR-1042-AC-26")]
@@ -4482,25 +4482,15 @@ mod tests {
         let mut unknown: Value = serde_json::from_slice(&bytes).unwrap();
         unknown["unexpected"] = json!(true);
         let unknown = canonical(&unknown, limits.bytes).unwrap();
-        assert_eq!(
-            read_value_bounds_probability_certificate(&unknown, limits, &cancel),
-            Err(ProbabilityDocumentError::UnknownMember {
-                locus: ProbabilityDocumentWireLocus {
-                    path: vec![ProbabilityDocumentPathSegment::Member("unexpected".into())],
-                },
-            })
+        assert!(
+            matches!(read_value_bounds_probability_certificate(&unknown, limits, &cancel), Err(ProbabilityDocumentError::UnknownMember { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("unexpected".into())])
         );
 
         let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
         missing.as_object_mut().unwrap().remove("objective");
         let missing = canonical(&missing, limits.bytes).unwrap();
-        assert_eq!(
-            read_value_bounds_probability_certificate(&missing, limits, &cancel),
-            Err(ProbabilityDocumentError::MissingMemberAt {
-                locus: ProbabilityDocumentWireLocus {
-                    path: vec![ProbabilityDocumentPathSegment::Member("objective".into())],
-                },
-            })
+        assert!(
+            matches!(read_value_bounds_probability_certificate(&missing, limits, &cancel), Err(ProbabilityDocumentError::MissingMemberAt { locus }) if locus.path == vec![ProbabilityDocumentPathSegment::Member("objective".into())])
         );
     }
 
@@ -4668,7 +4658,7 @@ mod tests {
         let offered = mutate(|value| {
             value["values"][0]["value"]["numerator"] = json!(text);
         });
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(
                 &offered,
                 ProbabilityDocumentLimits {
@@ -4681,7 +4671,7 @@ mod tests {
                 bit_bound: 16,
                 decimal_digits: 100_001
             })
-        );
+        ));
         let mut admission = ProbabilityDocumentLimits {
             storage_bytes: 0,
             ..limits()
@@ -4757,9 +4747,11 @@ mod tests {
                     rows.reverse();
                 }
                 let changed = canonical(&value, limits().bytes).unwrap();
-                assert_eq!(
-                    read_probability_certificate(&changed, limits(), &Cancel::new()),
-                    Err(ProbabilityDocumentError::Malformed),
+                assert!(
+                    matches!(
+                        read_probability_certificate(&changed, limits(), &Cancel::new()),
+                        Err(ProbabilityDocumentError::Malformed)
+                    ),
                     "{member} duplicate={duplicate}"
                 );
             }
@@ -4892,10 +4884,10 @@ mod tests {
         let duplicate = [b"{\"kind\":\"exact\",".as_slice(), bytes.get(1..).unwrap()].concat();
         assert!(read_probability_certificate(&duplicate, limits(), &Cancel::new()).is_err());
         let whitespace = [b" ".as_slice(), bytes.as_slice()].concat();
-        assert_eq!(
+        assert!(matches!(
             read_probability_certificate(&whitespace, limits(), &Cancel::new()),
             Err(ProbabilityDocumentError::Noncanonical)
-        );
+        ));
         assert!(read_probability_certificate(&[0xff], limits(), &Cancel::new()).is_err());
     }
 
@@ -4913,55 +4905,41 @@ mod tests {
                 v["objective"]["optimization"] = json!("guess");
             }),
         ] {
-            assert_eq!(
+            assert!(matches!(
                 read_probability_certificate(&bytes, limits(), &Cancel::new()),
                 Err(ProbabilityDocumentError::Unsupported)
-            );
+            ));
         }
         let bytes = bytes();
-        assert_eq!(
-            read_probability_certificate(
+        assert!(matches!(read_probability_certificate(
                 &bytes,
                 ProbabilityDocumentLimits {
                     bytes: u64::try_from(bytes.len()).unwrap() - 1,
                     ..limits()
                 },
                 &Cancel::new()
-            ),
-            Err(exceeded(
-                ProbabilityDocumentLimit::Bytes,
-                u64::try_from(bytes.len()).unwrap() - 1,
-                u64::try_from(bytes.len()).unwrap()
-            ))
-        );
-        assert_eq!(
-            read_probability_certificate(
+            ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::Bytes, u64::try_from(bytes.len()).unwrap() - 1, u64::try_from(bytes.len()).unwrap())));
+        assert!(matches!(read_probability_certificate(
                 &bytes,
                 ProbabilityDocumentLimits {
                     states: 0,
                     ..limits()
                 },
                 &Cancel::new()
-            ),
-            Err(exceeded(ProbabilityDocumentLimit::States, 0, 1))
-        );
-        assert_eq!(
-            read_probability_certificate(
+            ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::States, 0, 1)));
+        assert!(matches!(read_probability_certificate(
                 &bytes,
                 ProbabilityDocumentLimits {
                     scalar_bits: 0,
                     ..limits()
                 },
                 &Cancel::new()
-            ),
-            Err(exceeded(ProbabilityDocumentLimit::RationalBits, 0, 1))
-        );
+            ), Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if (limit, bound, actual) == (ProbabilityDocumentLimit::RationalBits, 0, 1)));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert_eq!(
-                read_probability_certificate(&bytes, limits(), &cancel),
-                Err(ProbabilityDocumentError::Cancelled(cause))
+            assert!(
+                matches!(read_probability_certificate(&bytes, limits(), &cancel), Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause)
             );
         }
     }

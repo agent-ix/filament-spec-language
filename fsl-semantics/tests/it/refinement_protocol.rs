@@ -372,13 +372,9 @@ fn each_refusal_of_the_protocol_side_is_located() {
         conflict.at.as_deref(),
         Some("step Impl::Counter::commitA -> node Spec::Twice::a1(self);")
     );
-    assert_eq!(
-        conflict.refinement(),
-        &RefinementCause::ListEntryConflict {
-            class: "Twice::a1".to_owned(),
-            entry: "/0/internal/0".to_owned(),
-        }
-    );
+    assert!(matches!(conflict.refinement(),
+        RefinementCause::ListEntryConflict { class, entry }
+            if class == "Twice::a1" && entry == "/0/internal/0"));
 
     // A node row under a model subject, whatever the support set.
     let model_row = mutated(
@@ -1606,13 +1602,10 @@ fn a_node_row_with_the_wrong_argument_count_is_refused_at_the_node() {
             "{target}"
         );
         assert_eq!(count.at.as_deref(), Some("Spec::Twice::a1"), "{target}");
-        assert_eq!(
-            count.refinement(),
-            &RefinementCause::NodeArgumentCount {
-                node: "Spec::Twice::a1".to_owned(),
-                expected: 1,
-                actual,
-            },
+        assert!(
+            matches!(count.refinement(),
+            RefinementCause::NodeArgumentCount { node, expected: 1, actual: found }
+                if node == "Spec::Twice::a1" && *found == actual),
             "{target}"
         );
     }

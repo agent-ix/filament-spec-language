@@ -119,13 +119,13 @@ fn a_clock_carried_into_a_compared_field_keeps_its_bound() {
             &[(late, whole(5)), ("copy", whole(0)), ("work", whole(0))],
         );
         let run = payload(&world, steps, CounterexampleKind::Formula, None);
-        assert_eq!(
+        assert!(matches!(
             replay(&world, &run).expect("replays"),
             ModelTraceSettlement::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 trace_position: Some(3),
             }
-        );
+        ));
     }
 }
 
@@ -149,20 +149,26 @@ fn bounds_below_a_carried_clock_constant_are_rejected() {
     assert_eq!(honest.scale, Integer::from(1_i64));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(5)]);
     assert_eq!(honest.lu_bounds.upper, [bound(7), bound(7), bound(1)]);
-    assert_eq!(
+    assert!(matches!(
         verdict_within(&world, GATE_CLOCKS, &honest),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
     let bounds = rejected(
         CertificateRule::Malformed,
         fsl_replay::CertificateLocus::CertificateMember(CertificateMember::Bounds),
     );
     let mut lower = honest.clone();
     lower.lu_bounds.lower[1] = None;
-    assert_eq!(verdict_within(&world, GATE_CLOCKS, &lower), bounds);
+    crate::zone_certificate::assert_verdict(
+        &verdict_within(&world, GATE_CLOCKS, &lower),
+        &bounds,
+    );
     let mut upper = honest;
     upper.lu_bounds.upper[1] = None;
-    assert_eq!(verdict_within(&world, GATE_CLOCKS, &upper), bounds);
+    crate::zone_certificate::assert_verdict(
+        &verdict_within(&world, GATE_CLOCKS, &upper),
+        &bounds,
+    );
 }
 
 /// A clock carried twice, `vs` into `us` by `shift` and `us` into `ts` by
@@ -192,10 +198,10 @@ fn a_clock_carried_twice_keeps_the_last_fields_bound() {
     let bound = |value: i64| Some(Integer::from(value));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(5), None]);
     assert_eq!(honest.lu_bounds.upper, [None, None, None, None]);
-    assert_eq!(
+    assert!(matches!(
         verdict_within(&world, max_clocks, &honest),
         ZoneCertificateVerdict::Accepted
-    );
+    ));
 }
 
 /// FR-419's task automaton keeps each source clock exactly up to the largest

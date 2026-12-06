@@ -163,9 +163,9 @@ mod tests {
             buttazzo_overload(),
             SchedulingPolicy::Edf,
         );
-        assert_eq!(
-            run(&claim),
-            ClosedFormOutcome::Miss(MissEvidence::Utilization(rational(5, 4)))
-        );
+        let ClosedFormOutcome::Miss(MissEvidence::Utilization(utilization)) = run(&claim) else {
+            panic!("the overload must retain its native utilization miss evidence");
+        };
+        assert_eq!(utilization, rational(5, 4));
     }
 }

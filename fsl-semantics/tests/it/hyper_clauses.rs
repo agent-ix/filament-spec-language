@@ -453,12 +453,8 @@ fn an_ill_formed_clause_refuses_at_the_named_span_with_the_named_code() {
     let CheckCause::Temporal(cause) = refusal else {
         panic!("a temporal refusal, not {refusal:?}");
     };
-    assert_eq!(
-        *cause,
-        TemporalCause::UnresolvedFairnessOperation {
-            name: "N::ConfigVersion::tick".into(),
-            span: first(&text, "N::ConfigVersion::tick")
-        }
+    assert!(
+        matches!(&(*cause), TemporalCause::UnresolvedFairnessOperation { name: found_name, span: found_span } if found_name == &("N::ConfigVersion::tick".to_owned()) && found_span == &(first(&text, "N::ConfigVersion::tick")))
     );
     assert_eq!(
         (cause.code(), cause.tag()),
@@ -1360,7 +1356,7 @@ fn a_body_may_use_enum_members_declared_functions_and_let() {
             "let over an indexed read",
         ),
     ] {
-        assert_eq!(body_outcome(&declarations), Ok(()), "{label}");
+        assert!(matches!(body_outcome(&declarations), Ok(())), "{label}");
     }
 }
 
@@ -2165,11 +2161,8 @@ fn a_timed_interval_in_a_hyper_clause_refuses_by_how_the_clause_counts() {
         },
         (_, other) => panic!("a temporal refusal, not {other:?}"),
     };
-    assert_eq!(
-        cause,
-        TemporalCause::TimedIntervalUnderStepCount {
-            span: first(&text, "[0 ms, 3 ms]")
-        }
+    assert!(
+        matches!(&(cause), TemporalCause::TimedIntervalUnderStepCount { span: found_span } if found_span == &(first(&text, "[0 ms, 3 ms]")))
     );
     assert_eq!(
         (cause.code(), cause.tag()),
@@ -2183,11 +2176,8 @@ fn a_timed_interval_in_a_hyper_clause_refuses_by_how_the_clause_counts() {
         },
         (_, other) => panic!("a temporal refusal, not {other:?}"),
     };
-    assert_eq!(
-        cause,
-        TemporalCause::TimedIntervalNotChecked {
-            span: first(&text, "[0 ms, 3 ms]")
-        }
+    assert!(
+        matches!(&(cause), TemporalCause::TimedIntervalNotChecked { span: found_span } if found_span == &(first(&text, "[0 ms, 3 ms]")))
     );
     assert_eq!(
         (cause.code(), cause.tag()),

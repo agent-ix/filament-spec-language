@@ -891,6 +891,10 @@ fn timed_branching() -> String {
 #[trace("TC-2525", "FR-892-AC-2")]
 #[test]
 fn a_branching_compensated_choreography_runs_end_to_end() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let body = timed_branching();
     explore(&body, |system, explored| {
         assert!(explored.reached.iter().any(|state| {
@@ -913,7 +917,7 @@ fn a_branching_compensated_choreography_runs_end_to_end() {
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let settled = case.settle("Pay", &outcome);
+    let settled = case.settle("Pay", outcome, &mut output_owner);
     assert_eq!(settled.label, ResultLabel::Proved, "{settled:?}");
 }
 
@@ -923,6 +927,10 @@ fn a_branching_compensated_choreography_runs_end_to_end() {
 #[trace("TC-656", "FR-211-AC-5")]
 #[test]
 fn a_closed_compensation_attempt_can_expire() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let body = settled("");
     explore(&body, |system, explored| {
         let reached = &explored.reached;
@@ -965,7 +973,7 @@ fn a_closed_compensation_attempt_can_expire() {
     let case = Case::new(&body, &[0]);
     let outcome = case.deadlock("Pay");
     assert!(matches!(outcome, ModelCheckOutcome::Holds { .. }));
-    let record = case.settle("Pay", &outcome);
+    let record = case.settle("Pay", outcome, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
 }
 

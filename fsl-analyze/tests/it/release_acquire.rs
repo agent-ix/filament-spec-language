@@ -684,6 +684,10 @@ fn read_modify_writes_chain_and_unreachable_messages_are_removed() {
 #[trace("TC-667", "FR-222-AC-4")]
 #[test]
 fn fences_and_channels_pass_a_message_under_ra() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let fenced = run(
         &[
             (
@@ -708,7 +712,7 @@ fn fences_and_channels_pass_a_message_under_ra() {
     let case = unit_claiming(&fenced, &MP, weak_outcome("MP"));
     assert!(forbids(&case, &ra_main()));
     let outcome = case.claim(&ra_main(), None);
-    let record = case.settle(&ra_main(), &outcome, false, None);
+    let record = case.settle(&ra_main(), outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     assert!(!forbids(
         &unit(&message_passing("relaxed", "relaxed", "relaxed"), &MP),
@@ -733,7 +737,7 @@ fn fences_and_channels_pass_a_message_under_ra() {
     );
     assert!(forbids(&over_channel, &ra_both()));
     let outcome = over_channel.claim(&ra_both(), None);
-    let record = over_channel.settle(&ra_both(), &outcome, false, None);
+    let record = over_channel.settle(&ra_both(), outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     assert_eq!(
         record.memory_bound,
@@ -770,6 +774,10 @@ fn fences_and_channels_pass_a_message_under_ra() {
 #[trace("TC-668", "FR-223-AC-1")]
 #[test]
 fn seq_cst_store_buffering_prunes_the_old_message_choice() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = Case::new(&sb_unit(&sb_run("", "seq_cst", "seq_cst")));
     let system = case.system(&ra_both(), Ra::default()).expect("builds");
     let outcome = case.claim(&ra_both(), None);
@@ -777,7 +785,7 @@ fn seq_cst_store_buffering_prunes_the_old_message_choice() {
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let record = case.settle(&ra_both(), &outcome, false, None);
+    let record = case.settle(&ra_both(), outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
 
     let reads_at = |system: &ProtocolSystem<'_, Ra>| {
@@ -807,10 +815,14 @@ fn seq_cst_store_buffering_prunes_the_old_message_choice() {
 #[trace("TC-668", "FR-223-AC-2")]
 #[test]
 fn seq_cst_iriw_is_forbidden_and_release_acquire_iriw_is_not() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let sc = unit_claiming(&iriw("seq_cst", "seq_cst"), &IRIW, weak_outcome("IRIW"));
     assert!(forbids(&sc, &ra_main()));
     let outcome = sc.claim(&ra_main(), None);
-    let record = sc.settle(&ra_main(), &outcome, false, None);
+    let record = sc.settle(&ra_main(), outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     let weak = unit(&iriw("release", "acquire"), &IRIW);
     assert!(!forbids(&weak, &ra_main()));
@@ -829,7 +841,7 @@ fn seq_cst_iriw_is_forbidden_and_release_acquire_iriw_is_not() {
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let record = fenced.settle(&ra_both(), &outcome, false, None);
+    let record = fenced.settle(&ra_both(), outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
 }
 
@@ -1303,6 +1315,10 @@ fn a_release_message_keeps_the_first_sc_fence_live() {
 #[trace("TC-670")]
 #[test]
 fn a_store_that_collection_brings_under_the_bound_is_not_cut() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = no_both_zero_unit(&run(
         &[
             ("a", vec![put_value("Sa", "x", "StoreOne", "relaxed")]),
@@ -1322,7 +1338,7 @@ fn a_store_that_collection_brings_under_the_bound_is_not_cut() {
         panic!("{outcome:?}");
     };
     assert_eq!(stats.bound_limited, 0, "{stats:?}");
-    let record = case.settle(&ra_main(), &outcome, false, None);
+    let record = case.settle(&ra_main(), outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
 }
 
@@ -1334,6 +1350,10 @@ fn a_store_that_collection_brings_under_the_bound_is_not_cut() {
 #[trace("TC-672", "FR-227-AC-2")]
 #[test]
 fn an_ra_counterexample_replays_by_its_message_depths() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let ra = ra_both();
     assert_eq!(
@@ -1367,7 +1387,13 @@ fn an_ra_counterexample_replays_by_its_message_depths() {
         let text: Json = serde_json::from_str(component.as_str()).expect("JSON");
         assert_eq!(text, memory_member(&system, &state));
     }
-    let record = case.settle(&ra, &outcome_of(&counterexample), false, None);
+    let record = case.settle(
+        &ra,
+        outcome_of(&counterexample),
+        false,
+        None,
+        &mut output_owner,
+    );
     assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
     let replayed = case
         .replay(&ra, counterexample.as_ref().clone())
@@ -1460,9 +1486,13 @@ fn outcome_of(
 #[trace("TC-667", "FR-222-AC-1")]
 #[test]
 fn a_proved_ra_run_states_its_message_bound() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = Case::new(&sb_unit(&fenced_sb("seq_cst", "seq_cst")));
     let outcome = case.claim(&ra_both(), None);
-    let record = case.settle(&ra_both(), &outcome, false, None);
+    let record = case.settle(&ra_both(), outcome, false, None, &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     assert_eq!(
         record.memory_bound,
@@ -1482,6 +1512,10 @@ fn a_proved_ra_run_states_its_message_bound() {
 #[trace("TC-667", "FR-222-AC-5", "TC-674", "FR-229-AC-6")]
 #[test]
 fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let loop_body = format!(
         "sequence Main {{ parallel Both {{ branch left sequence L {{ \
          repeat Loop by w visible () while {{ true }} sequence Body {{ {} {} }} }} \
@@ -1512,7 +1546,8 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
         "{outcome:?}"
     );
-    let record = case.settle_with_messages(&selection, &outcome, false, None, Some(1));
+    let record =
+        case.settle_with_messages(&selection, outcome, false, None, Some(1), &mut output_owner);
     assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
     assert_eq!(
         record.memory_bound,

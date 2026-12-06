@@ -17,6 +17,7 @@ use fsl_eval::temporal::{
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 
+use crate::temporal_laws::assert_temporal_outcome;
 use crate::temporal_trace::{finite, fixture, violated, EVENT};
 
 /// Letters whose one `holds` atom reads a capture: its reading at a position
@@ -113,7 +114,7 @@ fn run(letters: &mut PerActivation) -> TemporalOutcome {
 #[test]
 fn a_later_false_activation_before_an_earlier_undefined_atom_is_returned() {
     let mut letters = PerActivation::new(&[((0, 2), undefined()), ((1, 1), AtomReading::False)]);
-    assert_eq!(run(&mut letters), violated(1));
+    assert_temporal_outcome(&run(&mut letters), &violated(1));
 }
 
 /// The reported undefined position is the first one over every activation: a

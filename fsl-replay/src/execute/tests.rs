@@ -94,6 +94,308 @@ const PROFILE: &str = "profile v = \"filament.value.complete/v1\";\n";
 /// The model profile, for units that dereference or write model queries.
 const MODEL_PROFILE: &str = "profile v = \"filament.model.complete/v1\";\n";
 
+/// FR-259-AC-6/7: replay exposes each typed path-comparison leaf's catalog pair.
+#[trace("FR-259-AC-6", "FR-259-AC-7")]
+#[test]
+fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure as CompareFailure;
+
+    let cases = [
+        (
+            CompareFailure::Admission(OutputAdmissionFailure::Work {
+                limit: 9,
+                consumed: 8,
+                requested: 2,
+            }),
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
+        ),
+        (
+            CompareFailure::Admission(OutputAdmissionFailure::OutputBytes {
+                limit: 20,
+                consumed: 19,
+                requested: 2,
+            }),
+            Code::StageLimitExceeded,
+            "output-bytes-exceeded",
+        ),
+        (
+            CompareFailure::ValueFunding(filament_exact::ValueFundingError::Policy(
+                OutputAdmissionFailure::Work {
+                    limit: 11,
+                    consumed: 10,
+                    requested: 2,
+                },
+            )),
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
+        ),
+        (
+            CompareFailure::ValueFunding(filament_exact::ValueFundingError::Policy(
+                OutputAdmissionFailure::OutputBytes {
+                    limit: 30,
+                    consumed: 29,
+                    requested: 2,
+                },
+            )),
+            Code::StageLimitExceeded,
+            "output-bytes-exceeded",
+        ),
+        (
+            CompareFailure::ValueFunding(filament_exact::ValueFundingError::Allocation {
+                requested: 7,
+            }),
+            Code::ResourceExhausted,
+            "allocation-failed",
+        ),
+        (
+            CompareFailure::ValueFunding(filament_exact::ValueFundingError::Capacity {
+                requested: usize::MAX,
+            }),
+            Code::ResourceExhausted,
+            "reservation-size-overflow",
+        ),
+        (
+            CompareFailure::IncomparableMapKey,
+            Code::InvalidRuntimeInput,
+            "invalid-value",
+        ),
+        (
+            CompareFailure::InvalidStepRank,
+            Code::RuntimeInvariant,
+            "established-invariant-broken",
+        ),
+    ];
+
+    for (failure, expected_code, expected_cause) in cases {
+        let refusal = ReplayRefusal::RuntimeValuePathComparison(failure);
+        assert_eq!(refusal.code(), expected_code);
+        assert_eq!(refusal.cause(), Some(expected_cause));
+    }
+}
+
+/// The replay accessors preserve original policy denials and report only
+/// physical allocation requests from the runtime-value and materialization
+/// carriers.
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-286-AC-21", "FR-286-AC-43")]
+#[test]
+fn runtime_value_path_funding_accessors_preserve_native_failures() {
+    use filament_exact::ValueFundingError;
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure as CompareFailure;
+
+    let admission_failure = OutputAdmissionFailure::OutputBytes {
+        limit: 31,
+        consumed: 29,
+        requested: 4,
+    };
+    let admission =
+        ReplayRefusal::RuntimeValuePathComparison(CompareFailure::Admission(admission_failure));
+    let original_admission = match &admission {
+        ReplayRefusal::RuntimeValuePathComparison(CompareFailure::Admission(failure)) => failure,
+        _ => unreachable!("the fixture is a runtime-value admission refusal"),
+    };
+    let borrowed_admission = admission
+        .output_admission_failure()
+        .expect("the original runtime-value denial is exposed");
+    assert!(std::ptr::eq(borrowed_admission, original_admission));
+    assert!(matches!(
+        borrowed_admission,
+        OutputAdmissionFailure::OutputBytes {
+            limit: 31,
+            consumed: 29,
+            requested: 4,
+        }
+    ));
+    assert_eq!(admission.native_allocation_requested(), None);
+
+    let policy = ReplayRefusal::RuntimeValuePathComparison(CompareFailure::ValueFunding(
+        ValueFundingError::Policy(OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        }),
+    ));
+    assert!(matches!(
+        policy.output_admission_failure(),
+        Some(OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        })
+    ));
+    assert_eq!(policy.native_allocation_requested(), None);
+
+    let allocation = ReplayRefusal::RuntimeValuePathComparison(CompareFailure::ValueFunding(
+        ValueFundingError::Allocation { requested: 73 },
+    ));
+    assert_eq!(allocation.output_admission_failure(), None);
+    assert_eq!(allocation.native_allocation_requested(), Some(73));
+
+    let capacity = ReplayRefusal::RuntimeValuePathComparison(CompareFailure::ValueFunding(
+        ValueFundingError::Capacity { requested: 53 },
+    ));
+    assert_eq!(capacity.output_admission_failure(), None);
+    assert_eq!(capacity.native_allocation_requested(), None);
+
+    let replay_allocation =
+        ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 };
+    assert_eq!(replay_allocation.native_allocation_requested(), Some(4096));
+}
+
+/// A protocol witness codec refusal keeps its catalog pair and request-owner
+/// counters on the replay refusal rather than being collapsed into a fault.
+#[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
+#[test]
+fn witness_codec_refusal_preserves_native_admission_diagnostic() {
+    use fsl_foundation::budget::OutputAdmissionFailure;
+
+    let refusal = ReplayRefusal::WitnessCodec(crate::CauseCodecError::OutputAdmission(
+        OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        },
+    ));
+    assert_eq!(refusal.code(), Code::ResourceExhausted);
+    assert_eq!(refusal.cause(), Some("insufficient-next-charge"));
+    assert!(matches!(
+        refusal.output_admission_failure(),
+        Some(OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        })
+    ));
+    assert_eq!(refusal.native_allocation_requested(), None);
+
+    let allocation = ReplayRefusal::WitnessCodec(crate::CauseCodecError::ProofBasisAllocation {
+        requested: 4096,
+    });
+    assert_eq!(allocation.code(), Code::ResourceExhausted);
+    assert_eq!(allocation.cause(), Some("allocation-failed"));
+    assert_eq!(allocation.native_allocation_requested(), Some(4096));
+
+    let capacity = ReplayRefusal::WitnessCodec(crate::CauseCodecError::IdentityComparison(
+        filament_exact::ValueFundingError::Capacity { requested: 53 },
+    ));
+    assert_eq!(capacity.code(), Code::ResourceExhausted);
+    assert_eq!(capacity.cause(), Some("reservation-size-overflow"));
+    assert_eq!(capacity.native_allocation_requested(), None);
+}
+
+/// A checked value copy retains its own funding failure without borrowing a
+/// proof-basis or codec-specific refusal label.
+#[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
+#[test]
+fn value_materialization_preserves_funding_failure_kind() {
+    use filament_exact::ValueFundingError;
+    use fsl_foundation::budget::OutputAdmissionFailure;
+
+    let policy = ReplayRefusal::ValueMaterialization(ValueFundingError::Policy(
+        OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        },
+    ));
+    assert_eq!(policy.code(), Code::ResourceExhausted);
+    assert_eq!(policy.cause(), Some("insufficient-next-charge"));
+    assert!(matches!(
+        policy.output_admission_failure(),
+        Some(OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        })
+    ));
+    assert_eq!(policy.native_allocation_requested(), None);
+    let policy_document =
+        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&policy))
+            .expect("policy refusal document");
+    assert_eq!(policy_document["last_stage"], "S8");
+    assert_eq!(policy_document["category"], "incomplete");
+    assert_eq!(
+        policy_document["diagnostics"][0]["code"],
+        "resource_exhausted"
+    );
+    assert_eq!(
+        policy_document["diagnostics"][0]["cause"],
+        "insufficient-next-charge"
+    );
+    assert_eq!(
+        policy_document["diagnostics"][0]["details"],
+        serde_json::json!({
+            "limit_kind": "work", "limit": 17, "consumed": 16,
+        })
+    );
+
+    let allocation =
+        ReplayRefusal::ValueMaterialization(ValueFundingError::Allocation { requested: 47 });
+    assert_eq!(allocation.code(), Code::ResourceExhausted);
+    assert_eq!(allocation.cause(), Some("allocation-failed"));
+    assert_eq!(allocation.output_admission_failure(), None);
+    assert_eq!(allocation.native_allocation_requested(), Some(47));
+    let allocation_document =
+        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&allocation))
+            .expect("allocation refusal document");
+    assert_eq!(allocation_document["last_stage"], "S8");
+    assert_eq!(allocation_document["category"], "incomplete");
+    assert_eq!(
+        allocation_document["diagnostics"][0]["cause"],
+        "allocation-failed"
+    );
+    assert_eq!(
+        allocation_document["diagnostics"][0]["details"],
+        serde_json::json!({
+            "requested": "47",
+        })
+    );
+
+    let capacity =
+        ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested: 53 });
+    assert_eq!(capacity.code(), Code::ResourceExhausted);
+    assert_eq!(capacity.cause(), Some("reservation-size-overflow"));
+    assert_eq!(capacity.output_admission_failure(), None);
+    assert_eq!(capacity.native_allocation_requested(), None);
+    let capacity_document =
+        serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&capacity))
+            .expect("capacity refusal document");
+    assert_eq!(capacity_document["last_stage"], "S8");
+    assert_eq!(capacity_document["category"], "incomplete");
+    assert_eq!(
+        capacity_document["diagnostics"][0]["cause"],
+        "reservation-size-overflow"
+    );
+    assert_eq!(
+        capacity_document["diagnostics"][0]["details"],
+        serde_json::Value::Null
+    );
+}
+
+/// Replay materialization keeps the allocator and reservation-size leaves
+/// distinct while using their existing catalog pairs.
+#[trace("FR-259-AC-6", "FR-259-AC-7")]
+#[test]
+fn replay_materialization_preserves_typed_resource_failures() {
+    let allocation = ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 };
+    assert!(matches!(
+        &allocation,
+        ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested: 4096 }
+    ));
+    assert_eq!(allocation.code(), Code::ResourceExhausted);
+    assert_eq!(allocation.cause(), Some("allocation-failed"));
+
+    let overflow = ReplayRefusal::ReplayMaterializationReservationSizeOverflow;
+    assert!(matches!(
+        &overflow,
+        ReplayRefusal::ReplayMaterializationReservationSizeOverflow
+    ));
+    assert_eq!(overflow.code(), Code::ResourceExhausted);
+    assert_eq!(overflow.cause(), Some("reservation-size-overflow"));
+}
+
 /// The proved unit: `small` is the predicate a counterexample refutes.
 ///
 /// `f`/`p` (the QSL-22 Layer 3 exemplar's shape): `p` is a Boolean
@@ -542,6 +844,17 @@ fn typed_input(parameter: NodeKey, value: WitnessValue) -> ReplaySource {
     ReplaySource::Input(vec![CanonicalAssignment { parameter, value }])
 }
 
+fn value_identity_matches(left: &ValueIdentity, right: &ValueIdentity) -> bool {
+    matches!((&left.source, &right.source), (ReplaySource::Input(left), ReplaySource::Input(right)) if left == right)
+        && left.obligation == right.obligation
+        && left.package == right.package
+        && left.function == right.function
+        && left.occurrence_key == right.occurrence_key
+        && left.limits == right.limits
+        && left.supplied == right.supplied
+        && left.generated.same_as(&right.generated)
+}
+
 /// A request replaying `small(x)` against the proved unit.
 fn small(x: i64) -> ReplayRequestWire {
     let source = proved();
@@ -649,7 +962,7 @@ fn a_claim_free_nullary_entry_reproduces_its_value() {
     );
     assert_eq!(result.category(), Category::Success);
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
-    assert_eq!(result.disagreement(), None);
+    assert!(result.disagreement().is_none());
 }
 
 /// An empty stored Input is still a counterexample source, not a plain call.
@@ -678,12 +991,8 @@ fn an_empty_input_counterexample_keeps_its_violation_claim() {
     assert_eq!(result.settlement(), InputSettlement::Inconclusive);
     assert_eq!(result.category(), Category::Success);
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
-    assert_eq!(
-        result.disagreement(),
-        Some(&crate::DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
-        })
+    assert!(
+        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
     );
 }
 
@@ -722,7 +1031,7 @@ fn tc_444_an_input_counterexample_replays_and_agrees() {
     );
     assert_eq!(result.category(), Category::Violation);
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
-    assert_eq!(result.disagreement(), None);
+    assert!(result.disagreement().is_none());
     assert!(result.charges().work_units > 0);
 }
 
@@ -963,12 +1272,8 @@ fn tc_444_a_disagreement_settles_inconclusive() {
         panic!("Input arm");
     };
     assert_eq!(holds.settlement(), InputSettlement::Inconclusive);
-    assert_eq!(
-        holds.disagreement(),
-        Some(&crate::DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
-        })
+    assert!(
+        matches!(holds.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
     );
     assert_eq!(holds.value(), Some(EvaluatedValue::Boolean(true)));
 
@@ -1014,7 +1319,7 @@ fn tc_444_a_nested_function_call_replays_and_agrees() {
     );
     assert_eq!(result.category(), Category::Violation);
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(false)));
-    assert_eq!(result.disagreement(), None);
+    assert!(result.disagreement().is_none());
 }
 
 /// `p(5)` is `f(5) > 3` = `6 > 3` = `true`, which disagrees with
@@ -1031,12 +1336,8 @@ fn tc_444_a_nested_function_call_disagreement_settles_inconclusive() {
         panic!("an Input-sourced request settles on the Input arm");
     };
     assert_eq!(result.settlement(), InputSettlement::Inconclusive);
-    assert_eq!(
-        result.disagreement(),
-        Some(&crate::DisagreementCause::Verdicts {
-            proved: Verdict::from_category(Category::Violation),
-            replayed: Verdict::from_category(Category::Success),
-        })
+    assert!(
+        matches!(result.disagreement(), Some(crate::DisagreementCause::Verdicts { proved, replayed }) if *proved == Verdict::from_category(Category::Violation) && *replayed == Verdict::from_category(Category::Success))
     );
     assert_eq!(result.value(), Some(EvaluatedValue::Boolean(true)));
 }
@@ -2758,13 +3059,19 @@ fn tc_921_a_split_accounting_limit_gives_the_same_claim_settlement_and_charges()
         }
         let sent_whole = ValueIdentity::sent(&whole, &value_claim(integer(4)));
         let sent_split = ValueIdentity::sent(&split, &value_claim(integer(4)));
-        assert_eq!(sent_whole, sent_split, "work_units {work_units}");
+        assert!(
+            value_identity_matches(&sent_whole, &sent_split),
+            "work_units {work_units}"
+        );
         assert_eq!(sent_split.limits, effective);
         let whole = replay_generated(whole, integer(4), ReplayLimits::default());
         let split = replay_generated(split, integer(4), ReplayLimits::default());
-        assert_eq!(whole.claim(), &sent_whole);
-        assert_eq!(split.claim(), &sent_split);
-        assert_eq!(whole.claim(), split.claim(), "work_units {work_units}");
+        assert!(value_identity_matches(whole.claim(), &sent_whole));
+        assert!(value_identity_matches(split.claim(), &sent_split));
+        assert!(
+            value_identity_matches(whole.claim(), split.claim()),
+            "work_units {work_units}"
+        );
         assert_eq!(whole.claim().limits, effective);
         assert_eq!(
             format!("{:?}", whole.result()),
@@ -2964,10 +3271,10 @@ fn tc_904_a_starved_function_evaluation_is_incomplete() {
         matches!(report.result(), ValueParityResult::PreCallIncomplete(_)),
         "{report:?}"
     );
-    assert_eq!(
+    assert!(matches!(
         report.terminal_value(),
         TerminalValue::Incomplete(crate::IncompleteCause::ResourceExhausted)
-    );
+    ));
 }
 
 /// The identity a function-level report must carry for `wire` and
@@ -3023,7 +3330,11 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         let sent = sent_value_claim(&wire, &generated);
         let report = replay_generated(wire, generated, ReplayLimits::default());
         assert_eq!(value_kind(report.result()), kind, "{:?}", report.result());
-        assert_eq!(report.claim(), &sent, "{kind}: {:?}", report.result());
+        assert!(
+            value_identity_matches(report.claim(), &sent),
+            "{kind}: {:?}",
+            report.result()
+        );
     }
     let sent = sent_value_claim(&parity("inc", 3), &integer(4));
     for other in [
@@ -3031,15 +3342,14 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         sent_value_claim(&parity("inc", 4), &integer(4)),
         sent_value_claim(&parity("dec", 3), &integer(4)),
     ] {
-        assert_ne!(sent, other);
+        assert!(!value_identity_matches(&sent, &other));
     }
     let agrees = replay_generated(parity("inc", 3), integer(4), ReplayLimits::default());
     let ValueParityResult::Agrees { agreement, .. } = agrees.result() else {
         panic!("inc(3) is 4");
     };
-    assert_eq!(
-        agreement.claim(),
-        &crate::ScalarClaim::Function(Box::new(agrees.claim().clone()))
+    assert!(
+        matches!(agreement.claim(), crate::ScalarClaim::Function(identity) if value_identity_matches(identity, agrees.claim()))
     );
 }
 
@@ -3345,7 +3655,7 @@ mod operator_arm {
                 panic!("expected a divergence: {:?}", report.result());
             };
             assert!(found.same_as(&exact), "{found:?}");
-            assert_eq!(report.terminal_value(), TerminalValue::Failed);
+            assert!(matches!(report.terminal_value(), TerminalValue::Failed));
         }
     }
 
@@ -3397,7 +3707,7 @@ mod operator_arm {
             assert!(
                 matches!(report.result(), OperatorParityResult::GeneratedFault(found) if *found == fault)
             );
-            assert_eq!(report.terminal_value(), TerminalValue::Failed);
+            assert!(matches!(report.terminal_value(), TerminalValue::Failed));
         }
     }
 
@@ -3416,12 +3726,12 @@ mod operator_arm {
             "{:?}",
             report.result()
         );
-        assert_eq!(
+        assert!(matches!(
             report.terminal_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                 Code::InvalidRuntimeInput
             ))
-        );
+        ));
         // The compiled `x + 1` holds the literal `1`, so a singleton-range
         // literal of that value agrees, and the constructor's range is the
         // singleton.
@@ -3507,9 +3817,9 @@ mod operator_arm {
         };
         assert!(agreement.outcome().same_as(&exact_value(42)));
         let diverged = replayed(claim(add(41, 1), completed(43)));
-        assert_eq!(diverged.terminal_value(), TerminalValue::Failed);
-        assert_ne!(agrees.terminal_value(), TerminalValue::Refuted);
-        assert_ne!(diverged.terminal_value(), TerminalValue::Refuted);
+        assert!(matches!(diverged.terminal_value(), TerminalValue::Failed));
+        assert!(!matches!(agrees.terminal_value(), TerminalValue::Refuted));
+        assert!(!matches!(diverged.terminal_value(), TerminalValue::Refuted));
     }
 
     /// FR-357-AC-10: an exact evaluation starved of its limits has no outcome.
@@ -3526,10 +3836,10 @@ mod operator_arm {
             report.result(),
             OperatorParityResult::Incomplete(_)
         ));
-        assert_eq!(
+        assert!(matches!(
             report.terminal_value(),
             TerminalValue::Incomplete(crate::IncompleteCause::ResourceExhausted)
-        );
+        ));
     }
 
     /// `replay.input_bytes` is the caller's on the operator entry: an S1
@@ -3603,7 +3913,9 @@ mod operator_arm {
             let (text, code, settled, report) = refusal_of(wire, claim);
             assert!(text.contains("content-mismatch"), "{text}");
             assert_eq!(code, Code::StaleDependency);
-            assert_eq!(settled, stale_code);
+            assert!(
+                matches!((&settled, &stale_code), (TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(left)), TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(right))) if left == right)
+            );
             let OperatorParityResult::Refused(refusal) = report.result() else {
                 unreachable!()
             };
@@ -3633,10 +3945,10 @@ mod operator_arm {
         let (text, code, settled, report) = refusal_of(unknown, add_claim());
         assert!(text.contains("missing-name"), "{text}");
         assert_eq!(code, Code::MissingDeclaration);
-        assert_eq!(
+        assert!(matches!(
             settled,
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::MissingDeclaration))
-        );
+        ));
         assert!(matches!(
             report.result(),
             OperatorParityResult::Refused(refusal)

@@ -167,6 +167,12 @@ fn proof_source_request(
         meter: fsl_replay::AccountingLimits::default().0,
         emit: limits.package.emit(),
     };
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: simulation.meter.work_units,
+            output_bytes: simulation.meter.projection_bytes,
+        },
+    );
     let subject = super::bounded::checker(package, &simulation);
     let engines = Engines::fsl().unwrap();
     let mut records = analyze_items(
@@ -184,7 +190,9 @@ fn proof_source_request(
         )],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_owner,
+    )
+    .expect("the fixture output owner admits the exact proof analysis");
     let record = records.remove(0);
     let evidence = record
         .exact_probabilistic
@@ -324,9 +332,11 @@ fn cancelling_at_every_observed_document_graph_and_arithmetic_poll_returns_no_ac
                                 }
                             });
                             slot.set(cancel.clone()).unwrap();
-                            assert_eq!(
-                                check(&cancel),
-                                Err(ProbabilityDocumentError::Cancelled(cause)),
+                            assert!(
+                                matches!(
+                                    check(&cancel),
+                                    Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause
+                                ),
                                 "poll {at}/{total}"
                             );
                             assert!(
@@ -1151,14 +1161,18 @@ fn long_run_noncanonical_json_rationals_and_key_encodings_are_refused() {
         ));
     }
     for (name, certificate, expected) in cases {
-        assert_eq!(
-            read_long_run_probability_certificate(
-                certificate.as_bytes(),
-                decoder_limits(),
-                &Cancel::new()
+        let actual = read_long_run_probability_certificate(
+            certificate.as_bytes(),
+            decoder_limits(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(
+                (expected, actual),
+                (Error::Noncanonical, Err(Error::Noncanonical))
+                    | (Error::Malformed, Err(Error::Malformed))
             ),
-            Err(expected),
-            "{name}"
+            "{name}: the reader preserves the named typed refusal"
         );
         let mut request = original.clone();
         request["certificate"] = json!(certificate);
@@ -1300,18 +1314,20 @@ fn long_run_foreign_and_model_only_keys_cannot_alias_the_checked_subject() {
             }
             let bytes = serde_json::to_vec(&document).unwrap();
             if shape == "stale model-only key" {
-                assert_eq!(
+                assert!(matches!(
                     read_long_run_probability_certificate(&bytes, limits, &Cancel::new()),
                     Err(Error::Unsupported)
-                );
+                ));
             } else {
                 assert!(
                     read_long_run_probability_certificate(&bytes, limits, &Cancel::new()).is_ok(),
                     "{shape} must reach semantic checking"
                 );
-                assert_eq!(
-                    subject.check_document(claims, item, &bytes, limits, &Cancel::new()),
-                    Err(Error::ObjectiveMismatch),
+                assert!(
+                    matches!(
+                        subject.check_document(claims, item, &bytes, limits, &Cancel::new()),
+                        Err(Error::ObjectiveMismatch)
+                    ),
                     "{shape}"
                 );
             }

@@ -468,7 +468,7 @@ fn a_sum_with_a_positive_summand_includes_zero_in_its_bound() {
     let bound = IntegerInterval::new(0_i64.into(), 4_i64.into()).expect("an interval");
     assert_eq!(used.admitted_type(2), Some(ValueType::Int(bound.clone())));
     let universe = BTreeMap::from([(key(RING, "slots"), 2)]);
-    assert_eq!(wide.refinement().admit_universes(&universe), Ok(()));
+    assert!(wide.refinement().admit_universes(&universe).is_ok());
 
     let narrow = match check_over(&queue_with_total(2, 4), &ring_is_queue(&shifted_sum_rows())) {
         Ok(checked) => World::of(checked),

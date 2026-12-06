@@ -721,8 +721,11 @@ pub(super) fn front_end_failure(failure: spine::FrontEndFailure) -> Result<Execu
         }
         StageFailure::Refused(refusal) => {
             let fields = refusal.fields();
-            let result = Err(Box::new(spine::RunRefusal::Compile(refusal)));
-            let mut execution = from_document(OutcomeDocument::from_run(&result), None)?;
+            let refusal = spine::RunRefusal::Compile(refusal);
+            let mut execution = from_document(
+                OutcomeDocument::from_run_refusal(fsl_replay::Operation::Execute, &refusal),
+                None,
+            )?;
             if let Some(fields) = fields {
                 execution.actual["fields"] = serde_json::to_value(fields)
                     .map_err(|error| Failure::decode("", error.to_string()))?;
@@ -733,16 +736,23 @@ pub(super) fn front_end_failure(failure: spine::FrontEndFailure) -> Result<Execu
             StageFailure::Refused(Box::new(spine::CompileRefusal::Limit(limit))),
         ),
         StageFailure::Cancelled(cause) => from_document(
-            OutcomeDocument::from_run(&Err(Box::new(spine::RunRefusal::Cancelled(cause)))),
+            OutcomeDocument::from_run_refusal(
+                fsl_replay::Operation::Execute,
+                &spine::RunRefusal::Cancelled(cause),
+            ),
             None,
         ),
         StageFailure::Fault(fault) => from_document(
-            OutcomeDocument::from_run(&Err(Box::new(spine::RunRefusal::Fault(fault)))),
+            OutcomeDocument::from_run_refusal(
+                fsl_replay::Operation::Execute,
+                &spine::RunRefusal::Fault(fault),
+            ),
             None,
         ),
     }
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn run(
     inputs: &Inputs<'_>,
     limits: &fsl_replay::CallerLimits,
@@ -983,7 +993,13 @@ fn run(
     // require FR-181 canonical completed values. Keep the corpus input
     // adapter above separate from the runtime owner's result writer.
     call.canonical_values = true;
-    let result = spine::run(
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: accounting.0.work_units,
+            output_bytes: limits.spine.package.emit().output_bytes,
+        },
+    );
+    let mut result = spine::run(
         source_identity,
         "qualification".to_owned(),
         &source.path,
@@ -995,7 +1011,18 @@ fn run(
         &objects,
         &cancel,
     );
-    from_document(OutcomeDocument::from_run(&result), None)
+    let document = match OutcomeDocument::from_run(&mut result, Some(&mut output_owner)) {
+        Ok(document) => document,
+        Err(error) => OutcomeDocument::new(
+            fsl_replay::Operation::Execute,
+            None,
+            error.catalog().0.category(),
+        )
+        .with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::from_cause_codec_error(
+            &error,
+        )]),
+    };
+    from_document(document, None)
 }
 
 fn admission_failure(failure: observation::AdmissionFailure) -> Result<Execution, Failure> {

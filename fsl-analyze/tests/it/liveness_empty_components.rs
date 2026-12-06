@@ -90,10 +90,10 @@ fn empty_components_prove_an_eventuality_true_at_the_initial_state() {
         panic!("the initial state satisfies the eventuality: {outcome:?}");
     };
     assert_eq!(produced, certificate(Vec::new(), Vec::new()));
-    assert_eq!(
+    assert!(matches!(
         checked(&one_object, holds_initially, &produced),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 }
 
 /// An empty certificate cannot prove an eventuality false at the initial
@@ -111,14 +111,14 @@ fn empty_components_reject_an_eventuality_false_at_the_initial_state() {
 fn an_unreached_closure_state_without_components_is_accepted() {
     let unreached = required_initial_state(&one_object(2));
     let one_object = one_object(1);
-    assert_eq!(
+    assert!(matches!(
         checked(
             &one_object,
             holds_initially,
             &certificate(vec![unreached], Vec::new())
         ),
         TemporalCertificateCheck::Accepted
-    );
+    ));
 }
 
 /// No state is reached, so a component that lists a state fails to partition
@@ -130,31 +130,32 @@ fn an_unreached_closure_state_without_components_is_accepted() {
 fn a_component_over_no_reached_state_is_not_a_partition() {
     let unreached = required_initial_state(&one_object(2));
     let one_object = one_object(1);
-    let rejected = |rule, at| {
-        TemporalCertificateCheck::Rejected(fsl_replay::CertificateRejection { rule, at })
-    };
     for closure in [Vec::new(), vec![unreached.clone()]] {
-        assert_eq!(
-            checked(
-                &one_object,
-                holds_initially,
-                &certificate(closure.clone(), vec![trivial(vec![unreached.clone()])])
-            ),
-            rejected(
-                CertificateRule::NotPartition,
-                CertificateLocus::ProductState(unreached.clone())
-            )
+        let first = checked(
+            &one_object,
+            holds_initially,
+            &certificate(closure.clone(), vec![trivial(vec![unreached.clone()])]),
         );
-        assert_eq!(
-            checked(
-                &one_object,
-                holds_initially,
-                &certificate(closure, vec![trivial(Vec::new())])
-            ),
-            rejected(
-                CertificateRule::Malformed,
-                CertificateLocus::CertificateMember(CertificateMember::Components)
-            )
+        let TemporalCertificateCheck::Rejected(first) = first else {
+            panic!("the extra component does not partition the reached product");
+        };
+        assert_eq!(first.rule, CertificateRule::NotPartition);
+        let CertificateLocus::ProductState(actual) = first.at else {
+            panic!("the missing partition names the unreached product state");
+        };
+        assert_eq!(actual, unreached);
+        let second = checked(
+            &one_object,
+            holds_initially,
+            &certificate(closure, vec![trivial(Vec::new())]),
         );
+        let TemporalCertificateCheck::Rejected(second) = second else {
+            panic!("an empty component is malformed");
+        };
+        assert_eq!(second.rule, CertificateRule::Malformed);
+        assert!(matches!(
+            second.at,
+            CertificateLocus::CertificateMember(CertificateMember::Components)
+        ));
     }
 }

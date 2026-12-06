@@ -127,13 +127,10 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
         &filament_exact::Cancel::new(),
     )
     .expect("replays");
-    assert_eq!(
-        result.settlement,
-        ModelTraceSettlement::Reproduced {
+    assert!(matches!(result.settlement, ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None,
-        }
-    );
+        }));
 }
 
 /// FR-419's task product keeps each source clock exactly up to the largest

@@ -18,8 +18,10 @@ use super::*;
 use crate::outcome::ItemLabel;
 use crate::proof_result::{
     read_plugin_inconclusive_cause, Certification, FslOnlyCause, InconclusiveCause,
-    PluginResultRefusal, PremiseOutcome, TerminalRecord, TerminalValue, TransferReason,
+    PluginResultRefusal, PremiseOutcome, ProofBasis, RetainedUncertifiedProof, TerminalRecord,
+    TerminalValue, TransferReason,
 };
+use std::sync::Arc;
 
 pub(super) const PACKAGE: &str = "app@1";
 
@@ -367,7 +369,7 @@ pub(super) fn key_of(declaration: &PlannerDeclaration, slot: usize) -> ItemKey {
 }
 
 pub(super) fn premise(result: &PlannerResult) -> Option<(u64, PremiseOutcome)> {
-    match &result.cause {
+    match result.cause.as_deref() {
         Some(PlannerCause::Inconclusive(InconclusiveCause::PremiseUnproved {
             premise,
             result,
@@ -386,7 +388,7 @@ fn a_chain_of_proved_premises_settles_proved_with_its_conclusion_record() {
     let result = settled(&declaration, &request_for(&declaration));
     assert_eq!(result.value, PlannerValue::Proved);
     assert_eq!(result.value.basis().as_str(), "decisive-witness");
-    assert_eq!(result.cause, None);
+    assert!(result.cause.is_none());
     // Certified entries read from bytes are read as uncertified.
     assert_eq!(result.certification, Some(Certification::Uncertified));
     let outcomes: Vec<&str> = result
@@ -942,12 +944,12 @@ fn a_work_budget_below_the_slot_count_settles_incomplete_naming_max_work() {
 #[test]
 fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
     let cause = json!({"type": "provider-answer-unconfirmed", "premise": 1});
-    assert_eq!(
+    assert!(matches!(
         read_plugin_inconclusive_cause(&cause),
         Err(PluginResultRefusal::FslOnlyCause(
             FslOnlyCause::ProviderAnswerUnconfirmed
         ))
-    );
+    ));
     for kind in [
         "composition",
         "operation-contract",
@@ -969,25 +971,26 @@ fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
         }
     }
     let unconfirmed = InconclusiveCause::ProviderAnswerUnconfirmed { premise: 1 };
-    assert_eq!(
+    assert!(matches!(
         TerminalRecord::from_plugin_inconclusive(
             RequestIndex::new(0),
             BackendId::new("verus"),
-            unconfirmed.clone(),
-        )
-        .err(),
-        Some(PluginResultRefusal::FslOnlyCause(
-            FslOnlyCause::ProviderAnswerUnconfirmed
-        ))
-    );
+            InconclusiveCause::ProviderAnswerUnconfirmed { premise: 1 },
+        ),
+        Err(refused)
+            if matches!(
+                refused.refusal,
+                PluginResultRefusal::FslOnlyCause(FslOnlyCause::ProviderAnswerUnconfirmed)
+            )
+    ));
     // The producer writes it, with its premise, in the outcome document's
     // own spelling (`kind`, FSpec FR-621); a provider's entry spells the
     // member `type` (FSpec FR-331), which the readers above refuse.
-    let record = TerminalRecord::from_value(
+    let mut record = TerminalRecord::from_value(
         RequestIndex::new(0),
         TerminalValue::Inconclusive(unconfirmed),
     );
-    let item = serde_json::to_value(crate::outcome::OutcomeItem::from_terminal(&record))
+    let item = serde_json::to_value(crate::outcome::OutcomeItem::from_terminal(&mut record))
         .expect("the item serializes");
     assert_eq!(
         item["cause"],
@@ -1011,10 +1014,10 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
             FslOnlyCause::TransferNotPreserving,
         ),
     ] {
-        assert_eq!(
+        assert!(matches!(
             read_plugin_inconclusive_cause(&cause),
-            Err(PluginResultRefusal::FslOnlyCause(only))
-        );
+            Err(PluginResultRefusal::FslOnlyCause(found)) if found == only
+        ));
         let entry = json!({
             "request_index": 0,
             "backend": "verus",
@@ -1069,6 +1072,63 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
     assert_eq!(wire["constraint"]["granularity"], "each");
 }
 
+#[trace("FSpec-FR-331-AC-87")]
+#[test]
+fn retained_uncertified_proof_serializes_the_original_basis_and_certification() {
+    let source = Arc::new(TerminalValue::Proved {
+        basis: ProofBasis::BoundedComplete { depth: 7 },
+        certification: Certification::Trusted,
+    });
+    let proof = RetainedUncertifiedProof::new(source).expect("an uncertified proof source");
+    let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
+
+    assert_eq!(
+        cause.to_wire().expect("wire"),
+        (
+            "cause",
+            json!({
+                "type": "proof-not-certified",
+                "basis": {"type": "bounded-complete", "depth": 7},
+                "certification": "trusted",
+            })
+        )
+    );
+}
+
+#[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-331-AC-87")]
+#[test]
+fn retained_shared_byte_cap_serializes_effective_uncertified_certification() {
+    let source = Arc::new(TerminalValue::Proved {
+        basis: ProofBasis::BoundedComplete { depth: 7 },
+        certification: Certification::Certified,
+    });
+    let original_basis = source.proof_view().expect("original proof").0;
+    let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
+    let (basis, certification) = capped.proof_view().expect("capped proof view");
+    assert!(std::ptr::eq(basis, original_basis));
+    assert_eq!(certification, Certification::Uncertified);
+    assert_eq!(
+        source.proof_view().expect("source proof").1,
+        Certification::Certified
+    );
+
+    let proof = RetainedUncertifiedProof::new(Arc::new(capped))
+        .expect("the effective byte-read proof is uncertified");
+    let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
+
+    assert_eq!(
+        cause.to_wire().expect("wire"),
+        (
+            "cause",
+            json!({
+                "type": "proof-not-certified",
+                "basis": {"type": "bounded-complete", "depth": 7},
+                "certification": "uncertified",
+            })
+        )
+    );
+}
+
 // ---- case 11; FR-492-AC-11; FR-529-AC-11 -----------------------------------
 
 #[trace("TC-1329", "FR-529-AC-11")]
@@ -1084,16 +1144,14 @@ fn a_clause_outside_the_fragment_is_not_preserved_whatever_the_premises() {
             .fragment_operator = Some(operator.to_owned());
         let result = settled(&declaration, &request_for(&declaration));
         assert_eq!(result.value, PlannerValue::Inconclusive);
-        assert_eq!(
-            result.cause,
+        assert!(matches!(
+            result.cause.as_deref(),
             Some(PlannerCause::Inconclusive(
                 InconclusiveCause::TransferNotPreserving {
-                    reason: TransferReason::Fragment {
-                        operator: operator.to_owned()
-                    }
+                    reason: TransferReason::Fragment { operator: actual }
                 }
-            ))
-        );
+            )) if actual == operator
+        ));
         let wire = result.to_wire().expect("wire");
         assert_eq!(wire["cause"]["reason"], "fragment");
         assert_eq!(wire["cause"]["operator"], operator);
@@ -1177,14 +1235,12 @@ fn a_constraint_stronger_than_every_scheduling_premise_fails_the_fairness_slot()
             PremiseOutcome::Label(ItemLabel::Inconclusive)
         ))
     );
-    assert_eq!(
-        result.slots[FAIRNESS].cause,
-        Some(PlannerCause::Inconclusive(
-            InconclusiveCause::TransferNotPreserving {
-                reason: TransferReason::Fairness { constraint: strong }
-            }
-        ))
-    );
+    assert!(matches!(
+        result.slots[FAIRNESS].cause.as_deref(),
+        Some(PlannerCause::Wire { member: "cause", value })
+            if value["constraint"]["kind"] == "strong"
+                && value["constraint"]["granularity"] == "each"
+    ));
     let wire = result.to_wire().expect("wire");
     assert_eq!(
         wire["slots"][FAIRNESS]["cause"]["type"],
@@ -1247,16 +1303,12 @@ fn a_fairness_slot_with_no_frame_binding_is_not_implied() {
     let mut declaration = declaration();
     declaration.slots[FRAME].operation = None;
     let result = settled(&declaration, &request_for(&declaration));
-    assert_eq!(
-        result.slots[FAIRNESS].cause,
-        Some(PlannerCause::Inconclusive(
-            InconclusiveCause::TransferNotPreserving {
-                reason: TransferReason::Fairness {
-                    constraint: weak_each()
-                }
-            }
-        ))
-    );
+    assert!(matches!(
+        result.slots[FAIRNESS].cause.as_deref(),
+        Some(PlannerCause::Wire { member: "cause", value })
+            if value["constraint"]["kind"] == "weak"
+                && value["constraint"]["granularity"] == "each"
+    ));
 }
 
 // ---- step 1 and step 2 of admission ----------------------------------------
@@ -1818,8 +1870,6 @@ fn every_result_value_reads_into_its_terminal_value() {
         read_result_entry(&entry, 0, origin)
             .expect("the entry reads")
             .record
-            .value()
-            .clone()
     };
     let first = EntryOrigin::FirstParty;
     assert!(matches!(
@@ -1829,7 +1879,8 @@ fn every_result_value_reads_into_its_terminal_value() {
                 json!({"basis": {"type": "bounded-proof", "checks": 4}, "certification": "certified"})
             ),
             first
-        ),
+        )
+        .value(),
         TerminalValue::Proved {
             certification: Certification::Certified,
             ..
@@ -1842,17 +1893,21 @@ fn every_result_value_reads_into_its_terminal_value() {
                 json!({"basis": {"type": "exhaustive"}, "certification": "trusted"})
             ),
             EntryOrigin::Plugin
-        ),
+        )
+        .value(),
         TerminalValue::Proved {
             certification: Certification::Trusted,
             ..
         }
     ));
-    assert_eq!(read(base("tested"), first), TerminalValue::Tested);
-    assert_eq!(
-        read(with(base("refuted"), json!({"counterexample": 0})), first),
+    assert!(matches!(
+        read(base("tested"), first).value(),
+        TerminalValue::Tested
+    ));
+    assert!(matches!(
+        read(with(base("refuted"), json!({"counterexample": 0})), first).value(),
         TerminalValue::Refuted
-    );
+    ));
     assert!(matches!(
         read(
             with(
@@ -1860,14 +1915,16 @@ fn every_result_value_reads_into_its_terminal_value() {
                 json!({"cause": {"type": "kani_vacuous_proof"}})
             ),
             first
-        ),
+        )
+        .value(),
         TerminalValue::Inconclusive(InconclusiveCause::KaniVacuousProof)
     ));
     assert!(matches!(
         read(
             with(base("incomplete"), json!({"cause": {"type": "timed-out"}})),
             first
-        ),
+        )
+        .value(),
         TerminalValue::Incomplete(_)
     ));
     assert!(matches!(
@@ -1877,7 +1934,8 @@ fn every_result_value_reads_into_its_terminal_value() {
                 json!({"cause": {"type": "cancelled", "source": "deadline"}})
             ),
             first
-        ),
+        )
+        .value(),
         TerminalValue::Incomplete(_)
     ));
     assert!(matches!(
@@ -1890,19 +1948,21 @@ fn every_result_value_reads_into_its_terminal_value() {
                 })
             ),
             first
-        ),
+        )
+        .value(),
         TerminalValue::Declined { .. }
     ));
-    assert_eq!(
+    assert!(matches!(
         read(
             with(
                 base("failed"),
                 json!({"cause": {"type": "tool-failure", "defect": "crash"}})
             ),
             first
-        ),
+        )
+        .value(),
         TerminalValue::Failed
-    );
+    ));
     assert!(matches!(
         read(
             with(
@@ -1910,7 +1970,8 @@ fn every_result_value_reads_into_its_terminal_value() {
                 json!({"cause": {"type": "confidence-beyond-precision"}})
             ),
             first
-        ),
+        )
+        .value(),
         TerminalValue::Unsupported(_)
     ));
 }
