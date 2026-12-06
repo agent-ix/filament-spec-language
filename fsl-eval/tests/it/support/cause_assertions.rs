@@ -47,13 +47,13 @@ pub fn same(left: &CheckCause, right: &CheckCause) -> bool {
 
 macro_rules! assert_cause_eq {
     ($left:expr, $right:expr $(,)?) => {{
-        let left = &$left;
-        let right = &$right;
-        assert!(cause_assertions::same(left, right), "actual {left:?}, expected {right:?}");
+        match (&$left, &$right) {
+            (left, right) => assert!(cause_assertions::same(left, right), "actual {left:?}, expected {right:?}"),
+        }
     }};
     ($left:expr, $right:expr, $($message:tt)+) => {{
-        let left = &$left;
-        let right = &$right;
-        assert!(cause_assertions::same(left, right), $($message)+);
+        match (&$left, &$right) {
+            (left, right) => assert!(cause_assertions::same(left, right), $($message)+),
+        }
     }};
 }
