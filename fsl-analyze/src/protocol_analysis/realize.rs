@@ -81,6 +81,9 @@ pub struct RealizabilityRequest<'a> {
 /// A request the engine refuses before any analysis.
 #[derive(Debug, thiserror::Error)]
 pub enum RealizabilityRefusal {
+    /// The original typed refusal of a request-funded record comparison.
+    #[error(transparent)]
+    Comparison(ArenaError),
     /// A key member or the assessed-subject root is absent.
     #[error(transparent)]
     Missing(#[from] MissingMember),
@@ -643,8 +646,9 @@ pub fn realize(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    realize_accounted(package, request, cancel, &mut |_| {})
+    realize_accounted(package, request, cancel, &mut |_| {}, output_admission)
 }
 
 #[implements("FR-621-AC-37")]
@@ -654,8 +658,9 @@ pub(super) fn realize_accounted(
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, cancel, &|_| {}, capture)
+    decide(package, request, cancel, &|_| {}, capture, output_admission)
 }
 
 /// [`realize`] with each forced refutation passed through `edit` before the
@@ -670,8 +675,16 @@ pub fn realize_tampered(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    decide(package, request, &Cancel::new(), edit, &mut |_| {})
+    decide(
+        package,
+        request,
+        &Cancel::new(),
+        edit,
+        &mut |_| {},
+        output_admission,
+    )
 }
 
 /// `settled`, with an evaluation-meter stop settled `failed`, naming the
@@ -699,6 +712,7 @@ fn decide(
     cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     if cancel.poll() {
         return Err(RealizabilityRefusal::Cancelled(
@@ -713,7 +727,10 @@ fn decide(
     let key = admitted.key.clone();
     Ok(result(
         &key,
-        metered(&meter, search(admitted, budget, cancel, edit, capture))?,
+        metered(
+            &meter,
+            search(admitted, budget, cancel, edit, capture, output_admission),
+        )?,
     ))
 }
 
@@ -724,6 +741,7 @@ fn search(
     cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     capture: &mut dyn FnMut(RunBudget),
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Settled, RealizabilityRefusal> {
     let key = &admitted.key;
     let root = &admitted.root;
@@ -756,7 +774,7 @@ fn search(
             return Ok(Settled::Inconclusive(InconclusiveCause::Unforced));
         };
         edit(&mut counterexample);
-        return game.replayed(key, root, counterexample);
+        return game.replayed(key, root, counterexample, output_admission);
     }
     let mut strategies = Vec::new();
     let mut unforced = false;
@@ -778,7 +796,7 @@ fn search(
             } else if let Some((a, b)) = forced_pair(&held) {
                 let mut counterexample = indistinguishable(&nodes, &game, key, root, role, a, b)?;
                 edit(&mut counterexample);
-                return game.replayed(key, root, counterexample);
+                return game.replayed(key, root, counterexample, output_admission);
             } else {
                 unforced = true;
             }
@@ -847,6 +865,7 @@ pub fn replay_counterexample(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Option<Result<(), RealizabilityDisagreement>>, RealizabilityRefusal> {
     let admitted = admit(package, &request)?;
     let Ok(system) = admitted.system else {
@@ -861,6 +880,7 @@ pub fn replay_counterexample(
         &admitted.key,
         &admitted.root,
         counterexample,
+        output_admission,
     )?))
 }
 
@@ -990,9 +1010,16 @@ impl Game<'_, '_> {
         key: &ProtocolAnalysisKey,
         root: &AssessedRoot,
         counterexample: RealizabilityCounterexample,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Settled, RealizabilityRefusal> {
         Ok(
-            match replay_realizability_counterexample(&self.arena, key, root, &counterexample)? {
+            match replay_realizability_counterexample(
+                &self.arena,
+                key,
+                root,
+                &counterexample,
+                output_admission,
+            )? {
                 Ok(()) => Settled::Refuted(counterexample),
                 Err(_) => Settled::Inconclusive(InconclusiveCause::ReplayDisagreed),
             },
