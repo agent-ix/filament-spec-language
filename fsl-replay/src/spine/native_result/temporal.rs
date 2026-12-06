@@ -295,16 +295,9 @@ pub(crate) fn replay_outcome_wire(
             }
         }
         TemporalOutcome::Incomplete(_) => TemporalWire::Incomplete,
-        TemporalOutcome::FamilyIncomplete(cause) => TemporalWire::FamilyIncomplete {
-            code: cause.code.clone(),
-            cause: cause.cause.clone(),
-            fields: semantic_incomplete_fields(cause, owner.as_deref_mut())?,
-            occurrence_index: cause.occurrence_index,
-            value_path: cause
-                .source_value_path()
-                .map(|path| crate::runtime_value_path_json(path, owner.as_deref_mut()))
-                .transpose()?,
-        },
+        TemporalOutcome::FamilyIncomplete(cause) => {
+            retained_family_wire(cause, owner.as_deref_mut())?
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -316,6 +309,32 @@ pub(crate) fn replay_outcome_wire(
         value["reason"] = Value::String(crate::undefined_reason(&undefined.cause).to_owned());
     }
     Ok(value)
+}
+
+#[implements("FR-090-AC-27")]
+fn retained_family_wire(
+    cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+) -> Result<TemporalWire, CauseCodecError> {
+    let owner = owner.ok_or(CauseCodecError::OutputAdmissionUnavailable)?;
+    for text in [&cause.code, &cause.cause] {
+        owner
+            .admit_work(1)
+            .map_err(CauseCodecError::OutputAdmission)?;
+        owner
+            .admit_output_materialization(text.len())
+            .map_err(CauseCodecError::OutputAdmission)?;
+    }
+    Ok(TemporalWire::FamilyIncomplete {
+        code: cause.code.clone(),
+        cause: cause.cause.clone(),
+        fields: semantic_incomplete_fields(cause, Some(&mut *owner))?,
+        occurrence_index: cause.occurrence_index,
+        value_path: cause
+            .source_value_path()
+            .map(|path| crate::runtime_value_path_json(path, Some(owner)))
+            .transpose()?,
+    })
 }
 
 #[implements("FR-090-AC-27")]
@@ -652,6 +671,19 @@ pub(super) fn item_counterexample(
         } => return Ok(None),
         TemporalVerdict::Undefined { .. } if counterexample.is_none() => return Ok(None),
         TemporalVerdict::Undefined { at, cause } => (*at, Some(undefined_reason(cause))),
+        TemporalVerdict::SharedWindowUndefined(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            if counterexample.is_none() {
+                return Ok(None);
+            }
+            (
+                undefined.at.index(),
+                Some(crate::undefined_reason(&undefined.cause)),
+            )
+        }
         TemporalVerdict::Inactive
         | TemporalVerdict::Holds
         | TemporalVerdict::Pending
@@ -661,6 +693,8 @@ pub(super) fn item_counterexample(
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
         | TemporalVerdict::FamilyIncomplete(_)
+        | TemporalVerdict::SharedFamilyIncomplete(_)
+        | TemporalVerdict::SharedWindowFamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -757,6 +791,34 @@ pub(super) fn verdict_wire(
             },
             None,
         ),
+        TemporalVerdict::SharedFamilyIncomplete(cause) => (
+            retained_family_wire(cause, output_owner.as_deref_mut())?,
+            None,
+        ),
+        TemporalVerdict::SharedWindowFamilyIncomplete(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::FamilyIncomplete(cause) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            (
+                retained_family_wire(cause, output_owner.as_deref_mut())?,
+                None,
+            )
+        }
+        TemporalVerdict::SharedWindowUndefined(evaluation) => {
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            else {
+                return Err(NativeRunResultError::Counterexample);
+            };
+            let reason = crate::undefined_reason(&undefined.cause);
+            (
+                TemporalWire::Undefined {
+                    position: undefined.at.index(),
+                    counterexample: Some(checked(undefined.at.index(), Some(reason))?),
+                },
+                Some(Outcome::undefined(reason)),
+            )
+        }
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
         // row; no limit ran out, so its outcome names none.
         TemporalVerdict::Cancelled(_) => (TemporalWire::Incomplete, None),

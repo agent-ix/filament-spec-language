@@ -2748,11 +2748,77 @@ fn timestamped_changed(
     request
 }
 
-fn window_report(report: &ClauseRunReport) -> &crate::spine::FiniteWindowReport {
-    report
-        .finite_window
-        .as_ref()
-        .expect("a finite-window run carries its result report")
+fn window_report(report: &ClauseRunReport) -> crate::spine::FiniteWindowReport {
+    snapshot_window_report(
+        report
+            .finite_window
+            .as_ref()
+            .expect("a finite-window run carries its result report"),
+    )
+}
+
+/// Assertion metadata only; the retained evaluator cause is never projected or copied.
+fn snapshot_window_report(
+    view: &crate::spine::clause::FiniteWindowReportView,
+) -> crate::spine::FiniteWindowReport {
+    use crate::spine::clause::{FiniteWindowAssessment, FiniteWindowReportView, TimestampedCover};
+    match view {
+        FiniteWindowReportView::Owned(report) => report.clone(),
+        FiniteWindowReportView::Shared(report) => {
+            let premises = &report.evaluation.premises;
+            crate::spine::FiniteWindowReport {
+                basis: view.basis(),
+                support: report
+                    .evaluation
+                    .support
+                    .iter()
+                    .map(|pair| {
+                        let atom = super::super::temporal::source_formula_node_id(pair.atom);
+                        crate::spine::FiniteWindowSupport {
+                            position: pair.position.index(),
+                            atom: report
+                                .atom_names
+                                .get(&atom)
+                                .expect("support retains its name")
+                                .clone(),
+                        }
+                    })
+                    .collect(),
+                atom_regions: report.atom_regions.clone(),
+                named_atom_region: report.named_atom_region.clone(),
+                premises: crate::spine::FiniteWindowPremises {
+                    scope: premises.scope.into(),
+                    execution: premises.execution.into(),
+                    assessment: match premises.assessment {
+                        fsl_eval::temporal::Assessment::Completed => {
+                            FiniteWindowAssessment::Completed
+                        }
+                        fsl_eval::temporal::Assessment::Failed => FiniteWindowAssessment::Failed,
+                    },
+                    completeness: premises.completeness.into(),
+                    watermark: premises.watermark,
+                    authoritative_origin: premises.lower_boundary
+                        == fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin,
+                    cover: match premises.cover {
+                        fsl_eval::temporal::ClockCover::Exact => TimestampedCover::Exact,
+                        fsl_eval::temporal::ClockCover::Counter { uncertainty } => {
+                            TimestampedCover::Counter { uncertainty }
+                        }
+                        fsl_eval::temporal::ClockCover::Bounded { uncertainty } => {
+                            TimestampedCover::Bounded { uncertainty }
+                        }
+                    },
+                    unit: premises.unit.clone(),
+                },
+                identity: report.evaluation.identity.0.clone(),
+                late: report.late.clone(),
+                admitted_late: report.admitted_late.clone(),
+                unmatched_admissions: report.unmatched_admissions.clone(),
+                correction: report.correction.clone(),
+                key: report.key.clone(),
+            }
+        }
+    }
 }
 
 /// FR-501-AC-13 (TC-1295 row 27): the counter margin `2u` holds an
@@ -3764,7 +3830,10 @@ fn timestamped_requests_run_twice_give_equal_reports() {
         let first = report(make());
         let second = report(make());
         assert_eq!(outcome(&first), outcome(&second));
-        assert_eq!(first.finite_window, second.finite_window);
+        assert_eq!(
+            first.finite_window.as_ref().map(snapshot_window_report),
+            second.finite_window.as_ref().map(snapshot_window_report)
+        );
         assert_eq!(first.usage.temporal_visits, second.usage.temporal_visits);
     }
 }

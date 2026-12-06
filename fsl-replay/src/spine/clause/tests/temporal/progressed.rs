@@ -94,11 +94,13 @@ impl Progressed {
     }
 }
 
-fn window(report: &ClauseRunReport) -> &FiniteWindowReport {
-    report
-        .finite_window
-        .as_ref()
-        .expect("a progressed verdict reports its basis, support and premises")
+fn window(report: &ClauseRunReport) -> FiniteWindowReport {
+    snapshot_window_report(
+        report
+            .finite_window
+            .as_ref()
+            .expect("a progressed verdict reports its basis, support and premises"),
+    )
 }
 
 fn indeterminate(at: u64, reason: TemporalIndeterminateReason) -> TemporalVerdict {
