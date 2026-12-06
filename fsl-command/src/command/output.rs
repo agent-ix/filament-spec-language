@@ -237,6 +237,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
         ),
         RunCause::Output(_) => (types::Stage::Output, types::Details::Empty {}),
+        RunCause::RecordingResultRead(error) => (
+            types::Stage::Output,
+            types::Details::Object(super::recording_read_details(error)),
+        ),
         RunCause::MissingMembers { .. } | RunCause::FormatNotRead { .. } => (
             types::Stage::Request,
             error
@@ -680,6 +684,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
                     limit,
@@ -2224,5 +2229,206 @@ mod tests {
             .join()
             .expect("the small-stack thread finishes");
         assert_eq!(clock.as_deref(), Some("innermost"));
+    }
+    fn recording_error_views(failure: &RunError) -> (Value, Value) {
+        let legacy = error(failure, false).expect("original legacy output writer");
+        let native = serde_json::from_slice(
+            &failure
+                .outcome_document(fsl_replay::Operation::Analyze)
+                .to_bytes()
+                .expect("original native outcome writer"),
+        )
+        .expect("native JSON");
+        (legacy, native)
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FR-621-AC-36")]
+    fn recording_reader_error_preserves_escaped_pointer_outer_locus_and_sources_in_both_writers() {
+        use std::error::Error;
+        let entry = serde_json::json!({
+            "recording":{"authority":"test","identity":"recording"},
+            "closure":{"state":"closed","producer":"recording","premises":[]},
+            "global":{"label":"refuted","basis":"recording","complete":false},
+            "instance_recovery":[{"instance":{"authority":"runtime","kind":"workflow-instance","identity":[0,255,128]},"outcome":"pending"}],
+            "obligations":[{"obligation":{"kind":"compensation","node":"P::Effect"},
+                "verdict":"violated","cause":"missing","basis":"observed","witness":[],"attempt_outcomes":[],"bad~/member":true}]
+        });
+        let bytes=serde_json::to_vec(&serde_json::json!({"format":"filament-outcome/1","operation":"analyze","items":[entry]})).unwrap();
+        let refusal = fsl_replay::read_outcome_document(&bytes)
+            .expect_err("actual strict recording byte reader must refuse the unknown member");
+        let fsl_replay::OutcomeReadError::Recording {
+            cause,
+            pointer,
+            locus,
+        } = &refusal
+        else {
+            panic!("must be the actual recording reader refusal");
+        };
+        assert_eq!(*cause, fsl_replay::RecordingResultCause::UnknownMember);
+        assert_eq!(pointer, "/obligations/0/bad~0~1member");
+        assert_eq!(locus, "/items/0");
+        let source = formal_source().source().clone();
+        let failure = RunError {
+            cause: RunCause::RecordingResultRead(refusal.into()),
+            sources: crate::Sources::from_sources([source.clone()]),
+        };
+        let (legacy, native) = recording_error_views(&failure);
+        assert_eq!(legacy["stage"], "output");
+        assert_eq!(legacy["code"], "invalid_result");
+        assert_eq!(legacy["cause"], "unknown-member");
+        assert_eq!(legacy["details"]["pointer"], "/obligations/0/bad~0~1member");
+        assert_eq!(legacy["details"]["locus"], "/items/0");
+        assert_eq!(native["diagnostics"][0]["code"], "invalid_result");
+        assert_eq!(native["diagnostics"][0]["cause"], "unknown-member");
+        assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+        assert_eq!(
+            failure.sources().as_slice()[0].identity(),
+            source.identity()
+        );
+        let run = failure
+            .source()
+            .unwrap()
+            .downcast_ref::<RunCause>()
+            .unwrap();
+        let read = run
+            .source()
+            .unwrap()
+            .downcast_ref::<crate::command::AnalyzeReadError>()
+            .unwrap();
+        assert!(read
+            .source()
+            .unwrap()
+            .downcast_ref::<fsl_replay::OutcomeReadError>()
+            .is_some());
+    }
+
+    #[test]
+    #[trace("FR-531-AC-30", "FR-621-AC-35")]
+    fn recording_reader_native_denial_keeps_original_stage_fields_and_source_in_both_writers() {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use std::error::Error;
+        for (kind, paid, attempt, bound, actual, setting) in [
+            (NativeJoinChargeKind::Work, 2, 2, "3", "4", "i2.work_units"),
+            (
+                NativeJoinChargeKind::Storage,
+                3,
+                5,
+                "7",
+                "8",
+                "i2.native_join_storage",
+            ),
+        ] {
+            let mut budget = NativeJoinBudget::new(3, 7);
+            let locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(4),
+                form: "original-recording-read",
+            };
+            budget.accounted_charge(kind, paid, locus).unwrap();
+            let denied = budget.accounted_charge(kind, attempt, locus).unwrap_err();
+            budget
+                .accounted_charge(
+                    kind,
+                    20,
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::AdapterRow(9),
+                        form: "later",
+                    },
+                )
+                .unwrap_err();
+            let row = fsl_package::NativeRowError::from_budget(&budget)
+                .expect("real first unpaid request");
+            let failure = RunError {
+                cause: RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativeJoin(
+                    fsl_package::NativeJoinFailure::Rows(row).with_budget(&budget),
+                )),
+                sources: crate::Sources::default(),
+            };
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(failure.category(), Category::Incomplete);
+            assert_eq!(legacy["stage"], "output");
+            assert_eq!(legacy["code"], "stage_limit_exceeded");
+            assert_eq!(legacy["details"]["bound"], bound);
+            assert_eq!(legacy["details"]["actual"], actual);
+            assert_eq!(legacy["details"]["setting"], setting);
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+            let read = failure
+                .source()
+                .unwrap()
+                .source()
+                .unwrap()
+                .downcast_ref::<crate::command::AnalyzeReadError>()
+                .unwrap();
+            let original = read
+                .source()
+                .unwrap()
+                .downcast_ref::<fsl_package::NativeJoinFailure>()
+                .unwrap();
+            let fsl_package::NativeJoinFailure::Rows(original) = original.native() else {
+                panic!("original row source");
+            };
+            assert_eq!(original.denied(), Some(denied));
+            assert_eq!(original.locus(), Some(locus));
+        }
+    }
+
+    #[test]
+    #[trace("FR-620-AC-21", "FR-286-AC-42")]
+    fn recording_reader_cancel_unsupported_and_internal_causes_keep_their_categories_in_both_writers(
+    ) {
+        for cause in [
+            filament_exact::CancelCause::Requested,
+            filament_exact::CancelCause::Deadline,
+        ] {
+            let cancel = filament_exact::Cancel::new();
+            cancel.cancel(cause);
+            let failure = RunError {
+                cause: RunCause::RecordingResultRead(crate::command::AnalyzeReadError::Cancelled(
+                    cancel.cause().unwrap(),
+                )),
+                sources: crate::Sources::default(),
+            };
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(failure.category(), Category::Incomplete);
+            assert_eq!(legacy["code"], "cancelled");
+            assert_eq!(
+                legacy["details"]["source"],
+                match cause {
+                    filament_exact::CancelCause::Requested => "requested",
+                    filament_exact::CancelCause::Deadline => "deadline",
+                }
+            );
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+        }
+        for (error, category, code) in [
+            (
+                crate::command::AnalyzeReadError::Unsupported("/original-recording-context"),
+                Category::Unsupported,
+                "unsupported_construct",
+            ),
+            (
+                crate::command::AnalyzeReadError::Evaluation(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "recording-reader",
+                        "original-owner-poison",
+                    ),
+                ),
+                Category::InternalFailure,
+                "runtime_invariant",
+            ),
+        ] {
+            let failure = RunError {
+                cause: RunCause::RecordingResultRead(error),
+                sources: crate::Sources::default(),
+            };
+            let (legacy, native) = recording_error_views(&failure);
+            assert_eq!(failure.category(), category);
+            assert_eq!(legacy["stage"], "output");
+            assert_eq!(legacy["code"], code);
+            assert_eq!(native["diagnostics"][0]["code"], code);
+            assert_eq!(native["diagnostics"][0]["details"], legacy["details"]);
+        }
     }
 }

@@ -74,6 +74,8 @@ pub enum Code {
     IoError,
     /// The closed command request is malformed.
     InvalidRequest,
+    /// A supplied result violates the existing result contract (FR-990).
+    InvalidResult,
     /// A command's selected identifier is invalid.
     InvalidIdentifier,
     /// A typed command result could not be serialized.
@@ -200,6 +202,7 @@ impl Code {
         match self {
             Self::IoError => "io-error",
             Self::InvalidRequest => "invalid-request",
+            Self::InvalidResult => "invalid_result",
             Self::InvalidIdentifier => "invalid-identifier",
             Self::OutputFailure => "output-failure",
             Self::UnsupportedProjection => "unsupported_projection",
@@ -258,6 +261,7 @@ impl Code {
         &[
             Self::IoError,
             Self::InvalidRequest,
+            Self::InvalidResult,
             Self::InvalidIdentifier,
             Self::OutputFailure,
             Self::UnsupportedProjection,
@@ -1285,5 +1289,19 @@ mod foundation_tests {
             CatalogCode::new("runtime_invariant", "established-invariant-broken")
         );
         assert_eq!(fault.category(), Category::InternalFailure);
+    }
+    #[test]
+    #[ix_trace_rs::trace("FR-404-AC-11", "FR-990-AC-17")]
+    fn invalid_result_is_represented_with_its_existing_catalog_spelling() {
+        assert_eq!(Code::from_code("invalid_result"), Some(Code::InvalidResult));
+        assert_eq!(Code::InvalidResult.as_str(), "invalid_result");
+        assert_eq!(Code::InvalidResult.category(), Category::Refusal);
+        assert_eq!(
+            Code::all()
+                .iter()
+                .filter(|code| **code == Code::InvalidResult)
+                .count(),
+            1
+        );
     }
 }
