@@ -65,15 +65,16 @@ fn r32_a_rank_certificate_forged_for_a_state_that_cannot_win_is_rejected_rank_br
     let mut ranks = ranks_of(certificate);
     ranks.insert(phase(2), 1);
     let forged = with_ranks(certificate.closure.clone(), &ranks);
-    assert_eq!(
-        check(
+    crate::state_graph::assert_certificate_fields(
+        &(check(
             &game,
             &["g"],
             "CanStillWin",
             false_claim.over.clone(),
             &forged,
-            &ModelCheckLimits::default()
-        ),
-        rejected(CertificateRule::RankBroken, phase(2))
+            &ModelCheckLimits::default(),
+        )),
+        &(rejected(CertificateRule::RankBroken, phase(2))),
+        &mut graph_output_owner,
     );
 }
