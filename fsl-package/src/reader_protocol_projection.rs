@@ -7704,7 +7704,7 @@ pub(crate) fn route_types_of(
     RouteTypes {
         node: node_value_type(&index.types(), id).ok(),
         declared: declared_value_type(&index.types(), id).ok(),
-        literal: project_literal_type(id, &index),
+        literal: project_literal_type_using(id, &index.types()),
     }
 }
 
