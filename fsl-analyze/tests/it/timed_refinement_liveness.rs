@@ -978,10 +978,11 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
             TimedLivenessOutcome::Violated { .. }
         ))
     ));
-    let no_replay =
-        |_: &TemporalCounterexample| -> Result<RefinementTraceSettlement, ReplayRefusal> {
-            panic!("no lasso is replayed")
-        };
+    let no_replay = |_: &TemporalCounterexample,
+                     _output_owner: &mut fsl_foundation::budget::OutputAdmission|
+     -> Result<RefinementTraceSettlement, ReplayRefusal> {
+        panic!("no lasso is replayed")
+    };
 
     let rejection = CertificateRejection {
         rule: CertificateRule::BadState,
