@@ -211,28 +211,34 @@ fn value_bounds_measure_certificate_reader_refuses_unknown_and_missing_members_a
     let mut unknown: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     unknown["unexpected"] = serde_json::json!(true);
     let unknown = super::super::canonical(&unknown, limits.bytes).unwrap();
+    let crate::ProbabilityDocumentError::UnknownMember { locus } =
+        crate::read_value_bounds_measure_certificate(&unknown, limits, &cancel).unwrap_err()
+    else {
+        panic!("an unknown member must retain its wire locus");
+    };
     assert_eq!(
-        crate::read_value_bounds_measure_certificate(&unknown, limits, &cancel),
-        Err(crate::ProbabilityDocumentError::UnknownMember {
-            locus: crate::ProbabilityDocumentWireLocus {
-                path: vec![crate::ProbabilityDocumentPathSegment::Member(
-                    "unexpected".into(),
-                )],
-            },
-        })
+        locus,
+        crate::ProbabilityDocumentWireLocus {
+            path: vec![crate::ProbabilityDocumentPathSegment::Member(
+                "unexpected".into(),
+            )],
+        }
     );
 
     let mut missing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     missing.as_object_mut().unwrap().remove("objective");
     let missing = super::super::canonical(&missing, limits.bytes).unwrap();
+    let crate::ProbabilityDocumentError::MissingMemberAt { locus } =
+        crate::read_value_bounds_measure_certificate(&missing, limits, &cancel).unwrap_err()
+    else {
+        panic!("a missing member must retain its wire locus");
+    };
     assert_eq!(
-        crate::read_value_bounds_measure_certificate(&missing, limits, &cancel),
-        Err(crate::ProbabilityDocumentError::MissingMemberAt {
-            locus: crate::ProbabilityDocumentWireLocus {
-                path: vec![crate::ProbabilityDocumentPathSegment::Member(
-                    "objective".into(),
-                )],
-            },
-        })
+        locus,
+        crate::ProbabilityDocumentWireLocus {
+            path: vec![crate::ProbabilityDocumentPathSegment::Member(
+                "objective".into(),
+            )],
+        }
     );
 }
