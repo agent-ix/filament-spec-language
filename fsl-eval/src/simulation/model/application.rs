@@ -97,6 +97,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// Write the protocol key's semantic member using the original admitted projection.
+    #[implements("FR-120-AC-42")]
     pub(crate) fn write_semantic_into<S: filament_canonical::Sink + ?Sized>(
         &self,
         state: &ModelSimState,
