@@ -22,7 +22,7 @@ use fsl_replay::spine::{
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, ObservationLimits};
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -474,6 +474,7 @@ fn run_window(case: &Window) -> Result<spine::ClauseRunReport, String> {
     run(&window_scenario(case)?)
 }
 
+#[implements("FR-350-AC-20")]
 fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String> {
     let expected = &case.expected;
     let (outcome, at, deadline, reason, position) = match &report.disposition {
@@ -542,28 +543,61 @@ fn compare(case: &Window, report: &spine::ClauseRunReport) -> Result<(), String>
         .finite_window
         .as_ref()
         .ok_or_else(|| format!("{}: missing finite-window report", case.id))?;
+    let mut owner = crate::support::output_owner();
     if let Some(expected) = &expected.basis {
-        if window.basis.as_str() != expected {
-            return mismatch("basis", expected, &window.basis);
+        let actual = window.basis().as_str();
+        let ordering = filament_exact::compare_bytes_with_funding(
+            actual.as_bytes(),
+            expected.as_bytes(),
+            &mut |request| owner.admit_value_funding(request),
+        )
+        .map_err(|error| format!("{}: basis comparison funding: {error}", case.id))?;
+        if ordering != std::cmp::Ordering::Equal {
+            return mismatch("basis", expected, &actual);
         }
     }
     if let Some(expected) = &expected.support {
-        let translated = expected
-            .iter()
-            .map(|(position, atom)| {
-                if atom != "p" {
-                    return Err(format!("{}: unsupported expected atom {atom}", case.id));
+        let actual_len = match window {
+            spine::FiniteWindowReportView::Owned(window) => window.support.len(),
+            spine::FiniteWindowReportView::Shared(window) => window.evaluation.support.len(),
+        };
+        if actual_len != expected.len() {
+            return mismatch("support length", &expected.len(), &actual_len);
+        }
+        for (index, (expected_position, expected_atom)) in expected.iter().enumerate() {
+            if expected_atom != "p" {
+                return Err(format!(
+                    "{}: unsupported expected atom {expected_atom}",
+                    case.id
+                ));
+            }
+            let (actual_position, actual_atom) = match window {
+                spine::FiniteWindowReportView::Owned(window) => {
+                    let item = &window.support[index];
+                    (item.position, item.atom.as_str())
                 }
-                Ok((*position, "holds(r.p)".to_owned()))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let actual = window
-            .support
-            .iter()
-            .map(|item| (item.position, item.atom.clone()))
-            .collect::<Vec<_>>();
-        if actual != translated {
-            return mismatch("support", &translated, &actual);
+                spine::FiniteWindowReportView::Shared(window) => {
+                    let item = &window.evaluation.support[index];
+                    let atom =
+                        fsl_semantics::check::FormulaNodeId::from_arena_index(item.atom.index());
+                    let name = window.atom_names.get(&atom).ok_or_else(|| {
+                        format!("{}: support {index} has no resolved atom name", case.id)
+                    })?;
+                    (item.position.index(), name.as_str())
+                }
+            };
+            if actual_position != *expected_position {
+                return mismatch("support position", expected_position, &actual_position);
+            }
+            let ordering = filament_exact::compare_bytes_with_funding(
+                actual_atom.as_bytes(),
+                b"holds(r.p)",
+                &mut |request| owner.admit_value_funding(request),
+            )
+            .map_err(|error| format!("{}: support comparison funding: {error}", case.id))?;
+            if ordering != std::cmp::Ordering::Equal {
+                return mismatch("support atom", &"holds(r.p)", &actual_atom);
+            }
         }
     }
     Ok(())
