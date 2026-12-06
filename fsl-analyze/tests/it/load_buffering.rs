@@ -804,7 +804,13 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         assert_eq!(disagreed.backend(), Some(&BackendId::new("en-1")));
         assert!(disagreed.replay_result().is_none());
         assert!(disagreed.cross_check().is_none());
-        assert_eq!(disagreed.warnings().collect::<Vec<_>>(), expected_warnings);
+        let actual_warnings = disagreed.warnings().collect::<Vec<_>>();
+        assert_eq!(actual_warnings.len(), expected_warnings.len());
+        for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
+            assert!(actual
+                .equal_using(expected, &mut output_admission)
+                .expect("the original request admits warning parity"));
+        }
         let wire =
             OutcomeItem::wire_from_terminal_using(&disagreed, &mut output_admission).unwrap();
         assert_eq!(
@@ -1478,14 +1484,26 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
         // pre-H outcome remain. No new native Box/point/cause was projected.
         drop(diagnostics);
         drop(owner);
-        (record, outcome)
+        let fsl_analyze::analyze::Settlement::Terminal(terminal) = record.settlement else {
+            panic!("the actual native run settles one terminal");
+        };
+        let mut original_stream = None;
+        let terminal = terminal
+            .try_map_load_buffering_diagnostics(|original| {
+                original_stream = original;
+                Ok::<_, (Option<_>, ())>(None::<fsl_replay::RecordedDiagnosticStream>)
+            })
+            .expect("moving the original stream does not refuse or allocate");
+        (
+            terminal,
+            original_stream
+                .expect("the actual native stream stays owned after its operational owner drops"),
+            outcome,
+        )
     };
-    let (zero, zero_outcome) = execute(0);
-    let (complete, complete_outcome) = execute(268_435_456);
-    for record in [&zero, &complete] {
-        let terminal = record
-            .terminal_holder()
-            .expect("the actual native terminal");
+    let (zero, zero_stream, zero_outcome) = execute(0);
+    let (complete, _, complete_outcome) = execute(268_435_456);
+    for terminal in [&zero, &complete] {
         assert_eq!(
             terminal.request_index(),
             fsl_foundation::RequestIndex::new(0)
@@ -1532,12 +1550,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
         serde_json::to_value(&complete_outcome).expect("the original pre-H outcome DTO"),
         "supplemental complete public DTO parity follows independent native main-field assertions"
     );
-    assert!(!zero
-        .terminal_holder()
-        .unwrap()
-        .load_buffering_diagnostics()
-        .unwrap()
-        .is_complete());
+    assert!(!zero_stream.is_complete());
 }
 
 /// Real scoped Analyze settlement produces the native Incomplete field. Its
