@@ -8,7 +8,7 @@
 //! time-lock-freedom items on EN-6, an untimed subject's deadlock-freedom
 //! item on EN-1.
 
-use crate::derived_request_support::{counter_body, settled, written};
+use crate::derived_request_support::{counter_body, settled, settled_owned, written};
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -153,7 +153,7 @@ fn zone_run<'w>(
             item: certified,
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|_, _| panic!("a proof has no counterexample to replay")),
+        replay: Box::new(|_, _, _| panic!("a proof has no counterexample to replay")),
     };
     derived_zone_item(derived, timed_item)
 }
@@ -360,7 +360,7 @@ fn a_derived_items_caller_limits_reach_en6() {
             ZoneCheckItem::DeadlockFreedom,
             CertifiedItem::DeadlockFreedom,
         );
-        run.map(|item| settled(&analyzed(vec![item])[0]).1)
+        run.map(|item| settled_owned(analyzed(vec![item]).remove(0)).1)
     };
 
     let one_state = written(
@@ -449,23 +449,23 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
         };
         let record = records.remove(0);
         assert_eq!(record.request_index.get(), 1);
-        settled(&record)
+        settled_owned(record)
     };
     let (backend, value) = settle(&DerivedLimits::default());
     assert_eq!(backend, en1::BACKEND_ID);
     assert!(matches!(value, TerminalValue::Proved { .. }), "{value:?}");
     let one = DerivedLimits::from_settings([("max_states", 1)]).expect("a member");
-    assert_eq!(
+    assert!(matches!(
         settle(&one),
         (
-            en1::BACKEND_ID.to_owned(),
+            backend,
             TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::MaxStates,
                 value: 1,
                 required: None,
             })
-        )
-    );
+        ) if backend == en1::BACKEND_ID
+    ));
 
     let opted_out = case(&counter_body("terminal Halt using v on M any;\n"), &[0]);
     let item = opted_out.model_item();
@@ -650,7 +650,7 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
             )
             .expect("the declared analysis output allowance admits this request")
         };
-        settled(&records.remove(0)).1
+        settled_owned(records.remove(0)).1
     };
     let value =
         run(derived_model_item(when_item, when_obligation, when.model_item()).expect("the run"));
@@ -660,7 +660,7 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
     assert!(matches!(value, TerminalValue::Refuted), "{value:?}");
 
     let mut stale = none.model_item();
-    stale.replay = Box::new(|payload, cancel| {
+    stale.replay = Box::new(|payload, cancel, _| {
         crate::model_settle_support::replay(&at_two, payload.clone(), cancel)
     });
     let reproduced = crate::model_settle_support::replay(
@@ -677,10 +677,11 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
         "the refutation reproduces under the other declaration: {:?}",
         reproduced.settlement
     );
-    assert_eq!(
-        run(derived_model_item(none_item, none_obligation, stale).expect("the run")),
+    assert!(matches!(
+        (run(derived_model_item(none_item, none_obligation, stale).expect("the run")))
+            .native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
-    );
+    ));
 }
 
 /// FR-411-AC-6: the public `model_item` and `zone_item` refuse a derived
@@ -727,7 +728,7 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             item: CertifiedItem::DeadlockFreedom,
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|_, _| panic!("refused before it runs")),
+        replay: Box::new(|_, _, _| panic!("refused before it runs")),
     };
     assert_eq!(
         fsl_analyze::analyze::zone_item(index, zone).err(),
