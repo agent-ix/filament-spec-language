@@ -282,7 +282,7 @@ fn settle_liveness(
         }
         outcome => outcome,
     };
-    let mut counterexample = None;
+    let mut counterexample_reproduced = false;
     let mut replay_settlement = None;
     let row = match &outcome {
         // No core checker covers the liveness half (ADR-020 CT-4).
@@ -305,7 +305,7 @@ fn settle_liveness(
                 })?;
                 let row = match retained.borrowed_settlement() {
                     RefinementTraceSettlement::Reproduced { .. } => {
-                        counterexample = Some(payload.as_ref().clone());
+                        counterexample_reproduced = true;
                         Row::refuted(SettlementBasis::DecisiveCounterexample)
                     }
                     RefinementTraceSettlement::Inconclusive(_) => {
@@ -361,6 +361,12 @@ fn settle_liveness(
         | ModelCheckOutcome::RecoveryView { .. }
         | ModelCheckOutcome::BoundReached { .. } => Row::failed(),
     };
+    let counterexample = match outcome {
+        ModelCheckOutcome::Violated { counterexample, .. } if counterexample_reproduced => {
+            Some(counterexample)
+        }
+        _ => None,
+    };
     Ok((
         record_of(row, limits, None, counterexample),
         replay_settlement,
@@ -373,7 +379,7 @@ fn record_of(
     row: Row,
     limits: &ModelCheckLimits,
     depth: Option<u64>,
-    counterexample: Option<TemporalCounterexample>,
+    counterexample: Option<Box<TemporalCounterexample>>,
 ) -> ModelCheckRecord {
     ModelCheckRecord {
         canonical_refusal: row.canonical_refusal,
@@ -451,7 +457,8 @@ fn settle_refinement_safety_retaining(
         }
         outcome => outcome,
     };
-    let mut counterexample = None;
+    let mut counterexample_reproduced = false;
+    let mut replay_settlement = None;
     let mut depth = None;
     let row = match &outcome {
         SafetyOutcome::FingerprintComplete {
@@ -511,7 +518,7 @@ fn settle_refinement_safety_retaining(
                 })?;
                 let row = match retained.borrowed_settlement() {
                     RefinementTraceSettlement::Reproduced { .. } => {
-                        counterexample = Some(payload.as_ref().clone());
+                        counterexample_reproduced = true;
                         Row::refuted(SettlementBasis::DecisiveCounterexample)
                     }
                     RefinementTraceSettlement::Inconclusive(_) => {
@@ -525,8 +532,8 @@ fn settle_refinement_safety_retaining(
                         Row::stopped_run(IncompleteCause::ResourceExhausted, Some(*reached))
                     }
                 };
-                let record = record_of(row, limits, depth, counterexample);
-                return Ok((record, Some(retained)));
+                replay_settlement = Some(retained);
+                row
             }
             Err(refusal) => Row::refused(refusal)?,
         },
@@ -538,7 +545,16 @@ fn settle_refinement_safety_retaining(
         SafetyOutcome::Stopped { .. } => unreachable!("stopped outcomes are moved above"),
         SafetyOutcome::Fault { .. } => Row::failed(),
     };
-    Ok((record_of(row, limits, depth, counterexample), None))
+    let counterexample = match outcome {
+        SafetyOutcome::Violated { counterexample, .. } if counterexample_reproduced => {
+            Some(counterexample)
+        }
+        _ => None,
+    };
+    Ok((
+        record_of(row, limits, depth, counterexample),
+        replay_settlement,
+    ))
 }
 
 /// FR-144/FR-145: settle a protocol refinement's safety half, replaying
