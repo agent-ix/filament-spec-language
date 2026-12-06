@@ -1098,9 +1098,11 @@ mod replay_refusal_tests {
             output_bytes: 0,
         });
         let original_owner = std::ptr::from_mut(&mut output);
-        let result = settle_hyper_check(
+        let payload = Box::new(payload);
+        let original_payload = std::ptr::from_ref(payload.as_ref());
+        let result = settle_hyper_check_with_source(
             HyperOutcome::Violated {
-                counterexample: Box::new(payload),
+                counterexample: payload,
                 stats: Default::default(),
             },
             &ModelCheckLimits::default(),
@@ -1116,9 +1118,20 @@ mod replay_refusal_tests {
                 panic!("the originating zero-byte owner must refuse this copy")
             },
         );
-        let Err(HyperSettleRefusal::Settlement(error)) = result else {
+        let Err((source, HyperSettleRefusal::Settlement(error))) = result else {
             panic!("hyper settlement must preserve its materialization refusal")
         };
+        let HyperOutcome::Violated { counterexample, .. } = source else {
+            panic!("denial must return the original native outcome")
+        };
+        assert_eq!(
+            std::ptr::from_ref(counterexample.as_ref()),
+            original_payload
+        );
+        assert_eq!(
+            counterexample.traces[0].variable.as_ptr(),
+            original_variable
+        );
         assert_eq!(
             error.admission_failure(),
             Some(&OutputAdmissionFailure::OutputBytes {
