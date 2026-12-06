@@ -1896,28 +1896,10 @@ fn output_retention_document(
     message: String,
 ) -> OutcomeDocument {
     let (code, cause) = fsl_replay::output_admission_catalog(failure);
-    let (kind, limit, consumed, requested) = match failure {
-        fsl_foundation::budget::OutputAdmissionFailure::Work {
-            limit,
-            consumed,
-            requested,
-        } => ("work", limit, consumed, requested),
-        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-            limit,
-            consumed,
-            requested,
-        } => ("output_bytes", limit, consumed, requested),
-    };
-    let details = serde_json::Map::from_iter([
-        ("limit_kind".to_owned(), kind.into()),
-        ("limit".to_owned(), (*limit).into()),
-        ("consumed".to_owned(), (*consumed).into()),
-        ("requested".to_owned(), (*requested).into()),
-    ]);
     OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
         vec![
             OutcomeDiagnostic::new(Some(cause), code.as_str(), None, message)
-                .with_details(Some(details)),
+                .with_output_admission_details(failure),
         ],
     )
 }
@@ -4374,7 +4356,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .model_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_ref())
+            .and_then(|record| record.counterexample.as_deref())
             .or_else(|| {
                 self.zone_check
                     .as_ref()
@@ -4500,11 +4482,16 @@ impl AnalyzeRecord {
             .model_check
             .as_mut()
             .and_then(|record| record.counterexample.take())
-            .or_else(|| {
-                self.zone_check
-                    .as_mut()
-                    .and_then(|record| record.counterexample.take())
-            })
+        {
+            return Some(Counterexample::Temporal {
+                counterexample: found,
+                over: self.over_reference.take(),
+            });
+        }
+        if let Some(found) = self
+            .zone_check
+            .as_mut()
+            .and_then(|record| record.counterexample.take())
         {
             return Some(Counterexample::Temporal {
                 counterexample: Box::new(found),
@@ -4523,7 +4510,7 @@ impl AnalyzeRecord {
             // that, and `split_records` settles the item `failed`.
             let subject = self.protocol_subject.take()?;
             return Some(Counterexample::Protocol {
-                counterexample: Box::new(found),
+                counterexample: found,
                 subject: Box::new(subject),
             });
         }
@@ -4577,7 +4564,7 @@ impl AnalyzeRecord {
     pub fn counterexample(&self) -> Option<&TemporalCounterexample> {
         self.model_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_ref())
+            .and_then(|record| record.counterexample.as_deref())
             .or_else(|| {
                 self.zone_check
                     .as_ref()
@@ -4589,7 +4576,7 @@ impl AnalyzeRecord {
     pub fn protocol_counterexample(&self) -> Option<&TemporalCounterexample<ProtocolTransition>> {
         self.protocol_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_ref())
+            .and_then(|record| record.counterexample.as_deref())
     }
 
     /// The outcome item (FR-286) this record writes, with its counterexample
