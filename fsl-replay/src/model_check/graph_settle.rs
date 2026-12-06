@@ -16,6 +16,7 @@
 use filament_exact::Cancel;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_package::TemporalClockSelection;
 use fsl_semantics::check::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
@@ -26,7 +27,7 @@ use crate::certificate::state_graph::{
 use crate::execute::ReplayRefusal;
 use crate::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
-use crate::model_check::settle::{Execution, ResultLabel, Row, Truth};
+use crate::model_check::settle::{Execution, ModelCheckSettlementError, ResultLabel, Row, Truth};
 use crate::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
     WitnessSource,
@@ -130,17 +131,21 @@ pub struct StateGraphRecord {
 ///
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
+/// Certificate retention uses the caller's request output admission.
+/// A retention denial preserves the original rejection and admission failure.
 #[implements("FR-169-AC-19", "FR-160-AC-2")]
 #[implements("FR-169-AC-4", "FR-169-AC-8")]
+#[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
 pub fn settle_state_graph(
     instance: StateGraphInstanceOutcome,
     method: &StateGraphMethod,
     subject: &ModelSubject<'_>,
     claim: &CheckedStateGraphClaim,
     temporal_clock_selections: &[TemporalClockSelection],
+    output: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
-) -> Result<StateGraphRecord, fsl_eval::simulation::ExpansionStop> {
+) -> Result<StateGraphRecord, ModelCheckSettlementError> {
     let walks_stopped = instance.walks_stopped;
     let initial = subject.simulation.initial.len();
     // FR-410 "Behavior": a claim the request's recompiled package gives no
@@ -229,17 +234,19 @@ pub fn settle_state_graph(
             witnesses: Some(paths),
             ..
         } if !one_per_initial(paths, initial) => Row::failed(),
-        StateGraphOutcome::Witnessed { paths, certificate } => check.row(certificate, || {
-            replayed(replay(&instance), || {
-                Row::proved(
-                    ProofBasis::Witness {
-                        sources: sources(paths),
-                    },
-                    SettlementBasis::DecisiveWitness,
-                )
-            })
-        })?,
-        StateGraphOutcome::Holds { certificate } => check.row(certificate, || {
+        StateGraphOutcome::Witnessed { paths, certificate } => {
+            check.row(certificate, output, || {
+                replayed(replay(&instance), || {
+                    Row::proved(
+                        ProofBasis::Witness {
+                            sources: sources(paths),
+                        },
+                        SettlementBasis::DecisiveWitness,
+                    )
+                })
+            })?
+        }
+        StateGraphOutcome::Holds { certificate } => check.row(certificate, output, || {
             Ok(if method.state_constraint {
                 Row::proof(
                     ProofBasis::Exhaustive,
@@ -408,14 +415,17 @@ struct Certified<'r, 'a> {
 impl Certified<'_, '_> {
     /// `accepted`'s row when the core accepts `certificate`; the check's row
     /// otherwise.
+    #[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
     fn row(
         &self,
         certificate: &StateGraphCertificate,
+        output: &mut OutputAdmission,
         accepted: impl FnOnce() -> Result<Row, fsl_eval::simulation::ExpansionStop>,
-    ) -> Result<Row, fsl_eval::simulation::ExpansionStop> {
+    ) -> Result<Row, ModelCheckSettlementError> {
         Row::of_check(
             check_state_graph(&self.request, certificate, self.limits, self.cancel),
             accepted,
+            output,
         )
     }
 }
