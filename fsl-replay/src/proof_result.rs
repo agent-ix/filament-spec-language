@@ -3123,7 +3123,9 @@ impl TerminalRecord {
         backend: BackendId,
         record: crate::HyperRecord,
     ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(record.value, TerminalValue::Refuted) && record.counterexample.is_none() {
+        if matches!(record.value.native_value(), TerminalValue::Refuted)
+            && record.counterexample.is_none()
+        {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
         Ok(Self::with_backend(request_index, backend, record.value))
@@ -3143,7 +3145,7 @@ impl TerminalRecord {
         value: TerminalValue,
         reproduced: Option<&crate::model_check::counterexample::TemporalCounterexample<T>>,
     ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value, TerminalValue::Refuted) && reproduced.is_none() {
+        if matches!(value.native_value(), TerminalValue::Refuted) && reproduced.is_none() {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
         Ok(Self::with_backend(request_index, backend, value))
@@ -3163,7 +3165,7 @@ impl TerminalRecord {
         value: TerminalValue,
         outcome: &crate::ClosedFormOutcome,
     ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value, TerminalValue::Refuted)
+        if matches!(value.native_value(), TerminalValue::Refuted)
             && !matches!(outcome, crate::ClosedFormOutcome::Miss(_))
         {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
@@ -3185,7 +3187,7 @@ impl TerminalRecord {
         value: TerminalValue,
         counterexample: Option<&crate::HybridCounterexample>,
     ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value, TerminalValue::Refuted) && counterexample.is_none() {
+        if matches!(value.native_value(), TerminalValue::Refuted) && counterexample.is_none() {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
         Ok(Self::with_backend(request_index, backend, value))

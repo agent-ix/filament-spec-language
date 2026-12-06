@@ -75,6 +75,9 @@ impl TerminalValue {
                     },
                     ProofBasis::Exhaustive => ProofBasis::Exhaustive,
                     ProofBasis::ZoneCertified => ProofBasis::ZoneCertified,
+                    ProofBasis::ClosedForm { analysis } => ProofBasis::ClosedForm {
+                        analysis: *analysis,
+                    },
                     ProofBasis::BoundedComplete { depth } => {
                         ProofBasis::BoundedComplete { depth: *depth }
                     }
@@ -157,12 +160,96 @@ impl TerminalValue {
                 InconclusiveCause::MappingUndetermined => InconclusiveCause::MappingUndetermined,
                 InconclusiveCause::ReplayRefused(code) => InconclusiveCause::ReplayRefused(*code),
                 InconclusiveCause::NoAdmittedBehaviour => InconclusiveCause::NoAdmittedBehaviour,
+                InconclusiveCause::TransferNotPreserving {
+                    reason: super::TransferReason::StutterClosure,
+                } => InconclusiveCause::TransferNotPreserving {
+                    reason: super::TransferReason::StutterClosure,
+                },
                 InconclusiveCause::LassoNotConcretized => InconclusiveCause::LassoNotConcretized,
                 InconclusiveCause::SufficientTestFailed => InconclusiveCause::SufficientTestFailed,
                 InconclusiveCause::ConstraintReached { boundary_states } => {
                     InconclusiveCause::ConstraintReached {
                         boundary_states: *boundary_states,
                     }
+                }
+                InconclusiveCause::FingerprintCollisionBound {
+                    fingerprint_bits,
+                    fingerprint_seed,
+                    fingerprint_key_inputs,
+                } => InconclusiveCause::FingerprintCollisionBound {
+                    fingerprint_bits: *fingerprint_bits,
+                    fingerprint_seed: *fingerprint_seed,
+                    fingerprint_key_inputs: *fingerprint_key_inputs,
+                },
+                InconclusiveCause::MemoryBoundReached { bound, states } => {
+                    InconclusiveCause::MemoryBoundReached {
+                        bound: *bound,
+                        states: *states,
+                    }
+                }
+                InconclusiveCause::InstanceBoundReached { bound, states } => {
+                    InconclusiveCause::InstanceBoundReached {
+                        bound: *bound,
+                        states: *states,
+                    }
+                }
+                InconclusiveCause::ReductionNotPreserving { reduction, form } => {
+                    InconclusiveCause::ReductionNotPreserving {
+                        reduction: *reduction,
+                        form: *form,
+                    }
+                }
+                InconclusiveCause::StateGraphReductionNotPreserving { reduction, form } => {
+                    InconclusiveCause::StateGraphReductionNotPreserving {
+                        reduction: *reduction,
+                        form: *form,
+                    }
+                }
+                InconclusiveCause::ReplayRefusedBound {
+                    code,
+                    cause,
+                    setting,
+                    exceeded,
+                } => InconclusiveCause::ReplayRefusedBound {
+                    code: *code,
+                    cause,
+                    setting,
+                    exceeded: super::BoundExceeded {
+                        bound: exceeded.bound,
+                        actual: exceeded.actual,
+                    },
+                },
+                InconclusiveCause::ProtocolAnalysis(cause) => {
+                    InconclusiveCause::ProtocolAnalysis(match cause {
+                        crate::protocol_analysis::InconclusiveCause::Horizon => {
+                            crate::protocol_analysis::InconclusiveCause::Horizon
+                        }
+                        crate::protocol_analysis::InconclusiveCause::PremiseNotStated {
+                            member,
+                        } => {
+                            crate::protocol_analysis::InconclusiveCause::PremiseNotStated { member }
+                        }
+                        crate::protocol_analysis::InconclusiveCause::ReplayDisagreed => {
+                            crate::protocol_analysis::InconclusiveCause::ReplayDisagreed
+                        }
+                        crate::protocol_analysis::InconclusiveCause::Unforced => {
+                            crate::protocol_analysis::InconclusiveCause::Unforced
+                        }
+                        crate::protocol_analysis::InconclusiveCause::StrategyReplayFailed => {
+                            crate::protocol_analysis::InconclusiveCause::StrategyReplayFailed
+                        }
+                        crate::protocol_analysis::InconclusiveCause::CutCount => {
+                            crate::protocol_analysis::InconclusiveCause::CutCount
+                        }
+                        crate::protocol_analysis::InconclusiveCause::Undecided => {
+                            crate::protocol_analysis::InconclusiveCause::Undecided
+                        }
+                        crate::protocol_analysis::InconclusiveCause::InstanceBoundReached {
+                            max_live_instances,
+                        } => crate::protocol_analysis::InconclusiveCause::InstanceBoundReached {
+                            max_live_instances: *max_live_instances,
+                        },
+                    })
                 }
                 InconclusiveCause::ReductionHorizon { max_depth } => {
                     InconclusiveCause::ReductionHorizon {
@@ -217,9 +304,170 @@ impl TerminalValue {
                 UnavailabilityCause::PunctualInterval { span } => {
                     UnavailabilityCause::PunctualInterval { span: *span }
                 }
+                UnavailabilityCause::TimedFormShape {
+                    span,
+                    claim: None,
+                    member: None,
+                } => UnavailabilityCause::TimedFormShape {
+                    span: *span,
+                    claim: None,
+                    member: None,
+                },
+                UnavailabilityCause::ValueCheck { form, reason } => {
+                    UnavailabilityCause::ValueCheck {
+                        form: *form,
+                        reason: *reason,
+                    }
+                }
+                UnavailabilityCause::ContractCheck { form, reason } => {
+                    UnavailabilityCause::ContractCheck {
+                        form: *form,
+                        reason: *reason,
+                    }
+                }
                 _ => return None,
             }),
             Self::Measured(_) => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+
+    fn owner(bytes: u64) -> OutputAdmission {
+        OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1024,
+            output_bytes: bytes,
+        })
+    }
+
+    fn original() -> TerminalValue {
+        TerminalValue::Unsupported(UnavailabilityCause::RecoveryView {
+            predicate: "original-owned-recovery-predicate".repeat(16),
+        })
+    }
+
+    fn predicate(value: &TerminalValue) -> &str {
+        let TerminalValue::Unsupported(UnavailabilityCause::RecoveryView { predicate }) =
+            value.native_value()
+        else {
+            panic!("the native source must retain the original recovery-view cause")
+        };
+        predicate
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87", "FR-069-AC-4")]
+    fn terminal_retention_keeps_original_payload_and_cumulative_owner() {
+        let value = original();
+        let buffer = predicate(&value).as_ptr();
+        let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
+        let mut output = owner(charge);
+        let (left, right) = value
+            .try_split_for_retention(&mut output)
+            .expect("one admitted source");
+        assert_eq!(output.output_bytes(), charge);
+        assert_eq!(predicate(&left).as_ptr(), buffer);
+        assert_eq!(predicate(&right).as_ptr(), buffer);
+        assert!(std::ptr::eq(left.native_value(), right.native_value()));
+        assert_eq!(left.measured_bytes(), right.measured_bytes());
+
+        let (left, third) = left
+            .try_split_for_retention(&mut output)
+            .expect("reuse admitted storage");
+        assert_eq!(output.output_bytes(), charge);
+        let TerminalValue::Shared(source) = &left else {
+            panic!("the unshared payload needs retained storage")
+        };
+        assert!(!matches!(source.as_ref(), TerminalValue::Shared(_)));
+        assert!(std::ptr::eq(third.native_value(), right.native_value()));
+        drop(left);
+        drop(right);
+        assert_eq!(predicate(&third).as_ptr(), buffer);
+
+        let denied = original();
+        let denied_buffer = predicate(&denied).as_ptr();
+        let (returned, failure) = denied
+            .try_split_for_retention(&mut output)
+            .expect_err("same owner has no second retention allowance");
+        assert!(matches!(returned, TerminalValue::Unsupported(_)));
+        assert_eq!(predicate(&returned).as_ptr(), denied_buffer);
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: charge,
+                consumed: charge,
+                requested: charge
+            }
+        );
+        assert_eq!(output.output_bytes(), charge);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn terminal_retention_scalars_and_existing_handles_need_no_new_storage() {
+        let mut output = owner(0);
+        for value in [
+            TerminalValue::Tested,
+            TerminalValue::Refuted,
+            TerminalValue::Failed,
+            TerminalValue::Proved {
+                basis: ProofBasis::Checks { success_checks: 2 },
+                certification: super::super::Certification::Certified,
+            },
+            TerminalValue::Incomplete(IncompleteCause::TimedOut),
+            TerminalValue::Inconclusive(InconclusiveCause::TemporalPending),
+        ] {
+            let category = value.category();
+            let (left, right) = value
+                .try_split_for_retention(&mut output)
+                .expect("fixed scalars stay inline");
+            assert!(!matches!(left, TerminalValue::Shared(_)));
+            assert!(!matches!(right, TerminalValue::Shared(_)));
+            assert_eq!(left.category(), category);
+            assert_eq!(right.category(), category);
+        }
+        // The fixture begins with an already shared source; this tests handle
+        // reuse, not the producer's admission of that existing source.
+        let cause = Arc::new(IncompleteCause::TimedOut);
+        let source = Arc::as_ptr(&cause);
+        let (left, right) = TerminalValue::IncompleteShared(cause)
+            .try_split_for_retention(&mut output)
+            .expect("reuse existing cause handles");
+        assert!(std::ptr::eq(left.incomplete_cause().unwrap(), source));
+        assert!(std::ptr::eq(right.incomplete_cause().unwrap(), source));
+        assert_eq!(output.output_bytes(), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87", "FR-069-AC-1", "FR-069-AC-4")]
+    fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
+        use crate::{OutcomeItem, RequestIndex, TerminalRecord};
+        let mut output = owner(65536);
+        let (left, right) = original()
+            .try_split_for_retention(&mut output)
+            .expect("admitted source");
+        let native = left.native_value() as *const TerminalValue;
+        let owned = TerminalRecord::from_value(RequestIndex::new(0), original());
+        let record = TerminalRecord::from_value(RequestIndex::new(0), left);
+        assert!(std::ptr::eq(record.value(), native));
+        assert_eq!(record.value().category(), owned.value().category());
+        assert_eq!(
+            record.value().measured_bytes(),
+            owned.value().measured_bytes()
+        );
+        let shared_wire = OutcomeItem::wire_from_terminal_using(&record, &mut output)
+            .expect("shared native wire");
+        let owned_wire =
+            OutcomeItem::wire_from_terminal_using(&owned, &mut output).expect("owned native wire");
+        assert_eq!(shared_wire, owned_wire);
+        assert_eq!(shared_wire["result"], "unsupported");
+        assert_eq!(shared_wire["cause"]["kind"], "recovery-view");
+        assert!(matches!(record.into_value(), TerminalValue::Shared(_)));
+        assert!(std::ptr::eq(right.native_value(), native));
     }
 }

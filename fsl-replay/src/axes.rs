@@ -94,6 +94,7 @@ impl OutcomeAxes {
             settlement: Some(settlement),
         };
         match value {
+            TerminalValue::Shared(original) => Self::of_record(original.native_value(), disposed),
             TerminalValue::Proved { .. } => active(
                 ExecutionAxis::Completed,
                 Some(TruthAxis::True),
