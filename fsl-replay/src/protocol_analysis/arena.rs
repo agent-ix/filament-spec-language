@@ -14,6 +14,7 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
 };
 use fsl_eval::simulation::ExpansionStop;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_package::protocol_view::ViewRefusal;
 
 use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};
@@ -27,6 +28,9 @@ pub enum ArenaError {
     /// The protocol refused while settling an initial state.
     #[error(transparent)]
     Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),
+    /// The request owner refused retaining or comparing protocol observations.
+    #[error("the request owner refused protocol observation work: {0:?}")]
+    Admission(OutputAdmissionFailure),
     /// A protocol read refused.
     #[error(transparent)]
     View(#[from] ViewRefusal),
@@ -41,6 +45,12 @@ pub enum ArenaError {
 impl From<ExpansionStop> for ArenaError {
     fn from(stop: ExpansionStop) -> Self {
         Self::Stopped(stop)
+    }
+}
+
+impl From<OutputAdmissionFailure> for ArenaError {
+    fn from(failure: OutputAdmissionFailure) -> Self {
+        Self::Admission(failure)
     }
 }
 
@@ -195,12 +205,19 @@ impl Seen {
 
     /// This play extended by `step`, when a role takes it.
     #[must_use]
-    pub fn extended(&self, step: Option<&RoleStep>) -> Self {
+    pub fn extended(
+        &self,
+        step: Option<&RoleStep>,
+        owner: &mut OutputAdmission,
+    ) -> Result<Self, ArenaError> {
+        if let Some(step) = step {
+            charge_observation_work(&step.observed, owner)?;
+        }
         let mut next = self.clone();
         if let Some(step) = step {
             next.steps[step.role].extend(step.observed.iter().cloned());
         }
-        next
+        Ok(next)
     }
 
     /// Whether some role's own steps exceed `max_history`.
@@ -216,8 +233,19 @@ impl Seen {
     /// step order (PA-16). The one function the search, the strategy walk
     /// and the counterexample replay compute classes with.
     #[must_use]
-    pub fn observations(&self) -> Vec<ObservationClass> {
-        self.steps
+    pub fn observations(
+        &self,
+        owner: &mut OutputAdmission,
+    ) -> Result<Vec<ObservationClass>, ArenaError> {
+        for observations in &self.steps {
+            let capture_work = self.captures.values().fold(0u64, |total, payload| {
+                total.saturating_add(observation_work_bytes(payload.len()))
+            });
+            owner.admit_work(capture_work)?;
+            charge_observation_work(observations, owner)?;
+        }
+        let observations = self
+            .steps
             .iter()
             .map(|own| {
                 self.captures
@@ -229,8 +257,78 @@ impl Seen {
                     .chain(own.iter().cloned())
                     .collect()
             })
-            .collect()
+            .collect();
+        Ok(observations)
     }
+
+    /// Whether this role's observation class matches another under the
+    /// request's funded work budget, without copying either class.
+    pub(crate) fn same_observations(
+        &self,
+        other: &Self,
+        role: usize,
+        owner: &mut OutputAdmission,
+    ) -> Result<bool, ArenaError> {
+        if self.captures.len() != other.captures.len()
+            || self.steps.get(role).map(Vec::len) != other.steps.get(role).map(Vec::len)
+        {
+            return Ok(false);
+        }
+        let mut left_captures = self.captures.iter();
+        let mut right_captures = other.captures.iter();
+        loop {
+            match (left_captures.next(), right_captures.next()) {
+                (Some((left_id, left_payload)), Some((right_id, right_payload))) => {
+                    owner.admit_work(
+                        observation_work_bytes(left_payload.len())
+                            .saturating_add(observation_work_bytes(right_payload.len())),
+                    )?;
+                    if left_id != right_id || left_payload != right_payload {
+                        return Ok(false);
+                    }
+                }
+                (None, None) => break,
+                _ => return Ok(false),
+            }
+        }
+        let (Some(left_steps), Some(right_steps)) = (self.steps.get(role), other.steps.get(role))
+        else {
+            return Ok(false);
+        };
+        for (left, right) in left_steps.iter().zip(right_steps) {
+            let work = observation_work(left).saturating_add(observation_work(right));
+            owner.admit_work(work)?;
+            if left != right {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn observation_work(observed: &Observed) -> u64 {
+    let payload = match observed {
+        Observed::Captures { payload, .. }
+        | Observed::Sent { payload, .. }
+        | Observed::Received { payload, .. } => payload.len(),
+        Observed::ActingInstance { .. } => 0,
+    };
+    observation_work_bytes(std::mem::size_of_val(observed).saturating_add(payload))
+}
+
+fn observation_work_bytes(bytes: usize) -> u64 {
+    u64::try_from(bytes).unwrap_or(u64::MAX)
+}
+
+fn charge_observation_work(
+    observations: &[Observed],
+    owner: &mut OutputAdmission,
+) -> Result<(), ArenaError> {
+    let work = observations.iter().fold(0u64, |total, observed| {
+        total.saturating_add(observation_work(observed))
+    });
+    owner.admit_work(work)?;
+    Ok(())
 }
 
 /// What a state's findings decide about a play.
@@ -284,6 +382,7 @@ impl Arena<'_, '_> {
     pub fn classify(
         &self,
         transition: &ProtocolTransition,
+        owner: &mut OutputAdmission,
     ) -> Result<Option<RoleStep>, ArenaError> {
         let unnamed = |what: &str| ArenaError::UnnamedNode(what.to_owned());
         let path = transition.node().unwrap_or_default();
@@ -307,6 +406,7 @@ impl Arena<'_, '_> {
             .system
             .binder_record_bytes(transition)?
             .unwrap_or_default();
+        owner.admit_output_bytes(payload.len())?;
         let mut observed = Vec::new();
         if let Some(actor) = transition.actor() {
             observed.push(Observed::ActingInstance {
@@ -341,8 +441,14 @@ impl Arena<'_, '_> {
     /// # Errors
     ///
     /// [`ArenaError::Stopped`] when a capture does not evaluate.
-    pub fn bind(&self, state: &ProtocolState<Sc>, mut seen: Seen) -> Result<Seen, ArenaError> {
+    pub fn bind(
+        &self,
+        state: &ProtocolState<Sc>,
+        mut seen: Seen,
+        owner: &mut OutputAdmission,
+    ) -> Result<Seen, ArenaError> {
         for (instance, payload) in self.system.capture_bytes(state)? {
+            owner.admit_output_bytes(payload.len())?;
             seen.captures.entry(instance).or_insert(payload);
         }
         Ok(seen)
