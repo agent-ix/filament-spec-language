@@ -852,6 +852,7 @@ mod tests {
             decimal_digits: 64,
             scale_expansion: 64,
             text_input_bytes: 1_000_000,
+            projection_bytes: 1_000_000,
             text_scalars: 1_000_000,
             normalized_scalars: 1_000_000,
             unit_edges: 1_000_000,

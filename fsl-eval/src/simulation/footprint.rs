@@ -489,6 +489,7 @@ mod funded_location_tests {
             decimal_digits: 4096,
             scale_expansion: 4096,
             text_input_bytes: 4096,
+            projection_bytes: 4096,
             text_scalars: 4096,
             normalized_scalars: 4096,
             unit_edges: 4096,

@@ -13,13 +13,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod preparation;
+pub use preparation::admit_exact_type_copy;
+pub(crate) use preparation::caller::finish as preparation_finish;
+pub(crate) use preparation::caller::{
+    AdmissionStopped, Caller as PreparationCaller, ReaderProvision,
+};
+pub(crate) use preparation::compare_node_ids;
+use preparation::node_map::NodeMap;
+
 use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
     NodeKind, OrderedKind, RecordField, RecordSlot, Visit,
 };
 use filament_contract_model::{
-    CheckedBodyLocation, CheckedBodyLocationOrigin, CheckedNodeId, CheckedPackageV2,
-    CheckedProtocolLocation, CheckedProtocolSemanticLocation, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedBodyLocationOrigin, CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
     OperationModeKind,
 };
 use filament_exact::{
@@ -40,6 +48,9 @@ use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 use crate::introduced_binders::is_sum_identity;
 use crate::wire_form::{has_form, has_tag, split_tag_form, OperationSuffix, WireForm, WireTag};
 
+mod storage;
+pub use storage::ReaderStorageSink;
+
 /// One projected protocol slot: owned evaluator nodes, the admitted function
 /// table its calls reach, and the frame its locals and case binders use.
 /// Wire terms and producer rows stay inside fsl-package.
@@ -52,6 +63,12 @@ pub struct ReaderProtocolProjection {
     selected_function_node: Option<NodeKey>,
     frame_slots: usize,
     locals: BTreeMap<NodeKey, usize>,
+    /// Actual root-context pre-read positions retained by paid preparation.
+    /// None is an ordinary product, not an empty paid read table.
+    prepared_pre_reads: Option<Vec<usize>>,
+    /// Original Bare observation owner, acquired only by its paid preparer.
+    /// It authenticates metadata borrowing; it is not a storage identity.
+    prepared_owner: Option<std::sync::Arc<()>>,
 }
 
 impl ReaderProtocolProjection {
@@ -162,6 +179,12 @@ impl ReaderProtocolProjection {
         Ok(())
     }
 
+    /// Bind only the actual paid Bare preparer's existing native owner.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn bind_prepared_owner(&mut self, owner: std::sync::Arc<()>) {
+        self.prepared_owner = Some(owner);
+    }
+
     /// Resolve runtime representations against the closed declarations. A
     /// native-authenticated reference needs no object population environment.
     /// Whether any projected value requires a runtime type absent from the
@@ -216,6 +239,121 @@ impl ReaderProtocolProjection {
             }
             false
         })
+    }
+
+    /// Apply the original representability/declared-field closure policy while
+    /// borrowing the native types and this preparation's actual owner.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn has_unrepresented_types_with(
+        &self,
+        types: &TypeEnvironment,
+        caller: &dyn ReaderProvision,
+    ) -> Result<bool, AdmissionStopped> {
+        #[derive(Clone, Copy)]
+        enum Pending<'a> {
+            Type(&'a ValueType),
+            Declaration(&'a NodeKey),
+        }
+        #[implements("FR-226-AC-13")]
+        fn push<'a>(
+            pending: &mut Vec<Pending<'a>>,
+            value: Pending<'a>,
+            caller: &dyn ReaderProvision,
+        ) -> Result<(), AdmissionStopped> {
+            caller.work(1)?;
+            caller.storage(std::mem::size_of::<Pending<'a>>())?;
+            caller.allocation(pending.try_reserve_exact(1))?;
+            pending.push(value);
+            Ok(())
+        }
+        for node in &self.nodes {
+            caller.work(1)?;
+            let mut pending = Vec::new();
+            push(&mut pending, Pending::Type(&node.value_type), caller)?;
+            if let NodeKind::Case { declaration, .. } | NodeKind::UnionValue { declaration, .. } =
+                &node.kind
+            {
+                push(&mut pending, Pending::Declaration(declaration), caller)?;
+            }
+            let mut visited: Vec<&NodeKey> = Vec::new();
+            while let Some(value) = pending.pop() {
+                caller.work(1)?;
+                // The native predicate borrows wrappers and preserves the
+                // original sealed-union resolver. Its original error unwinds
+                // unchanged; no materialized runtime type is constructed.
+                let declaration_type;
+                let value_type = match value {
+                    Pending::Type(value_type) => value_type,
+                    Pending::Declaration(key) => {
+                        declaration_type = ValueType::Composite(caller.copy_key(key)?);
+                        &declaration_type
+                    }
+                };
+                if !types
+                    .runtime_type_is_representable_with_work(value_type, &mut || caller.work(1))?
+                {
+                    return Ok(true);
+                }
+                match value {
+                    Pending::Type(ValueType::Option(payload)) => {
+                        push(&mut pending, Pending::Type(payload), caller)?;
+                    }
+                    Pending::Type(ValueType::Collection(collection)) => {
+                        push(&mut pending, Pending::Type(collection.element()), caller)?;
+                    }
+                    Pending::Type(ValueType::Map(map)) => {
+                        push(&mut pending, Pending::Type(map.values()), caller)?;
+                    }
+                    Pending::Type(ValueType::Composite(key)) | Pending::Declaration(key) => {
+                        let mut seen = false;
+                        for previous in &visited {
+                            if caller.compare_keys(previous, key)?.is_eq() {
+                                seen = true;
+                                break;
+                            }
+                        }
+                        if seen {
+                            continue;
+                        }
+                        caller.storage(std::mem::size_of::<&NodeKey>())?;
+                        caller.allocation(visited.try_reserve_exact(1))?;
+                        visited.push(key);
+                        let Some(declaration) = types
+                            .composite_with_work(caller.copy_key(key)?, &mut || caller.work(1))?
+                        else {
+                            return Ok(true);
+                        };
+                        match declaration.shape() {
+                            filament_semantic_value::declaration::CompositeShape::Record(
+                                fields,
+                            ) => {
+                                for field in fields {
+                                    push(&mut pending, Pending::Type(field.value_type()), caller)?;
+                                }
+                            }
+                            filament_semantic_value::declaration::CompositeShape::Tuple(
+                                positions,
+                            ) => {
+                                for position in positions {
+                                    push(&mut pending, Pending::Type(position), caller)?;
+                                }
+                            }
+                            filament_semantic_value::declaration::CompositeShape::Union(
+                                members,
+                            ) => {
+                                for member in members {
+                                    for position in member.positions() {
+                                        push(&mut pending, Pending::Type(position), caller)?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// Index of the selected root node.
@@ -520,166 +658,40 @@ impl ReaderProtocolProjection {
     /// carries no row for keeps no location, and the evaluator faults rather
     /// than invent one (FR-390).
     #[implements("FR-531-AC-38", "FR-531-AC-39", "FR-940-AC-30")]
+    #[implements("FR-226-AC-13")]
     fn locate_function_bodies(&mut self, admitted: &CheckedPackageV2) -> Result<(), InternalFault> {
-        let Some(data) = admitted.checked_term_data() else {
-            return Ok(());
-        };
-        let has_rows: BTreeSet<CheckedNodeId> = data
-            .body_locations
-            .iter()
-            .map(|row| {
-                let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &row.location.origin;
-                function.clone()
-            })
-            .collect();
-        let mut body_roots = BTreeMap::new();
-        for row in &data.body_locations {
-            let CheckedBodyLocationOrigin::FunctionBody {
-                function,
-                name,
-                index,
-            } = &row.location.origin;
-            let index = usize::try_from(*index).map_err(|_| fault("body-index-fits"))?;
-            let root = Location::at(
-                Origin::Body {
-                    function: name.to_string(),
-                    index,
-                },
-                &[],
-            );
-            if body_roots
-                .insert(function.clone(), root.clone())
-                .is_some_and(|previous| previous != root)
-            {
-                return Err(fault("function-body-origin-is-consistent"));
-            }
+        match preparation::body::locate(self, admitted, None) {
+            Ok(()) => Ok(()),
+            Err(BuildError::Fault(original)) => Err(original),
+            Err(_) => unreachable!(
+                "the ordinary body-location policy has no preparation caller or unsupported form"
+            ),
         }
-        for function in &mut self.functions {
-            if let Some(root) = body_roots.get(&function.node) {
-                function.body_location = Some(root.clone());
-            }
-        }
-        let mut rows: BTreeMap<CheckedNodeId, BTreeMap<CheckedNodeId, Vec<CapturedBodyLocation>>> =
-            BTreeMap::new();
-        for projected in &self.functions {
-            let function = &projected.node;
-            if !has_rows.contains(function) {
-                continue;
-            }
-            let work_limit = body_location_allowance(admitted, function)
-                .ok_or_else(|| fault("body-location-reconstruction-size-fits"))?;
-            rows.insert(
-                function.clone(),
-                reconstructed_body_locations(admitted, function, work_limit)?,
-            );
-        }
-        let mut located = Vec::new();
-        for function in &self.functions {
-            let Some(applications) = rows.get(&function.node) else {
-                continue;
-            };
-            let mut seen: BTreeMap<&CheckedNodeId, usize> = BTreeMap::new();
-            for position in walk_following(&self.nodes, function.body, |node| node.body_walk_node) {
-                let Some(node) = self.nodes.get(position) else {
-                    continue;
-                };
-                for application in node.terms() {
-                    let visit = seen.entry(application).or_default();
-                    let row = applications
-                        .get(application)
-                        .and_then(|group| group.get(*visit));
-                    *visit += 1;
-                    if node.term.as_ref() == Some(application) {
-                        let captured =
-                            row.ok_or_else(|| fault("projected-body-term-has-captured-location"))?;
-                        let key = node
-                            .key
-                            .as_ref()
-                            .ok_or_else(|| fault("captured-body-application-has-admitted-key"))?;
-                        let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-                            key.clone(),
-                            filament_exact::Origin::new(
-                                filament_exact::Role::new(crate::checked_v2::role_spelling(
-                                    &captured.occurrence.role,
-                                )),
-                                captured.occurrence.ordinal,
-                            ),
-                        );
-                        located.push((position, captured.location.clone(), occurrence));
-                    }
-                }
-            }
-        }
-        for (position, location, occurrence) in located {
-            if let Some(node) = self.nodes.get_mut(position) {
-                node.location = Some(location);
-                node.occurrence = Some(occurrence);
-                node.captured_body = true;
-            }
-        }
-        // A `let`, conditional or `case` is no term and has no row (FSpec
-        // FR-322), so one the author wrote stays unlocated: an evaluator never
-        // invents a location. The checker locates the `let` it synthesizes
-        // for an IEEE ordering at its body's position, so that node takes its
-        // last child's location, children first.
-        for function in &self.functions {
-            if !has_rows.contains(&function.node) {
-                continue;
-            }
-            for position in walk_following(&self.nodes, function.body, |node| node.body_walk_node)
-                .into_iter()
-                .rev()
-            {
-                let Some(node) = self.nodes.get(position) else {
-                    continue;
-                };
-                if node.location.is_some()
-                    || !matches!(
-                        &node.kind,
-                        NodeKind::Let { name, .. } if crate::introduced_binders::is_ieee_operand(name)
-                    )
-                {
-                    continue;
-                }
-                let inherited = node
-                    .children
-                    .last()
-                    .and_then(|child| self.nodes.get(*child))
-                    .and_then(|child| child.location.clone());
-                if let Some(node) = self.nodes.get_mut(position) {
-                    node.location = inherited;
-                }
-            }
-        }
-        Ok(())
     }
 
+    #[implements("FR-226-AC-13")]
+    fn locate_function_bodies_using(
+        &mut self,
+        admitted: &CheckedPackageV2,
+        caller: Option<&dyn preparation::caller::ReaderProvision>,
+    ) -> Result<(), BuildError> {
+        preparation::body::locate(self, admitted, caller)
+    }
+
+    #[implements("FR-226-AC-13")]
     fn locate_from(&mut self, root: usize, owner: Origin) {
-        let mut pending = vec![(root, Location::root(owner))];
-        while let Some((index, location)) = pending.pop() {
-            let Some(node) = self.nodes.get_mut(index) else {
-                continue;
-            };
-            if node.location.is_some() {
-                continue;
-            }
-            let children = node.children.clone();
-            let coerced = matches!(node.kind, NodeKind::Coerce(..));
-            node.location = Some(location.clone());
-            if coerced {
-                // The checker locates an implicit coercion at its operand's
-                // position, so the operand shares the coercion's location.
-                pending.extend(children.into_iter().map(|child| (child, location.clone())));
-                continue;
-            }
-            pending.extend(
-                children
-                    .into_iter()
-                    .enumerate()
-                    .rev()
-                    .map(|(position, child)| (child, location.child(position))),
-            );
-        }
+        preparation::locate_existing(self, root, owner);
+    }
+
+    /// Original root-context locations, with caller admission before each
+    /// worklist slot, owner-text copy and actual native parent-chain link.
+    #[implements("FR-226-AC-13")]
+    fn locate_under_with(
+        &mut self,
+        owner: Origin,
+        caller: &mut dyn filament_exact::IntegerDecimalBudget,
+    ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        preparation::locate_with(self, self.root, owner, caller)
     }
 
     /// The location of every node of the root context a `pre(..)` reads
@@ -705,9 +717,84 @@ impl ReaderProtocolProjection {
         found
     }
 
+    /// Borrow the actual pre-read locations retained by paid preparation.
+    /// None distinguishes an ordinary projection from a paid empty table;
+    /// callers must not turn None into a cold reconstruction implicitly.
+    #[implements("FR-226-AC-13")]
+    pub fn prepared_pre_read_locations(&self) -> Option<impl Iterator<Item = &Location>> {
+        Some(self.prepared_pre_reads.as_ref()?.iter().map(|&index| {
+            self.nodes[index]
+                .location
+                .as_ref()
+                .expect("paid pre-read positions retain their actual locations")
+        }))
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn prepare_pre_reads(&mut self, caller: &dyn ReaderProvision) -> Result<(), BuildError> {
+        #[implements("FR-226-AC-13")]
+        fn push<T>(
+            values: &mut Vec<T>,
+            value: T,
+            caller: &dyn ReaderProvision,
+        ) -> Result<(), BuildError> {
+            caller.work(1).map_err(|_| BuildError::Preparation)?;
+            caller
+                .storage(std::mem::size_of::<T>())
+                .map_err(|_| BuildError::Preparation)?;
+            caller
+                .allocation(values.try_reserve_exact(1))
+                .map_err(|_| BuildError::Preparation)?;
+            values.push(value);
+            Ok(())
+        }
+        let mut found = Vec::new();
+        let mut pending = Vec::new();
+        let mut seen = Vec::new();
+        push(&mut pending, (self.root, false), caller)?;
+        while let Some((index, under_pre)) = pending.pop() {
+            caller.work(1).map_err(|_| BuildError::Preparation)?;
+            let mut duplicate = false;
+            for &held in &seen {
+                caller.work(1).map_err(|_| BuildError::Preparation)?;
+                if held == (index, under_pre) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if duplicate {
+                continue;
+            }
+            push(&mut seen, (index, under_pre), caller)?;
+            let Some(node) = self.nodes.get(index) else {
+                continue;
+            };
+            if under_pre && node.location.is_some() {
+                push(&mut found, index, caller)?;
+            }
+            let below = under_pre || matches!(node.kind, NodeKind::Pre(_));
+            for &child in &node.children {
+                push(&mut pending, (child, below), caller)?;
+            }
+        }
+        self.prepared_pre_reads = Some(found);
+        Ok(())
+    }
+
     /// The local slot a supplied binder is read through.
+    #[implements("FR-226-AC-13")]
     pub fn local_slot(&self, binder: &NodeKey) -> Option<usize> {
         self.locals.get(binder).copied()
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn local_slot_with(
+        &self,
+        binder: &NodeKey,
+        caller: &dyn ReaderProvision,
+    ) -> Result<Option<usize>, AdmissionStopped> {
+        caller.admit_key_index(binder, self.locals.len())?;
+        Ok(self.locals.get(binder).copied())
     }
 
     /// Whether any projected expression reads a local parameter slot.
@@ -1056,6 +1143,59 @@ pub(crate) enum PackageRefusal {
     Exhausted(crate::NativeJoinFailure),
 }
 
+/// The original application visit multiset. Paid storage uses the native
+/// charged ID order instead of invoking raw-ID Ord in a tree.
+pub(crate) enum ReaderVisitCounts {
+    Existing(BTreeMap<CheckedNodeId, usize>),
+    Caller(Vec<(CheckedNodeId, usize)>),
+}
+impl ReaderVisitCounts {
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&CheckedNodeId, usize)> {
+        let (existing, caller) = match self {
+            Self::Existing(values) => (Some(values.iter()), None),
+            Self::Caller(values) => (None, Some(values.iter())),
+        };
+        existing
+            .into_iter()
+            .flatten()
+            .chain(caller.into_iter().flatten().map(|(id, count)| (id, count)))
+            .map(|(id, count)| (id, *count))
+    }
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Self::Existing(values) => values.is_empty(),
+            Self::Caller(values) => values.is_empty(),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn same(
+        &self,
+        other: &Self,
+        caller: Option<&dyn ReaderProvision>,
+    ) -> Result<bool, AdmissionStopped> {
+        let mut left = self.iter();
+        let mut right = other.iter();
+        loop {
+            match (left.next(), right.next()) {
+                (None, None) => return Ok(true),
+                (Some((left, a)), Some((right, b))) => {
+                    if let Some(caller) = caller {
+                        caller.work(1)?;
+                        if a != b || !caller.compare_ids(left, right)?.is_eq() {
+                            return Ok(false);
+                        }
+                    } else if a != b || left != right {
+                        return Ok(false);
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+    }
+}
+
 /// One slot to project: its root, origin name and binders in local-slot order.
 pub(crate) struct SlotRequest {
     pub(crate) root: NodeKey,
@@ -1138,6 +1278,7 @@ fn source_index<'wire>(
     .map_err(PackageRefusal::Fault)
 }
 
+#[implements("FR-226-AC-13")]
 fn project_index(
     index: &WireIndex<'_>,
     admitted: &CheckedPackageV2,
@@ -1169,6 +1310,9 @@ fn project_index(
                     "source-route-equality-has-producer-rows",
                 )));
             }
+            Err(BuildError::Preparation) => {
+                unreachable!("the ordinary source projection has no diagnostic caller")
+            }
             Err(BuildError::Suspended) => {
                 return Err(PackageRefusal::Fault(self::fault(
                     "reader-projection-resolves-its-suspensions",
@@ -1185,7 +1329,7 @@ fn project_index(
 
 /// Whether `identity` names one of the equality operations whose decision
 /// the equality rows carry.
-#[implements("FR-940-AC-70", "FSpec-FR-322-AC-481")]
+#[implements("FR-940-AC-70")]
 fn is_equality_identity(identity: &str) -> bool {
     matches!(
         identity,
@@ -1213,8 +1357,6 @@ fn is_equality_identity(identity: &str) -> bool {
             | "filament.op.quantity.ne"
             | "filament.op.reference.eq"
             | "filament.op.reference.ne"
-            | "filament.op.step_identity.eq"
-            | "filament.op.step_identity.ne"
             | "filament.op.clock_reference.eq"
             | "filament.op.clock_reference.ne"
             | "filament.op.structural.eq"
@@ -1238,7 +1380,10 @@ fn first_refusal(
     }
 }
 
+#[derive(Debug)]
 enum BuildError {
+    /// Private unwind; the paid entry owns the unchanged first error.
+    Preparation,
     Unsupported {
         reason: UnsupportedReason,
         node: CheckedNodeId,
@@ -1256,15 +1401,6 @@ enum BuildError {
 impl From<InternalFault> for BuildError {
     fn from(fault: InternalFault) -> Self {
         Self::Fault(fault)
-    }
-}
-
-fn unsupported_operation(node: &CheckedNodeId, operation: impl Into<String>) -> BuildError {
-    BuildError::Unsupported {
-        reason: UnsupportedReason::MissingOperationProjection {
-            operation: operation.into(),
-        },
-        node: node.clone(),
     }
 }
 
@@ -1336,7 +1472,7 @@ pub(crate) fn admit_equality_decisions(
     Ok(decisions)
 }
 
-struct WireIndex<'wire> {
+pub(crate) struct WireIndex<'wire> {
     dependencies: Vec<WireIndex<'wire>>,
     populations: Option<&'wire crate::bare::BarePackage<'wire>>,
     equality: std::borrow::Cow<'wire, EqualityDecisions>,
@@ -1372,6 +1508,7 @@ pub(crate) enum ProjectionSource<'wire> {
 }
 
 impl<'wire> WireIndex<'wire> {
+    #[implements("FR-226-AC-13")]
     fn new(
         equality: std::borrow::Cow<'wire, EqualityDecisions>,
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
@@ -1380,13 +1517,68 @@ impl<'wire> WireIndex<'wire> {
     ) -> Result<Self, InternalFault> {
         let graph = crate::checked_v2::wire_graph(admitted)
             .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))?;
+        Self::from_graph(equality, identities, admitted, projections, graph, None)
+            .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))
+    }
+
+    // WIP: the native raw-ID maps need the original ordered-rank binding.
+    // No external bound or default NativeJoinBudget qualifies those lookups.
+    #[implements("FR-226-AC-13")]
+    fn new_with(
+        equality: std::borrow::Cow<'wire, EqualityDecisions>,
+        identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
+        admitted: &'wire CheckedPackageV2,
+        projections: std::borrow::Cow<'wire, ExactProjections>,
+        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ) -> Result<Self, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        let graph = crate::checked_v2::wire_graph_with(admitted, budget)?;
+        Self::from_graph(
+            equality,
+            identities,
+            admitted,
+            projections,
+            graph,
+            Some(budget),
+        )
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn from_graph(
+        equality: std::borrow::Cow<'wire, EqualityDecisions>,
+        identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
+        admitted: &'wire CheckedPackageV2,
+        projections: std::borrow::Cow<'wire, ExactProjections>,
+        graph: WireGraph,
+        mut budget: Option<&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget>,
+    ) -> Result<Self, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        use fsl_semantics::check::wire_id::{
+            admit_node_key_comparisons_with, WireGraphPreparationError,
+        };
         let mut nodes = BTreeMap::new();
         let mut ids = std::collections::HashMap::new();
         for node in &admitted.resolved_graph().nodes {
-            nodes.insert(&node.node_id, node);
-            let key = graph
-                .key(&node.node_id)
-                .map_err(|_| fault("reader-protocol-graph-has-structural-keys"))?;
+            if let Some(budget) = budget.as_mut() {
+                budget
+                    .work(1)
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                // The paid reader borrows this original node from admitted.
+                // No duplicate raw-ID index or pointer-based identity lookup.
+            } else {
+                nodes.insert(&node.node_id, node);
+            }
+            let key = match budget.as_mut() {
+                Some(budget) => graph.try_key_with(&node.node_id, &mut **budget)?,
+                None => graph.key(&node.node_id)?,
+            };
+            if let Some(budget) = budget.as_mut() {
+                admit_node_key_comparisons_with(&key, ids.len(), &mut **budget)?;
+                // Move the already paid key; only this new index entry and
+                // its borrowed raw-ID reference are additional retained data.
+                budget
+                    .reserve(256 + 8)
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                ids.try_reserve(1)?;
+            }
             ids.insert(key, &node.node_id);
         }
         Ok(Self {
@@ -1426,48 +1618,57 @@ impl<'wire> WireIndex<'wire> {
     /// The admitted equality decision of application `id`: from the
     /// emission's producer rows on the source route, from the handoff's
     /// equality file on the bytes route (FR-531 "The equality file").
-    fn equality_decision(
+    #[implements("FR-226-AC-13")]
+    fn equality_decision_ref_using(
         &self,
-        admitted: &CheckedPackageV2,
         id: &CheckedNodeId,
-    ) -> Result<filament_semantic_value::declaration::AdmittedEqualityDecision, BuildError> {
-        let _ = admitted;
-        self.equality
-            .get(id)
-            .cloned()
-            .unwrap_or(Err(EqualityWitnessRefusal::Unknown))
-            .map_err(BuildError::Equality)
+        caller: Option<&dyn ReaderProvision>,
+    ) -> Result<&filament_semantic_value::declaration::AdmittedEqualityDecision, BuildError> {
+        let decision = match caller {
+            None => self.equality.get(id),
+            Some(caller) => {
+                let mut selected = None;
+                for (candidate, decision) in self.equality.iter() {
+                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    if caller
+                        .compare_ids(candidate, id)
+                        .map_err(|_| BuildError::Preparation)?
+                        .is_eq()
+                    {
+                        selected = Some(decision);
+                        break;
+                    }
+                }
+                selected
+            }
+        };
+        match decision {
+            Some(Ok(decision)) => Ok(decision),
+            Some(Err(original)) => Err(BuildError::Equality(*original)),
+            None => Err(BuildError::Equality(EqualityWitnessRefusal::Unknown)),
+        }
     }
 
     /// The equality-witness refusal of
     /// the equality applications reachable from `root`, whatever the walk
     /// reached first (FR-390-AC-67: `Package` before `Node`).
+    #[implements("FR-226-AC-13")]
     fn equality_refusal(&self, root: &CheckedNodeId) -> Option<EqualityWitnessRefusal> {
-        let mut seen = BTreeSet::new();
-        let mut pending = vec![root.clone()];
-        let mut first: Option<EqualityWitnessRefusal> = None;
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let Some(node) = self.node(&id) else { continue };
-            pending.extend(node.body.reference_targets().into_iter().cloned());
-            let is_equality = matches!(
-                &node.body,
-                CheckedTerm::Application { operation, .. }
-                    if operation.identity().is_some_and(is_equality_identity)
-            );
-            if !is_equality {
-                continue;
-            }
-            if let Err(BuildError::Equality(refusal)) = self.equality_decision(self.admitted, &id) {
-                // One supply gives one reason: Missing (no rows) and Foreign
-                // (another package's rows) hold for every application, and a
-                // present supply can only fail as Unknown.
-                first.get_or_insert(refusal);
-            }
-        }
-        first
+        preparation::equality::refusal_existing(self, root)
+    }
+
+    /// The same whole-walk equality precedence, funding native reference
+    /// traversal, identity comparisons and inspection lists before growth.
+    #[implements("FR-226-AC-13")]
+    fn equality_refusal_with(
+        &self,
+        root: &CheckedNodeId,
+        caller: &mut dyn filament_exact::IntegerDecimalBudget,
+    ) -> Result<
+        Option<EqualityWitnessRefusal>,
+        fsl_semantics::check::wire_id::WireGraphPreparationError,
+    > {
+        preparation::equality::refusal_with(self, root, caller)
     }
 
     /// The type a print walk gives node `id` when its exact type is not
@@ -1511,6 +1712,7 @@ impl<'wire> WireIndex<'wire> {
             || self.admitted.model_object_fields(&node.node_id).is_ok()
     }
 
+    #[implements("FR-226-AC-13")]
     fn types(&self) -> TypeReader<'_> {
         TypeReader {
             admitted: self.admitted,
@@ -1519,6 +1721,7 @@ impl<'wire> WireIndex<'wire> {
             graph: &self.graph,
             projections: &self.projections,
             source_object_ids: self.source_object_ids,
+            preparation: None,
         }
     }
 
@@ -1528,6 +1731,20 @@ impl<'wire> WireIndex<'wire> {
             .map_err(|_| fault("reader-node-has-structural-key"))
     }
 
+    #[implements("FR-226-AC-13")]
+    fn id_using(
+        &self,
+        key: &NodeKey,
+        caller: Option<&dyn ReaderProvision>,
+    ) -> Result<Option<&'wire CheckedNodeId>, BuildError> {
+        if let Some(caller) = caller {
+            caller
+                .admit_key_index(key, self.ids.len())
+                .map_err(|_| BuildError::Preparation)?;
+        }
+        Ok(self.ids.get(key).copied())
+    }
+    #[implements("FR-226-AC-13")]
     fn project_slot(&self, request: &SlotRequest) -> Result<ReaderProtocolProjection, BuildError> {
         self.project_slot_operand(request, None)
     }
@@ -1538,19 +1755,54 @@ impl<'wire> WireIndex<'wire> {
         request: &SlotRequest,
         inline: Option<&CheckedTerm>,
     ) -> Result<ReaderProtocolProjection, BuildError> {
-        let root = *self
-            .ids
-            .get(&request.root)
+        self.project_slot_operand_using(request, inline, None)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn project_slot_using(
+        &self,
+        request: &SlotRequest,
+        preparation: Option<&dyn preparation::caller::ReaderProvision>,
+    ) -> Result<ReaderProtocolProjection, BuildError> {
+        self.project_slot_operand_using(request, None, preparation)
+    }
+
+    #[implements("FR-226-AC-13", "FR-531-AC-76")]
+    fn project_slot_operand_using(
+        &self,
+        request: &SlotRequest,
+        inline: Option<&CheckedTerm>,
+        preparation: Option<&dyn preparation::caller::ReaderProvision>,
+    ) -> Result<ReaderProtocolProjection, BuildError> {
+        let root = self
+            .id_using(&request.root, preparation)?
             .ok_or_else(|| fault("reader-selected-protocol-node-is-retained"))?;
-        let mut locals = BTreeMap::new();
+        let mut locals = NodeMap::new(preparation);
         let mut local_keys = BTreeMap::new();
         for (slot, binder) in request.binders.iter().enumerate() {
-            let id = *self
-                .ids
-                .get(binder)
+            let id = self
+                .id_using(binder, preparation)?
                 .ok_or_else(|| fault("reader-protocol-binder-is-retained"))?;
-            locals.insert(id.clone(), slot);
-            local_keys.insert(binder.clone(), slot);
+            let id = match preparation {
+                Some(caller) => caller.copy_id(id).map_err(|_| BuildError::Preparation)?,
+                None => id.clone(),
+            };
+            locals
+                .insert(0, id, slot, preparation)
+                .map_err(|_| BuildError::Preparation)?;
+            let key = match preparation {
+                Some(caller) => {
+                    caller
+                        .admit_key_index(binder, local_keys.len())
+                        .map_err(|_| BuildError::Preparation)?;
+                    caller.storage(256).map_err(|_| BuildError::Preparation)?;
+                    caller
+                        .copy_key(binder)
+                        .map_err(|_| BuildError::Preparation)?
+                }
+                None => binder.clone(),
+            };
+            local_keys.insert(key, slot);
         }
         let mut builder = ReaderBuilder {
             root_index: self,
@@ -1558,21 +1810,31 @@ impl<'wire> WireIndex<'wire> {
             index: self,
             nodes: Vec::new(),
             functions: Vec::new(),
-            function_indexes: BTreeMap::new(),
-            binders: BTreeMap::new(),
+            function_indexes: NodeMap::new(preparation),
+            binders: NodeMap::new(preparation),
             root_slots: request.binders.len(),
             level_offset: request.level_offset,
             active: None,
             suspended: Vec::new(),
             ordinal: 0,
+            preparation,
         };
         let root_index = if let Some(inline) = inline {
             builder.project_inline_literal(root, inline)?
         } else {
             builder.read_functions(root)?;
+            let id = match preparation {
+                Some(caller) => caller.copy_id(root).map_err(|_| BuildError::Preparation)?,
+                None => root.clone(),
+            };
+            if let Some(caller) = preparation {
+                caller
+                    .storage(256 + 8)
+                    .map_err(|_| BuildError::Preparation)?;
+            }
             builder.project_tree(NodeRequest {
                 owner: 0,
-                id: root.clone(),
+                id,
                 context: Context::Root,
                 locals: std::rc::Rc::new(locals),
             })?
@@ -1586,17 +1848,29 @@ impl<'wire> WireIndex<'wire> {
             selected_function_node: None,
             frame_slots: builder.root_slots,
             locals: local_keys,
+            prepared_pre_reads: None,
+            prepared_owner: None,
         };
-        projection.locate_function_bodies(self.admitted)?;
+        projection.locate_function_bodies_using(self.admitted, preparation)?;
         for dependency in &self.dependencies {
-            projection.locate_function_bodies(dependency.admitted)?;
+            projection.locate_function_bodies_using(dependency.admitted, preparation)?;
         }
         Ok(projection)
     }
 
+    #[implements("FR-226-AC-13")]
     fn project_function(
         &self,
         root: &CheckedNodeId,
+    ) -> Result<ReaderProtocolProjection, BuildError> {
+        self.project_function_using(root, None)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn project_function_using(
+        &self,
+        root: &CheckedNodeId,
+        preparation: Option<&dyn preparation::caller::ReaderProvision>,
     ) -> Result<ReaderProtocolProjection, BuildError> {
         let selected_function_node = Some(self.key(root).map_err(BuildError::Fault)?);
         let mut builder = ReaderBuilder {
@@ -1605,18 +1879,20 @@ impl<'wire> WireIndex<'wire> {
             index: self,
             nodes: Vec::new(),
             functions: Vec::new(),
-            function_indexes: BTreeMap::new(),
-            binders: BTreeMap::new(),
+            function_indexes: NodeMap::new(preparation),
+            binders: NodeMap::new(preparation),
             root_slots: 0,
             level_offset: 0,
             active: None,
             suspended: Vec::new(),
             ordinal: 0,
+            preparation,
         };
         builder.read_functions(root)?;
         let selected = *builder
             .function_indexes
-            .get(&(0, root.clone()))
+            .get(0, root, preparation)
+            .map_err(|_| BuildError::Preparation)?
             .ok_or_else(|| fault("reader-selected-function-is-in-function-table"))?;
         let function = builder
             .functions
@@ -1633,141 +1909,19 @@ impl<'wire> WireIndex<'wire> {
             selected_function_node,
             frame_slots,
             locals: BTreeMap::new(),
+            prepared_pre_reads: None,
+            prepared_owner: None,
         };
-        projection.locate_function_bodies(self.admitted)?;
+        projection.locate_function_bodies_using(self.admitted, preparation)?;
         for dependency in &self.dependencies {
-            projection.locate_function_bodies(dependency.admitted)?;
+            projection.locate_function_bodies_using(dependency.admitted, preparation)?;
         }
         Ok(projection)
     }
 }
 
-/// One application's rows of one origin, each with its index among all rows.
-type ApplicationRows<'wire> = Vec<(usize, &'wire CheckedProtocolSemanticLocation)>;
-
-/// The admitted `protocol_locations` rows by origin name and application,
-/// each application's rows in ascending (occurrence, `term_ordinal`) order.
-struct OriginRows<'wire> {
-    rows: BTreeMap<&'wire str, BTreeMap<&'wire CheckedNodeId, ApplicationRows<'wire>>>,
-}
-
+use preparation::protocol_rows::OriginRows;
 const ROWS_POINTER: &str = "/checked_term_data/protocol_locations";
-
-impl<'wire> OriginRows<'wire> {
-    fn new(admitted: &'wire CheckedPackageV2) -> Self {
-        let mut rows: BTreeMap<_, BTreeMap<_, Vec<_>>> = BTreeMap::new();
-        let all = admitted
-            .checked_term_data()
-            .map_or(&[][..], |data| data.protocol_locations.as_slice());
-        for (position, row) in all.iter().enumerate() {
-            let filament_contract_model::CheckedProtocolLocationOrigin::TypeDeclaration { name } =
-                &row.location.origin
-            else {
-                // A protocol-attempt origin names no slot.
-                continue;
-            };
-            rows.entry(name.as_ref())
-                .or_default()
-                .entry(&row.application)
-                .or_default()
-                .push((position, row));
-        }
-        for applications in rows.values_mut() {
-            for group in applications.values_mut() {
-                group.sort_by(|(_, left), (_, right)| {
-                    (&left.occurrence.ordinal, left.term_ordinal)
-                        .cmp(&(&right.occurrence.ordinal, right.term_ordinal))
-                });
-            }
-        }
-        Self { rows }
-    }
-
-    /// Pair visit `k` of each application in the slot's walk with the
-    /// application's row `k` of the slot's origin, and refuse a visit
-    /// without a row or a row without a visit (FR-390-AC-33..38, AC-57).
-    fn pair(
-        &self,
-        projection: &mut ReaderProtocolProjection,
-        origin: &str,
-        package: &str,
-        index: &WireIndex<'_>,
-    ) -> Result<Option<UnsupportedView>, PackageRefusal> {
-        let order = walk(&projection.nodes, projection.root);
-        let empty = BTreeMap::new();
-        let applications = self.rows.get(origin).unwrap_or(&empty);
-        let mut visits: BTreeMap<CheckedNodeId, usize> = BTreeMap::new();
-        for &position in &order {
-            for application in projection.nodes[position].terms() {
-                *visits.entry(application.clone()).or_default() += 1;
-            }
-        }
-        let missing = |application: &CheckedNodeId, at: usize, rows: usize, visits: usize| {
-            let pointer = applications
-                .get(application)
-                .and_then(|group| group.first())
-                .map_or_else(
-                    || ROWS_POINTER.to_owned(),
-                    |(row, _)| format!("{ROWS_POINTER}/{row}/location/origin"),
-                );
-            match index.key(application) {
-                Ok(key) => Ok(UnsupportedView {
-                    package: package.to_owned(),
-                    locus: ViewLocus::node(key.clone()),
-                    reason: UnsupportedReason::MissingLocationProjection(Box::new(
-                        MissingLocation {
-                            origin: origin.to_owned(),
-                            application: key,
-                            index: at,
-                            rows,
-                            visits,
-                            defect: ("invalid_package", "invalid-value"),
-                            pointer,
-                        },
-                    )),
-                }),
-                Err(fault) => Err(PackageRefusal::Fault(fault)),
-            }
-        };
-        let mut refusal = None;
-        let mut seen: BTreeMap<CheckedNodeId, usize> = BTreeMap::new();
-        for &position in &order {
-            let terms: Vec<CheckedNodeId> = projection.nodes[position].terms().cloned().collect();
-            for application in terms {
-                let visit = seen.entry(application.clone()).or_default();
-                let group = applications
-                    .get(&application)
-                    .map_or(&[][..], Vec::as_slice);
-                let total = visits.get(&application).copied().unwrap_or_default();
-                let Some((_, row)) = group.get(*visit) else {
-                    refusal = first_refusal(
-                        refusal,
-                        Some(missing(&application, *visit, group.len(), total)?),
-                    );
-                    continue;
-                };
-                let location = location(&row.location)
-                    .ok_or_else(|| PackageRefusal::Fault(fault("reader-location-ordinal-fits")))?;
-                *visit += 1;
-                // The node's own term is its last; an absorbed conversion's
-                // row is paired and consumed before it.
-                if projection.nodes[position].term.as_ref() == Some(&application) {
-                    projection.nodes[position].location = Some(location);
-                }
-            }
-        }
-        for (application, group) in applications {
-            let total = visits.get(*application).copied().unwrap_or_default();
-            if group.len() > total {
-                refusal = first_refusal(
-                    refusal,
-                    Some(missing(application, total, group.len(), total)?),
-                );
-            }
-        }
-        Ok(refusal)
-    }
-}
 
 /// Why the walk of a bytes-route slot produced no visits.
 pub(crate) enum WalkFailure {
@@ -1872,6 +2026,276 @@ impl<'wire> BareWalker<'wire> {
         Ok(Self { index })
     }
 
+    /// Borrow the original admitted package products while constructing the
+    /// same reader graph under this caller. Dependencies retain their native
+    /// order. This owns no world, cache, invocation meter or new allowance.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn new_with(
+        admitted: &'wire CheckedPackageV2,
+        identities: &'wire filament_contract_model::SelectedExactIdentities,
+        equality: &'wire EqualityDecisions,
+        projections: &'wire ExactProjections,
+        dependencies: &'wire [crate::BarePackage<'wire>],
+        budget: &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ) -> Result<Self, crate::bare_slot::BareProtocolPreparationError> {
+        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+        let mut index = WireIndex::new_with(
+            std::borrow::Cow::Borrowed(equality),
+            std::borrow::Cow::Borrowed(identities),
+            admitted,
+            std::borrow::Cow::Borrowed(projections),
+            budget,
+        )?;
+        for dependency in dependencies {
+            budget.work(1).map_err(|_| Error::Denied)?;
+            let identities = dependency.identities().ok_or_else(|| {
+                crate::bare_slot::BareProtocolPreparationError::Selection(
+                    crate::bare_slot::BareSelectionFailure::Slot(
+                        crate::protocol_selection::SlotSelectionFailure::Fault(fault(
+                            "dependency-identity-witness-is-admitted",
+                        )),
+                    ),
+                )
+            })?;
+            let dependency = WireIndex::new_with(
+                std::borrow::Cow::Borrowed(dependency.equality_decisions()),
+                std::borrow::Cow::Borrowed(identities),
+                dependency.package(),
+                std::borrow::Cow::Borrowed(dependency.exact_type_projections()),
+                budget,
+            )?;
+            budget
+                .reserve(std::mem::size_of::<WireIndex<'wire>>())
+                .map_err(|_| Error::Denied)?;
+            index
+                .dependencies
+                .try_reserve_exact(1)
+                .map_err(Error::Allocation)?;
+            index.dependencies.push(dependency);
+        }
+        Ok(Self { index })
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn graph(&self) -> &WireGraph {
+        &self.index.graph
+    }
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn types_with<'a>(&'a self, caller: &'a dyn ReaderProvision) -> TypeReader<'a> {
+        let mut types = self.index.types();
+        types.preparation = Some(caller);
+        types
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn request_with(
+        &self,
+        root: &NodeKey,
+        origin: &str,
+        binders: &[NodeKey],
+        level_offset: usize,
+        caller: &dyn ReaderProvision,
+    ) -> Result<SlotRequest, BuildError> {
+        let root = caller.copy_key(root).map_err(|_| BuildError::Preparation)?;
+        let origin = caller.text(origin).map_err(|_| BuildError::Preparation)?;
+        let mut owned = Vec::new();
+        for key in binders {
+            let key = caller.copy_key(key).map_err(|_| BuildError::Preparation)?;
+            caller.work(1).map_err(|_| BuildError::Preparation)?;
+            caller
+                .storage(std::mem::size_of::<NodeKey>())
+                .map_err(|_| BuildError::Preparation)?;
+            caller
+                .allocation(owned.try_reserve_exact(1))
+                .map_err(|_| BuildError::Preparation)?;
+            owned.push(key);
+        }
+        Ok(SlotRequest {
+            root,
+            origin,
+            binders: owned,
+            level_offset,
+        })
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn slot_with(
+        &self,
+        request: &SlotRequest,
+        caller: &dyn ReaderProvision,
+    ) -> Result<ReaderProtocolProjection, BuildError> {
+        let result = self.index.project_slot_using(request, Some(caller));
+        // The caller's first original cause always precedes a later semantic
+        // fallback. A native invariant retains its original precedence too.
+        caller.check().map_err(|_| BuildError::Preparation)?;
+        match result {
+            Ok(projection) => Ok(projection),
+            Err(BuildError::Fault(original)) => Err(BuildError::Fault(original)),
+            Err(original) => {
+                let root = self
+                    .index
+                    .id_using(&request.root, Some(caller))?
+                    .ok_or_else(|| fault("reader-selected-protocol-node-is-retained"))?;
+                if let Some(refusal) = caller
+                    .equality_refusal(&self.index, root)
+                    .map_err(|_| BuildError::Preparation)?
+                {
+                    return Err(BuildError::Equality(refusal));
+                }
+                Err(original)
+            }
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn preparation_failure(
+        &self,
+        original: BuildError,
+        caller: &dyn ReaderProvision,
+    ) -> crate::BareProtocolPreparationError {
+        use crate::{BareProtocolPreparationError as Error, BareSelectionFailure as Selection};
+        if let Some(original) = caller.take_failure() {
+            return original;
+        }
+        match original {
+            BuildError::Equality(original) => Error::Selection(Selection::Equality(original)),
+            BuildError::Fault(original) => {
+                Error::Selection(crate::SlotSelectionFailure::Fault(original).into())
+            }
+            BuildError::Unsupported { reason, node } => {
+                let retained = (|| {
+                    caller.storage(256)?;
+                    let package = caller.text(self.index.admitted.name())?;
+                    let key = caller.key(&self.index.graph, &node)?;
+                    Ok::<_, AdmissionStopped>(UnsupportedView {
+                        package,
+                        locus: ViewLocus::node(key),
+                        reason,
+                    })
+                })();
+                match retained {
+                    Ok(view) => Error::Selection(Selection::Unsupported(Box::new(view))),
+                    Err(_) => caller.stopped(),
+                }
+            }
+            BuildError::Preparation => caller.stopped(),
+            BuildError::Suspended => Error::Selection(
+                crate::SlotSelectionFailure::Fault(fault(
+                    "reader-projection-resolves-its-suspensions",
+                ))
+                .into(),
+            ),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn project_term_with(
+        &self,
+        root: &NodeKey,
+        binders: &[NodeKey],
+        level_offset: usize,
+        owner: Origin,
+        caller: &dyn ReaderProvision,
+    ) -> Result<ReaderProtocolProjection, crate::BareProtocolPreparationError> {
+        let result = (|| {
+            let request = self.request_with(root, "", binders, level_offset, caller)?;
+            let mut projection = self.slot_with(&request, caller)?;
+            let root = projection.root;
+            preparation::locate_with_provision(&mut projection, root, owner, caller)?;
+            projection.prepare_pre_reads(caller)?;
+            Ok::<_, BuildError>(projection)
+        })();
+        let result = result.map_err(|original| self.preparation_failure(original, caller));
+        preparation::caller::finish(caller, result)
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn visits_with(
+        &self,
+        root: &NodeKey,
+        binders: &[NodeKey],
+        caller: &dyn ReaderProvision,
+    ) -> Result<ReaderVisitCounts, crate::BareProtocolPreparationError> {
+        let result = (|| {
+            let request = self.request_with(root, "", binders, 0, caller)?;
+            let projection = self.slot_with(&request, caller)?;
+            Self::counts_using(&projection, Some(caller))
+        })();
+        let result = result.map_err(|original| self.preparation_failure(original, caller));
+        preparation::caller::finish(caller, result)
+    }
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn origin_rows_with(
+        &self,
+        caller: &dyn ReaderProvision,
+    ) -> Result<Vec<(&'wire str, ReaderVisitCounts)>, crate::BareProtocolPreparationError> {
+        let result = (|| {
+            let rows = OriginRows::new_using(self.index.admitted, Some(caller))?;
+            let mut counts = Vec::new();
+            for (origin, applications) in rows.into_groups() {
+                let mut visits = Vec::new();
+                for ((_, application), rows) in applications.into_entries() {
+                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    caller
+                        .storage(std::mem::size_of::<(CheckedNodeId, usize)>())
+                        .map_err(|_| BuildError::Preparation)?;
+                    caller
+                        .allocation(visits.try_reserve_exact(1))
+                        .map_err(|_| BuildError::Preparation)?;
+                    visits.push((application, rows.len()));
+                }
+                caller.work(1).map_err(|_| BuildError::Preparation)?;
+                caller
+                    .storage(std::mem::size_of::<(&str, ReaderVisitCounts)>())
+                    .map_err(|_| BuildError::Preparation)?;
+                caller
+                    .allocation(counts.try_reserve_exact(1))
+                    .map_err(|_| BuildError::Preparation)?;
+                counts.push((origin, ReaderVisitCounts::Caller(visits)));
+            }
+            Ok::<_, BuildError>(counts)
+        })();
+        let result = result.map_err(|original| self.preparation_failure(original, caller));
+        preparation::caller::finish(caller, result)
+    }
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn project_with(
+        &self,
+        root: &NodeKey,
+        origin: Option<&str>,
+        binders: &[NodeKey],
+        caller: &dyn ReaderProvision,
+    ) -> Result<ReaderProtocolProjection, crate::BareProtocolPreparationError> {
+        let built = (|| {
+            let request =
+                self.request_with(root, origin.unwrap_or_default(), binders, 0, caller)?;
+            let mut projection = self.slot_with(&request, caller)?;
+            let rows = OriginRows::new_using(self.index.admitted, Some(caller))?;
+            let refusal = rows.pair_using(
+                &mut projection,
+                &request.origin,
+                self.index.admitted.name(),
+                &self.index,
+                Some(caller),
+            )?;
+            if refusal.is_none() {
+                projection.prepare_pre_reads(caller)?;
+            }
+            Ok::<_, BuildError>((projection, refusal))
+        })();
+        let result = match built {
+            Err(original) => Err(self.preparation_failure(original, caller)),
+            Ok((_, Some(view))) => match caller.storage(256) {
+                Ok(()) => Err(crate::BareProtocolPreparationError::Selection(
+                    crate::BareSelectionFailure::Unsupported(Box::new(view)),
+                )),
+                Err(_) => Err(caller.stopped()),
+            },
+            Ok((projection, None)) => Ok(projection),
+        };
+        preparation::caller::finish(caller, result)
+    }
+
     /// The pure function `function` selects, when the package holds it.
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
@@ -1902,6 +2326,7 @@ impl<'wire> BareWalker<'wire> {
     /// Read the checked result type of a selected pure function without
     /// projecting its body. This lets callers reject an unrepresentable
     /// result before a body operation can produce an earlier refusal.
+    #[implements("FR-226-AC-13")]
     pub(crate) fn function_result_type(
         &self,
         function: FunctionSelector<'_>,
@@ -1930,6 +2355,9 @@ impl<'wire> BareWalker<'wire> {
                     }),
                 },
                 TypeError::Fault(fault) => WalkFailure::Fault(fault),
+                TypeError::Preparation => {
+                    unreachable!("the ordinary type reader has no diagnostic caller")
+                }
             })?;
         Ok(Some(ReaderFunctionResultType {
             function_node: self
@@ -1989,6 +2417,7 @@ impl<'wire> BareWalker<'wire> {
     /// Project the named pure function and every function its body reaches.
     /// The function's body has no protocol-origin location rows, so this
     /// route retains the admitted node types and evaluator operations only.
+    #[implements("FR-226-AC-13")]
     pub(crate) fn project_function(
         &self,
         function: FunctionSelector<'_>,
@@ -2040,6 +2469,9 @@ impl<'wire> BareWalker<'wire> {
                 }
             }
             BuildError::Fault(fault) => Err(WalkFailure::Fault(fault)),
+            BuildError::Preparation => {
+                unreachable!("the ordinary projection has no diagnostic caller")
+            }
             BuildError::Suspended => Err(WalkFailure::Fault(fault(
                 "reader-function-projection-resolves-its-suspensions",
             ))),
@@ -2051,6 +2483,7 @@ impl<'wire> BareWalker<'wire> {
     /// walk (a `Package` locus) is reported before a `Node` refusal the walk
     /// reached first.
     #[implements("FR-390-AC-67")]
+    #[implements("FR-226-AC-13")]
     fn slot(&self, request: &SlotRequest) -> Result<ReaderProtocolProjection, WalkFailure> {
         self.slot_operand(request, None)
     }
@@ -2082,6 +2515,9 @@ impl<'wire> BareWalker<'wire> {
                 }))
             }
             BuildError::Fault(fault) => Err(WalkFailure::Fault(fault)),
+            BuildError::Preparation => {
+                unreachable!("the ordinary projection has no diagnostic caller")
+            }
             BuildError::Suspended => Err(WalkFailure::Fault(fault(
                 "reader-projection-resolves-its-suspensions",
             ))),
@@ -2090,6 +2526,7 @@ impl<'wire> BareWalker<'wire> {
 
     /// The applications the walk of the slot rooted at `root` visits, each
     /// with its number of visits (FR-383 "Protocol term locations").
+    #[implements("FR-226-AC-13")]
     pub(crate) fn visits(
         &self,
         root: &NodeKey,
@@ -2102,13 +2539,80 @@ impl<'wire> BareWalker<'wire> {
             level_offset: 0,
         };
         let projection = self.slot(&request)?;
-        let mut visits: BTreeMap<CheckedNodeId, usize> = BTreeMap::new();
-        for position in walk(&projection.nodes, projection.root) {
-            for application in projection.nodes[position].terms() {
-                *visits.entry(application.clone()).or_default() += 1;
+        match Self::counts_using(&projection, None) {
+            Ok(ReaderVisitCounts::Existing(visits)) => Ok(visits),
+            _ => {
+                unreachable!("ordinary visit counting retains the original BTree storage contract")
             }
         }
-        Ok(visits)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn counts_using(
+        projection: &ReaderProtocolProjection,
+        caller: Option<&dyn ReaderProvision>,
+    ) -> Result<ReaderVisitCounts, BuildError> {
+        let Some(caller) = caller else {
+            let mut visits = BTreeMap::new();
+            for position in walk(&projection.nodes, projection.root) {
+                for application in projection.nodes[position].terms() {
+                    *visits.entry(application.clone()).or_default() += 1;
+                }
+            }
+            return Ok(ReaderVisitCounts::Existing(visits));
+        };
+        let mut visits: Vec<(CheckedNodeId, usize)> = Vec::new();
+        for position in walk_using(&projection.nodes, projection.root, Some(caller))? {
+            let Some(node) = projection.nodes.get(position) else {
+                continue;
+            };
+            for application in node.terms() {
+                caller.work(1).map_err(|_| BuildError::Preparation)?;
+                let mut low = 0;
+                let mut high = visits.len();
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    match caller
+                        .compare_ids(&visits[mid].0, application)
+                        .map_err(|_| BuildError::Preparation)?
+                    {
+                        std::cmp::Ordering::Less => low = mid + 1,
+                        std::cmp::Ordering::Greater => high = mid,
+                        std::cmp::Ordering::Equal => {
+                            low = mid;
+                            break;
+                        }
+                    }
+                }
+                if let Some((id, count)) = visits.get_mut(low) {
+                    if caller
+                        .compare_ids(id, application)
+                        .map_err(|_| BuildError::Preparation)?
+                        .is_eq()
+                    {
+                        *count = count.checked_add(1).ok_or_else(|| {
+                            caller.overflow();
+                            BuildError::Preparation
+                        })?;
+                        continue;
+                    }
+                }
+                let id = caller
+                    .copy_id(application)
+                    .map_err(|_| BuildError::Preparation)?;
+                caller
+                    .work(visits.len() - low)
+                    .map_err(|_| BuildError::Preparation)?;
+                caller
+                    .storage(std::mem::size_of::<(CheckedNodeId, usize)>())
+                    .map_err(|_| BuildError::Preparation)?;
+                caller
+                    .allocation(visits.try_reserve_exact(1))
+                    .map_err(|_| BuildError::Preparation)?;
+                visits.insert(low, (id, 1));
+            }
+        }
+        Ok(ReaderVisitCounts::Caller(visits))
     }
 
     /// The projection of the slot rooted at `root` under `origin` (`None`
@@ -2220,18 +2724,16 @@ impl<'wire> BareWalker<'wire> {
 
     /// The number of rows each type-declaration origin holds for each
     /// application, by origin name.
+    #[implements("FR-226-AC-13")]
     pub(crate) fn origin_rows(&self) -> BTreeMap<&'wire str, BTreeMap<CheckedNodeId, usize>> {
         OriginRows::new(self.index.admitted)
-            .rows
-            .into_iter()
+            .groups()
             .map(|(origin, applications)| {
-                (
-                    origin,
-                    applications
-                        .into_iter()
-                        .map(|(application, rows)| (application.clone(), rows.len()))
-                        .collect(),
-                )
+                let rows = applications
+                    .iter()
+                    .map(|(_, application, rows)| (application.clone(), rows.len()))
+                    .collect();
+                (origin, rows)
             })
             .collect()
     }
@@ -2262,6 +2764,7 @@ pub(crate) struct ReaderFunctionResultType {
 /// The positions of a slot in FR-383's walk order: pre-order, children in
 /// `NodeKind` operand order.
 #[implements("FR-531-AC-38")]
+#[implements("FR-226-AC-13")]
 fn walk(nodes: &[ReaderProjectedNode], root: usize) -> Vec<usize> {
     walk_following(nodes, root, |_| true)
 }
@@ -2272,18 +2775,63 @@ fn walk_following(
     root: usize,
     follow: impl Fn(&ReaderProjectedNode) -> bool,
 ) -> Vec<usize> {
-    let mut order = Vec::with_capacity(nodes.len());
-    let mut stack = vec![root];
+    walk_following_using(nodes, root, follow, None)
+        .expect("the ordinary node-position walk has no preparation caller")
+}
+
+#[implements("FR-226-AC-13")]
+fn walk_using(
+    nodes: &[ReaderProjectedNode],
+    root: usize,
+    caller: Option<&dyn preparation::caller::ReaderProvision>,
+) -> Result<Vec<usize>, BuildError> {
+    walk_following_using(nodes, root, |_| true, caller)
+}
+
+#[implements("FR-226-AC-13")]
+fn walk_following_using(
+    nodes: &[ReaderProjectedNode],
+    root: usize,
+    follow: impl Fn(&ReaderProjectedNode) -> bool,
+    caller: Option<&dyn preparation::caller::ReaderProvision>,
+) -> Result<Vec<usize>, BuildError> {
+    #[implements("FR-226-AC-13")]
+    fn push(
+        values: &mut Vec<usize>,
+        value: usize,
+        caller: Option<&dyn preparation::caller::ReaderProvision>,
+    ) -> Result<(), BuildError> {
+        if let Some(caller) = caller {
+            caller.work(1).map_err(|_| BuildError::Preparation)?;
+            caller
+                .storage(std::mem::size_of::<usize>())
+                .map_err(|_| BuildError::Preparation)?;
+            caller
+                .allocation(values.try_reserve_exact(1))
+                .map_err(|_| BuildError::Preparation)?;
+        }
+        values.push(value);
+        Ok(())
+    }
+    let (mut order, mut stack) = if caller.is_some() {
+        let mut stack = Vec::new();
+        push(&mut stack, root, caller)?;
+        (Vec::new(), stack)
+    } else {
+        (Vec::with_capacity(nodes.len()), vec![root])
+    };
     while let Some(index) = stack.pop() {
         if nodes.get(index).is_some_and(|node| !follow(node)) {
             continue;
         }
-        order.push(index);
+        push(&mut order, index, caller)?;
         if let Some(node) = nodes.get(index) {
-            stack.extend(node.children.iter().rev().copied());
+            for &child in node.children.iter().rev() {
+                push(&mut stack, child, caller)?;
+            }
         }
     }
-    order
+    Ok(order)
 }
 
 /// Where a projected node lives: the slot's own walk, or one function body.
@@ -2299,10 +2847,10 @@ struct ReaderBuilder<'index, 'wire> {
     index: &'index WireIndex<'wire>,
     nodes: Vec<ReaderProjectedNode>,
     functions: Vec<ReaderFunction>,
-    function_indexes: BTreeMap<(usize, CheckedNodeId), usize>,
+    function_indexes: NodeMap<usize>,
     /// The binder of each `let` or query scope read so far, which a node
     /// projected again does not look up again.
-    binders: BTreeMap<(usize, CheckedNodeId), Option<CheckedNodeId>>,
+    binders: NodeMap<Option<CheckedNodeId>>,
     root_slots: usize,
     /// [`SlotRequest::level_offset`].
     level_offset: usize,
@@ -2313,6 +2861,7 @@ struct ReaderBuilder<'index, 'wire> {
     suspended: Vec<(usize, NodeRequest)>,
     /// The number of child lookups the active attempt has made.
     ordinal: usize,
+    preparation: Option<&'index dyn preparation::caller::ReaderProvision>,
 }
 
 /// A node to project: where it lives and the locals its subtree reads.
@@ -2320,7 +2869,7 @@ struct NodeRequest {
     owner: usize,
     id: CheckedNodeId,
     context: Context,
-    locals: std::rc::Rc<BTreeMap<CheckedNodeId, usize>>,
+    locals: std::rc::Rc<NodeMap<usize>>,
 }
 
 /// A child's finished projection, kept by the node that asked for it.
@@ -2346,15 +2895,279 @@ struct Frame {
     waiting: usize,
 }
 
-impl<'wire> ReaderBuilder<'_, 'wire> {
+impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
+    #[implements("FR-226-AC-13")]
+    fn work(&self, units: usize) -> Result<(), BuildError> {
+        if let Some(caller) = self.preparation {
+            caller.work(units).map_err(|_| BuildError::Preparation)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn storage(&self, bytes: usize) -> Result<(), BuildError> {
+        if let Some(caller) = self.preparation {
+            caller.storage(bytes).map_err(|_| BuildError::Preparation)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn room<T>(&self, list: &mut Vec<T>) -> Result<(), BuildError> {
+        self.work(1)?;
+        if let Some(caller) = self.preparation {
+            caller
+                .storage(std::mem::size_of::<T>())
+                .map_err(|_| BuildError::Preparation)?;
+            caller
+                .allocation(list.try_reserve_exact(1))
+                .map_err(|_| BuildError::Preparation)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn copy_indices(&self, original: &[usize]) -> Result<Vec<usize>, BuildError> {
+        let mut copy = Vec::new();
+        for &index in original {
+            self.room(&mut copy)?;
+            copy.push(index);
+        }
+        Ok(copy)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn collection_copy(
+        &self,
+        original: &filament_exact::CollectionType,
+    ) -> Result<filament_exact::CollectionType, BuildError> {
+        // CollectionType's original three fields are kind, native element
+        // descriptor and scalar cardinality bound. Move the funded genuine
+        // native element copy; neither the bound nor its presence changes.
+        let element = self.copy_type(original.element())?;
+        Ok(filament_exact::CollectionType::new(
+            original.kind(),
+            element,
+            original.bound(),
+        ))
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, BuildError> {
+        match self.preparation {
+            Some(caller) => caller
+                .copy_id(original)
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(original.clone()),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn copy_effective(
+        &self,
+        original: &filament_exact::EffectiveId,
+    ) -> Result<filament_exact::EffectiveId, BuildError> {
+        match self.preparation {
+            Some(caller) => caller
+                .copy_effective(original)
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(original.clone()),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn same_text(&self, left: &str, right: &str) -> Result<bool, BuildError> {
+        self.work(left.len())?;
+        self.work(right.len())?;
+        Ok(left == right)
+    }
+    #[implements("FR-226-AC-13")]
+    fn same_key(&self, left: &NodeKey, right: &NodeKey) -> Result<bool, BuildError> {
+        match self.preparation {
+            Some(caller) => caller
+                .compare_keys(left, right)
+                .map(|order| order.is_eq())
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(left == right),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn id_for_key(&self, key: &NodeKey) -> Result<Option<&'wire CheckedNodeId>, BuildError> {
+        if let Some(caller) = self.preparation {
+            caller
+                .admit_key_index(key, self.index.ids.len())
+                .map_err(|_| BuildError::Preparation)?;
+        }
+        Ok(self.index.ids.get(key).copied())
+    }
+    #[implements("FR-226-AC-13")]
+    fn copy_text(&self, original: &str) -> Result<String, BuildError> {
+        self.work(original.len())?;
+        if let Some(caller) = self.preparation {
+            caller
+                .storage(original.len())
+                .map_err(|_| BuildError::Preparation)?;
+            let mut text = String::new();
+            caller
+                .allocation(text.try_reserve_exact(original.len()))
+                .map_err(|_| BuildError::Preparation)?;
+            text.push_str(original);
+            Ok(text)
+        } else {
+            Ok(original.to_owned())
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn admit_type_copy(&self, original: &ValueType) -> Result<(), BuildError> {
+        if let Some(caller) = self.preparation {
+            caller
+                .admit_type_copy(original)
+                .map_err(|_| BuildError::Preparation)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn copy_type(&self, original: &ValueType) -> Result<ValueType, BuildError> {
+        match self.preparation {
+            Some(caller) => caller
+                .copy_type(original)
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(original.clone()),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn key(&self, id: &CheckedNodeId) -> Result<NodeKey, BuildError> {
+        match self.preparation {
+            Some(caller) => caller
+                .key(&self.index.graph, id)
+                .map_err(|_| BuildError::Preparation),
+            None => self.index.key(id).map_err(BuildError::Fault),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn same_id(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<bool, BuildError> {
+        self.work(1)?;
+        match self.preparation {
+            Some(caller) => caller
+                .compare_ids(left, right)
+                .map(|order| order.is_eq())
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(left == right),
+        }
+    }
+
     fn admitted(&self) -> &'wire CheckedPackageV2 {
         self.index.admitted
     }
 
-    fn node(&self, id: &CheckedNodeId) -> Result<&'wire CheckedSemanticNodeV2, InternalFault> {
-        self.index
-            .node(id)
-            .ok_or_else(|| fault("reader-expression-child-is-admitted"))
+    #[implements("FR-226-AC-13")]
+    fn node_kind(
+        &self,
+        id: &CheckedNodeId,
+    ) -> Result<Option<filament_contract_model::CheckedNodeKind>, BuildError> {
+        match self.preparation {
+            Some(caller) => caller
+                .node_kind(self.index.admitted, id)
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(self.index.admitted.node_kind(id)),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn literal_read<'a>(
+        &self,
+        term: &'a CheckedTerm,
+    ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, BuildError> {
+        match self.preparation {
+            Some(caller) => caller
+                .literal_read(term)
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(term.literal_read()),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn types(&self) -> TypeReader<'_> {
+        let mut types = self.index.types();
+        types.preparation = self.preparation;
+        types
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn read_literal_value(
+        &self,
+        value: filament_contract_model::CheckedLiteralValue<'_>,
+        type_id: &CheckedNodeId,
+    ) -> Result<Option<Value>, BuildError> {
+        match self.preparation {
+            Some(caller) => caller
+                .literal_value(value, type_id, self.index)
+                .map_err(|_| BuildError::Preparation),
+            None => Ok(literal_value(value, type_id, self.index)),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn lookup_node(
+        &self,
+        id: &CheckedNodeId,
+    ) -> Result<Option<&'wire CheckedSemanticNodeV2>, BuildError> {
+        match self.preparation {
+            None => Ok(self.index.node(id)),
+            Some(caller) => {
+                for node in &self.index.admitted.resolved_graph().nodes {
+                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    if caller
+                        .compare_ids(&node.node_id, id)
+                        .map_err(|_| BuildError::Preparation)?
+                        .is_eq()
+                    {
+                        return Ok(Some(node));
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn node(&self, id: &CheckedNodeId) -> Result<&'wire CheckedSemanticNodeV2, BuildError> {
+        self.lookup_node(id)?
+            .ok_or_else(|| fault("reader-expression-child-is-admitted").into())
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn union_members(
+        &self,
+        declared: &CheckedNodeId,
+    ) -> Result<Option<UnionMembers<'index>>, BuildError> {
+        let Some(caller) = self.preparation else {
+            return Ok(self.index.union_members(declared));
+        };
+        let Some(node) = self.lookup_node(declared)? else {
+            return Ok(None);
+        };
+        if has_form(node, WireTag::CompositeType, WireForm::Union) {
+            return Ok(match &node.body {
+                CheckedTerm::Aggregate { members, .. } => Some(UnionMembers::Source(members)),
+                _ => None,
+            });
+        }
+        let index = self.index;
+        for row in index.identities.model_union_rows() {
+            caller.work(1).map_err(|_| BuildError::Preparation)?;
+            if caller
+                .compare_ids(&row.structural_node, declared)
+                .map_err(|_| BuildError::Preparation)?
+                .is_eq()
+            {
+                return Ok(Some(UnionMembers::Model(row)));
+            }
+        }
+        Ok(None)
     }
 
     fn select_owner(&mut self, owner: usize) -> Result<(), BuildError> {
@@ -2370,49 +3183,122 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         Ok(())
     }
 
+    #[implements("FR-226-AC-13")]
     fn callee(&self, term: &CheckedTerm) -> Result<(usize, CheckedNodeId), BuildError> {
         match term {
-            CheckedTerm::Reference { target } => Ok((self.owner, target.clone())),
+            CheckedTerm::Reference { target } => Ok((self.owner, self.copy_id(target)?)),
             CheckedTerm::DependencyReference { package, node } => {
-                let (position, owner) = self
-                    .root_index
-                    .dependencies
-                    .iter()
-                    .enumerate()
-                    .find(|(_, owner)| owner.admitted.name() == package.as_ref())
-                    .ok_or_else(|| fault("reader-selected-library-is-retained"))?;
-                let key = fsl_semantics::check::wire_id::structural_key(node)
-                    .map_err(|_| fault("reader-library-function-has-structural-key"))?;
+                let mut selected = None;
+                for (position, owner) in self.root_index.dependencies.iter().enumerate() {
+                    if self.same_text(owner.admitted.name(), package)? {
+                        selected = Some((position, owner));
+                        break;
+                    }
+                }
+                let (position, owner) =
+                    selected.ok_or_else(|| fault("reader-selected-library-is-retained"))?;
+                let key = match self.preparation {
+                    Some(caller) => caller
+                        .key(&owner.graph, node)
+                        .map_err(|_| BuildError::Preparation)?,
+                    None => fsl_semantics::check::wire_id::structural_key(node)
+                        .map_err(|_| fault("reader-library-function-has-structural-key"))?,
+                };
                 let target = owner
-                    .ids
-                    .get(&key)
+                    .id_using(&key, self.preparation)?
                     .ok_or_else(|| fault("reader-library-function-is-admitted"))?;
-                Ok((position + 1, (*target).clone()))
+                Ok((position + 1, self.copy_id(target)?))
             }
             _ => Err(fault("reader-call-has-callee").into()),
         }
     }
 
+    #[implements("FR-226-AC-13")]
+    fn unsupported_reason(&self, id: &CheckedNodeId, reason: UnsupportedReason) -> BuildError {
+        match self.copy_id(id) {
+            Ok(node) => BuildError::Unsupported { reason, node },
+            Err(original) => original,
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn unsupported_operation(&self, id: &CheckedNodeId, operation: &str) -> BuildError {
+        let result = (|| {
+            let operation = self.copy_text(operation)?;
+            let node = self.copy_id(id)?;
+            Ok::<_, BuildError>(BuildError::Unsupported {
+                reason: UnsupportedReason::MissingOperationProjection { operation },
+                node,
+            })
+        })();
+        match result {
+            Ok(refusal) => refusal,
+            Err(original) => original,
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn unsupported_form(&self, id: &CheckedNodeId, tag: &str, form: &str) -> BuildError {
+        let result = (|| {
+            let mut operation = self.copy_text(tag)?;
+            let additional = 1_usize
+                .checked_add(form.len())
+                .ok_or_else(|| fault("reader-form-name-fits"))?;
+            self.work(additional)?;
+            if let Some(caller) = self.preparation {
+                caller
+                    .storage(additional)
+                    .map_err(|_| BuildError::Preparation)?;
+                caller
+                    .allocation(operation.try_reserve_exact(additional))
+                    .map_err(|_| BuildError::Preparation)?;
+            }
+            operation.push('/');
+            operation.push_str(form);
+            Ok::<_, BuildError>(BuildError::Unsupported {
+                reason: UnsupportedReason::MissingOperationProjection { operation },
+                node: self.copy_id(id)?,
+            })
+        })();
+        match result {
+            Ok(refusal) => refusal,
+            Err(original) => original,
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
     fn read_functions(&mut self, root: &CheckedNodeId) -> Result<(), BuildError> {
-        let mut reachable = BTreeSet::new();
-        let mut pending = vec![(0, root.clone())];
+        let mut reachable = NodeMap::new(self.preparation);
+        let mut pending = Vec::new();
+        let root = self.copy_id(root)?;
+        self.room(&mut pending)?;
+        pending.push((0, root));
         let mut declarations = Vec::new();
         while let Some((owner, id)) = pending.pop() {
-            if !reachable.insert((owner, id.clone())) {
+            self.work(1)?;
+            if reachable
+                .get(owner, &id, self.preparation)
+                .map_err(|_| BuildError::Preparation)?
+                .is_some()
+            {
                 continue;
             }
+            reachable
+                .insert(owner, self.copy_id(&id)?, (), self.preparation)
+                .map_err(|_| BuildError::Preparation)?;
             self.select_owner(owner)?;
             let node = self
-                .index
-                .node(&id)
+                .lookup_node(&id)?
                 .ok_or_else(|| fault("reader-reachable-node-is-admitted"))?;
-            pending.extend(
-                node.body
-                    .reference_targets()
-                    .into_iter()
-                    .cloned()
-                    .map(|id| (owner, id)),
-            );
+            let references = match self.preparation {
+                Some(caller) => caller
+                    .references(&node.body)
+                    .map_err(|_| BuildError::Preparation)?,
+                None => node.body.reference_targets(),
+            };
+            for target in references {
+                let target = self.copy_id(target)?;
+                self.room(&mut pending)?;
+                pending.push((owner, target));
+            }
             if let CheckedTerm::Application {
                 operation,
                 arguments,
@@ -2423,16 +3309,19 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     let callee = arguments
                         .first()
                         .ok_or_else(|| fault("reader-call-has-callee"))?;
-                    pending.push(self.callee(callee)?);
+                    let callee = self.callee(callee)?;
+                    self.room(&mut pending)?;
+                    pending.push(callee);
                 }
             }
             if matches!(
-                self.index.admitted.node_kind(&id),
+                self.node_kind(&id)?,
                 Some(filament_contract_model::CheckedNodeKind::Function(
                     filament_contract_model::FunctionForm::PureFunction
                         | filament_contract_model::FunctionForm::Predicate
                 ))
             ) {
+                self.room(&mut declarations)?;
                 declarations.push((owner, id));
             }
         }
@@ -2441,82 +3330,107 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         for (owner, id) in &declarations {
             self.select_owner(*owner)?;
             let node = self
-                .index
-                .node(id)
+                .lookup_node(id)?
                 .ok_or_else(|| fault("reader-function-is-admitted"))?;
             let (parameters, body) = function_parts(&node.body)
                 .ok_or_else(|| fault("reader-pure-function-has-checked-body"))?;
-            let mut parameter_ids = Vec::new();
+            let mut parameter_count = 0_usize;
             let mut projected = Vec::new();
             for parameter in parameters {
                 let CheckedTerm::Reference { target } = parameter else {
                     return Err(fault("reader-function-parameter-has-checked-identity").into());
                 };
                 let parameter = self
-                    .index
-                    .node(target)
+                    .lookup_node(target)?
                     .ok_or_else(|| fault("reader-function-parameter-is-admitted"))?;
                 let name = parameter_name(&parameter.body)
                     .ok_or_else(|| fault("reader-function-parameter-name-is-admitted"))?;
-                projected.push(ReaderProtocolParameter {
-                    name: name.to_owned(),
-                    node: self.index.key(target)?,
+                let parameter = ReaderProtocolParameter {
+                    name: self.copy_text(name)?,
+                    node: self.key(target)?,
                     value_type: self.value_type(target)?,
-                });
-                parameter_ids.push(target.clone());
+                };
+                self.room(&mut projected)?;
+                projected.push(parameter);
+                parameter_count = parameter_count
+                    .checked_add(1)
+                    .ok_or_else(|| fault("reader-function-parameter-count-fits"))?;
             }
             let CheckedTerm::Reference { .. } = body else {
                 return Err(fault("reader-function-body-has-checked-identity").into());
             };
             let index = self.functions.len();
-            self.function_indexes.insert((*owner, id.clone()), index);
-            self.functions.push(ReaderFunction {
-                node: id.clone(),
-                name: function_label(node)
-                    .ok_or_else(|| fault("reader-function-name-is-admitted"))?,
-                key: self.index.key(id)?,
+            let index_id = self.copy_id(id)?;
+            self.function_indexes
+                .insert(*owner, index_id, index, self.preparation)
+                .map_err(|_| BuildError::Preparation)?;
+            let function_name = match node.declaration.as_ref() {
+                Some(declaration) => self.copy_text(
+                    declaration
+                        .qualified_name
+                        .last()
+                        .ok_or_else(|| fault("reader-function-name-is-admitted"))?,
+                )?,
+                None if node.owner.is_some() => String::new(),
+                None => return Err(fault("reader-function-name-is-admitted").into()),
+            };
+            let function = ReaderFunction {
+                node: self.copy_id(id)?,
+                name: function_name,
+                key: self.key(id)?,
                 body: usize::MAX,
                 body_location: None,
-                slots: parameter_ids.len(),
+                slots: parameter_count,
                 parameters: projected,
                 result_type: None,
-            });
+            };
+            if let Some(caller) = self.preparation {
+                caller
+                    .storage(std::mem::size_of::<ReaderFunction>())
+                    .map_err(|_| BuildError::Preparation)?;
+                caller
+                    .allocation(self.functions.try_reserve_exact(1))
+                    .map_err(|_| BuildError::Preparation)?;
+            }
+            self.functions.push(function);
         }
         for (index, (owner, id)) in declarations.iter().enumerate() {
             self.select_owner(*owner)?;
             let node = self
-                .index
-                .node(id)
+                .lookup_node(id)?
                 .ok_or_else(|| fault("reader-function-is-admitted"))?;
             let (parameters, body) = function_parts(&node.body)
                 .ok_or_else(|| fault("reader-pure-function-has-checked-body"))?;
             let CheckedTerm::Reference { target: body } = body else {
                 return Err(fault("reader-function-body-has-checked-identity").into());
             };
-            let locals = parameters
-                .iter()
-                .enumerate()
-                .map(|(slot, parameter)| {
-                    let CheckedTerm::Reference { target } = parameter else {
-                        return Err(fault("reader-function-parameter-has-checked-identity"));
-                    };
-                    Ok((target.clone(), slot))
-                })
-                .collect::<Result<BTreeMap<_, _>, _>>()?;
+            let mut locals = NodeMap::new(self.preparation);
+            for (slot, parameter) in parameters.iter().enumerate() {
+                self.work(1)?;
+                let CheckedTerm::Reference { target } = parameter else {
+                    return Err(fault("reader-function-parameter-has-checked-identity").into());
+                };
+                locals
+                    .insert(0, self.copy_id(target)?, slot, self.preparation)
+                    .map_err(|_| BuildError::Preparation)?;
+            }
+            let body = self.copy_id(body)?;
+            self.storage(256 + 8)?;
             let body = self.project_tree(NodeRequest {
                 owner: *owner,
-                id: body.clone(),
+                id: body,
                 context: Context::Function(index),
                 locals: std::rc::Rc::new(locals),
             })?;
             self.functions[index].body = body;
-            self.functions[index].result_type = Some(
-                self.nodes
+            let result_type = self.copy_type(
+                &self
+                    .nodes
                     .get(body)
                     .ok_or_else(|| fault("reader-function-body-is-projected"))?
-                    .value_type
-                    .clone(),
-            );
+                    .value_type,
+            )?;
+            self.functions[index].result_type = Some(result_type);
         }
         self.select_owner(0)?;
         Ok(())
@@ -2526,30 +3440,50 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// `expression` occurrence. A node shared by structurally equal
     /// expressions has several, and the wire pairs none with a position of
     /// this walk, so such a node names none.
+    #[implements("FR-226-AC-13")]
     fn sole_expression_occurrence(
         &self,
         id: &CheckedNodeId,
         node: &CheckedSemanticNodeV2,
-    ) -> Option<filament_semantic_value::provenance::OccurrenceKey> {
-        let mut expression = node.occurrences.iter().filter(|occurrence| {
-            occurrence.role == filament_contract_model::CheckedOccurrenceRole::Expression
-        });
-        let (Some(only), None) = (expression.next(), expression.next()) else {
-            return None;
+    ) -> Result<Option<filament_semantic_value::provenance::OccurrenceKey>, BuildError> {
+        let mut selected = None;
+        for occurrence in &node.occurrences {
+            self.work(1)?;
+            if occurrence.role == filament_contract_model::CheckedOccurrenceRole::Expression {
+                if selected.is_some() {
+                    return Ok(None);
+                }
+                selected = Some(occurrence);
+            }
+        }
+        let Some(only) = selected else {
+            return Ok(None);
         };
-        Some(filament_semantic_value::provenance::OccurrenceKey::new(
-            self.index.key(id).ok()?,
-            filament_exact::Origin::new(
-                filament_exact::Role::new(crate::checked_v2::role_spelling(&only.role)),
-                only.ordinal,
+        let key = self.key(id)?;
+        let role = self.copy_text(crate::checked_v2::role_spelling(&only.role))?;
+        Ok(Some(
+            filament_semantic_value::provenance::OccurrenceKey::new(
+                key,
+                filament_exact::Origin::new(filament_exact::Role::new(role), only.ordinal),
             ),
         ))
     }
 
-    fn push(&mut self, node: ReaderProjectedNode) -> usize {
+    #[implements("FR-226-AC-13")]
+    fn push(&mut self, mut node: ReaderProjectedNode) -> Result<usize, BuildError> {
+        node.owner = self.owner;
+        self.work(1)?;
+        if let Some(caller) = self.preparation {
+            caller
+                .storage(std::mem::size_of::<ReaderProjectedNode>())
+                .map_err(|_| BuildError::Preparation)?;
+            caller
+                .allocation(self.nodes.try_reserve_exact(1))
+                .map_err(|_| BuildError::Preparation)?;
+        }
         let index = self.nodes.len();
         self.nodes.push(node);
-        index
+        Ok(index)
     }
 
     /// The frame size of `context`.
@@ -2579,14 +3513,20 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// the walk has projected for this node is returned; any other is
     /// requested ([`BuildError::Suspended`]) and the node is projected again
     /// once it exists. A function body shares a node reached twice.
+    #[implements("FR-226-AC-13")]
     fn project_node(
         &mut self,
         id: &CheckedNodeId,
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<usize, BuildError> {
         let ordinal = self.ordinal;
-        self.ordinal = ordinal.saturating_add(1);
+        self.ordinal = ordinal
+            .checked_add(1)
+            .ok_or_else(|| fault("reader-child-ordinal-fits"))?;
+        if let Some(frame) = &self.active {
+            self.work(frame.finished.len())?;
+        }
         let finished = self
             .active
             .as_ref()
@@ -2597,27 +3537,34 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             self.set_slots(context, self.slots(context).max(slots));
             return Ok(index);
         }
-        self.suspended = vec![(
-            ordinal,
-            NodeRequest {
-                owner: self.owner,
-                id: id.clone(),
-                context,
-                locals: std::rc::Rc::new(locals.clone()),
-            },
-        )];
+        let locals = locals
+            .copy(self.preparation)
+            .map_err(|_| BuildError::Preparation)?;
+        let id = self.copy_id(id)?;
+        self.storage(256 + 8)?;
+        let request = NodeRequest {
+            owner: self.owner,
+            id,
+            context,
+            locals: std::rc::Rc::new(locals),
+        };
+        let mut suspended = Vec::new();
+        self.room(&mut suspended)?;
+        suspended.push((ordinal, request));
+        self.suspended = suspended;
         Err(BuildError::Suspended)
     }
 
     /// The projections of `terms`, in order. Every child of `terms` the walk
     /// has not projected is requested at once, so a node of any width is
     /// attempted twice at most for these children.
+    #[implements("FR-226-AC-13")]
     fn project_terms<'a>(
         &mut self,
         parent: &CheckedNodeId,
         terms: impl Iterator<Item = &'a CheckedTerm> + Clone,
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<Vec<usize>, BuildError> {
         let mut ordinal = self.ordinal;
         let mut missing = Vec::new();
@@ -2626,32 +3573,52 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             let CheckedTerm::Reference { target } = term else {
                 continue;
             };
+            if let Some(frame) = &self.active {
+                self.work(frame.finished.len())?;
+            }
             let known = self
                 .active
                 .as_ref()
                 .is_some_and(|frame| frame.finished.contains_key(&ordinal));
             if !known {
-                let locals = shared.get_or_insert_with(|| std::rc::Rc::new(locals.clone()));
-                missing.push((
-                    ordinal,
-                    NodeRequest {
-                        owner: self.owner,
-                        id: target.clone(),
-                        context,
-                        locals: std::rc::Rc::clone(locals),
-                    },
-                ));
+                if shared.is_none() {
+                    let copied = locals
+                        .copy(self.preparation)
+                        .map_err(|_| BuildError::Preparation)?;
+                    self.storage(256 + 8)?;
+                    shared = Some(std::rc::Rc::new(copied));
+                }
+                let locals = shared
+                    .as_ref()
+                    .expect("the same actual frame was retained above");
+                let target = self.copy_id(target)?;
+                self.work(1)?;
+                self.storage(8)?;
+                let request = NodeRequest {
+                    owner: self.owner,
+                    id: target,
+                    context,
+                    locals: std::rc::Rc::clone(locals),
+                };
+                self.room(&mut missing)?;
+                missing.push((ordinal, request));
             }
-            ordinal = ordinal.saturating_add(1);
+            ordinal = ordinal
+                .checked_add(1)
+                .ok_or_else(|| fault("reader-child-ordinal-fits"))?;
         }
         if !missing.is_empty() {
             self.ordinal = ordinal;
             self.suspended = missing;
             return Err(BuildError::Suspended);
         }
-        terms
-            .map(|term| self.project_argument(parent, term, context, locals))
-            .collect()
+        let mut projected = Vec::new();
+        for term in terms {
+            let child = self.project_argument(parent, term, context, locals)?;
+            self.room(&mut projected)?;
+            projected.push(child);
+        }
+        Ok(projected)
     }
 
     /// Project `root` and its subtree on a heap stack, one frame per node
@@ -2665,10 +3632,13 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// sizes the nested projection of its children would give it. The heap
     /// stack holds one frame per node on the path from `root`, and each
     /// frame one entry per child.
+    #[implements("FR-226-AC-13")]
     fn project_tree(&mut self, root: NodeRequest) -> Result<usize, BuildError> {
         let mut parents: Vec<Frame> = Vec::new();
-        let mut frame = self.enter(root);
+        let mut frame = self.enter(root)?;
         loop {
+            self.work(1)?;
+            self.storage(8)?;
             let request = std::rc::Rc::clone(&frame.request);
             self.select_owner(request.owner)?;
             self.set_slots(request.context, frame.entered);
@@ -2689,6 +3659,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     self.nodes.truncate(added);
                     frame.queue = std::mem::take(&mut self.suspended);
                     frame.queue.reverse();
+                    self.room(&mut parents)?;
                     parents.push(frame);
                     frame = match self.next_child(&mut parents)? {
                         Some(next) => next,
@@ -2702,11 +3673,21 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             };
             // The node is projected: its parent takes it, then asks for the
             // children still queued, then is attempted again.
-            let Some(mut parent) = parents.pop() else {
+            let Some(parent) = parents.last_mut() else {
                 return Ok(finished.index);
             };
-            parent.finished.insert(parent.waiting, finished);
-            parents.push(parent);
+            self.work(parent.finished.len())?;
+            match parent.finished.entry(parent.waiting) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    self.storage(256)?;
+                    entry.insert(finished);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    entry.insert(finished);
+                }
+            }
+            // The waiting parent's initialized stack slot stays in place.
+            // Completing another child replaces metadata, not the frame slot.
             frame = match self.next_child(&mut parents)? {
                 Some(next) => next,
                 None => parents
@@ -2720,6 +3701,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// entered; a child a function body shares and that is projected by now
     /// is taken at once, as the nested projection would. `None` once the node
     /// waits for no child.
+    #[implements("FR-226-AC-13")]
     fn next_child(&mut self, parents: &mut [Frame]) -> Result<Option<Frame>, BuildError> {
         let Some(parent) = parents.last_mut() else {
             return Ok(None);
@@ -2728,102 +3710,125 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             return Ok(None);
         };
         parent.waiting = ordinal;
-        Ok(Some(self.enter(wanted)))
+        Ok(Some(self.enter(wanted)?))
     }
 
     /// A frame for `request`, entered at the context's current frame size.
-    fn enter(&self, request: NodeRequest) -> Frame {
-        Frame {
+    #[implements("FR-226-AC-13")]
+    fn enter(&self, request: NodeRequest) -> Result<Frame, BuildError> {
+        self.work(1)?;
+        self.storage(256 + 8)?;
+        Ok(Frame {
             entered: self.slots(request.context),
             request: std::rc::Rc::new(request),
             finished: BTreeMap::new(),
             queue: Vec::new(),
             waiting: 0,
-        }
+        })
     }
 
-    #[implements("FR-940-AC-30", "FR-940-AC-29", "FSpec-FR-828-AC-3")]
+    #[implements("FR-940-AC-30", "FR-940-AC-29")]
+    #[implements("FR-226-AC-13")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<usize, BuildError> {
-        if let Some(slot) = locals.get(id).copied() {
+        if let Some(slot) = locals
+            .get(0, id, self.preparation)
+            .map_err(|_| BuildError::Preparation)?
+            .copied()
+        {
             let value_type = self.value_type(id)?;
-            return Ok(self.push(ReaderProjectedNode::leaf(NodeKind::Local(slot), value_type)));
+            return self.push(ReaderProjectedNode::leaf(NodeKind::Local(slot), value_type));
         }
         if let Some(package) = self.index.populations {
-            let key = self.index.key(id).map_err(BuildError::Fault)?;
-            if let Some((population, members)) = package.population_types(&key) {
-                return Ok(self.push(ReaderProjectedNode::leaf(
+            let key = self.key(id)?;
+            let selected = match self.preparation {
+                Some(caller) => package
+                    .population_types_with(&key, caller)
+                    .map_err(|_| BuildError::Preparation)?,
+                None => package.population_types(&key),
+            };
+            if let Some((population, members)) = selected {
+                let population = filament_checked::key::DeclarationKey {
+                    package: self.copy_text(&population.package)?,
+                    node: self.copy_text(&population.node)?,
+                };
+                let mut copied_members = Vec::new();
+                for member in members {
+                    let member = self.copy_effective(member)?;
+                    self.room(&mut copied_members)?;
+                    copied_members.push(member);
+                }
+                return self.push(ReaderProjectedNode::leaf(
                     NodeKind::NamedPopulation {
-                        population: population.clone(),
-                        members: members.to_vec(),
+                        population,
+                        members: copied_members,
                     },
                     // The all_instances/lookup result carries the bound;
                     // the population reference itself is bound-independent.
                     ValueType::Population(None),
-                )));
+                ));
             }
         }
         let node = self.node(id)?;
         let (kind, children, term) = match &node.body {
-            CheckedTerm::Literal { .. }
-                if matches!(
-                    node.body.literal_read().map(|literal| literal.value),
-                    Some(filament_contract_model::CheckedLiteralValue::Reference(_))
-                ) =>
-            {
-                let Some(filament_contract_model::CheckedLiteralValue::Reference(identity)) =
-                    node.body.literal_read().map(|literal| literal.value)
-                else {
-                    return Err(fault("reader-reference-literal-has-identity").into());
-                };
-                let ValueType::Reference(ref object_type) = self.value_type(id)? else {
-                    return Err(fault("reader-reference-literal-has-object-type").into());
-                };
-                let bytes = identity.as_bytes();
-                let canonical = !bytes.is_empty()
-                    && bytes.len() % 2 == 0
-                    && bytes
-                        .iter()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte));
-                let identity = canonical
-                    .then(|| {
-                        bytes
-                            .as_chunks::<2>()
-                            .0
-                            .iter()
-                            .map(|pair| {
-                                u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()
-                            })
-                            .collect::<Option<Vec<_>>>()
-                    })
-                    .flatten()
-                    .ok_or_else(|| BuildError::Unsupported {
-                        reason: UnsupportedReason::MissingLiteralProjection,
-                        node: id.clone(),
-                    })?;
-                (
-                    NodeKind::ReferenceLiteral {
-                        object_type: object_type.clone(),
-                        identity,
-                    },
-                    Vec::new(),
-                    None,
-                )
-            }
             CheckedTerm::Literal { .. } => {
-                let literal = node
-                    .body
-                    .literal_read()
-                    .and_then(|literal| literal_value(literal.value, literal.type_id, self.index))
-                    .ok_or_else(|| BuildError::Unsupported {
-                        reason: UnsupportedReason::MissingLiteralProjection,
-                        node: id.clone(),
-                    })?;
-                (NodeKind::Literal(CheckedLiteral(literal)), Vec::new(), None)
+                let decoded = self
+                    .literal_read(&node.body)?
+                    .ok_or_else(|| fault("reader-literal-is-typed"))?;
+                let kind = match decoded.value {
+                    filament_contract_model::CheckedLiteralValue::Reference(identity) => {
+                        let value_type = self.value_type(id)?;
+                        let ValueType::Reference(object_type) = &value_type else {
+                            return Err(fault("reader-reference-literal-has-object-type").into());
+                        };
+                        self.work(identity.len())?;
+                        let bytes = identity.as_bytes();
+                        if bytes.is_empty()
+                            || bytes.len() % 2 != 0
+                            || !bytes
+                                .iter()
+                                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+                        {
+                            return Err(BuildError::Unsupported {
+                                reason: UnsupportedReason::MissingLiteralProjection,
+                                node: self.copy_id(id)?,
+                            });
+                        }
+                        let mut identity = Vec::new();
+                        for pair in bytes.as_chunks::<2>().0 {
+                            self.room(&mut identity)?;
+                            // Canonical lowercase hexadecimal was checked
+                            // above; arithmetic reads the same admitted bytes.
+                            let digit = |byte: u8| {
+                                if byte <= b'9' {
+                                    byte - b'0'
+                                } else {
+                                    byte - b'a' + 10
+                                }
+                            };
+                            identity.push(16 * digit(pair[0]) + digit(pair[1]));
+                        }
+                        self.admit_type_copy(&value_type)?;
+                        NodeKind::ReferenceLiteral {
+                            object_type: object_type.clone(),
+                            identity,
+                        }
+                    }
+                    value => {
+                        let Some(literal) = self.read_literal_value(value, decoded.type_id)? else {
+                            return Err(BuildError::Unsupported {
+                                reason: UnsupportedReason::MissingLiteralProjection,
+                                node: self.copy_id(id)?,
+                            });
+                        };
+                        NodeKind::Literal(CheckedLiteral(literal))
+                    }
+                };
+                (kind, Vec::new(), None)
             }
             CheckedTerm::Aggregate { members, .. }
                 if has_form(node, WireTag::Value, WireForm::UnionValue) =>
@@ -2838,11 +3843,13 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let ValueType::Composite(declaration) = &value_type else {
                     return Err(fault("reader-tuple-value-has-declared-type").into());
                 };
+                self.admit_type_copy(&value_type)?;
+                let declaration = declaration.clone();
                 let children = self.project_terms(id, members.iter(), context, locals)?;
                 (
                     NodeKind::Tuple {
-                        declaration: declaration.clone(),
-                        arguments: children.clone(),
+                        declaration,
+                        arguments: self.copy_indices(&children)?,
                     },
                     children,
                     None,
@@ -2855,7 +3862,11 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     return Err(fault("reader-option-value-has-one-member").into());
                 };
                 let child = self.project_argument(id, member, context, locals)?;
-                (NodeKind::OptionSome(child), vec![child], None)
+                (
+                    NodeKind::OptionSome(child),
+                    self.copy_indices(&[child])?,
+                    None,
+                )
             }
             CheckedTerm::Aggregate { members, .. }
                 if has_form(node, WireTag::Value, WireForm::CollectionValue) =>
@@ -2867,8 +3878,8 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let children = self.project_terms(id, members.iter(), context, locals)?;
                 (
                     NodeKind::Collection {
-                        collection_type: (**collection_type).clone(),
-                        elements: children.clone(),
+                        collection_type: self.collection_copy(collection_type)?,
+                        elements: self.copy_indices(&children)?,
                     },
                     children,
                     None,
@@ -2878,12 +3889,13 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 if has_form(node, WireTag::Value, WireForm::MapValue) =>
             {
                 let value_type = self.value_type(id)?;
-                let ValueType::Map(map_type) = &value_type else {
+                let ValueType::Map(ref map_type) = value_type else {
                     return Err(fault("reader-map-value-has-map-type").into());
                 };
-                let mut entries = Vec::with_capacity(members.len());
-                let mut children = Vec::with_capacity(members.len().saturating_mul(2));
+                let mut entries = Vec::new();
+                let mut children = Vec::new();
                 for member in members {
+                    self.work(1)?;
                     let CheckedTerm::Aggregate { members: pair, .. } = member else {
                         return Err(fault("reader-map-entry-has-pair-aggregate").into());
                     };
@@ -2892,12 +3904,21 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     };
                     let key = self.project_argument(id, key, context, locals)?;
                     let value = self.project_argument(id, value, context, locals)?;
+                    self.room(&mut entries)?;
                     entries.push((key, value));
-                    children.extend([key, value]);
+                    self.room(&mut children)?;
+                    children.push(key);
+                    self.room(&mut children)?;
+                    children.push(value);
                 }
                 (
                     NodeKind::Map {
-                        map_type: (**map_type).clone(),
+                        map_type: filament_exact::MapType::new(
+                            self.copy_type(map_type.key())?,
+                            self.copy_type(map_type.values())?,
+                            map_type.bound(),
+                        )
+                        .map_err(|_| fault("reader-map-key-is-a-leaf"))?,
                         entries,
                     },
                     children,
@@ -2908,36 +3929,12 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let (kind, children) = self.record_value(id, members, context, locals)?;
                 (kind, children, None)
             }
-            // FSpec FR-828 "Values at a position": a read of the step identity
-            // at a control. A target that is no control of any protocol has no
-            // step to read and stays unsupported.
-            CheckedTerm::StepRead { field, target } => {
-                use filament_checked::node::StepIdentityField as Checked;
-                let Some((protocol, control)) =
-                    crate::protocol_view::step_read_site(self.index.admitted, target)
-                else {
-                    return Err(unsupported_operation(
-                        id,
-                        "step read of a non-control".to_owned(),
-                    ));
-                };
-                let field = match field {
-                    filament_contract_model::StepIdentityField::Message => Checked::Message,
-                    filament_contract_model::StepIdentityField::Delivery => Checked::Delivery,
-                    filament_contract_model::StepIdentityField::Effect => Checked::Effect,
-                };
-                (
-                    NodeKind::StepRead {
-                        field,
-                        protocol,
-                        node: filament_checked::construct::protocol_node_id(control.0),
-                    },
-                    Vec::new(),
-                    None,
-                )
-            }
             CheckedTerm::Reference { target } => {
-                if let Some(slot) = locals.get(target).copied() {
+                if let Some(slot) = locals
+                    .get(0, target, self.preparation)
+                    .map_err(|_| BuildError::Preparation)?
+                    .copied()
+                {
                     (NodeKind::Local(slot), Vec::new(), None)
                 } else {
                     return self.project_node(target, context, locals);
@@ -2962,14 +3959,15 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                             | "filament.op.control.case"
                     )
                 );
-                let term = has_location_row.then(|| id.clone());
+                let term = if has_location_row {
+                    Some(self.copy_id(id)?)
+                } else {
+                    None
+                };
                 (kind, children, term)
             }
             _ => {
-                return Err(unsupported_operation(
-                    id,
-                    format!("{}/{}", node.node_tag, node.semantic_form),
-                ));
+                return Err(self.unsupported_form(id, &node.node_tag, &node.semantic_form));
             }
         };
         let type_argument = match &node.body {
@@ -2978,14 +3976,19 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     Some(filament_contract_model::CheckedOperationMember::TypeArgument {
                         alias: Some(alias),
                         ..
-                    }) => Some(alias.node.clone()),
+                    }) => Some(alias.node.as_ref()),
                     _ => None,
                 })
             }
             _ => None,
         };
+        let type_argument = type_argument
+            .map(|alias| self.copy_text(alias).map(String::into_boxed_str))
+            .transpose()?;
         let value_type = self.value_type(id)?;
-        Ok(self.push(ReaderProjectedNode {
+        let occurrence = self.sole_expression_occurrence(id, node)?;
+        let key = self.key(id)?;
+        self.push(ReaderProjectedNode {
             kind,
             value_type,
             location: None,
@@ -2994,30 +3997,34 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             absorbed: None,
             use_absorbed: None,
             type_argument,
-            occurrence: self.sole_expression_occurrence(id, node),
+            occurrence,
             captured_body: false,
             selected_region: None,
             body_walk_node: crate::emit::body_locations::is_walk_node(node),
-            key: Some(self.index.key(id)?),
-        }))
+            key: Some(key),
+            owner: self.owner,
+        })
     }
 
+    #[implements("FR-226-AC-13")]
     fn union_value(
         &mut self,
         node: &CheckedSemanticNodeV2,
         members: &[CheckedTerm],
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         // A sealed member can only be interpreted against the original
         // union declaration carried by the selected type projection.
-        let ValueType::Composite(union_key) = &self.value_type(&node.semantic_type)? else {
+        let descriptor = self.value_type(&node.semantic_type)?;
+        let ValueType::Composite(union_key) = &descriptor else {
             return Err(fault("reader-union-value-has-declaration-key").into());
         };
+        self.admit_type_copy(&descriptor)?;
         let union_key = union_key.clone();
+
         let union_members = self
-            .index
-            .union_members(&node.semantic_type)
+            .union_members(&node.semantic_type)?
             .ok_or_else(|| fault("reader-union-value-type-is-union"))?;
         let [CheckedTerm::Binding { name, value, .. }] = members else {
             return Err(fault("reader-union-value-has-one-member").into());
@@ -3027,7 +4034,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             return Err(fault("reader-union-value-has-member-name").into());
         };
         let member = union_members
-            .position(member_name)
+            .position_using(member_name, self.preparation)?
             .ok_or_else(|| fault("reader-union-value-member-is-declared"))?;
         let CheckedTerm::Aggregate { members, .. } = value.as_ref() else {
             return Err(fault("reader-union-value-has-payload-list").into());
@@ -3037,24 +4044,28 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             NodeKind::UnionValue {
                 declaration: union_key,
                 member,
-                arguments: children.clone(),
+                arguments: self.copy_indices(&children)?,
             },
             children,
         ))
     }
 
+    #[implements("FR-226-AC-13")]
     fn record_value(
         &mut self,
         id: &CheckedNodeId,
         members: &[CheckedTerm],
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
-        let ValueType::Composite(declaration) = &self.value_type(id)? else {
+        let descriptor = self.value_type(id)?;
+        let ValueType::Composite(declaration) = &descriptor else {
             return Err(fault("reader-aggregate-has-checked-record-type").into());
         };
+        self.admit_type_copy(&descriptor)?;
         let declaration = declaration.clone();
-        let mut values = Vec::with_capacity(members.len());
+
+        let mut values = Vec::new();
         for member in members {
             let CheckedTerm::Binding { name, value, .. } = member else {
                 return Err(fault("reader-record-value-has-checked-field-binding").into());
@@ -3065,20 +4076,18 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             ) {
                 return Err(fault("reader-record-value-has-declared-field-names").into());
             }
+            self.room(&mut values)?;
             values.push(value.as_ref());
         }
-        let slots = self
-            .project_terms(id, values.iter().copied(), context, locals)?
-            .into_iter()
-            .map(RecordSlot::Present)
-            .collect::<Vec<_>>();
-        let children = slots
-            .iter()
-            .filter_map(|slot| match slot {
-                RecordSlot::Present(child) => Some(*child),
-                RecordSlot::Absent | RecordSlot::Null => None,
-            })
-            .collect();
+        let projected = self.project_terms(id, values.iter().copied(), context, locals)?;
+        let mut slots = Vec::new();
+        let mut children = Vec::new();
+        for child in projected {
+            self.room(&mut slots)?;
+            slots.push(RecordSlot::Present(child));
+            self.room(&mut children)?;
+            children.push(child);
+        }
         Ok((NodeKind::Record { declaration, slots }, children))
     }
 
@@ -3088,6 +4097,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     #[implements("FR-390-AC-17")]
     #[implements("FR-940-AC-30")]
     #[implements("FR-940-AC-29")]
+    #[implements("FR-226-AC-13")]
     #[implements("FR-940-AC-70")]
     fn project_application(
         &mut self,
@@ -3095,7 +4105,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         operation: &filament_contract_model::CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let identity = operation.identity();
         match identity {
@@ -3106,21 +4116,27 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let filament_contract_model::CheckedBindingNameKind::Other(_) = name.kind() else {
                     return Err(fault("reader-let-binder-has-name").into());
                 };
-                let slot = self.next_slot(context, locals);
+                let slot = self.next_slot(context, locals)?;
                 let binder = self.binder_of(id, name.as_ref(), body, slot, context)?;
                 let value = self.project_argument(id, value, context, locals)?;
-                let mut body_locals = locals.clone();
-                body_locals.extend(binder.map(|binder| (binder, slot)));
+                let mut body_locals = locals
+                    .copy(self.preparation)
+                    .map_err(|_| BuildError::Preparation)?;
+                if let Some(binder) = binder {
+                    body_locals
+                        .insert(0, binder, slot, self.preparation)
+                        .map_err(|_| BuildError::Preparation)?;
+                }
                 let body = self.project_argument(id, body, context, &body_locals)?;
                 self.grow_frame(context, slot.saturating_add(1));
                 Ok((
                     NodeKind::Let {
                         slot,
-                        name: name.as_ref().to_owned(),
+                        name: self.copy_text(name.as_ref())?,
                         value,
                         body,
                     },
-                    vec![value, body],
+                    self.copy_indices(&[value, body])?,
                 ))
             }
             Some("filament.op.function.call") => {
@@ -3130,14 +4146,15 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let callee = self.callee(callee)?;
                 let function = self
                     .function_indexes
-                    .get(&callee)
+                    .get(callee.0, &callee.1, self.preparation)
+                    .map_err(|_| BuildError::Preparation)?
                     .copied()
                     .ok_or_else(|| fault("reader-call-callee-is-admitted"))?;
                 let children = self.project_arguments(id, arguments.get(1..), context, locals)?;
                 Ok((
                     NodeKind::Call {
                         function,
-                        arguments: children.clone(),
+                        arguments: self.copy_indices(&children)?,
                     },
                     children,
                 ))
@@ -3208,16 +4225,15 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     let references = operation
                         .law_definitions()
                         .map_err(|_| fault("reader-integer-division-law-is-admitted"))?;
-                    let definitions = references
-                        .iter()
-                        .map(|reference| fsl_semantics::value::DefinitionReference {
-                            authority: reference.authority.to_string(),
-                            identity: reference.identity.to_string(),
-                        })
-                        .collect::<Vec<_>>();
                     Some(
-                        fsl_semantics::value::admit_integer_division(&definitions, None)
-                            .map_err(|_| fault("reader-integer-division-law-is-admitted"))?,
+                        fsl_semantics::value::admit_integer_division_with(
+                            references.iter().map(|reference| {
+                                (reference.authority.as_ref(), reference.identity.as_ref())
+                            }),
+                            None,
+                            &mut |units| self.work(units),
+                        )?
+                        .map_err(|_| fault("reader-integer-division-law-is-admitted"))?,
                     )
                 };
                 Ok((
@@ -3253,6 +4269,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let ValueType::Rational(domain) = &value_type else {
                     return Err(fault("reader-rational-division-has-rational-result").into());
                 };
+                self.admit_type_copy(&value_type)?;
                 // The catalog identity is shared by integer operands promoted
                 // to a Rational result and by Rational operands; the operand
                 // type selects the node.
@@ -3294,6 +4311,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let ValueType::Rational(domain) = &value_type else {
                     return Err(fault("reader-rational-arithmetic-has-rational-result").into());
                 };
+                self.admit_type_copy(&value_type)?;
                 let operator = identity
                     .and_then(arithmetic_operator)
                     .ok_or_else(|| fault("reader-rational-arithmetic-is-catalogued"))?;
@@ -3321,6 +4339,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let ValueType::Decimal(target) = &value_type else {
                     return Err(fault("reader-decimal-arithmetic-has-decimal-result").into());
                 };
+                self.admit_type_copy(&value_type)?;
                 let operator = identity
                     .and_then(arithmetic_operator)
                     .ok_or_else(|| fault("reader-decimal-arithmetic-is-catalogued"))?;
@@ -3343,6 +4362,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let ValueType::Rational(domain) = &value_type else {
                     return Err(fault("reader-rational-negation-has-rational-result").into());
                 };
+                self.admit_type_copy(&value_type)?;
                 Ok((NodeKind::RationalNegate(*operand, domain.clone()), children))
             }
             Some("filament.op.decimal.negate") => {
@@ -3354,6 +4374,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let ValueType::Decimal(target) = &value_type else {
                     return Err(fault("reader-decimal-negation-has-decimal-result").into());
                 };
+                self.admit_type_copy(&value_type)?;
                 Ok((NodeKind::DecimalNegate(*operand, target.clone()), children))
             }
             Some("filament.op.state.pre") => {
@@ -3369,7 +4390,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let [CheckedTerm::Reference { target: place }, _, ..] = arguments else {
                     return Err(fault("reader-clock-reference-has-place-and-owner").into());
                 };
-                if self.index.admitted.node_kind(place)
+                if self.node_kind(place)?
                     != Some(filament_contract_model::CheckedNodeKind::TimedModel(
                         filament_contract_model::TimedModelForm::Place,
                     ))
@@ -3379,7 +4400,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 // The first argument is the admitted declaration, not an
                 // evaluated value. Retain its actual run key for the shared
                 // authority lookup; owner and selectors keep operand order.
-                let place = self.index.key(place)?;
+                let place = self.key(place)?;
                 let children =
                     self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
                 let Some((&reference, slots)) = children.split_first() else {
@@ -3389,7 +4410,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     NodeKind::PlaceReference {
                         reference,
                         place,
-                        slots: slots.to_vec(),
+                        slots: self.copy_indices(slots)?,
                     },
                     children,
                 ))
@@ -3446,7 +4467,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                             fsl_semantics::model::clock_reference::reference_type(),
                         );
                         place_reference.children = children;
-                        let place_reference = self.push(place_reference);
+                        let place_reference = self.push(place_reference)?;
                         return Ok((NodeKind::Present(place_reference), vec![place_reference]));
                     }
                 }
@@ -3471,8 +4492,8 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 Ok((
                     NodeKind::Collection {
-                        collection_type: (**collection_type).clone(),
-                        elements: children.clone(),
+                        collection_type: self.collection_copy(collection_type)?,
+                        elements: self.copy_indices(&children)?,
                     },
                     children,
                 ))
@@ -3522,11 +4543,17 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let filament_contract_model::CheckedBindingNameKind::Other(_) = name.kind() else {
                     return Err(fault("reader-collection-query-binder-has-name").into());
                 };
-                let slot = self.next_slot(context, locals);
+                let slot = self.next_slot(context, locals)?;
                 let binder = self.binder_of(id, name.as_ref(), value, slot, context)?;
                 let source = self.project_argument(id, source_term, context, locals)?;
-                let mut body_locals = locals.clone();
-                body_locals.extend(binder.map(|binder| (binder, slot)));
+                let mut body_locals = locals
+                    .copy(self.preparation)
+                    .map_err(|_| BuildError::Preparation)?;
+                if let Some(binder) = binder {
+                    body_locals
+                        .insert(0, binder, slot, self.preparation)
+                        .map_err(|_| BuildError::Preparation)?;
+                }
                 let body = self.project_argument(id, value, context, &body_locals)?;
                 self.grow_frame(context, slot.saturating_add(1));
                 let visit = match identity {
@@ -3542,11 +4569,11 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     NodeKind::Query {
                         visit,
                         slot,
-                        name: name.as_ref().to_owned(),
+                        name: self.copy_text(name.as_ref())?,
                         source,
                         body,
                     },
-                    vec![source, body],
+                    self.copy_indices(&[source, body])?,
                 ))
             }
             Some("filament.op.collection.seq") => {
@@ -3555,23 +4582,29 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 else {
                     return Err(fault("reader-seq-has-two-bounds-and-binder").into());
                 };
-                let slot = self.next_slot(context, locals);
+                let slot = self.next_slot(context, locals)?;
                 let binder = self.binder_of(id, name.as_ref(), value, slot, context)?;
                 let low = self.project_argument(id, low_term, context, locals)?;
                 let high = self.project_argument(id, high_term, context, locals)?;
-                let mut body_locals = locals.clone();
-                body_locals.extend(binder.map(|binder| (binder, slot)));
+                let mut body_locals = locals
+                    .copy(self.preparation)
+                    .map_err(|_| BuildError::Preparation)?;
+                if let Some(binder) = binder {
+                    body_locals
+                        .insert(0, binder, slot, self.preparation)
+                        .map_err(|_| BuildError::Preparation)?;
+                }
                 let body = self.project_argument(id, value, context, &body_locals)?;
                 self.grow_frame(context, slot.saturating_add(1));
                 Ok((
                     NodeKind::Seq {
                         slot,
-                        name: name.as_ref().to_owned(),
+                        name: self.copy_text(name.as_ref())?,
                         low,
                         high,
                         body,
                     },
-                    vec![low, high, body],
+                    self.copy_indices(&[low, high, body])?,
                 ))
             }
             Some("filament.op.collection.convert") => {
@@ -3585,7 +4618,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 };
                 Ok((
                     NodeKind::ConvertCollection {
-                        target: (**target).clone(),
+                        target: self.collection_copy(target)?,
                         operand: *operand,
                     },
                     children,
@@ -3703,10 +4736,13 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-narrow-has-one-operand").into());
                 };
-                let ValueType::Int(target) = &self.value_type(id)? else {
+                let descriptor = self.value_type(id)?;
+                let ValueType::Int(target) = &descriptor else {
                     return Err(fault("reader-narrow-has-exact-integer-target").into());
                 };
-                Ok((NodeKind::Coerce(*operand, target.clone()), children))
+                self.admit_type_copy(&descriptor)?;
+                let target = target.clone();
+                Ok((NodeKind::Coerce(*operand, target), children))
             }
             Some("filament.op.quantity.convert") => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
@@ -3829,16 +4865,10 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             Some("filament.op.tuple.project") => {
                 self.tuple_projection(id, operation, arguments, context, locals)
             }
-            Some("filament.op.step_identity.project") => {
-                self.step_identity_projection(id, operation, arguments, context, locals)
-            }
             Some(name) if is_equality_identity(name) => {
                 self.equality(id, identity, arguments, context, locals)
             }
-            _ => Err(unsupported_operation(
-                id,
-                identity.unwrap_or("unidentified operation"),
-            )),
+            _ => Err(self.unsupported_operation(id, identity.unwrap_or("unidentified operation"))),
         }
     }
 
@@ -3862,24 +4892,26 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
+    #[implements("FR-226-AC-13")]
     fn project_arguments(
         &mut self,
         id: &CheckedNodeId,
         arguments: Option<&[CheckedTerm]>,
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<Vec<usize>, BuildError> {
         let arguments = arguments.ok_or_else(|| fault("reader-application-has-operands"))?;
         self.project_terms(id, arguments.iter(), context, locals)
     }
 
+    #[implements("FR-226-AC-13")]
     fn equality(
         &mut self,
         id: &CheckedNodeId,
         identity: Option<&str>,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         // The admitted equality decision applies the authored conversion
         // plan to its operand, so a quantity equality reads the conversion's
@@ -3888,29 +4920,63 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             identity,
             Some("filament.op.quantity.eq" | "filament.op.quantity.ne")
         );
-        let children = arguments
-            .iter()
-            .map(|argument| {
-                let conversion = quantity
-                    .then(|| self.quantity_conversion(argument))
-                    .flatten();
-                let Some((conversion, operand)) = conversion else {
-                    return self.project_argument(id, argument, context, locals);
-                };
-                let (conversion, operand) = (conversion.clone(), operand.clone());
-                let child = self.project_argument(id, &operand, context, locals)?;
-                // The conversion stays a position of the slot's walk (FR-383)
-                // with its own row, held by the operand it converts.
-                if context == Context::Root {
-                    if let Some(node) = self.nodes.get_mut(child) {
-                        node.absorbed = Some(conversion);
+        let mut children = Vec::new();
+        for argument in arguments {
+            self.work(1)?;
+            let conversion = if quantity {
+                self.quantity_conversion(argument)?
+            } else {
+                None
+            };
+            let child = match conversion {
+                None => self.project_argument(id, argument, context, locals)?,
+                Some((conversion, operand)) => {
+                    let child = self.project_argument(id, operand, context, locals)?;
+                    if context == Context::Root {
+                        let absorbed = self.copy_id(conversion)?;
+                        if let Some(node) = self.nodes.get_mut(child) {
+                            node.absorbed = Some(absorbed);
+                        }
                     }
+                    child
                 }
-                Ok(child)
-            })
-            .collect::<Result<Vec<_>, BuildError>>()?;
-        let decision = self.index.equality_decision(self.admitted(), id)?;
-        let equality = CheckedEquality::from_admitted_decision(&decision);
+            };
+            self.room(&mut children)?;
+            children.push(child);
+        }
+        let index = self.index;
+        let decision = index.equality_decision_ref_using(id, self.preparation)?;
+        if let Some(caller) = self.preparation {
+            caller.storage(256).map_err(|_| BuildError::Preparation)?;
+            for operand in [decision.left(), decision.right()] {
+                caller
+                    .admit_type_copy(operand.source())
+                    .map_err(|_| BuildError::Preparation)?;
+                if let Some(target) = operand.target() {
+                    caller
+                        .admit_type_copy(target)
+                        .map_err(|_| BuildError::Preparation)?;
+                }
+            }
+            caller
+                .retain_enum_members_input(decision.resolved_enum_members())
+                .map_err(|_| BuildError::Preparation)?;
+            // Existing actual outgoing enum-index Arc reference, distinct
+            // from its original payload/root admission above.
+            caller.storage(8).map_err(|_| BuildError::Preparation)?;
+        }
+        if let Some(caller) = self.preparation {
+            preparation::unit_copy::admit(decision, caller).map_err(|_| BuildError::Preparation)?;
+            // The original CheckedEquality Clone increments that exact
+            // native enum owner once after its owned fields/UnitTable copy.
+            caller.work(1).map_err(|_| BuildError::Preparation)?;
+        }
+        // Keep the original native factory. Its actual UnitTable copy is
+        // admitted above without repeating native affine folding. The
+        // actual native enum graph is registered through the same original
+        // owner before its new shallow reference; this does not qualify
+        // allocator recovery of the remaining original owned Clone paths.
+        let equality = CheckedEquality::from_admitted_decision(decision);
         let operator = if identity.and_then(OperationSuffix::of) == Some(OperationSuffix::Ne) {
             EqualityOperator::NotEqual
         } else {
@@ -3928,12 +4994,13 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// A `case` over a union scrutinee. Its binders take the frame slots
     /// after every slot of the enclosing context; the root context's frame
     /// grows to hold them, as a function's does.
+    #[implements("FR-226-AC-13")]
     fn case(
         &mut self,
         id: &CheckedNodeId,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let scrutinee_term = arguments
             .first()
@@ -3941,17 +5008,21 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         let scrutinee = self.project_argument(id, scrutinee_term, context, locals)?;
         let scrutinee_id = reference_target(scrutinee_term)
             .ok_or_else(|| fault("reader-union-case-scrutinee-has-identity"))?;
-        let ValueType::Composite(declaration) = &self.value_type(scrutinee_id)? else {
+        let descriptor = self.value_type(scrutinee_id)?;
+        let ValueType::Composite(declaration) = &descriptor else {
             return Err(fault("reader-union-case-scrutinee-has-union-type").into());
         };
+        self.admit_type_copy(&descriptor)?;
         let declaration = declaration.clone();
-        let union_members = self
-            .index
-            .node(scrutinee_id)
-            .and_then(|scrutinee| self.index.union_members(&scrutinee.semantic_type))
+
+        let scrutinee_node = self
+            .lookup_node(scrutinee_id)?
             .ok_or_else(|| fault("reader-union-case-declaration-is-admitted"))?;
-        let mut arms = Vec::with_capacity(arguments.len().saturating_sub(1));
-        let mut children = vec![scrutinee];
+        let union_members = self
+            .union_members(&scrutinee_node.semantic_type)?
+            .ok_or_else(|| fault("reader-union-case-declaration-is-admitted"))?;
+        let mut arms = Vec::new();
+        let mut children = self.copy_indices(&[scrutinee])?;
         let first_free = match context {
             Context::Root => self.root_slots,
             Context::Function(function) => self
@@ -3959,12 +5030,16 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 .get(function)
                 .map_or(0, |function| function.slots),
         };
-        let mut next_slot = locals
-            .values()
-            .copied()
-            .max()
-            .map_or(0, |slot| slot.saturating_add(1))
-            .max(first_free);
+        let next = locals
+            .max_slot(self.preparation)
+            .map_err(|_| BuildError::Preparation)?;
+        let next = match next {
+            Some(slot) => slot
+                .checked_add(1)
+                .ok_or_else(|| fault("reader-frame-slot-fits"))?,
+            None => 0,
+        };
+        let mut next_slot = next.max(first_free);
         for argument in arguments.iter().skip(1) {
             let CheckedTerm::Binding { name, value, .. } = argument else {
                 return Err(fault("reader-union-case-arm-is-binding").into());
@@ -3974,7 +5049,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 return Err(fault("reader-union-case-arm-has-member-name").into());
             };
             let member = union_members
-                .position(member_name)
+                .position_using(member_name, self.preparation)?
                 .ok_or_else(|| fault("reader-union-case-arm-is-declared"))?;
             let CheckedTerm::Aggregate { members, .. } = value.as_ref() else {
                 return Err(fault("reader-union-case-arm-has-body").into());
@@ -3985,9 +5060,11 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             else {
                 return Err(fault("reader-union-case-arm-has-binders-and-body").into());
             };
-            let mut arm_locals = locals.clone();
-            let mut arm_slots = Vec::with_capacity(binders.len());
-            let mut arm_names = Vec::with_capacity(binders.len());
+            let mut arm_locals = locals
+                .copy(self.preparation)
+                .map_err(|_| BuildError::Preparation)?;
+            let mut arm_slots = Vec::new();
+            let mut arm_names = Vec::new();
             for binder in binders {
                 let target = reference_target(binder)
                     .ok_or_else(|| fault("reader-union-case-binder-has-identity"))?;
@@ -3997,9 +5074,14 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                     .node(target)
                     .and_then(|node| parameter_name(&node.body))
                     .ok_or_else(|| fault("reader-union-case-binder-has-name"))?;
-                arm_names.push(declared.to_owned());
+                let name = self.copy_text(declared)?;
+                self.room(&mut arm_names)?;
+                arm_names.push(name);
+                self.room(&mut arm_slots)?;
                 arm_slots.push(next_slot);
-                arm_locals.insert(target.clone(), next_slot);
+                arm_locals
+                    .insert(0, self.copy_id(target)?, next_slot, self.preparation)
+                    .map_err(|_| BuildError::Preparation)?;
                 next_slot = next_slot
                     .checked_add(1)
                     .ok_or_else(|| fault("reader-union-case-slot-index-fits"))?;
@@ -4008,7 +5090,9 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             // in it numbers its binders after these.
             self.grow_frame(context, next_slot);
             let body = self.project_argument(id, body, context, &arm_locals)?;
+            self.room(&mut children)?;
             children.push(body);
+            self.room(&mut arms)?;
             arms.push(CaseArm {
                 member,
                 binders: arm_slots,
@@ -4038,7 +5122,8 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
-    fn next_slot(&self, context: Context, locals: &BTreeMap<CheckedNodeId, usize>) -> usize {
+    #[implements("FR-226-AC-13")]
+    fn next_slot(&self, context: Context, locals: &NodeMap<usize>) -> Result<usize, BuildError> {
         let first_free = match context {
             Context::Root => self.root_slots,
             Context::Function(function) => self
@@ -4047,11 +5132,10 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 .map_or(0, |function| function.slots),
         };
         let after_active_locals = locals
-            .values()
-            .copied()
-            .max()
+            .max_slot(self.preparation)
+            .map_err(|_| BuildError::Preparation)?
             .map_or(0, |slot| slot.saturating_add(1));
-        first_free.max(after_active_locals)
+        Ok(first_free.max(after_active_locals))
     }
 
     /// The binder a `let` or a collection query introduces, recovered from
@@ -4059,6 +5143,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
     /// outside every nested scope that rebinds `name` (FR-390 rule 3). A scope
     /// that never reads its binder reaches none, and the binder then takes a
     /// frame slot no node reads. Levels are slot-relative and play no part.
+    #[implements("FR-226-AC-13")]
     fn binder_of(
         &mut self,
         id: &CheckedNodeId,
@@ -4067,16 +5152,30 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         slot: usize,
         context: Context,
     ) -> Result<Option<CheckedNodeId>, BuildError> {
-        if let Some(binder) = self.binders.get(&(self.owner, id.clone())) {
-            return Ok(binder.clone());
+        if let Some(binder) = self
+            .binders
+            .get(self.owner, id, self.preparation)
+            .map_err(|_| BuildError::Preparation)?
+        {
+            return match binder {
+                Some(binder) => self.copy_id(binder).map(Some),
+                None => Ok(None),
+            };
         }
         let binder = self.binder_node(name, scope, slot, context)?;
+        let cache_id = self.copy_id(id)?;
+        let cached = match &binder {
+            Some(binder) => Some(self.copy_id(binder)?),
+            None => None,
+        };
         self.binders
-            .insert((self.owner, id.clone()), binder.clone());
+            .insert(self.owner, cache_id, cached, self.preparation)
+            .map_err(|_| BuildError::Preparation)?;
         Ok(binder)
     }
 
     /// [`Self::binder_of`] without the memo.
+    #[implements("FR-226-AC-13")]
     fn binder_node(
         &self,
         name: &str,
@@ -4084,6 +5183,41 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         slot: usize,
         context: Context,
     ) -> Result<Option<CheckedNodeId>, BuildError> {
+        if let Some(caller) = self.preparation {
+            let found = caller
+                .binders(self.index.admitted, scope, Some(name))
+                .map_err(|_| BuildError::Preparation)?;
+            if crate::introduced_binders::is_ieee_operand(name) {
+                if found.is_empty() {
+                    return Ok(None);
+                }
+                let offset = if context == Context::Root {
+                    self.level_offset
+                } else {
+                    0
+                };
+                let slot = u64::try_from(slot.saturating_add(offset))
+                    .map_err(|_| fault("reader-let-slot-is-in-range"))?;
+                for node in found {
+                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    if parameter_level(&node.body) == Some(slot) {
+                        return caller
+                            .copy_id(&node.node_id)
+                            .map(Some)
+                            .map_err(|_| BuildError::Preparation);
+                    }
+                }
+                return Err(fault("reader-ieee-operand-binder-is-at-the-let-slot").into());
+            }
+            return match found.as_slice() {
+                [] => Ok(None),
+                [node] => caller
+                    .copy_id(&node.node_id)
+                    .map(Some)
+                    .map_err(|_| BuildError::Preparation),
+                _ => Err(fault("reader-expression-binder-is-admitted").into()),
+            };
+        }
         let mut found = BTreeSet::new();
         let lookup = |id: &CheckedNodeId| self.index.node(id);
         crate::introduced_binders::reach_term(&lookup, scope, Some(name), &mut |node| {
@@ -4122,40 +5256,6 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
-    /// Project a reader-admitted Delivery component with its typed member.
-    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
-    fn step_identity_projection(
-        &mut self,
-        id: &CheckedNodeId,
-        operation: &filament_contract_model::CheckedApplicationOperation,
-        arguments: &[CheckedTerm],
-        context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
-    ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
-        use filament_checked::node::StepIdentityMember;
-        let admitted = operation
-            .read()
-            .map_err(|_| fault("reader-step-identity-projection-is-admitted"))?;
-        let Some(filament_contract_model::CheckedOperationMember::StepIdentityComponent { name }) =
-            admitted.member
-        else {
-            return Err(fault("reader-step-identity-projection-has-component").into());
-        };
-        let member = match name.as_ref() {
-            "index" => StepIdentityMember::Index,
-            "message" => StepIdentityMember::Message,
-            _ => return Err(fault("reader-step-identity-projection-component-is-admitted").into()),
-        };
-        let [argument] = arguments else {
-            return Err(fault("reader-step-identity-projection-has-one-operand").into());
-        };
-        let operand = self.project_argument(id, argument, context, locals)?;
-        Ok((
-            NodeKind::StepIdentityProject { operand, member },
-            vec![operand],
-        ))
-    }
-
     /// Project the reader-admitted tuple position with its original declaration.
     #[implements("FR-940-AC-30")]
     fn tuple_projection(
@@ -4164,7 +5264,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         operation: &filament_contract_model::CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let admitted = operation
             .read()
@@ -4207,7 +5307,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         operation: &filament_contract_model::CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let operand_term = arguments
             .first()
@@ -4226,24 +5326,37 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         else {
             return Err(fault("reader-record-projection-has-admitted-field").into());
         };
-        if let Some(owner) = self
-            .index
-            .source_object_ids
-            .and_then(|source_objects| source_objects.get(field_declaration))
-        {
+        let owner = self.types().source_identity(field_declaration).cloned();
+        if let Some(owner) = owner.as_ref() {
             let declarations = self
                 .index
                 .source_object_declarations
                 .ok_or_else(|| fault("reader-source-object-field-has-declarations"))?;
-            let declaration = declarations
-                .iter()
-                .find(|declaration| declaration.key() == *owner)
+            let mut selected_declaration = None;
+            for declaration in declarations {
+                self.work(1)?;
+                let equal = match self.preparation {
+                    Some(caller) => caller
+                        .effective_equal(declaration.key_ref(), owner)
+                        .map_err(|_| BuildError::Preparation)?,
+                    None => declaration.key_ref() == owner,
+                };
+                if equal {
+                    selected_declaration = Some(declaration);
+                    break;
+                }
+            }
+            let declaration = selected_declaration
                 .ok_or_else(|| fault("reader-source-object-owner-has-declaration"))?;
-            let field = declaration
-                .attributes()
-                .iter()
-                .find(|field| field.name() == field_name.as_ref())
-                .ok_or_else(|| fault("reader-source-object-field-is-direct"))?;
+            let mut selected_field = None;
+            for field in declaration.attributes() {
+                if self.same_text(field.name(), field_name)? {
+                    selected_field = Some(field);
+                    break;
+                }
+            }
+            let field =
+                selected_field.ok_or_else(|| fault("reader-source-object-field-is-direct"))?;
             let operand = self.node(operand_id)?;
             let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation.identity() == Some("filament.op.model.deref"));
             let explicit_deref = matches!(
@@ -4254,21 +5367,22 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 CheckedTerm::Application { operation, .. }
                     if operation.identity() == Some("filament.op.model.deref")
             );
-            let reference = match &operand.body {
-                CheckedTerm::Application {
-                    operation,
-                    arguments,
-                    ..
-                } if operation.identity() == Some("filament.op.model.deref") => arguments
-                    .first()
-                    .ok_or_else(|| fault("reader-attribute-deref-has-operand"))?
-                    .clone(),
-                _ => operand_term.clone(),
-            };
-            let child = self.project_argument(id, &reference, context, locals)?;
+            let reference =
+                match &operand.body {
+                    CheckedTerm::Application {
+                        operation,
+                        arguments,
+                        ..
+                    } if operation.identity() == Some("filament.op.model.deref") => arguments
+                        .first()
+                        .ok_or_else(|| fault("reader-attribute-deref-has-operand"))?,
+                    _ => operand_term,
+                };
+            let child = self.project_argument(id, reference, context, locals)?;
             if explicit_deref && context == Context::Root {
+                let absorbed = self.copy_id(operand_id)?;
                 if let Some(node) = self.nodes.get_mut(child) {
-                    node.absorbed = Some(operand_id.clone());
+                    node.absorbed = Some(absorbed);
                 }
             } else if context == Context::Root && use_deref {
                 if let Some(node) = self.nodes.get_mut(child) {
@@ -4278,25 +5392,24 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             return Ok((
                 NodeKind::Attribute {
                     reference: child,
-                    field: FieldRef::new(owner.clone(), field_name.to_string()),
+                    field: FieldRef::new(self.copy_effective(owner)?, self.copy_text(field_name)?),
                     optional: field.presence() == filament_exact::Presence::Optional,
                     derefed: matches!(
                         read_form,
                         Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
                     ),
                 },
-                vec![child],
+                self.copy_indices(&[child])?,
             ));
         }
-        let selected = self
-            .index
-            .identities
-            .declaration_rows()
-            .find(|row| row.structural_node == *field_declaration)
-            .map(|row| &row.exact_identity);
+        let types = self.types();
+        let selected = types.selected(field_declaration);
+        if let Some(caller) = self.preparation {
+            caller.check().map_err(|_| BuildError::Preparation)?;
+        }
         let object_owner = match selected {
             Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
-                Some(owner.clone())
+                Some(self.copy_effective(owner)?)
             }
             None if self.index.print
                 && self
@@ -4320,51 +5433,97 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
                 CheckedTerm::Application { operation, .. }
                     if operation.identity() == Some("filament.op.model.deref")
             );
-            let reference = match &operand.body {
-                CheckedTerm::Application {
-                    operation,
-                    arguments,
-                    ..
-                } if operation.identity() == Some("filament.op.model.deref") => arguments
-                    .first()
-                    .ok_or_else(|| fault("reader-attribute-deref-has-operand"))?
-                    .clone(),
-                _ => operand_term.clone(),
-            };
-            let fields = self
-                .admitted()
-                .model_object_fields(field_declaration)
-                .map_err(|_| fault("reader-field-declaration-is-admitted"))?;
-            let field = fields
-                .field(field_name)
-                .ok_or_else(|| fault("reader-field-member-is-admitted"))?;
-            let declaring = self
-                .admitted()
-                .structural_key(field.declaring_node_id())
-                .ok_or_else(|| fault("reader-field-declaration-is-admitted"))?;
-            let owner = match self
-                .index
-                .identities
-                .declaration_rows()
-                .find(|row| row.structural_node == *declaring)
-                .map(|row| &row.exact_identity)
-            {
-                Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
-                    owner.clone()
+            let reference =
+                match &operand.body {
+                    CheckedTerm::Application {
+                        operation,
+                        arguments,
+                        ..
+                    } if operation.identity() == Some("filament.op.model.deref") => arguments
+                        .first()
+                        .ok_or_else(|| fault("reader-attribute-deref-has-operand"))?,
+                    _ => operand_term,
+                };
+            let (owner, optional) = match self.preparation {
+                Some(caller) => {
+                    let fields = caller
+                        .object_fields(self.admitted(), field_declaration)
+                        .map_err(|_| BuildError::Preparation)?;
+                    let mut selected_field = None;
+                    for field in fields.fields() {
+                        if self.same_text(field.name(), field_name)? {
+                            selected_field = Some(field);
+                            break;
+                        }
+                    }
+                    let field =
+                        selected_field.ok_or_else(|| fault("reader-field-member-is-admitted"))?;
+                    let declaring = caller
+                        .structural_key(self.admitted(), field.declaring_node_id())
+                        .map_err(|_| BuildError::Preparation)?
+                        .ok_or_else(|| fault("reader-field-declaration-is-admitted"))?;
+                    let types = self.types();
+                    let owner = match types.selected(declaring) {
+                        Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
+                            self.copy_effective(owner)?
+                        }
+                        _ => {
+                            caller.check().map_err(|_| BuildError::Preparation)?;
+                            return Err(fault("reader-field-declaration-is-admitted").into());
+                        }
+                    };
+                    let optional = match field.member_type() {
+                        Some(reader) => matches!(
+                            caller
+                                .member_type(reader)
+                                .map_err(|_| BuildError::Preparation)?,
+                            filament_contract_model::CheckedMemberTypeView::Option(_)
+                        ),
+                        None => false,
+                    };
+                    (owner, optional)
                 }
-                None if self.index.print => print_effective_id(&self.index.key(declaring)?),
-                _ => return Err(fault("reader-field-declaration-is-admitted").into()),
+                None => {
+                    let fields = self
+                        .admitted()
+                        .model_object_fields(field_declaration)
+                        .map_err(|_| fault("reader-field-declaration-is-admitted"))?;
+                    let field = fields
+                        .field(field_name)
+                        .ok_or_else(|| fault("reader-field-member-is-admitted"))?;
+                    let declaring = self
+                        .admitted()
+                        .structural_key(field.declaring_node_id())
+                        .ok_or_else(|| fault("reader-field-declaration-is-admitted"))?;
+                    let owner = match self
+                        .index
+                        .identities
+                        .declaration_rows()
+                        .find(|row| row.structural_node == *declaring)
+                        .map(|row| &row.exact_identity)
+                    {
+                        Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
+                            owner.clone()
+                        }
+                        None if self.index.print => print_effective_id(&self.index.key(declaring)?),
+                        _ => return Err(fault("reader-field-declaration-is-admitted").into()),
+                    };
+                    (
+                        owner,
+                        matches!(
+                            field.member_type(),
+                            Some(filament_contract_model::CheckedMemberType::Option(_))
+                        ),
+                    )
+                }
             };
-            let optional = matches!(
-                field.member_type(),
-                Some(filament_contract_model::CheckedMemberType::Option(_))
-            );
-            let child = self.project_argument(id, &reference, context, locals)?;
+            let child = self.project_argument(id, reference, context, locals)?;
             // The explicit `deref` stays a position of the slot's walk (FR-383)
             // with its own row, held by the reference it reads.
             if explicit_deref && context == Context::Root {
+                let absorbed = self.copy_id(operand_id)?;
                 if let Some(node) = self.nodes.get_mut(child) {
-                    node.absorbed = Some(operand_id.clone());
+                    node.absorbed = Some(absorbed);
                 }
             } else if context == Context::Root && use_deref {
                 if let Some(node) = self.nodes.get_mut(child) {
@@ -4374,89 +5533,127 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             return Ok((
                 NodeKind::Attribute {
                     reference: child,
-                    field: FieldRef::new(owner.clone(), field_name.to_string()),
+                    field: FieldRef::new(owner, self.copy_text(field_name)?),
                     optional,
                     derefed: matches!(
                         read_form,
                         Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
                     ),
                 },
-                vec![child],
+                self.copy_indices(&[child])?,
             ));
         }
-        let ValueType::Composite(record_key) = &self.value_type(operand_id)? else {
+        let operand_type = self.value_type(operand_id)?;
+        let ValueType::Composite(record_key) = &operand_type else {
             return Err(fault("reader-record-projection-operand-has-composite-type").into());
         };
-        let record_key = record_key.clone();
+        let record_key = match self.preparation {
+            Some(caller) => caller
+                .copy_key(record_key)
+                .map_err(|_| BuildError::Preparation)?,
+            None => record_key.clone(),
+        };
         let selected_record = match selected {
             Some(filament_contract_model::SelectedExactIdentity::Record(key)) => Some(key),
             _ => None,
         };
-        if selected_record != Some(&record_key) {
+        let matches_selected = match selected_record {
+            Some(selected) => self.same_key(selected, &record_key)?,
+            None => false,
+        };
+        if !matches_selected {
             // With no selected identity row for the field's declaring node,
             // its checked record declaration key must be the exact operand
             // identity; equal field shape is never evidence.
-            let declaration_key = self
-                .index
-                .graph
-                .key(field_declaration)
-                .map_err(|_| fault("reader-record-field-node-has-wire-key"))?;
+            let declaration_key = self.key(field_declaration)?;
             let declaration = self
-                .index
-                .node(field_declaration)
+                .lookup_node(field_declaration)?
                 .ok_or_else(|| fault("reader-record-field-node-is-admitted"))?;
             let record_form = (has_form(declaration, WireTag::Model, WireForm::RecordValueType))
                 || (has_form(declaration, WireTag::CompositeType, WireForm::Record));
-            if !record_form || declaration_key != record_key {
+            if !record_form || !self.same_key(&declaration_key, &record_key)? {
                 return Err(fault("reader-record-field-exact-type-matches-operand").into());
             }
         }
         // Selected model records retain field presence independently from
         // member-type projection, so nested option and collection types do not
         // require projecting the record's complete Exact type.
-        let selected_presence = selected_record
-            .map(|record| {
+        let selected_presence = match selected_record {
+            None => None,
+            Some(record) => {
                 let record_id = self
-                    .index
-                    .ids
-                    .get(record)
+                    .id_for_key(record)?
                     .ok_or_else(|| fault("reader-selected-record-has-admitted-node"))?;
-                let fields = self
-                    .admitted()
-                    .model_record_fields(record_id)
-                    .map_err(|_| fault("reader-selected-record-fields-are-admitted"))?;
-                let field = fields
-                    .field(field_name.as_ref())
-                    .ok_or_else(|| fault("reader-selected-record-field-is-admitted"))?;
-                Ok::<_, InternalFault>(if field.optional() {
+                let optional = match self.preparation {
+                    Some(caller) => {
+                        let fields = caller
+                            .record_fields(self.admitted(), record_id)
+                            .map_err(|_| BuildError::Preparation)?;
+                        let mut optional = None;
+                        for field in fields.fields() {
+                            if self.same_text(field.name(), field_name)? {
+                                optional = Some(field.optional());
+                                break;
+                            }
+                        }
+                        optional.ok_or_else(|| fault("reader-selected-record-field-is-admitted"))?
+                    }
+                    None => self
+                        .admitted()
+                        .model_record_fields(record_id)
+                        .map_err(|_| fault("reader-selected-record-fields-are-admitted"))?
+                        .field(field_name)
+                        .ok_or_else(|| fault("reader-selected-record-field-is-admitted"))?
+                        .optional(),
+                };
+                Some(if optional {
                     filament_exact::Presence::Optional
                 } else {
                     filament_exact::Presence::Required
                 })
-            })
-            .transpose()?;
+            }
+        };
         let presence = match selected_presence {
             Some(presence) => presence,
             None => {
-                let from_view = [operand_id, field_declaration]
-                    .into_iter()
-                    .find_map(|node| {
-                        let projection = self.index.projections.get(node)?.as_ref().ok()?;
-                        let view = projection.record_view()?;
-                        if view.record_key() != &record_key {
-                            return None;
+                let mut from_view = None;
+                let types = self.types();
+                for source in [operand_id, field_declaration] {
+                    self.work(1)?;
+                    let Some(Ok(projection)) = types.projection(source) else {
+                        continue;
+                    };
+                    let Some(view) = projection.record_view() else {
+                        continue;
+                    };
+                    if !self.same_key(view.record_key(), &record_key)? {
+                        continue;
+                    }
+                    for field in view.fields() {
+                        if self.same_text(field.name(), field_name)? {
+                            from_view = Some(field.presence());
+                            break;
                         }
-                        view.fields()
-                            .iter()
-                            .find(|field| field.name() == field_name.as_ref())
-                            .map(|field| field.presence())
-                    });
-                from_view
-                    .or(self.declared_member_presence(&record_key, field_name.as_ref())?)
-                    .ok_or_else(|| BuildError::Unsupported {
-                        reason: UnsupportedReason::MissingTypeRepresentation,
-                        node: id.clone(),
-                    })?
+                    }
+                    if from_view.is_some() {
+                        break;
+                    }
+                }
+                if let Some(caller) = self.preparation {
+                    caller.check().map_err(|_| BuildError::Preparation)?;
+                }
+                // Preserve the original eager evaluation of the declaration
+                // fallback, including its native invariant failure.
+                let declared = self.declared_member_presence(&record_key, field_name)?;
+                match from_view.or(declared) {
+                    Some(presence) => presence,
+                    None => {
+                        return Err(BuildError::Unsupported {
+                            reason: UnsupportedReason::MissingTypeRepresentation,
+                            node: self.copy_id(id)?,
+                        });
+                    }
+                }
             }
         };
         let optional = presence == filament_exact::Presence::Optional;
@@ -4464,50 +5661,58 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         Ok((
             NodeKind::Field {
                 operand: child,
-                field: RecordField::new(record_key, field_name.to_string()),
+                field: RecordField::new(record_key, self.copy_text(field_name)?),
                 optional,
             },
-            vec![child],
+            self.copy_indices(&[child])?,
         ))
     }
 
     /// The presence of record member `field` as the admitted record
     /// declaration `record` declares it.
+    #[implements("FR-226-AC-13")]
     fn declared_member_presence(
         &self,
         record: &NodeKey,
         field: &str,
-    ) -> Result<Option<filament_exact::Presence>, InternalFault> {
+    ) -> Result<Option<filament_exact::Presence>, BuildError> {
+        let id = self
+            .id_for_key(record)?
+            .ok_or_else(|| fault("reader-record-declaration-is-admitted"))?;
         let declaration = self
-            .index
-            .ids
-            .get(record)
-            .and_then(|id| self.index.node(id))
+            .lookup_node(id)?
             .ok_or_else(|| fault("reader-record-declaration-is-admitted"))?;
         if !has_form(declaration, WireTag::CompositeType, WireForm::Record) {
             return Ok(None);
         }
         let CheckedTerm::Aggregate { members, .. } = &declaration.body else {
-            return Err(fault("reader-record-declaration-has-members"));
+            return Err(fault("reader-record-declaration-has-members").into());
         };
-        let member_type = members
-            .iter()
-            .find_map(|member| match member {
-                CheckedTerm::Binding { name, value, .. } => {
-                    use filament_contract_model::CheckedBindingNameKind as Kind;
-                    let named = match name.kind() {
-                        Kind::Parameters => "parameters",
-                        Kind::Body => "body",
-                        Kind::Optional => "optional",
-                        Kind::Clause => "clause",
-                        Kind::Other(name) => name,
-                    };
-                    (named == field).then(|| reference_target(value)).flatten()
+        let mut target = None;
+        for member in members {
+            self.work(1)?;
+            if let CheckedTerm::Binding { name, value, .. } = member {
+                use filament_contract_model::CheckedBindingNameKind as Kind;
+                let named = match name.kind() {
+                    Kind::Parameters => "parameters",
+                    Kind::Body => "body",
+                    Kind::Optional => "optional",
+                    Kind::Clause => "clause",
+                    Kind::Other(name) => name,
+                };
+                if self.same_text(named, field)? {
+                    if let Some(reference) = reference_target(value) {
+                        target = Some(reference);
+                        break;
+                    }
                 }
-                _ => None,
-            })
-            .and_then(|target| self.index.node(target))
-            .ok_or_else(|| fault("reader-record-field-member-is-admitted"))?;
+            }
+        }
+        let member_type = match target {
+            Some(target) => self.lookup_node(target)?,
+            None => None,
+        }
+        .ok_or_else(|| fault("reader-record-field-member-is-admitted"))?;
         Ok(Some(
             if has_form(member_type, WireTag::CompositeType, WireForm::Option) {
                 filament_exact::Presence::Optional
@@ -4517,108 +5722,149 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         ))
     }
 
+    #[implements("FR-226-AC-13")]
     fn project_argument(
         &mut self,
         parent: &CheckedNodeId,
         argument: &CheckedTerm,
         context: Context,
-        locals: &BTreeMap<CheckedNodeId, usize>,
+        locals: &NodeMap<usize>,
     ) -> Result<usize, BuildError> {
         match argument {
             CheckedTerm::Reference { target } => self.project_node(target, context, locals),
             CheckedTerm::Literal { .. } => self.project_inline_literal(parent, argument),
-            _ => Err(unsupported_operation(parent, "inline operand form")),
+            _ => Err(self.unsupported_operation(parent, "inline operand form")),
         }
     }
 
     /// The `quantity.convert` application `argument` names, with its operand.
+    #[implements("FR-226-AC-13")]
     fn quantity_conversion<'a>(
-        &'a self,
+        &self,
         argument: &'a CheckedTerm,
-    ) -> Option<(&'a CheckedNodeId, &'a CheckedTerm)> {
-        let id = reference_target(argument)?;
-        let conversion = self.index.node(id)?;
+    ) -> Result<Option<(&'a CheckedNodeId, &'wire CheckedTerm)>, BuildError> {
+        let Some(id) = reference_target(argument) else {
+            return Ok(None);
+        };
+        let Some(conversion) = self.lookup_node(id)? else {
+            return Ok(None);
+        };
         let CheckedTerm::Application {
             operation,
             arguments,
             ..
         } = &conversion.body
         else {
-            return None;
+            return Ok(None);
         };
-        (operation.identity() == Some("filament.op.quantity.convert"))
-            .then(|| arguments.first().map(|operand| (id, operand)))
-            .flatten()
+        let Some(identity) = operation.identity() else {
+            return Ok(None);
+        };
+        if !self.same_text(identity, "filament.op.quantity.convert")? {
+            return Ok(None);
+        }
+        Ok(arguments.first().map(|operand| (id, operand)))
     }
 
+    #[implements("FR-226-AC-13")]
     fn value_type(&self, id: &CheckedNodeId) -> Result<ValueType, BuildError> {
-        match node_value_type(&self.index.types(), id) {
+        let mut types = self.index.types();
+        types.preparation = self.preparation;
+        match node_value_type(&types, id) {
             Ok(value_type) => Ok(value_type),
             Err(TypeError::Unsupported) => self
                 .index
                 .print
                 .then(|| self.index.declared_type(id))
                 .flatten()
-                .ok_or_else(|| BuildError::Unsupported {
-                    reason: UnsupportedReason::MissingTypeRepresentation,
-                    node: id.clone(),
+                .ok_or_else(|| {
+                    self.unsupported_reason(id, UnsupportedReason::MissingTypeRepresentation)
                 }),
             Err(TypeError::Fault(fault)) => Err(BuildError::Fault(fault)),
+            Err(TypeError::Preparation) => Err(BuildError::Preparation),
         }
     }
 
-    #[implements("FR-531-AC-77")]
+    #[implements("FR-226-AC-13", "FR-531-AC-77")]
     fn project_inline_literal(
         &mut self,
         parent: &CheckedNodeId,
         term: &CheckedTerm,
     ) -> Result<usize, BuildError> {
-        let unsupported = || BuildError::Unsupported {
-            reason: UnsupportedReason::MissingLiteralProjection,
-            node: parent.clone(),
-        };
-        let literal = term
-            .literal_read()
+        let unsupported =
+            || self.unsupported_reason(parent, UnsupportedReason::MissingLiteralProjection);
+        let literal = self
+            .literal_read(term)?
             .ok_or_else(|| fault("reader-inline-literal-is-typed"))?;
-        // Aggregate thresholds carry an exact rational literal over the scalar
-        // carrier. Its singleton domain is the source checker's literal domain.
-        if let filament_contract_model::CheckedLiteralValue::Rational {
-            numerator,
-            denominator,
-        } = &literal.value
-        {
-            if self
-                .index
-                .node(literal.type_id)
-                .is_some_and(|node| has_form(node, WireTag::ScalarType, WireForm::Rational))
-            {
-                let value = filament_exact::Rational::new(numerator.clone(), denominator.clone())
-                    .map_err(|_| unsupported())?;
-                let point = |value: &filament_exact::Integer| {
-                    filament_exact::IntegerInterval::new(value.clone(), value.clone())
-                        .map_err(|_| unsupported())
-                };
-                let domain = filament_exact::RationalDomain::new(
-                    point(value.numerator())?,
-                    point(value.denominator())?,
-                )
-                .map_err(|_| unsupported())?;
-                return Ok(self.push(ReaderProjectedNode::leaf(
-                    NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
-                    ValueType::Rational(domain),
-                )));
+        let scalar_rational = matches!(
+            &literal.value,
+            filament_contract_model::CheckedLiteralValue::Rational { .. }
+        ) && self
+            .lookup_node(literal.type_id)?
+            .is_some_and(|node| has_form(node, WireTag::ScalarType, WireForm::Rational));
+        let value = self
+            .read_literal_value(literal.value, literal.type_id)?
+            .ok_or_else(unsupported)?;
+        // Aggregate thresholds carry the scalar rational's singleton domain.
+        if scalar_rational {
+            let Value::Rational(value) = value else {
+                return Err(fault("reader-rational-literal-keeps-its-native-value").into());
+            };
+            let point = |value: &filament_exact::Integer| {
+                if let Some(caller) = self.preparation {
+                    caller
+                        .admit_integer_copy(value)
+                        .map_err(|_| BuildError::Preparation)?;
+                    caller
+                        .admit_integer_copy(value)
+                        .map_err(|_| BuildError::Preparation)?;
+                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    let units = value
+                        .magnitude_bits()
+                        .div_ceil(32)
+                        .checked_mul(2)
+                        .and_then(|units| usize::try_from(units).ok())
+                        .ok_or_else(|| {
+                            caller.overflow();
+                            BuildError::Preparation
+                        })?;
+                    caller.work(units).map_err(|_| BuildError::Preparation)?;
+                }
+                filament_exact::IntegerInterval::new(value.clone(), value.clone())
+                    .map_err(|_| unsupported())
+            };
+            let numerator = point(value.numerator())?;
+            let denominator = point(value.denominator())?;
+            if let Some(caller) = self.preparation {
+                caller.work(1).map_err(|_| BuildError::Preparation)?;
+                let units = value
+                    .denominator()
+                    .magnitude_bits()
+                    .div_ceil(32)
+                    .checked_add(1)
+                    .and_then(|units| usize::try_from(units).ok())
+                    .ok_or_else(|| {
+                        caller.overflow();
+                        BuildError::Preparation
+                    })?;
+                caller.work(units).map_err(|_| BuildError::Preparation)?;
             }
+            let domain = filament_exact::RationalDomain::new(numerator, denominator)
+                .map_err(|_| unsupported())?;
+            return self.push(ReaderProjectedNode::leaf(
+                NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
+                ValueType::Rational(domain),
+            ));
         }
-        let value =
-            literal_value(literal.value, literal.type_id, self.index).ok_or_else(unsupported)?;
-        let value_type = match self
-            .index
-            .projections
-            .get(literal.type_id)
-            .ok_or_else(unsupported)?
-            .as_ref()
-        {
-            Ok(projection) => projection.value_type().clone(),
+        let types = self.types();
+        let Some(projection) = types.projection(literal.type_id) else {
+            if let Some(caller) = self.preparation {
+                caller.check().map_err(|_| BuildError::Preparation)?;
+            }
+            return Err(unsupported());
+        };
+        let value_type = match projection.as_ref() {
+            Ok(projection) => self.copy_type(projection.value_type())?,
             Err(error)
                 if error.form.as_deref().and_then(split_tag_form)
                     == Some((WireTag::ScalarType, WireForm::Text)) =>
@@ -4637,19 +5883,26 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
             {
                 ValueType::JsonObject
             }
-            // A quantity literal is typed by its declared unit node, which has
-            // no exact-type projection of its own; `project_literal_type`
-            // reads the unit (FR-194-AC-13's `<= 5 ms` threshold).
-            Err(_) => project_literal_type(literal.type_id, self.index).ok_or_else(unsupported)?,
+            Err(error) => match bounded_rational_literal_type(error, literal.type_id, &types) {
+                Some(value) => value,
+                None => {
+                    if let Some(caller) = self.preparation {
+                        caller.check().map_err(|_| BuildError::Preparation)?;
+                    }
+                    project_literal_type_using(literal.type_id, &types).ok_or_else(unsupported)?
+                }
+            },
         };
-        Ok(self.push(ReaderProjectedNode::leaf(
+        self.push(ReaderProjectedNode::leaf(
             NodeKind::Literal(CheckedLiteral(value)),
             value_type,
-        )))
+        ))
     }
 }
 
 pub(crate) enum TypeError {
+    /// The paid entry returns its unchanged side-slot error.
+    Preparation,
     Unsupported,
     Fault(InternalFault),
 }
@@ -4669,11 +5922,274 @@ pub(crate) struct TypeReader<'a> {
     pub(crate) graph: &'a WireGraph,
     pub(crate) projections: &'a ExactProjections,
     pub(crate) source_object_ids: Option<&'a BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+    pub(crate) preparation: Option<&'a dyn preparation::caller::ReaderProvision>,
 }
 
 impl TypeReader<'_> {
+    #[implements("FR-226-AC-13")]
+    fn literal_read<'a>(
+        &self,
+        term: &'a CheckedTerm,
+    ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, TypeError> {
+        match self.preparation {
+            Some(caller) => caller
+                .literal_read(term)
+                .map_err(|_| TypeError::Preparation),
+            None => Ok(term.literal_read()),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn literal_member<'a>(
+        &self,
+        body: &'a CheckedTerm,
+        wanted: &str,
+    ) -> Result<Option<filament_contract_model::CheckedLiteralValue<'a>>, TypeError> {
+        let CheckedTerm::Aggregate { members, .. } = body else {
+            return Ok(None);
+        };
+        let Some(value) =
+            crate::protocol_view::binding_member_with(members, wanted, &mut |units| {
+                self.work(units)
+            })?
+        else {
+            return Ok(None);
+        };
+        Ok(self.literal_read(value)?.map(|literal| literal.value))
+    }
+    #[implements("FR-226-AC-13")]
+    fn integer_member(
+        &self,
+        body: &CheckedTerm,
+        wanted: &str,
+    ) -> Result<Option<filament_exact::Integer>, TypeError> {
+        Ok(match self.literal_member(body, wanted)? {
+            Some(filament_contract_model::CheckedLiteralValue::Integer(value)) => Some(value),
+            _ => None,
+        })
+    }
+    #[implements("FR-226-AC-13")]
+    fn integer_interval(
+        &self,
+        body: &CheckedTerm,
+        lower: &str,
+        upper: &str,
+    ) -> Result<Option<filament_exact::IntegerInterval>, TypeError> {
+        let (Some(lower), Some(upper)) = (
+            self.integer_member(body, lower)?,
+            self.integer_member(body, upper)?,
+        ) else {
+            return Ok(None);
+        };
+        self.work(1)?;
+        // Native canonical magnitudes are borrowed by Integer::Ord. The
+        // comparison allocates neither an image nor an inspection worklist.
+        let units = lower
+            .magnitude_bits()
+            .div_ceil(32)
+            .checked_add(upper.magnitude_bits().div_ceil(32))
+            .ok_or_else(|| {
+                if let Some(caller) = self.preparation {
+                    caller.overflow();
+                }
+                TypeError::Preparation
+            })?;
+        self.work(usize::try_from(units).map_err(|_| {
+            if let Some(caller) = self.preparation {
+                caller.overflow();
+            }
+            TypeError::Preparation
+        })?)?;
+        Ok(filament_exact::IntegerInterval::new(lower, upper).ok())
+    }
+    #[implements("FR-226-AC-13")]
+    fn bound_member(&self, body: &CheckedTerm, wanted: &str) -> Result<Option<u64>, TypeError> {
+        let Some(value) = self.integer_member(body, wanted)? else {
+            return Ok(None);
+        };
+        self.work(1)?;
+        match self.preparation {
+            Some(caller) => caller
+                .integer_u64(&value)
+                .map_err(|_| TypeError::Preparation),
+            None => Ok(value.to_u64()),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn work(&self, units: usize) -> Result<(), TypeError> {
+        if let Some(caller) = self.preparation {
+            caller.work(units).map_err(|_| TypeError::Preparation)?;
+        }
+        Ok(())
+    }
+    /// Only these original fallback descriptor factories enter this edge.
+    /// Each caller already admitted its exact new 256+8 root before creation;
+    /// the returned actual backing is registered without a second payload fee.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    fn construct_type(&self, factory: impl FnOnce() -> ValueType) -> Result<ValueType, TypeError> {
+        match self.preparation {
+            None => Ok(factory()),
+            Some(caller) => {
+                let mut factory = Some(factory);
+                caller
+                    .construct_type_input(&mut |_| {
+                        // The controlled owner invokes the ORIGINAL factory once.
+                        let factory = factory
+                            .take()
+                            .expect("descriptor constructor runs exactly once");
+                        Ok(factory())
+                    })
+                    .map_err(|_| TypeError::Preparation)
+            }
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn storage(&self, bytes: usize) -> Result<(), TypeError> {
+        if let Some(caller) = self.preparation {
+            caller.storage(bytes).map_err(|_| TypeError::Preparation)?;
+        }
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn room<T>(&self, values: &mut Vec<T>) -> Result<(), TypeError> {
+        self.work(1)?;
+        if let Some(caller) = self.preparation {
+            caller
+                .storage(std::mem::size_of::<T>())
+                .map_err(|_| TypeError::Preparation)?;
+            caller
+                .allocation(values.try_reserve_exact(1))
+                .map_err(|_| TypeError::Preparation)?;
+        }
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn selected(
+        &self,
+        id: &CheckedNodeId,
+    ) -> Option<&filament_contract_model::SelectedExactIdentity> {
+        for row in self.identities.declaration_rows() {
+            self.work(1).ok()?;
+            if self.same_id(&row.structural_node, id)? {
+                return Some(&row.exact_identity);
+            }
+        }
+        None
+    }
+    #[implements("FR-226-AC-13")]
+    fn source_identity(&self, id: &CheckedNodeId) -> Option<&filament_exact::EffectiveId> {
+        let identities = self.source_object_ids?;
+        match self.preparation {
+            None => identities.get(id),
+            Some(_) => {
+                for (candidate, identity) in identities {
+                    self.work(1).ok()?;
+                    if self.same_id(candidate, id)? {
+                        return Some(identity);
+                    }
+                }
+                None
+            }
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn effective_copy(
+        &self,
+        identity: &filament_exact::EffectiveId,
+    ) -> Option<filament_exact::EffectiveId> {
+        match self.preparation {
+            None => Some(identity.clone()),
+            Some(caller) => caller.copy_effective(identity).ok(),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn unit_copy(&self, unit: &filament_exact::UnitId) -> Option<filament_exact::UnitId> {
+        match self.preparation {
+            None => Some(unit.clone()),
+            Some(caller) => caller.copy_unit(unit).ok(),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn node_copy(&self, node: &NodeKey) -> Option<NodeKey> {
+        match self.preparation {
+            None => Some(node.clone()),
+            Some(caller) => caller.copy_key(node).ok(),
+        }
+    }
+    #[implements("FR-226-AC-13")]
+    fn kind(&self, id: &CheckedNodeId) -> Option<filament_contract_model::CheckedNodeKind> {
+        match self.preparation {
+            Some(caller) => caller.node_kind(self.admitted, id).ok().flatten(),
+            None => self.admitted.node_kind(id),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
     fn node(&self, id: &CheckedNodeId) -> Option<&CheckedSemanticNodeV2> {
-        self.nodes.get(id).copied()
+        match self.preparation {
+            None => self.nodes.get(id).copied(),
+            Some(caller) => {
+                for node in &self.admitted.resolved_graph().nodes {
+                    caller.work(1).ok()?;
+                    if caller.compare_ids(&node.node_id, id).ok()?.is_eq() {
+                        return Some(node);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn projection(
+        &self,
+        id: &CheckedNodeId,
+    ) -> Option<
+        &Result<
+            filament_contract_model::ExactTypeProjection,
+            filament_contract_model::ExactTypeProjectionError,
+        >,
+    > {
+        match self.preparation {
+            None => self.projections.get(id),
+            Some(caller) => {
+                for (candidate, projection) in self.projections {
+                    caller.work(1).ok()?;
+                    if caller.compare_ids(candidate, id).ok()?.is_eq() {
+                        return Some(projection);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn copy_type(&self, value: &ValueType) -> Result<ValueType, TypeError> {
+        match self.preparation {
+            None => Ok(value.clone()),
+            Some(caller) => caller.copy_type(value).map_err(|_| TypeError::Preparation),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn key(&self, id: &CheckedNodeId) -> Option<NodeKey> {
+        match self.preparation {
+            None => self.graph.key(id).ok(),
+            Some(caller) => caller.key(self.graph, id).ok(),
+        }
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn same_id(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Option<bool> {
+        match self.preparation {
+            None => Some(left == right),
+            Some(caller) => caller
+                .compare_ids(left, right)
+                .ok()
+                .map(|order| order.is_eq()),
+        }
     }
 }
 
@@ -4714,30 +6230,22 @@ fn arithmetic_operator(identity: &str) -> Option<ArithmeticOperator> {
 
 /// The selected exact type of admitted node `id`, joining declared and
 /// structural identities where IR's projection leaves the join to FSL.
-#[implements("FR-940-AC-30", "FSpec-FR-828-AC-1")]
+#[implements("FR-940-AC-30")]
 #[ix_trace_rs::string_edge]
+#[implements("FR-226-AC-13")]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
 ) -> Result<ValueType, TypeError> {
     use filament_contract_model::ExactTypeProjectionErrorCode as Code;
     use filament_contract_model::SelectedExactIdentity as Identity;
-    let error = match index
-        .projections
-        .get(id)
-        .ok_or(TypeError::Unsupported)?
-        .as_ref()
-    {
-        Ok(projection) => return Ok(projection.value_type().clone()),
+    let error = match index.projection(id).ok_or(TypeError::Unsupported)?.as_ref() {
+        Ok(projection) => return index.copy_type(projection.value_type()),
         Err(error) => error,
     };
     if error.code == Code::UnsupportedExactType {
         if let Some(clock) = clock_reference_carrier_type(index, id)? {
             return Ok(clock);
-        }
-        let declaration = &index.node(id).ok_or(TypeError::Unsupported)?.semantic_type;
-        if let Some(identity) = step_identity_carrier_type(index, declaration)? {
-            return Ok(identity);
         }
     }
     if matches!(
@@ -4752,7 +6260,7 @@ pub(crate) fn node_value_type(
         .and_then(|node| index.node(&node.semantic_type))
         .is_some_and(|node| {
             matches!(
-                index.admitted.node_kind(&node.node_id),
+                index.kind(&node.node_id),
                 Some(filament_contract_model::CheckedNodeKind::CompositeType(
                     filament_contract_model::CompositeTypeForm::Sequence
                         | filament_contract_model::CompositeTypeForm::Set
@@ -4775,20 +6283,44 @@ pub(crate) fn node_value_type(
     // quantities of a source-owned unit is no quantity).
     let own = index.node(id).map(|node| &node.semantic_type);
     let at = error.at.as_deref();
-    let scalar_at = at.filter(|failed| *failed == id || own == Some(failed));
+    let scalar_at = match at {
+        Some(failed) => {
+            let same = index.same_id(failed, id).ok_or(TypeError::Preparation)?;
+            let own = match own {
+                Some(own) => index.same_id(failed, own).ok_or(TypeError::Preparation)?,
+                None => false,
+            };
+            if same || own {
+                Some(failed)
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
     if matches!(
         error.code,
         Code::UnsupportedExactType
             | Code::UnresolvedSelectedDeclaration
             | Code::UnavailableIdentityWitness
     ) {
-        if let Some(tuple) = scalar_at.and_then(|declaration| {
-            index
-                .identities
-                .model_tuple_rows()
-                .find(|row| row.structural_node == *declaration)
-        }) {
-            return Ok(ValueType::Composite(tuple.node_key.clone()));
+        if let Some(declaration) = scalar_at {
+            index.work(1)?;
+            let mut tuples = index.identities.model_tuple_rows();
+            loop {
+                index.work(1)?;
+                let Some(tuple) = tuples.next() else { break };
+                if index
+                    .same_id(&tuple.structural_node, declaration)
+                    .ok_or(TypeError::Preparation)?
+                {
+                    return Ok(ValueType::Composite(
+                        index
+                            .node_copy(&tuple.node_key)
+                            .ok_or(TypeError::Preparation)?,
+                    ));
+                }
+            }
         }
     }
     if unresolved {
@@ -4801,41 +6333,48 @@ pub(crate) fn node_value_type(
             if has_form(declaration, WireTag::CompositeType, WireForm::Reference) {
                 return reference_node_type(index, &declaration.node_id);
             }
-            // Keep an option's wrappers and its already represented leaf,
-            // including the selected object identity of an optional lookup.
+            // An optional lookup result retains its reference's selected object identity.
             if has_form(declaration, WireTag::CompositeType, WireForm::Option) {
-                return declared_value_type(index, &declaration.node_id);
+                if let CheckedTerm::Aggregate { members, .. } = &declaration.body {
+                    if let [CheckedTerm::Reference { target }] = members.as_slice() {
+                        if index.node(target).is_some_and(|node| {
+                            has_form(node, WireTag::CompositeType, WireForm::Reference)
+                        }) {
+                            let payload = reference_node_type(index, target)?;
+                            index.storage(256 + 8)?;
+                            return index.construct_type(|| ValueType::option(payload));
+                        }
+                    }
+                }
             }
         }
     }
-    let selected = |declaration: &CheckedNodeId| {
-        index
-            .identities
-            .declaration_rows()
-            .find(|row| row.structural_node == *declaration)
-            .map(|row| &row.exact_identity)
-    };
+    let selected = |declaration: &CheckedNodeId| index.selected(declaration);
     // A checked declaration node of `form` is itself the exact structural
     // identity when no selected identity row exists; equal shape never is.
     let structural = |declaration: &CheckedNodeId, tag: WireTag, form: WireForm| {
         index
             .node(declaration)
             .filter(|node| has_form(node, tag, form))
-            .and_then(|_| index.graph.key(declaration).ok())
+            .and_then(|_| index.key(declaration))
     };
     if error.code == Code::UnsupportedExactType
         && error.form.as_deref() == Some("bounded_domain/rational_range")
     {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return rational_range_type(index.node(declaration).ok_or(TypeError::Unsupported)?);
+        return rational_range_type_with_reader(
+            index,
+            index.node(declaration).ok_or(TypeError::Unsupported)?,
+        );
     }
     if error.code == Code::UnsupportedExactType
         && error.form.as_deref() == Some("bounded_domain/decimal_range")
     {
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return Ok(crate::checked_v2::decimal_range_type(
+        return Ok(crate::checked_v2::decimal_range_type_using(
             index.admitted,
             declaration,
+            index.preparation,
         )?);
     }
     if unresolved && error.form.as_deref() == Some("bounded_domain/float_rounding") {
@@ -4843,9 +6382,10 @@ pub(crate) fn node_value_type(
         // nested in an option, collection, tuple, record or map is refused
         // like the sibling scalar forms.
         let declaration = scalar_at.ok_or(TypeError::Unsupported)?;
-        return Ok(crate::checked_v2::float_rounding_type(
+        return Ok(crate::checked_v2::float_rounding_type_using(
             index.admitted,
             declaration,
+            index.preparation,
         )?);
     }
     match error.form.as_deref().and_then(split_tag_form) {
@@ -4872,7 +6412,7 @@ pub(crate) fn node_value_type(
         Some((WireTag::CompositeType, WireForm::Record)) if unresolved => {
             let declaration = at.ok_or_else(|| fault("reader-record-type-error-has-node"))?;
             let key = match selected(declaration) {
-                Some(Identity::Record(key)) => Some(key.clone()),
+                Some(Identity::Record(key)) => index.node_copy(key),
                 _ => structural(declaration, WireTag::CompositeType, WireForm::Record),
             }
             .ok_or_else(|| fault("reader-record-type-has-exact-identity"))?;
@@ -4886,8 +6426,13 @@ pub(crate) fn node_value_type(
         }
         Some((WireTag::ScalarType, WireForm::CompoundUnit)) if unresolved => {
             let unit_node = scalar_at.ok_or(TypeError::Unsupported)?;
-            let unit = crate::checked_v2::compound_unit(index.admitted, unit_node)
-                .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?;
+            let unit = crate::checked_v2::compound_unit_using(
+                index.admitted,
+                unit_node,
+                index.graph,
+                index.preparation,
+            )?
+            .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?;
             Ok(ValueType::Quantity(unit))
         }
         _ => {
@@ -4899,7 +6444,7 @@ pub(crate) fn node_value_type(
                 .semantic_type;
             if error.code == Code::UnresolvedSelectedDeclaration {
                 let record = match selected(semantic_type) {
-                    Some(Identity::Record(key)) => Some(key.clone()),
+                    Some(Identity::Record(key)) => index.node_copy(key),
                     _ => structural(semantic_type, WireTag::Model, WireForm::RecordValueType),
                 };
                 if let Some(key) = record {
@@ -4921,21 +6466,31 @@ pub(crate) fn node_value_type(
 
 /// The identity of the declared unit node `declaration`: its selected identity
 /// row, or else its own structural key.
+#[implements("FR-226-AC-13")]
 fn declared_unit(
     index: &TypeReader<'_>,
     declaration: &CheckedNodeId,
 ) -> Option<filament_exact::UnitId> {
-    declared_unit_of(index.identities, declaration, || {
-        index
-            .node(declaration)
-            .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Unit))
-            .and_then(|_| index.graph.key(declaration).ok())
-    })
+    if index.preparation.is_none() {
+        return declared_unit_of(index.identities, declaration, || {
+            index
+                .node(declaration)
+                .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Unit))
+                .and_then(|_| index.graph.key(declaration).ok())
+        });
+    }
+    declared_unit_from_selection(
+        index.selected(declaration),
+        |unit| index.unit_copy(unit),
+        || {
+            index
+                .node(declaration)
+                .filter(|node| has_form(node, WireTag::ScalarType, WireForm::Unit))
+                .and_then(|_| index.key(declaration))
+        },
+    )
 }
 
-/// The one rule that names a declared unit: its selected identity row, or
-/// else the unit its own structural key declares, which `own_key` supplies
-/// only for a unit node.
 fn declared_unit_of(
     identities: &filament_contract_model::SelectedExactIdentities,
     declaration: &CheckedNodeId,
@@ -4945,8 +6500,16 @@ fn declared_unit_of(
         .declaration_rows()
         .find(|row| row.structural_node == *declaration)
         .map(|row| &row.exact_identity);
+    declared_unit_from_selection(selected, |unit| Some(unit.clone()), own_key)
+}
+
+fn declared_unit_from_selection(
+    selected: Option<&filament_contract_model::SelectedExactIdentity>,
+    copy: impl FnOnce(&filament_exact::UnitId) -> Option<filament_exact::UnitId>,
+    own_key: impl FnOnce() -> Option<NodeKey>,
+) -> Option<filament_exact::UnitId> {
     if let Some(filament_contract_model::SelectedExactIdentity::DeclaredUnit(unit)) = selected {
-        return Some(unit.clone());
+        return copy(unit);
     }
     own_key().map(filament_exact::UnitId::declared)
 }
@@ -4981,12 +6544,14 @@ fn collection_kind(
 }
 
 /// The bounds a `collection_bounds` node states.
+#[implements("FR-226-AC-13")]
 fn cardinality_bound(
+    index: &TypeReader<'_>,
     node: &CheckedSemanticNodeV2,
 ) -> Result<filament_exact::CardinalityBound, TypeError> {
     let (Some(min), Some(max)) = (
-        bound_member(&node.body, "min"),
-        bound_member(&node.body, "max"),
+        index.bound_member(&node.body, "min")?,
+        index.bound_member(&node.body, "max")?,
     ) else {
         return Err(fault("reader-type-collection-bounds-are-admitted").into());
     };
@@ -4998,6 +6563,7 @@ fn cardinality_bound(
 /// value types of the map node under it, inside the node's own bounds. Bounds
 /// over anything else are unsupported.
 #[implements("FR-740-AC-6")]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn bounded_map_type(
     index: &TypeReader<'_>,
     bounds: &CheckedSemanticNodeV2,
@@ -5007,12 +6573,13 @@ fn bounded_map_type(
         return Err(TypeError::Unsupported);
     };
     let map = filament_exact::MapType::new(
-        map.key().clone(),
-        map.values().clone(),
-        Some(cardinality_bound(bounds)?),
+        index.copy_type(map.key())?,
+        index.copy_type(map.values())?,
+        Some(cardinality_bound(index, bounds)?),
     )
     .map_err(|_| fault("reader-type-map-key-is-a-leaf"))?;
-    Ok(ValueType::map(map))
+    index.storage(256 + 8)?;
+    index.construct_type(|| ValueType::map(map))
 }
 
 /// The `Option` and collection layers of type node `id`, outermost first, with
@@ -5020,6 +6587,7 @@ fn bounded_map_type(
 /// layer they constrain; bounds over any other node (a map) are the leaf
 /// itself, so no bound is ever dropped. `None` for a type that reaches no
 /// leaf: a recursive type stays unsupported instead of looping.
+#[implements("FR-226-AC-13")]
 fn type_layers<'a>(
     index: &'a TypeReader<'_>,
     id: &'a CheckedNodeId,
@@ -5028,15 +6596,16 @@ fn type_layers<'a>(
     let mut current = id;
     let mut layers = Vec::new();
     // A finite type cannot revisit a type node.
-    for _ in 0..=index.nodes.len() {
+    for _ in 0..=index.admitted.resolved_graph().nodes.len() {
+        index.work(1)?;
         let node = index.node(current).ok_or(TypeError::Unsupported)?;
-        let (wrapper, layer) = match index.admitted.node_kind(current) {
+        let (wrapper, layer) = match index.kind(current) {
             Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::CollectionBounds)) => {
-                let bound = cardinality_bound(node)?;
+                let bound = cardinality_bound(index, node)?;
                 let base = index
                     .node(&node.semantic_type)
                     .ok_or(TypeError::Unsupported)?;
-                let Some(kind) = collection_kind(index.admitted.node_kind(&base.node_id)) else {
+                let Some(kind) = collection_kind(index.kind(&base.node_id)) else {
                     return Ok(Some((layers, node)));
                 };
                 (base, TypeLayer::Collection(kind, Some(bound)))
@@ -5055,6 +6624,7 @@ fn type_layers<'a>(
         let [CheckedTerm::Reference { target }] = members.as_slice() else {
             return Err(fault("reader-type-layer-has-one-element").into());
         };
+        index.room(&mut layers)?;
         layers.push(layer);
         current = target;
     }
@@ -5062,21 +6632,29 @@ fn type_layers<'a>(
 }
 
 /// `leaf` inside `layers`, which are listed outermost first.
-fn wrap_layers(leaf: ValueType, layers: Vec<TypeLayer>) -> ValueType {
-    layers
-        .into_iter()
-        .rev()
-        .fold(leaf, |value, layer| match layer {
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn wrap_layers(
+    index: &TypeReader<'_>,
+    mut value: ValueType,
+    layers: Vec<TypeLayer>,
+) -> Result<ValueType, TypeError> {
+    for layer in layers.into_iter().rev() {
+        index.work(1)?;
+        index.storage(256 + 8)?;
+        value = index.construct_type(|| match layer {
             TypeLayer::Option => ValueType::option(value),
             TypeLayer::Collection(kind, bound) => {
                 ValueType::collection(filament_exact::CollectionType::new(kind, value, bound))
             }
-        })
+        })?;
+    }
+    Ok(value)
 }
 
 /// FSL supplies the runtime meaning of the admitted Clock-reference leaf;
 /// the already admitted Option/collection nodes retain their exact wrappers.
 /// Other leaves remain the shared exact projection's responsibility.
+#[implements("FR-226-AC-13")]
 fn clock_reference_carrier_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
@@ -5088,33 +6666,16 @@ fn clock_reference_carrier_type(
     let Some((layers, leaf)) = type_layers(index, carrier)? else {
         return Ok(None);
     };
-    if index.admitted.node_kind(&leaf.node_id)
+    if index.kind(&leaf.node_id)
         != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::ClockReference))
     {
         return Ok(None);
     }
     Ok(Some(wrap_layers(
+        index,
         fsl_semantics::model::clock_reference::reference_type(),
         layers,
-    )))
-}
-
-/// The admitted identity declaration supplies the runtime composite key;
-/// its option wrappers retain the identity instead of erasing it to Bytes.
-#[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3")]
-fn step_identity_carrier_type(
-    index: &TypeReader<'_>,
-    declaration: &CheckedNodeId,
-) -> Result<Option<ValueType>, TypeError> {
-    let Some((layers, leaf)) = type_layers(index, declaration)? else {
-        return Ok(None);
-    };
-    let CheckedTerm::StepIdentityType { kind } = leaf.body else {
-        return Ok(None);
-    };
-    let identity = fsl_semantics::source::step_identity_value_type(kind, &leaf.node_id.package)
-        .ok_or_else(|| fault("reader-step-identity-has-canonical-type"))?;
-    Ok(Some(wrap_layers(identity, layers)))
+    )?))
 }
 
 /// The type the type node `id` declares, as a source-object row's data entry
@@ -5131,15 +6692,19 @@ pub(crate) fn declared_value_type(
         BoundedDomainForm, CheckedNodeKind, CompositeTypeForm, ScalarTypeForm,
     };
     let (layers, leaf) = type_layers(index, id)?.ok_or(TypeError::Unsupported)?;
-    let value = match index.admitted.node_kind(&leaf.node_id) {
+    let value = match index.kind(&leaf.node_id) {
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
-            integer_range_type(leaf)?
+            integer_range_type_with_reader(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::TextBounds)) => {
-            text_bounds_type(leaf)?
+            text_bounds_type(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::DecimalRange)) => {
-            crate::checked_v2::decimal_range_type(index.admitted, &leaf.node_id)?
+            crate::checked_v2::decimal_range_type_using(
+                index.admitted,
+                &leaf.node_id,
+                index.preparation,
+            )?
         }
         // Bounds no layer took are a map's.
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::CollectionBounds)) => {
@@ -5154,17 +6719,28 @@ pub(crate) fn declared_value_type(
                 .ok_or_else(|| fault("reader-unit-has-exact-identity"))?,
         ),
         Some(CheckedNodeKind::ScalarType(ScalarTypeForm::CompoundUnit)) => ValueType::Quantity(
-            crate::checked_v2::compound_unit(index.admitted, &leaf.node_id)
-                .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?,
+            crate::checked_v2::compound_unit_using(
+                index.admitted,
+                &leaf.node_id,
+                index.graph,
+                index.preparation,
+            )?
+            .ok_or_else(|| fault("reader-compound-unit-has-exact-identity"))?,
         ),
         // Any other node declares a type only when it is its own semantic type.
-        _ if leaf.semantic_type == leaf.node_id => node_value_type(index, &leaf.node_id)?,
+        _ if index
+            .same_id(&leaf.semantic_type, &leaf.node_id)
+            .ok_or(TypeError::Preparation)? =>
+        {
+            node_value_type(index, &leaf.node_id)?
+        }
         _ => return Err(TypeError::Unsupported),
     };
-    Ok(wrap_layers(value, layers))
+    wrap_layers(index, value, layers)
 }
 
 /// A reference retains the selected model object's effective identity.
+#[implements("FR-226-AC-13")]
 fn reference_node_type(
     index: &TypeReader<'_>,
     declaration: &CheckedNodeId,
@@ -5179,31 +6755,26 @@ fn reference_node_type(
     let [CheckedTerm::Reference { target }] = members.as_slice() else {
         return Err(TypeError::Unsupported);
     };
-    if let Some(identity) =
-        index
-            .identities
-            .declaration_rows()
-            .find_map(|row| match &row.exact_identity {
-                filament_contract_model::SelectedExactIdentity::Object(identity)
-                    if row.structural_node == *target =>
-                {
-                    Some(ValueType::Reference(identity.clone()))
-                }
-                _ => None,
-            })
+    if let Some(filament_contract_model::SelectedExactIdentity::Object(identity)) =
+        index.selected(target)
     {
-        return Ok(identity);
+        return index
+            .effective_copy(identity)
+            .map(ValueType::Reference)
+            .ok_or(TypeError::Preparation);
     }
+    let identity = index
+        .source_identity(target)
+        .ok_or(TypeError::Unsupported)?;
     index
-        .source_object_ids
-        .and_then(|identities| identities.get(target))
-        .cloned()
+        .effective_copy(identity)
         .map(ValueType::Reference)
-        .ok_or(TypeError::Unsupported)
+        .ok_or(TypeError::Preparation)
 }
 
 /// The admitted population node distinguishes no maximum from a zero maximum.
 #[ix_trace_rs::string_edge]
+#[implements("FR-226-AC-13")]
 fn population_node_type(
     index: &TypeReader<'_>,
     declaration: &CheckedNodeId,
@@ -5218,7 +6789,7 @@ fn population_node_type(
         .node(&population.semantic_type)
         .filter(|node| {
             matches!(
-                index.admitted.node_kind(&node.node_id),
+                index.kind(&node.node_id),
                 Some(filament_contract_model::CheckedNodeKind::CompositeType(
                     filament_contract_model::CompositeTypeForm::Set
                 ))
@@ -5239,16 +6810,17 @@ fn population_node_type(
         [] => None,
         [CheckedTerm::Binding { name, value, .. }] if name.as_ref() == "max" => {
             let Some(filament_contract_model::CheckedLiteralValue::Integer(maximum)) =
-                value.literal_read().map(|literal| literal.value)
+                index.literal_read(value)?.map(|literal| literal.value)
             else {
                 return Err(TypeError::Unsupported);
             };
-            Some(
-                maximum
-                    .to_string()
-                    .parse()
-                    .map_err(|_| TypeError::Unsupported)?,
-            )
+            let maximum = match index.preparation {
+                Some(caller) => caller
+                    .integer_u64(&maximum)
+                    .map_err(|_| TypeError::Preparation)?,
+                None => maximum.to_u64(),
+            };
+            Some(maximum.ok_or(TypeError::Unsupported)?)
         }
         _ => return Err(TypeError::Unsupported),
     };
@@ -5260,47 +6832,6 @@ fn population_node_type(
 #[ix_trace_rs::string_edge]
 fn is_collection_bounds(form: &str) -> bool {
     form == "bounded_domain/collection_bounds"
-}
-
-/// The `Rational[nmin, nmax; dmin, dmax]` a `rational_range` node holds, its
-/// four bounds exact integers.
-#[ix_trace_rs::string_edge]
-pub(crate) fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
-    let interval = |lower: &str, upper: &str| integer_interval(&node.body, lower, upper);
-    let numerator = interval("numerator_min", "numerator_max").ok_or(TypeError::Unsupported)?;
-    let denominator =
-        interval("denominator_min", "denominator_max").ok_or(TypeError::Unsupported)?;
-    filament_exact::RationalDomain::new(numerator, denominator)
-        .map(ValueType::Rational)
-        .map_err(|_| TypeError::Unsupported)
-}
-
-/// The `Int[min, max]` an `integer_range` node holds.
-#[ix_trace_rs::string_edge]
-pub(crate) fn integer_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
-    integer_interval(&node.body, "min", "max")
-        .map(ValueType::Int)
-        .ok_or(TypeError::Unsupported)
-}
-
-/// The `Text[min, max; profile]` a `text_bounds` node holds.
-#[ix_trace_rs::string_edge]
-fn text_bounds_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
-    let read = || {
-        let profile = match literal_member(&node.body, "text_profile")? {
-            filament_contract_model::CheckedLiteralValue::Text(code) => {
-                filament_exact::TextProfile::from_code(code)?
-            }
-            _ => return None,
-        };
-        filament_exact::TextType::new(
-            bound_member(&node.body, "min")?,
-            bound_member(&node.body, "max")?,
-            profile,
-        )
-        .ok()
-    };
-    read().map(ValueType::Text).ok_or(TypeError::Unsupported)
 }
 
 /// The literal the member `wanted` of a bounds node holds.
@@ -5340,11 +6871,75 @@ fn integer_interval(
     filament_exact::IntegerInterval::new(integer_member(body, lower)?, integer_member(body, upper)?)
         .ok()
 }
-
-/// The count a `min` or `max` member of a bounds node holds.
+/// The `Rational[nmin, nmax; dmin, dmax]` a `rational_range` node holds, its
+/// four bounds exact integers.
 #[ix_trace_rs::string_edge]
-fn bound_member(body: &CheckedTerm, wanted: &str) -> Option<u64> {
-    integer_member(body, wanted)?.to_string().parse().ok()
+#[implements("FR-226-AC-13")]
+pub(crate) fn rational_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
+    rational_range_type_using(&mut |lower, upper| Ok(integer_interval(&node.body, lower, upper)))
+}
+
+fn rational_range_type_with_reader(
+    index: &TypeReader<'_>,
+    node: &CheckedSemanticNodeV2,
+) -> Result<ValueType, TypeError> {
+    rational_range_type_using(&mut |lower, upper| index.integer_interval(&node.body, lower, upper))
+}
+
+fn rational_range_type_using(
+    interval: &mut impl FnMut(&str, &str) -> Result<Option<filament_exact::IntegerInterval>, TypeError>,
+) -> Result<ValueType, TypeError> {
+    let numerator = interval("numerator_min", "numerator_max")?.ok_or(TypeError::Unsupported)?;
+    let denominator =
+        interval("denominator_min", "denominator_max")?.ok_or(TypeError::Unsupported)?;
+    filament_exact::RationalDomain::new(numerator, denominator)
+        .map(ValueType::Rational)
+        .map_err(|_| TypeError::Unsupported)
+}
+
+/// The `Int[min, max]` an `integer_range` node holds.
+#[ix_trace_rs::string_edge]
+#[implements("FR-226-AC-13")]
+pub(crate) fn integer_range_type(node: &CheckedSemanticNodeV2) -> Result<ValueType, TypeError> {
+    integer_range_type_using(Ok(integer_interval(&node.body, "min", "max")))
+}
+
+fn integer_range_type_with_reader(
+    index: &TypeReader<'_>,
+    node: &CheckedSemanticNodeV2,
+) -> Result<ValueType, TypeError> {
+    integer_range_type_using(index.integer_interval(&node.body, "min", "max"))
+}
+
+fn integer_range_type_using(
+    interval: Result<Option<filament_exact::IntegerInterval>, TypeError>,
+) -> Result<ValueType, TypeError> {
+    interval?.map(ValueType::Int).ok_or(TypeError::Unsupported)
+}
+
+/// The `Text[min, max; profile]` a `text_bounds` node holds.
+#[ix_trace_rs::string_edge]
+#[implements("FR-226-AC-13")]
+fn text_bounds_type(
+    index: &TypeReader<'_>,
+    node: &CheckedSemanticNodeV2,
+) -> Result<ValueType, TypeError> {
+    let Some(filament_contract_model::CheckedLiteralValue::Text(code)) =
+        index.literal_member(&node.body, "text_profile")?
+    else {
+        return Err(TypeError::Unsupported);
+    };
+    index.work(code.len())?;
+    let profile = filament_exact::TextProfile::from_code(code).ok_or(TypeError::Unsupported)?;
+    let (Some(min), Some(max)) = (
+        index.bound_member(&node.body, "min")?,
+        index.bound_member(&node.body, "max")?,
+    ) else {
+        return Err(TypeError::Unsupported);
+    };
+    filament_exact::TextType::new(min, max, profile)
+        .map(ValueType::Text)
+        .map_err(|_| TypeError::Unsupported)
 }
 
 /// The exact type of a node whose semantic type is a collection, optionally
@@ -5354,6 +6949,7 @@ fn bound_member(body: &CheckedTerm, wanted: &str) -> Option<u64> {
 /// object identity directly; other elements use IR's projection of a node
 /// that has the element as its semantic type.
 #[ix_trace_rs::string_edge]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn collection_node_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
@@ -5366,8 +6962,8 @@ fn collection_node_type(
         && semantic_type.semantic_form.as_ref() == "collection_bounds"
     {
         let (Some(minimum), Some(maximum)) = (
-            bound_member(&semantic_type.body, "min"),
-            bound_member(&semantic_type.body, "max"),
+            index.bound_member(&semantic_type.body, "min")?,
+            index.bound_member(&semantic_type.body, "max")?,
         ) else {
             return Err(fault("reader-collection-bounds-are-integers").into());
         };
@@ -5401,16 +6997,27 @@ fn collection_node_type(
     {
         reference_node_type(index, element)?
     } else {
-        let witness = index
-            .nodes
-            .values()
-            .find(|node| node.semantic_type == *element && node.node_id != *id)
-            .ok_or(TypeError::Unsupported)?;
+        let mut witness = None;
+        for node in &index.admitted.resolved_graph().nodes {
+            index.work(1)?;
+            if index
+                .same_id(&node.semantic_type, element)
+                .ok_or(TypeError::Preparation)?
+                && !index
+                    .same_id(&node.node_id, id)
+                    .ok_or(TypeError::Preparation)?
+            {
+                witness = Some(node);
+                break;
+            }
+        }
+        let witness = witness.ok_or(TypeError::Unsupported)?;
         node_value_type(index, &witness.node_id)?
     };
-    Ok(ValueType::collection(filament_exact::CollectionType::new(
-        kind, element, bound,
-    )))
+    index.storage(256 + 8)?;
+    index.construct_type(|| {
+        ValueType::collection(filament_exact::CollectionType::new(kind, element, bound))
+    })
 }
 
 /// `#[string_edge]`: `name` is an admitted binding key in the parameter wire
@@ -5436,6 +7043,7 @@ pub(crate) fn parameter_name(term: &CheckedTerm) -> Option<&str> {
 /// `#[string_edge]`: `name` is an admitted binding key in the parameter wire
 /// form.
 #[ix_trace_rs::string_edge]
+#[implements("FR-226-AC-13")]
 fn parameter_level(term: &CheckedTerm) -> Option<u64> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
@@ -5448,9 +7056,7 @@ fn parameter_level(term: &CheckedTerm) -> Option<u64> {
             return None;
         }
         match value.literal_read()?.value {
-            filament_contract_model::CheckedLiteralValue::Integer(level) => {
-                level.to_string().parse().ok()
-            }
+            filament_contract_model::CheckedLiteralValue::Integer(level) => level.to_u64(),
             _ => None,
         }
     })
@@ -5463,16 +7069,6 @@ fn reference_target(term: &CheckedTerm) -> Option<&CheckedNodeId> {
     }
 }
 
-fn member_position(members: &[CheckedTerm], wanted: &str) -> Option<usize> {
-    members.iter().position(|candidate| match candidate {
-        CheckedTerm::Binding { name, .. } => matches!(
-            name.kind(),
-            filament_contract_model::CheckedBindingNameKind::Other(name) if name == wanted
-        ),
-        _ => false,
-    })
-}
-
 /// The members of the union a node is typed by: a source union's checked
 /// bindings, or a selected model union's joined row. A member's position is
 /// its place in the declaration the value type carries: declaration order for
@@ -5483,45 +7079,53 @@ enum UnionMembers<'a> {
 }
 
 impl UnionMembers<'_> {
-    fn position(&self, wanted: &str) -> Option<usize> {
+    #[implements("FR-226-AC-13")]
+    fn position_using(
+        &self,
+        wanted: &str,
+        caller: Option<&dyn ReaderProvision>,
+    ) -> Result<Option<usize>, BuildError> {
+        let equal = |name: &str| -> Result<bool, BuildError> {
+            if let Some(caller) = caller {
+                caller
+                    .work(name.len())
+                    .map_err(|_| BuildError::Preparation)?;
+                caller
+                    .work(wanted.len())
+                    .map_err(|_| BuildError::Preparation)?;
+            }
+            Ok(name == wanted)
+        };
         match self {
-            Self::Source(members) => member_position(members, wanted),
-            Self::Model(row) => row
-                .cases
-                .iter()
-                .position(|case| case.name.as_ref() == wanted),
+            Self::Source(members) => {
+                for (position, member) in members.iter().enumerate() {
+                    if let Some(caller) = caller {
+                        caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    }
+                    if let CheckedTerm::Binding { name, .. } = member {
+                        if let filament_contract_model::CheckedBindingNameKind::Other(name) =
+                            name.kind()
+                        {
+                            if equal(name)? {
+                                return Ok(Some(position));
+                            }
+                        }
+                    }
+                }
+            }
+            Self::Model(row) => {
+                for (position, case) in row.cases.iter().enumerate() {
+                    if let Some(caller) = caller {
+                        caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    }
+                    if equal(&case.name)? {
+                        return Ok(Some(position));
+                    }
+                }
+            }
         }
+        Ok(None)
     }
-}
-
-/// A wire location as the evaluator's `Location`; `None` for an ordinal no
-/// `usize` holds.
-fn location(admitted: &CheckedProtocolLocation) -> Option<Location> {
-    let origin = match &admitted.origin {
-        filament_contract_model::CheckedProtocolLocationOrigin::TypeDeclaration { name } => {
-            Origin::TypeDeclaration {
-                name: name.to_string(),
-            }
-        }
-        filament_contract_model::CheckedProtocolLocationOrigin::ProtocolAttempt {
-            protocol,
-            attempt,
-        } => Origin::ProtocolAttempt {
-            protocol: usize::try_from(*protocol).ok()?,
-            attempt: usize::try_from(*attempt).ok()?,
-        },
-    };
-    let path = admitted
-        .path
-        .iter()
-        .map(|ordinal| match ordinal {
-            filament_contract_model::CheckedKeyOrdinal::Safe(value) => usize::try_from(*value).ok(),
-            filament_contract_model::CheckedKeyOrdinal::BeyondSafe(value) => {
-                value.parse::<usize>().ok()
-            }
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Location::at(origin, &path))
 }
 
 /// Reconstruct through the admitted lending cursor. An exhausted cursor or an
@@ -5532,6 +7136,7 @@ struct CapturedBodyLocation {
     occurrence: filament_contract_model::CheckedOccurrence,
 }
 
+#[cfg(test)]
 fn reconstructed_body_locations(
     admitted: &CheckedPackageV2,
     function: &CheckedNodeId,
@@ -5658,7 +7263,11 @@ fn body_location_allowance(admitted: &CheckedPackageV2, function: &CheckedNodeId
 }
 
 /// The checker's location of a function-body term, as its row captured it.
-fn body_location(admitted: &CheckedBodyLocation, previous: &Location) -> Option<Location> {
+#[cfg(test)]
+fn body_location(
+    admitted: &filament_contract_model::CheckedBodyLocation,
+    previous: &Location,
+) -> Option<Location> {
     let CheckedBodyLocationOrigin::FunctionBody { name, index, .. } = &admitted.origin;
     let origin = Origin::Body {
         function: name.to_string(),
@@ -5727,46 +7336,72 @@ pub(crate) fn function_parts(term: &CheckedTerm) -> Option<(&[CheckedTerm], &Che
     Some((parameters?, body?))
 }
 
-#[implements("FR-940-AC-70", "FSpec-FR-828-AC-3")]
+#[implements("FR-226-AC-13")]
+#[implements("FR-940-AC-70")]
 fn literal_value(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,
     index: &WireIndex<'_>,
 ) -> Option<Value> {
+    literal_value_using(value, type_id, index, None, None)?.ok()
+}
+
+#[implements("FR-226-AC-13")]
+fn literal_value_using(
+    value: filament_contract_model::CheckedLiteralValue<'_>,
+    type_id: &CheckedNodeId,
+    index: &WireIndex<'_>,
+    native_meter: Option<&mut Meter>,
+    preparation: Option<&dyn ReaderProvision>,
+) -> Option<Result<Value, fsl_foundation::budget::DiagnosticStop>> {
     use filament_contract_model::CheckedLiteralValue as Literal;
-    Some(match value {
-        Literal::None => {
-            let ValueType::Option(ref payload) = project_literal_type(type_id, index)? else {
-                return None;
-            };
-            filament_exact::OptionValue::none((**payload).clone())
-        }
+    Some(Ok(match value {
         Literal::Boolean(value) => Value::Boolean(value),
-        Literal::Integer(value) => Value::Integer(value.to_string().parse().ok()?),
+        Literal::Integer(value) => Value::Integer(value),
         Literal::Rational {
             numerator,
             denominator,
         } => {
-            let magnitude = filament_exact::Rational::new(
-                numerator.to_string().parse().ok()?,
-                denominator.to_string().parse().ok()?,
-            )
-            .ok()?;
-            let literal_type = project_literal_type(type_id, index)?;
-            match &literal_type {
-                ValueType::Quantity(unit) => {
-                    Value::Quantity(filament_exact::Quantity::new(magnitude, unit.clone()))
+            // The initial decoder already produced these SAME native Integer
+            // types. Move them; never format/reparse native data to copy it.
+            let magnitude = match (native_meter, preparation) {
+                (Some(meter), Some(caller)) => {
+                    // A denial has already moved its original cause into the
+                    // enclosing caller; None only unwinds to that boundary.
+                    preparation::rational::construct(&numerator, &denominator, meter, caller)
+                        .ok()??
                 }
-                ValueType::Rational(_) => Value::Rational(magnitude),
-                _ => return None,
+                (None, None) => filament_exact::Rational::new(numerator, denominator).ok()?,
+                _ => unreachable!("paid literal preparation borrows both original capabilities"),
+            };
+            let mut types = index.types();
+            types.preparation = preparation;
+            if types
+                .node(type_id)
+                .is_some_and(|node| has_form(node, WireTag::ScalarType, WireForm::Rational))
+            {
+                Value::Rational(magnitude)
+            } else {
+                let literal_type = project_literal_type_using(type_id, &types)?;
+                match &literal_type {
+                    ValueType::Quantity(unit) => {
+                        let unit = match preparation {
+                            Some(caller) => caller.copy_unit(unit).ok()?,
+                            None => unit.clone(),
+                        };
+                        Value::Quantity(filament_exact::Quantity::new(magnitude, unit))
+                    }
+                    ValueType::Rational(_) => Value::Rational(magnitude),
+                    _ => return None,
+                }
             }
         }
         Literal::Decimal { coefficient, scale } => {
             let scale = u32::try_from(scale).ok()?;
-            let decimal =
-                filament_exact::Decimal::new(coefficient.to_string().parse().ok()?, scale);
+            let decimal = filament_exact::Decimal::new(coefficient, scale);
             let ValueType::Decimal(ref domain) =
-                crate::checked_v2::decimal_range_type(index.admitted, type_id).ok()?
+                crate::checked_v2::decimal_range_type_using(index.admitted, type_id, preparation)
+                    .ok()?
             else {
                 return None;
             };
@@ -5777,57 +7412,159 @@ fn literal_value(
         }
         Literal::Float32Bits(bits) => Value::Float(filament_exact::IeeeValue::binary32(bits)),
         Literal::Float64Bits(bits) => Value::Float(filament_exact::IeeeValue::binary64(bits)),
-        Literal::String(value) => Value::String(value.into()),
+        Literal::String(value) => Value::String(match preparation {
+            Some(caller) => caller.text(value).ok()?,
+            None => value.into(),
+        }),
         Literal::Bytes(value) => Value::Bytes(value),
         Literal::JsonObject(value) => {
             Value::JsonObject(filament_exact::JsonObject::from_json_text(value).ok()?)
         }
         Literal::Text(value) => {
-            let checked_type = index.node(type_id)?;
+            let mut types = index.types();
+            types.preparation = preparation;
+            let checked_type = types.node(type_id)?;
             if has_form(checked_type, WireTag::ScalarType, WireForm::Text) {
-                return Some(Value::String(value.into()));
+                return Some(Ok(Value::String(match preparation {
+                    Some(caller) => caller.text(value).ok()?,
+                    None => value.into(),
+                })));
             }
-            let type_projection = index.projections.get(type_id)?.as_ref();
+            let type_projection = types.projection(type_id)?.as_ref();
             let projection = type_projection.ok()?;
             let ValueType::Text(text_type) = projection.value_type() else {
                 return None;
             };
-            let payload = TextPayload::from_utf8(value.as_bytes()).ok()?;
-            let mut meter = Meter::new(ScalarLimits {
-                integer_bits: u64::MAX,
-                decimal_digits: u64::MAX,
-                scale_expansion: u64::MAX,
-                text_input_bytes: u64::MAX,
-                text_scalars: u64::MAX,
-                normalized_scalars: u64::MAX,
-                unit_edges: u64::MAX,
-                value_occurrences: u64::MAX,
-                work_units: u64::MAX,
-                result_units: u64::MAX,
-                projection_bytes: u64::MAX,
-            });
-            Value::Text(admit_text(&payload, text_type, &mut meter).completed()?)
+            let text = match (native_meter, preparation) {
+                (Some(meter), Some(caller)) => {
+                    // Native reserved admission MOVES this runtime payload;
+                    // its initialization callback pays only actual owned UTF8.
+                    let text =
+                        preparation::text::construct(value, text_type, meter, caller).ok()?;
+                    return Some(Ok(Value::Text(text)));
+                }
+                (None, None) => {
+                    // Preserve the original ordinary constructor/meter route.
+                    let payload = TextPayload::from_utf8(value.as_bytes()).ok()?;
+                    let mut meter = Meter::new(ScalarLimits {
+                        integer_bits: u64::MAX,
+                        decimal_digits: u64::MAX,
+                        scale_expansion: u64::MAX,
+                        text_input_bytes: u64::MAX,
+                        text_scalars: u64::MAX,
+                        normalized_scalars: u64::MAX,
+                        unit_edges: u64::MAX,
+                        value_occurrences: u64::MAX,
+                        work_units: u64::MAX,
+                        result_units: u64::MAX,
+                        projection_bytes: u64::MAX,
+                    });
+                    literal_text(&payload, text_type, &mut meter)
+                }
+                _ => unreachable!("paid literal preparation borrows both original capabilities"),
+            };
+            match text {
+                Ok(text) => Value::Text(text),
+                Err(stop) => return Some(Err(stop)),
+            }
         }
-        Literal::Uuid(value) => Value::Uuid(Uuid::from_canonical_text(value).ok()?),
+        Literal::Uuid(value) => {
+            if let Some(caller) = preparation {
+                caller.work(value.len()).ok()?;
+            }
+            Value::Uuid(Uuid::from_canonical_text(value).ok()?)
+        }
         Literal::Timestamp(value) => {
-            Value::Timestamp(Timestamp::from_canonical_text(&value.to_string()).ok()?)
+            let spelling = match preparation {
+                None => value.to_string(),
+                Some(caller) => {
+                    use core::fmt::Write;
+                    // The native signed primitive's magnitude is read without
+                    // allocation, including MIN. Its original decimal formatter
+                    // writes exactly these digits and optional minus sign.
+                    caller.work(1).ok()?;
+                    let digits = usize::try_from(
+                        value
+                            .unsigned_abs()
+                            .checked_ilog10()
+                            .map_or(1, |log| log + 1),
+                    )
+                    .ok()?;
+                    let length = digits + usize::from(value.is_negative());
+                    caller.work(length).ok()?;
+                    caller.storage(length).ok()?;
+                    let mut spelling = String::new();
+                    caller.allocation(spelling.try_reserve_exact(length)).ok()?;
+                    write!(&mut spelling, "{value}")
+                        .expect("the original primitive formatter fits its admitted exact length");
+                    caller.work(length).ok()?;
+                    spelling
+                }
+            };
+            Value::Timestamp(Timestamp::from_canonical_text(&spelling).ok()?)
         }
         Literal::Enum(case) => {
-            let projection = index.projections.get(type_id)?.as_ref().ok()?;
+            let mut types = index.types();
+            types.preparation = preparation;
+            let projection = types.projection(type_id)?.as_ref().ok()?;
             let ValueType::Enum(shape) = projection.value_type() else {
                 return None;
             };
-            let (rank, variant) = shape
-                .variants()
-                .enumerate()
-                .find(|(_, variant)| variant.case() == case)?;
-            Value::Enum(filament_exact::EnumMember::new(
-                variant.clone(),
-                u32::try_from(rank).ok()?,
-            ))
+            let mut selected = None;
+            for (rank, variant) in shape.variants().enumerate() {
+                if let Some(caller) = preparation {
+                    caller.work(1).ok()?;
+                    caller.work(case.len()).ok()?;
+                    caller.work(variant.case().len()).ok()?;
+                }
+                if variant.case() == case {
+                    selected = Some((rank, variant));
+                    break;
+                }
+            }
+            let (rank, variant) = selected?;
+            let rank = u32::try_from(rank).ok()?;
+            if let Some(caller) = preparation {
+                caller.work(variant.case().len()).ok()?;
+                caller.storage(variant.case().len()).ok()?;
+                caller.admit_key_copy(variant.owner()).ok()?;
+            }
+            // Keep the original native copy and its allocator contract. The
+            // caller admitted its actual case bytes and outgoing node handle.
+            Value::Enum(filament_exact::EnumMember::new(variant.clone(), rank))
         }
         _ => return None,
-    })
+    }))
+}
+
+#[implements("FR-226-AC-13")]
+fn literal_text(
+    payload: &TextPayload,
+    text_type: &filament_exact::TextType,
+    meter: &mut Meter,
+) -> Result<filament_exact::Text, fsl_foundation::budget::DiagnosticStop> {
+    literal_text_outcome(admit_text(payload, text_type, meter), meter)
+}
+
+#[implements("FR-226-AC-13")]
+fn literal_text_outcome(
+    outcome: filament_exact::Outcome<filament_exact::Text>,
+    meter: &Meter,
+) -> Result<filament_exact::Text, fsl_foundation::budget::DiagnosticStop> {
+    use filament_exact::{Cancel, Outcome};
+    use fsl_foundation::budget::{diagnostic_configured_limit, BudgetStop, DiagnosticStop};
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Undefined(record) => Err(DiagnosticStop::KernelUndefined(record)),
+        Outcome::Refused(record) => Err(DiagnosticStop::KernelRefused(record)),
+        Outcome::Incomplete(record) => match meter.cancel().and_then(Cancel::tripped) {
+            Some(source) => Err(DiagnosticStop::Budget(BudgetStop::Cancelled(source))),
+            None => Err(DiagnosticStop::KernelAccounting {
+                configured_limit: diagnostic_configured_limit(meter, &record),
+                record,
+            }),
+        },
+    }
 }
 
 /// The `Rational[..]` type of a literal declared with a bounded
@@ -5835,10 +7572,11 @@ fn literal_value(
 /// semantic type, the bare `scalar_type/rational`; the bounds are read from
 /// the declaration itself, never from that scalar.
 #[ix_trace_rs::string_edge]
+#[implements("FR-226-AC-13")]
 fn bounded_rational_literal_type(
     error: &filament_contract_model::ExactTypeProjectionError,
     type_id: &CheckedNodeId,
-    index: &WireIndex<'_>,
+    index: &TypeReader<'_>,
 ) -> Option<ValueType> {
     if error.code != filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType
         || error.form.as_deref() != Some("scalar_type/rational")
@@ -5848,7 +7586,11 @@ fn bounded_rational_literal_type(
     let range = index.node(type_id)?;
     if range.node_tag.as_ref() != "bounded_domain"
         || range.semantic_form.as_ref() != "rational_range"
-        || error.at.as_deref() != Some(&range.semantic_type)
+        || !error
+            .at
+            .as_deref()
+            .and_then(|at| index.same_id(at, &range.semantic_type))
+            .unwrap_or(false)
         || !has_form(
             index.node(&range.semantic_type)?,
             WireTag::ScalarType,
@@ -5857,40 +7599,34 @@ fn bounded_rational_literal_type(
     {
         return None;
     }
-    rational_range_type(range).ok()
+    rational_range_type_with_reader(index, range).ok()
 }
 
-#[implements("FSpec-FR-828-AC-1")]
-fn project_literal_type(type_id: &CheckedNodeId, index: &WireIndex<'_>) -> Option<ValueType> {
-    match index.projections.get(type_id)?.as_ref() {
-        Ok(projection) => Some(projection.value_type().clone()),
+#[implements("FR-226-AC-13")]
+fn project_literal_type_using(
+    type_id: &CheckedNodeId,
+    index: &TypeReader<'_>,
+) -> Option<ValueType> {
+    match index.projection(type_id)?.as_ref() {
+        Ok(projection) => index.copy_type(projection.value_type()).ok(),
         Err(error) => {
-            if let Ok(value_type) = declared_value_type(&index.types(), type_id) {
-                return Some(value_type);
-            }
             if let Some(value_type) = bounded_rational_literal_type(error, type_id, index) {
                 return Some(value_type);
             }
-            if !matches!(
-                error.code,
-                filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType
-                    | filament_contract_model::ExactTypeProjectionErrorCode::UnresolvedSelectedDeclaration
+            if !matches!(error.code,
+                filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType |
+                filament_contract_model::ExactTypeProjectionErrorCode::UnresolvedSelectedDeclaration
             ) || !matches!(
                 error.form.as_deref().and_then(split_tag_form),
                 Some((WireTag::ScalarType, WireForm::Unit | WireForm::Dimension))
-            )
-            {
+            ) {
                 return None;
             }
-            let declaration = type_id;
-            let unit_node = index.node(declaration)?;
+            let unit_node = index.node(type_id)?;
             if !has_form(unit_node, WireTag::ScalarType, WireForm::Unit) {
                 return None;
             }
-            let unit = declared_unit_of(&index.identities, declaration, || {
-                index.key(declaration).ok()
-            })?;
-            Some(ValueType::Quantity(unit))
+            declared_unit(index, type_id).map(ValueType::Quantity)
         }
     }
 }
@@ -5912,7 +7648,7 @@ pub(crate) fn route_types_of(
     RouteTypes {
         node: node_value_type(&index.types(), id).ok(),
         declared: declared_value_type(&index.types(), id).ok(),
-        literal: project_literal_type(id, &index),
+        literal: project_literal_type_using(id, &index.types()),
     }
 }
 
@@ -5941,6 +7677,8 @@ struct ReaderProjectedNode {
     /// The shared key already rebuilt by the owning admitted index. A row
     /// can bind a repeated occurrence without rebuilding this structural key.
     key: Option<NodeKey>,
+    /// The original ReaderBuilder dependency ordinal, not a new identity.
+    owner: usize,
     /// The application this slot-walk position is a term of (FR-383).
     term: Option<CheckedNodeId>,
     /// A quantity conversion the walk visits directly above this node,
@@ -5971,6 +7709,7 @@ impl ReaderProjectedNode {
             selected_region: None,
             body_walk_node: false,
             key: None,
+            owner: 0,
         }
     }
 
@@ -6602,6 +8341,8 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
             selected_function_node: None,
             frame_slots: 2,
             locals: BTreeMap::new(),
+            prepared_pre_reads: None,
+            prepared_owner: None,
         };
         assert!(
             !projection.has_unrepresented_types(&types),
@@ -6969,6 +8710,8 @@ mod select_occurrence_tests {
             selected_function_node: None,
             frame_slots: 0,
             locals: BTreeMap::new(),
+            prepared_owner: None,
+            prepared_pre_reads: None,
         }
     }
 

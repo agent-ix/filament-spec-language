@@ -145,6 +145,7 @@ pub(crate) mod imports;
 pub(crate) mod ir;
 mod key_order;
 mod temporal_source;
+mod type_environment_owner;
 pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 pub use temporal_source::{SourcePreparedCheckRefusal, SourceUseIdentity};
 mod layer;
@@ -386,6 +387,9 @@ pub(crate) fn clock_place_node_key(
 pub(crate) fn clock_reference_type() -> filament_exact::ValueType {
     filament_exact::ValueType::ClockReference
 }
+
+pub(crate) const CLOCK_REFERENCE_PACKAGE: &str = "filament/native";
+pub(crate) const CLOCK_REFERENCE_NODE: &str = "Clock";
 
 /// Effective object type identity carried by a canonical clock-place reference.
 ///

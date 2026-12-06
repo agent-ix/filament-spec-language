@@ -11,6 +11,7 @@ use super::producer::{ProducerIndex, Producers, Site};
 use super::start::{self, Roots};
 use crate::simulation::model::CandidateCount;
 use crate::simulation::protocol::identity::ThreadPath;
+use crate::simulation::protocol::roles::free_instance_ordinal_using;
 
 /// The actual selected over value is already admitted by the enclosing native
 /// preparation. Every guard, ordered capture, dependency and joint extension
@@ -168,11 +169,9 @@ fn initial_path(native: &Native<'_, '_, '_>) -> Result<ThreadPath, Stop> {
     // The original on-origin instance starts in the actual empty live pool;
     // later on-each starts allocate against the real joint lifecycle map.
     let occupied: &[u64] = &[];
-    let ordinal = crate::simulation::protocol::roles::free_instance_ordinal_using(
-        |candidate| -> Result<bool, Stop> {
-            driver::work(native.owner, occupied.len().saturating_add(1))?;
-            Ok(occupied.contains(&candidate))
-        },
-    )?;
+    let ordinal = free_instance_ordinal_using(|candidate| -> Result<bool, Stop> {
+        driver::work(native.owner, occupied.len().saturating_add(1))?;
+        Ok(occupied.contains(&candidate))
+    })?;
     Ok(ThreadPath::root(ordinal))
 }

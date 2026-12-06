@@ -484,7 +484,7 @@ impl CatalogDiagnostic {
                                 )
                                 .saturating_add(match step {
                                     filament_semantic_value::admission::PathStep::Field(name) => {
-                                        text_bytes(name)
+                                        text_bytes(&name)
                                     }
                                     filament_semantic_value::admission::PathStep::OptionValue
                                     | filament_semantic_value::admission::PathStep::Index(_) => 0,
@@ -857,6 +857,7 @@ fn scalar_cap(grant: &DiagnosticGrant, record: &Incomplete) -> u64 {
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         LimitKind::LiveOccurrences => record.limit,
     }
 }

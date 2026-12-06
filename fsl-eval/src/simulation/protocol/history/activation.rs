@@ -9,13 +9,16 @@ use super::producer::Producers;
 use super::start::{self, Roots};
 use crate::simulation::model::CandidateCount;
 use crate::simulation::protocol::identity::ThreadPath;
+use crate::simulation::protocol::roles::{
+    free_instance_ordinal_using, live_instance_bound_reached,
+};
 
 #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
 pub(super) fn free_ordinal(
     configuration: &Configuration,
     owner: &fsl_foundation::budget::DiagnosticBudget,
 ) -> Result<u64, Stop> {
-    crate::simulation::protocol::roles::free_instance_ordinal_using(|candidate| {
+    free_instance_ordinal_using(|candidate| {
         driver::work(owner, configuration.lifecycle.len().saturating_add(1))?;
         Ok::<_, Stop>(configuration.lifecycle.contains_key(&candidate))
     })
@@ -36,10 +39,8 @@ pub(super) fn extend(
         return Ok(false);
     }
     driver::work(native.owner, 1)?;
-    let at_bound = crate::simulation::protocol::roles::live_instance_bound_reached(
-        configuration.lifecycle.len(),
-        native.max_live_instances,
-    );
+    let at_bound =
+        live_instance_bound_reached(configuration.lifecycle.len(), native.max_live_instances);
     let ordinal = free_ordinal(configuration, native.owner)?;
     let mut extended = false;
     for input in inputs {
@@ -242,18 +243,14 @@ protocol Concurrent using p over (c: M::Cell) on each (opened: Boolean) {
                     matches!(producers.value(capture).expect("same original arena"), Some(Value::Boolean(actual)) if *actual == value)
                 );
             }
-            assert!(
-                crate::simulation::protocol::roles::live_instance_bound_reached(
-                    configuration.lifecycle.len(),
-                    2
-                )
-            );
-            assert!(
-                !crate::simulation::protocol::roles::live_instance_bound_reached(
-                    configuration.lifecycle.len(),
-                    3
-                )
-            );
+            assert!(live_instance_bound_reached(
+                configuration.lifecycle.len(),
+                2
+            ));
+            assert!(!live_instance_bound_reached(
+                configuration.lifecycle.len(),
+                3
+            ));
             super::super::lifecycle::finish(&mut configuration.lifecycle, 0, &owner)
                 .expect("original instance removal");
             configuration.threads[0].alive = false;

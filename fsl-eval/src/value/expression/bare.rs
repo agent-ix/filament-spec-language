@@ -2270,16 +2270,6 @@ impl ProjectedReward {
 }
 
 impl super::clause_set::ClauseHost for BarePackage<'_> {
-    type Evaluation = ClauseEvaluation;
-    fn verdict(&self, evaluation: &Self::Evaluation) -> super::clause_set::Verdict {
-        super::clause_set::verdict(evaluation)
-    }
-
-    #[implements("FR-262-AC-14", "FR-1040-AC-13")]
-    fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
-        super::clause_set::allocation_failed(evaluation)
-    }
-
     fn clause_observation(
         &self,
         name: &QualifiedName,
@@ -3231,7 +3221,7 @@ pub(crate) fn evaluate_model_relation_tuple(
             body.projection().frame_slots(),
             arguments,
         )?;
-    super::settle_model_relation_evaluation(evaluation, meter)
+    super::settle_model_relation_evaluation(evaluation)
 }
 
 #[cfg(test)]
@@ -4276,6 +4266,7 @@ mod prepared_native_frame_tests {
         decimal_digits: 1_000_000,
         scale_expansion: 1_000_000,
         text_input_bytes: 1_000_000,
+        projection_bytes: 1_000_000,
         text_scalars: 1_000_000,
         normalized_scalars: 1_000_000,
         unit_edges: 1_000_000,

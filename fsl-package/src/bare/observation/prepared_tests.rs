@@ -11,7 +11,7 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clock_reference::identity::{PathEntry, PlaceIdentity};
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
-use fsl_semantics::model::intake::PackageInput;
+use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     AdmissionFailure, DocumentRef, ModelSelections, ObservationLimits,
 };
@@ -44,7 +44,12 @@ fn identity() -> DocumentRef {
     }
 }
 
-fn with_bare(name: &str, text: &str, packages: &PackageInput, run: impl FnOnce(&BarePackage<'_>)) {
+fn with_bare(
+    name: &str,
+    text: &str,
+    packages: &ModelPackageInput,
+    run: impl FnOnce(&BarePackage<'_>),
+) {
     let parser = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &parser,
@@ -145,7 +150,7 @@ fn assert_wrong_selection<T: std::fmt::Debug>(admission: ObservationAdmission<T>
 #[trace("FR-533-AC-5", "FR-533-AC-6", "FR-226-AC-9")]
 #[test]
 fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() {
-    let packages = fsl_semantics::model::intake::package_input([DOCUMENT]).expect("model input");
+    let packages = fsl_model_intake::package_input([DOCUMENT]).expect("model input");
     with_bare("prepared-plain", HEADER, &packages, |bare| {
         let world = bare.world().expect("the original admitted world");
         let selected = [selection()];
@@ -256,7 +261,7 @@ fn prepared_protocol_state_keeps_the_original_owner_model_and_exact_selection() 
 #[trace("FR-533-AC-5", "FR-569-AC-6")]
 #[test]
 fn prepared_protocol_model_keeps_authentic_source_definition_selections() {
-    let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
         .expect("no external model documents");
     let text = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
@@ -363,8 +368,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
         "{header}dimension Time; unit ms : Time = rational(1, 1); time Config dense unit ms;\n"
     );
     let document = clock_document("x");
-    let packages =
-        fsl_semantics::model::intake::package_input([document.as_slice()]).expect("clock input");
+    let packages = fsl_model_intake::package_input([document.as_slice()]).expect("clock input");
     with_bare("prepared-clock", &text, &packages, |bare| {
         let mut world = bare.world().expect("the original package world");
         let selected = [selection()];
@@ -469,9 +473,8 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             assert_eq!(original_model, std::ptr::from_ref(prepared.model()));
         }
         let foreign_document = clock_document("y");
-        let foreign_packages =
-            fsl_semantics::model::intake::package_input([foreign_document.as_slice()])
-                .expect("foreign clock input");
+        let foreign_packages = fsl_model_intake::package_input([foreign_document.as_slice()])
+            .expect("foreign clock input");
         with_bare(
             "prepared-foreign-clock",
             &text,

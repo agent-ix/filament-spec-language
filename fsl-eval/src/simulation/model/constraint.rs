@@ -84,7 +84,6 @@ impl ModelSystem<'_> {
             match verdict(
                 evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
-                &mut meter,
             ) {
                 Verdict::True => {}
                 Verdict::False => boundary = true,

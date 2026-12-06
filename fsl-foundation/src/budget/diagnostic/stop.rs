@@ -158,6 +158,7 @@ pub fn diagnostic_configured_limit(meter: &Meter, record: &Incomplete) -> u64 {
         LimitKind::ValueOccurrences => limits.value_occurrences,
         LimitKind::WorkUnits => limits.work_units,
         LimitKind::ResultUnits => limits.result_units,
+        LimitKind::ProjectionBytes => limits.projection_bytes,
         // This is an evaluation-session policy, not an eleventh scalar grant.
         LimitKind::LiveOccurrences => record.limit,
     }

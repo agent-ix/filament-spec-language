@@ -45,8 +45,8 @@ use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
 use filament_eval::FamilyResult;
 use filament_eval::{
-    LiveContext, PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved,
-    SessionLimits, StateModelUndefined,
+    project_step_identity, LiveContext, PreconditionFailure, ProtocolReferenceUnsupported,
+    ReferenceUnresolved, SessionLimits, StateModelUndefined,
 };
 use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
@@ -619,6 +619,7 @@ const UNMETERED: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
     value_occurrences: u64::MAX,
     work_units: u64::MAX,
     result_units: u64::MAX,
+    projection_bytes: u64::MAX,
 };
 
 /// `function.call`: one work unit per checked call.
@@ -4315,7 +4316,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// each site's own note.
     #[implements("FR-063-AC-7")]
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    #[implements(
+        "FR-226-AC-13",
+        "FR-226-AC-16",
+        "FSpec-FR-828-AC-1",
+        "FSpec-FR-828-AC-9"
+    )]
     fn apply_as(
         &mut self,
         node: N,
@@ -4341,7 +4347,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
-            | NodeKind::StepRead { .. } => self.apply_projection_and_reach(node)?,
+            | NodeKind::StepRead { .. }
+            | NodeKind::StepIdentityProject { .. } => self.apply_projection_and_reach(node)?,
             // FR-063: no arm for the probe variant under `--cfg seam_probe`
             // alone (`E0004`, this seam's evidence). The arm below exists
             // only in the probe's build of the crates above `fsl-eval`
@@ -4419,7 +4426,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Tuple and indexed reads, text conversion, union and option
     /// construction, and the `reaches` family.
-    #[implements("FR-063-AC-7", "FSpec-FR-144-AC-35")]
+    #[implements(
+        "FR-063-AC-7",
+        "FSpec-FR-144-AC-35",
+        "FSpec-FR-828-AC-1",
+        "FSpec-FR-828-AC-9"
+    )]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();
@@ -4613,6 +4625,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 return Err(Halt::Family(FamilyResult::Refused(Box::new(
                     ProtocolReferenceUnsupported,
                 ))));
+            }
+            NodeKind::StepIdentityProject { member, .. } => {
+                let operand = self.pop()?;
+                project_step_identity(&operand, *member, node.value_type())
+                    .map_err(|refusal| Halt::Family(FamilyResult::Refused(Box::new(refusal))))?
             }
             #[cfg(seam_probe_eval_downstream)]
             NodeKind::__SeamProbe => return Err(invariant("compile-only-seam-probe")),
@@ -5129,6 +5146,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
             | NodeKind::StepRead { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Order(..)
             | NodeKind::Equality(..)
             | NodeKind::IeeeNumericEquality(..)
@@ -5490,6 +5508,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
             | NodeKind::StepRead { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -5964,6 +5983,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
             | NodeKind::StepRead { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }
@@ -6238,6 +6258,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
             | NodeKind::StepRead { .. }
+            | NodeKind::StepIdentityProject { .. }
             | NodeKind::Coerce(..)
             | NodeKind::Arithmetic(..)
             | NodeKind::IntegerDivision { .. }

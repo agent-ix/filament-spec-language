@@ -183,6 +183,11 @@ fn package_walk(
     ))
 }
 
+fn assert_walks_equal(actual: &Walk, expected: &Walk) {
+    super::assert_value_rows_equal(&actual.0, &expected.0);
+    assert_eq!(actual.1, expected.1, "native charge points");
+}
+
 /// FR-366-AC-4 over the package: every reachable `Money` value has the result
 /// the checked-source walk gives, at the same path, in the same order and with
 /// the same meter charges. (The package world does not yet admit a subtype
@@ -202,7 +207,7 @@ fn the_package_walk_matches_the_source_walk() {
     let package = with_bare(&documents, |bare| {
         package_walk(&documents, bare, unlimited()).expect("the package walk completes")
     });
-    assert_eq!(package, source);
+    assert_walks_equal(&package, &source);
     let holds: Vec<bool> = package.0.iter().map(|(_, _, holds)| *holds).collect();
     assert_eq!(holds, [false, true], "{:?}", package.0);
 }
@@ -226,7 +231,7 @@ fn a_denied_charge_stops_the_package_walk_where_it_stops_the_source_walk() {
         package_walk(&documents, bare, denied())
             .expect("a denied charge ends the package walk as an incomplete outcome")
     });
-    assert_eq!(package, source);
+    assert_walks_equal(&package, &source);
     assert_eq!(
         package.0.len(),
         1,
@@ -326,15 +331,14 @@ fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
             plain_order("o2", 2, money_json(3)),
         ],
     );
-    let (source, source_points) =
-        source_walk(&documents, unlimited()).expect("the source walk completes");
+    let source = source_walk(&documents, unlimited()).expect("the source walk completes");
     with_bare(&documents, |bare| {
-        let (package, package_points) =
+        let package =
             package_walk(&documents, bare, unlimited()).expect("the package walk completes");
-        assert_eq!(package, source);
-        assert_eq!(package_points, source_points);
+        assert_walks_equal(&package, &source);
         assert_eq!(
             package
+                .0
                 .iter()
                 .map(|(_, _, holds)| *holds)
                 .collect::<Vec<_>>(),

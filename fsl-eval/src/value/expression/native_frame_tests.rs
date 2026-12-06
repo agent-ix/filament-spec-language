@@ -32,6 +32,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     decimal_digits: 100_000,
     scale_expansion: 100_000,
     text_input_bytes: 100_000,
+    projection_bytes: 100_000,
     text_scalars: 100_000,
     normalized_scalars: 100_000,
     unit_edges: 100_000,
@@ -56,7 +57,7 @@ pub(super) fn with_fixture(
     ),
 ) {
     let parser = fsl_cst::ParserContext::new();
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

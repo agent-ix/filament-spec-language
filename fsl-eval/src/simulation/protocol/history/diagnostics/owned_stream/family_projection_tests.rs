@@ -21,7 +21,7 @@ protocol Named using p over (c: M::ConfigVersion) on origin {
 "#;
 
 pub(super) fn with_source(run: impl FnOnce(&fsl_package::CheckedPackage)) {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

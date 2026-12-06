@@ -747,6 +747,7 @@ mod funded_order_tests {
             decimal_digits: 10_000,
             scale_expansion: 10_000,
             text_input_bytes: 10_000,
+            projection_bytes: 10_000,
             text_scalars: 10_000,
             normalized_scalars: 10_000,
             unit_edges: 10_000,

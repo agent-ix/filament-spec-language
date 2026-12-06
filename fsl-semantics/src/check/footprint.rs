@@ -2877,7 +2877,7 @@ mod funded_population_tests {
         .unwrap();
         rows.insert(0, later);
         let bytes = serde_json::to_vec(&document).unwrap();
-        let packages = crate::model::intake::package_input([bytes.as_slice()]).unwrap();
+        let packages = crate::test_package_input([bytes.as_slice()]).unwrap();
         let (selection, document) = crate::model::intake::admit(
             "example/config-version",
             &packages,
@@ -2901,6 +2901,7 @@ mod funded_population_tests {
             decimal_digits: 64,
             scale_expansion: 64,
             text_input_bytes: 64,
+            projection_bytes: 64,
             text_scalars: 64,
             normalized_scalars: 64,
             unit_edges: 64,

@@ -24,6 +24,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     decimal_digits: 100_000,
     scale_expansion: 100_000,
     text_input_bytes: 100_000,
+    projection_bytes: 100_000,
     text_scalars: 100_000,
     normalized_scalars: 100_000,
     unit_edges: 100_000,
@@ -40,7 +41,7 @@ fn with_package(
     run: impl FnOnce(&BarePackage<'_>, &BareWorld, &BareWorld, &ProtocolSlotDescriptor),
 ) {
     super::source_tests::with_fixture(|source, _, _| {
-        let models = fsl_semantics::model::intake::package_input([include_bytes!(
+        let models = fsl_model_intake::package_input([include_bytes!(
             "../../../../../examples/config-version/model.semantic-ir.json"
         )
         .as_slice()])
@@ -65,7 +66,7 @@ fn with_package(
 
 fn with_bare(
     source: &fsl_package::CheckedPackage,
-    models: &fsl_semantics::model::intake::PackageInput,
+    models: &fsl_semantics::model::intake::ModelPackageInput,
     run: impl FnOnce(&BarePackage<'_>, &BareWorld, &BareWorld),
 ) {
     with_bare_owners(source, models, |bare, world, _other, foreign| {
@@ -75,7 +76,7 @@ fn with_bare(
 
 fn with_bare_owners(
     source: &fsl_package::CheckedPackage,
-    models: &fsl_semantics::model::intake::PackageInput,
+    models: &fsl_semantics::model::intake::ModelPackageInput,
     run: impl FnOnce(&BarePackage<'_>, &BareWorld, &BarePackage<'_>, &BareWorld),
 ) {
     let read = fsl_package::read_evaluation_package(
@@ -352,7 +353,7 @@ fn paid_preparation_retains_the_original_diagnostic_cancellation_source() {
 fn paid_clause_preparation_preserves_actual_named_population_members_at_exact_bounds() {
     use filament_checked::node::NodeKind;
 
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -544,8 +545,8 @@ fn paid_clock_place_preparation_keeps_original_place_and_nonempty_selector_slots
     fields.push(field);
     fields.push(scalar);
     let bytes = serde_json::to_vec(&document).expect("the authored native model input");
-    let models = fsl_semantics::model::intake::package_input([bytes.as_slice()])
-        .expect("actual Clock model intake");
+    let models =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("actual Clock model intake");
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile t = "filament.temporal.complete/v1";
@@ -640,7 +641,7 @@ fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds
     // produce the original admitted decisions; this fixture does not mint them.
     // The control qualifies local UnitTable-copy admission. It does not certify
     // the separate shared EnumMemberIndex ownership boundary or H completion.
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -823,7 +824,7 @@ fn paid_native_text_literal_moves_runtime_payload_and_only_actual_normalized_sto
         panic!("the actual strict package projects its native Text literal");
     }
 
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -986,7 +987,7 @@ fn prepared_equality_inputs_keep_original_owner_and_first_work_stop() {
         (result, owner.usage(), visited, first)
     }
 
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

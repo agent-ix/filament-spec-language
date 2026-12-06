@@ -69,13 +69,19 @@ impl Typer<'_> {
                 // The read's type is its field's alone, so typing goes on
                 // and the clause reports every miss, once each, in the order
                 // met. The placeholder never outlives the refusal.
-                let refusal = SemanticCheckRefusal {
-                    location: argument_location,
-                    cause: Box::new(CheckCause::MissingName(spelled)),
-                };
                 let mut misses = self.step_misses.borrow_mut();
-                if !misses.contains(&refusal) {
-                    misses.push(refusal);
+                let already_reported = misses.iter().any(|existing| {
+                    existing.location == argument_location
+                        && matches!(
+                            existing.cause.as_ref(),
+                            CheckCause::MissingName(existing_name) if existing_name == &spelled
+                        )
+                });
+                if !already_reported {
+                    misses.push(SemanticCheckRefusal {
+                        location: argument_location,
+                        cause: Box::new(CheckCause::MissingName(spelled)),
+                    });
                 }
                 ResolvedStep {
                     protocol: 0,

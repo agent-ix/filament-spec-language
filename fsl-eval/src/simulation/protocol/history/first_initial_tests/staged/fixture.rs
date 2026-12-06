@@ -36,8 +36,8 @@ pub(super) fn with_models(mut run: impl FnMut(&str, ModelSystem<'_>)) {
             }}
         }));
     let bytes = serde_json::to_vec(&document).expect("native fixture declaration");
-    let packages = fsl_semantics::model::intake::package_input([bytes.as_slice()])
-        .expect("original model intake");
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()]).expect("original model intake");
     let parser = fsl_cst::ParserContext::new();
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";

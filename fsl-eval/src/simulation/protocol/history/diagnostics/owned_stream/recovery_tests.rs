@@ -119,7 +119,7 @@ fn late_refusal<'a>(
 }
 
 fn run(limits: [(u64, u64); 2], cancelled: bool) -> [Produced; 2] {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -262,7 +262,7 @@ fn actual_recovered_factory_preserves_zero_exact_neighbor_bounds_and_first_cance
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn actual_early_source_constructor_without_execution_is_incomplete_before_any_output_fee() {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])

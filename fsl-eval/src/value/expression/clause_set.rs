@@ -94,14 +94,14 @@ impl ClauseHost for CheckedPackage {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Verdict {
+pub(crate) enum Verdict {
     True,
     False,
     Undecided,
     Incomplete,
 }
 
-fn verdict(evaluation: &ClauseEvaluation) -> Verdict {
+pub(crate) fn verdict(evaluation: &ClauseEvaluation) -> Verdict {
     let outcome = &evaluation.evaluation.outcome;
     if matches!(
         outcome,

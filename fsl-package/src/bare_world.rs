@@ -42,12 +42,26 @@ pub enum BareStateObjectFailure {
 /// The declarations a bytes-only protocol-slot evaluation runs against.
 #[derive(Clone, Debug)]
 pub struct BareWorld {
+    owner: std::sync::Arc<()>,
     types: TypeEnvironment,
     source_enums: SourceEnumCatalog,
     ieee_profile: bool,
 }
 
+impl filament_semantic_value::relationship_extent::TypeEnvironmentOwner for BareWorld {
+    #[implements("FR-226-AC-13", "FR-533-AC-6")]
+    fn type_environment(&self) -> &TypeEnvironment {
+        &self.types
+    }
+}
+
 impl BareWorld {
+    /// Whether this original world belongs to the same admitted package.
+    #[implements("FR-533-AC-6")]
+    pub fn belongs_to(&self, package: &BarePackage<'_>) -> bool {
+        std::sync::Arc::ptr_eq(&self.owner, &package.owner())
+    }
+
     /// Add one declaration recovered from an admitted model selection while
     /// preserving the package's existing composites and unit table.
     #[implements("FR-106-AC-72")]
@@ -674,6 +688,7 @@ impl BarePackage<'_> {
         .with_units(units);
         let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();
         let world = BareWorld {
+            owner: self.owner(),
             types,
             source_enums: self
                 .source_enums

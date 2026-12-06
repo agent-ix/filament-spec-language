@@ -937,7 +937,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=d874926674db6c13b3e5308d99370fde529f1b3b#d874926674db6c13b3e5308d99370fde529f1b3b"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=16f2d9ffd165bfc9814a2af6938a6536198e8715#16f2d9ffd165bfc9814a2af6938a6536198e8715"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -1542,7 +1542,6 @@ dependencies = [
  "filament-checked",
  "filament-exact",
  "filament-semantic-value",
- "filament-specification-qualification",
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",

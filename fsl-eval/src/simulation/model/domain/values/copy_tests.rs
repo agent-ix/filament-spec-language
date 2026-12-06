@@ -69,7 +69,7 @@ function spelling using v(): Text[0, 8; unicode-scalars] pure { Text("\u0061") }
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("domain-copy-work").expect("native library"),
-        &fsl_semantics::model::intake::PackageInput::default(),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
         V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
     )

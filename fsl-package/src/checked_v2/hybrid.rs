@@ -22,6 +22,8 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+mod scalar;
+
 use crate::reader_protocol_projection::{integer_range_type, rational_range_type};
 
 use filament_contract_model::{
@@ -79,6 +81,8 @@ pub enum HybridReadError {
     /// A node of an admitted package has a shape IR's reader admits and this
     /// read does not expect: a disagreement between the two readers.
     Fault(InternalFault),
+    /// The reader's original admitted preparation stopped before type construction.
+    Preparation,
     /// A capture no term of its claim reads has no declared type in the
     /// package.
     CaptureTypeNotCarried {
@@ -107,7 +111,7 @@ impl HybridReadError {
                 *limit,
                 u128::from(*actual),
             )),
-            Self::Fault(_) | Self::CaptureTypeNotCarried { .. } => None,
+            Self::Fault(_) | Self::Preparation | Self::CaptureTypeNotCarried { .. } => None,
         }
     }
 }
@@ -120,6 +124,7 @@ const SHAPE: InternalFault = InternalFault::new("I2", "admitted-hybrid-shape");
 fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridReadError {
     match error {
         crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
+        crate::reader_protocol_projection::TypeError::Preparation => HybridReadError::Preparation,
         crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
     }
 }
@@ -439,6 +444,16 @@ pub(crate) fn float_rounding_type(
     Ok(ValueType::Float(FloatType::new(width, rounding)))
 }
 
+/// Original float-rounding type read with the admitted caller's preparation owner.
+#[implements("FR-226-AC-13")]
+pub(crate) fn float_rounding_type_using(
+    package: &CheckedPackageV2,
+    id: &CheckedNodeId,
+    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
+) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
+    scalar::float_rounding_type(package, id, caller)
+}
+
 /// The exact Decimal type declared by an admitted `decimal_range` node.
 ///
 /// # Errors
@@ -488,6 +503,16 @@ pub(crate) fn decimal_range_type(
     .map_err(|_| fault("reader-decimal-range-bounds-are-valid"))
 }
 
+/// Original decimal-range type read with the admitted caller's preparation owner.
+#[implements("FR-226-AC-13")]
+pub(crate) fn decimal_range_type_using(
+    package: &CheckedPackageV2,
+    id: &CheckedNodeId,
+    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
+) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
+    scalar::decimal_range_type(package, id, caller)
+}
+
 // ---------------------------------------------------------- body navigation
 
 /// The members of the aggregate `term`.
@@ -506,6 +531,33 @@ fn bound<'t>(term: &'t CheckedTerm, name: &str) -> Result<&'t CheckedTerm, Hybri
         } if is_text(bound, name) => Some(&**value),
         _ => None,
     }))
+}
+
+#[implements("FR-226-AC-13")]
+fn bound_using<'t, E>(
+    term: &'t CheckedTerm,
+    name: &str,
+    before: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<Option<&'t CheckedTerm>, E> {
+    let CheckedTerm::Aggregate { members, .. } = term else {
+        return Ok(None);
+    };
+    for member in members {
+        before(1)?;
+        if let CheckedTerm::Binding {
+            name: actual,
+            value,
+            ..
+        } = member
+        {
+            before(1)?;
+            if matches!(actual.kind(), filament_contract_model::CheckedBindingNameKind::Other(actual) if actual == name)
+            {
+                return Ok(Some(value));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Whether the aggregate `term` binds `name`.

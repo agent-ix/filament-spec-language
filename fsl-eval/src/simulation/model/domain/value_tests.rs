@@ -25,6 +25,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
     decimal_digits: 100_000,
     scale_expansion: 100_000,
     text_input_bytes: 100_000,
+    projection_bytes: 100_000,
     text_scalars: 100_000,
     normalized_scalars: 100_000,
     unit_edges: 100_000,

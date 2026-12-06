@@ -442,7 +442,7 @@ fn with_boolean_order_systems(
     assert_eq!(*maximum, "1000");
     *maximum = serde_json::json!("1");
     let bytes = serde_json::to_vec(&data).expect("bounded authored model input");
-    let models = fsl_semantics::model::intake::package_input([bytes.as_slice()])
+    let models = fsl_model_intake::package_input([bytes.as_slice()])
         .expect("original native model intake admits the finite fixture");
     let original = "as (attempted: Boolean) { true };";
     assert!(NONEMPTY.contains(original));

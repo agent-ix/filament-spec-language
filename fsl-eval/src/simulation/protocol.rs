@@ -80,7 +80,6 @@ use crate::simulation::model::{
     ModelSystem, Observed, TerminalClass, Verdict, BROKEN,
 };
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, RequiresBound};
-use crate::simulation::progress::ZeroProgressError;
 use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
@@ -92,7 +91,7 @@ pub use access::{
     WeakAccessShape, WeakAccesses, WeakAttempt,
 };
 pub use capacity::{capacity_value, Capacities, CapacityRefusal, UnboundCapacity};
-pub use cycle::{CycleReads, EffectReads};
+pub use cycle::{CycleReads, EffectReads, StepReads};
 pub use fairness::{
     protocol_constraints, FairnessOrigin, ProtocolClass, ProtocolFairness, ProtocolFairnessError,
     ProtocolTarget,
@@ -2230,7 +2229,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 }
             })?;
             let mut roles = Vec::new();
-            let mut whole_model_roles = Vec::new();
             for role in protocol.roles.iter().filter(|role| !role.replicated) {
                 if role.context.is_none() {
                     if subject
@@ -2248,8 +2246,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         });
                     };
                     let binding = (role.name.clone(), model.clone());
-                    roles.push(binding.clone());
-                    whole_model_roles.push(binding);
+                    roles.push(binding);
                     continue;
                 }
                 let binding = subject
@@ -2309,7 +2306,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 over_values,
                 selected_over_population,
                 roles,
-                whole_model_roles,
             });
             let prepared = owned_execution
                 .as_ref()
@@ -2383,6 +2379,20 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let prepared = owned_execution
                 .take()
                 .expect("construction moves its actual execution products once");
+            let whole_model_roles = prepared
+                .roles
+                .iter()
+                .filter(|(name, _)| {
+                    prepared.protocol.is_some_and(|protocol| {
+                        protocol.roles.iter().any(|role| {
+                            !role.replicated
+                                && role.context.is_none()
+                                && role.name.as_str() == name.as_str()
+                        })
+                    })
+                })
+                .cloned()
+                .collect();
             let system = Self {
                 model: owned_model
                     .take()
@@ -2410,7 +2420,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 over_values: prepared.over_values,
                 selected_over_population: prepared.selected_over_population,
                 roles: prepared.roles,
-                whole_model_roles: prepared.whole_model_roles,
+                whole_model_roles,
                 universes,
                 max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
                 model_footprints: std::sync::Mutex::default(),
@@ -2515,7 +2525,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
                 .map_err(PackageProgramRefusal::into_protocol)?;
             let mut roles = Vec::new();
-            let mut whole_model_roles = Vec::new();
             for role in package.roles.iter().filter(|role| !role.replicated) {
                 if role.whole_model {
                     if subject
@@ -2528,8 +2537,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         });
                     }
                     let binding = (role.name.clone(), role.model_package.clone());
-                    roles.push(binding.clone());
-                    whole_model_roles.push(binding);
+                    roles.push(binding);
                     continue;
                 }
                 let binding = subject
@@ -2617,7 +2625,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 over_values,
                 selected_over_population,
                 roles,
-                whole_model_roles,
             });
             let prepared = owned_execution
                 .as_ref()
@@ -2695,6 +2702,20 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let prepared = owned_execution
                 .take()
                 .expect("construction moves its actual execution products once");
+            let whole_model_roles = prepared
+                .roles
+                .iter()
+                .filter(|(name, _)| {
+                    prepared.package_program.as_ref().is_some_and(|package| {
+                        package.roles.iter().any(|role| {
+                            !role.replicated
+                                && role.whole_model
+                                && role.name.as_str() == name.as_str()
+                        })
+                    })
+                })
+                .cloned()
+                .collect();
             let system = Self {
                 model: owned_model
                     .take()
@@ -2722,7 +2743,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 over_values: prepared.over_values,
                 selected_over_population: prepared.selected_over_population,
                 roles: prepared.roles,
-                whole_model_roles: prepared.whole_model_roles,
+                whole_model_roles,
                 universes,
                 max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
                 model_footprints: std::sync::Mutex::default(),
@@ -4684,19 +4705,6 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
 
     fn counts_step(&self, transition: &ProtocolTransition) -> bool {
         transition.counts()
-    }
-
-    fn progress_constraints(
-        &self,
-        authored: &[filament_semantic_value::fairness::FairnessConstraint],
-        transitions: &[ProtocolTransition],
-        identity: &dyn Fn(&ProtocolTransition) -> Result<Identity, ZeroProgressError>,
-    ) -> Result<Vec<Constraint>, ZeroProgressError> {
-        let members = self.fairness_set(authored)?;
-        Ok(protocol_constraints(&members, transitions, identity)?
-            .into_iter()
-            .map(|(_, constraint)| constraint)
-            .collect())
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]

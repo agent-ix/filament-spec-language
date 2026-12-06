@@ -3,16 +3,10 @@
 //! decorates native calls; it does not substitute a clause result or qualify
 //! the separate diagnostic Host's complete metadata cost schedule.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
-use std::mem::size_of;
-
 use filament_eval::{CallFailure, FamilyOutcome};
-use filament_exact::{Cancel, CancelCause, Meter, Outcome, Value};
-use filament_semantic_value::catalog::InternalFault;
+use filament_exact::{Meter, Outcome, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::TypeEnvironment;
-use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -23,12 +17,14 @@ use fsl_semantics::model::observation::{
     SelectedObject,
 };
 use ix_trace_rs::trace;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 
 use super::{run_group, verdict, ClauseHost, ClauseSetEntry, Verdict};
 use crate::value::{CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
 
 fn fixture(run: impl FnOnce(&CheckedPackage, &[(QualifiedName, AdmittedObservations)])) {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -134,26 +130,14 @@ invariant BetaTrue using v on M::ConfigVersion at current { true }
 /// the actual diagnostic Host. No body result is injected or synthesized.
 struct Host<'a> {
     package: &'a CheckedPackage,
-    prepared: bool,
-    slots: Option<&'a DiagnosticBudget>,
-    cancel_after_body: bool,
-    first: RefCell<Option<BudgetStop>>,
     events: RefCell<Vec<&'static str>>,
     bodies: Cell<usize>,
     native_verdict: Cell<Option<Verdict>>,
 }
 impl<'a> Host<'a> {
-    fn new(
-        package: &'a CheckedPackage,
-        prepared: bool,
-        slots: Option<&'a DiagnosticBudget>,
-    ) -> Self {
+    fn new(package: &'a CheckedPackage) -> Self {
         Self {
             package,
-            prepared,
-            slots,
-            cancel_after_body: false,
-            first: RefCell::new(None),
             events: RefCell::new(Vec::new()),
             bodies: Cell::new(0),
             native_verdict: Cell::new(None),
@@ -161,50 +145,6 @@ impl<'a> Host<'a> {
     }
 }
 impl ClauseHost for Host<'_> {
-    type Evaluation = ClauseEvaluation;
-    fn allocation_failed(&self, original: &ClauseEvaluation) -> bool {
-        super::allocation_failed(original)
-    }
-    fn verdict(&self, original: &ClauseEvaluation) -> Verdict {
-        let result = verdict(original);
-        self.native_verdict.set(Some(result));
-        result
-    }
-    fn prepare_result_capacity<T>(&self, values: &mut Vec<T>) -> Result<(), CallFailure> {
-        self.events.borrow_mut().push("capacity");
-        values
-            .try_reserve_exact(1)
-            .expect("actual small capacity preflight");
-        Ok(())
-    }
-    fn prepare_name(&self, name: &QualifiedName) -> Result<Option<QualifiedName>, CallFailure> {
-        if self.prepared {
-            self.clone_name(name).map(Some)
-        } else {
-            <CheckedPackage as ClauseHost>::prepare_name(self.package, name)
-        }
-    }
-    fn clone_name(&self, name: &QualifiedName) -> Result<QualifiedName, CallFailure> {
-        self.events.borrow_mut().push("name");
-        <CheckedPackage as ClauseHost>::clone_name(self.package, name)
-    }
-    fn before_push<T>(&self, values: &mut Vec<T>) -> Result<(), CallFailure> {
-        self.events.borrow_mut().push("slot");
-        let Some(owner) = self.slots else {
-            return <CheckedPackage as ClauseHost>::before_push(self.package, values);
-        };
-        if let Err(original) = owner.retain(u64::try_from(size_of::<T>()).expect("native slot")) {
-            self.first.borrow_mut().get_or_insert(original);
-            return Err(CallFailure::Fault(InternalFault::new(
-                "test",
-                "original-slot-admission-unwind",
-            )));
-        }
-        values
-            .try_reserve_exact(1)
-            .expect("actual small test slot reservation");
-        Ok(())
-    }
     fn clause_observation(
         &self,
         name: &QualifiedName,
@@ -221,28 +161,23 @@ impl ClauseHost for Host<'_> {
     ) -> Result<ClauseEvaluation, CallFailure> {
         self.events.borrow_mut().push("body");
         self.bodies.set(self.bodies.get() + 1);
-        let original =
-            <CheckedPackage as ClauseHost>::clause(self.package, name, observations, types, meter);
-        if self.cancel_after_body {
-            self.slots
-                .expect("this control supplied the real slot owner")
-                .cancel(CancelCause::Requested);
-        }
-        original
+        let evaluation =
+            <CheckedPackage as ClauseHost>::clause(self.package, name, observations, types, meter)?;
+        self.native_verdict.set(Some(verdict(&evaluation)));
+        Ok(evaluation)
     }
 }
 
-#[trace("FR-226-AC-13", "FR-107-AC-18")]
+#[trace("FR-107-AC-18")]
 #[test]
-fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_results() {
+fn ordinary_clause_runner_keeps_results_and_meter_refusals_in_order() {
     fixture(|package, clauses| {
         let group: Vec<_> = clauses
             .iter()
             .map(|(name, observed)| (name, observed))
             .collect();
         for stopped in [false, true] {
-            let owner = DiagnosticBudget::new(1_000_000, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
-            let host = Host::new(package, true, Some(&owner));
+            let host = Host::new(package);
             let mut limits = SCALAR_LIMITS_UNLIMITED;
             if stopped {
                 limits.work_units = 0;
@@ -264,11 +199,7 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
             assert_eq!(results.len(), 1);
             assert_eq!(seen.len(), 1);
             assert_eq!(results[0].name, clauses[0].0);
-            assert_eq!(
-                *host.events.borrow(),
-                ["name", "capacity", "capacity", "body", "slot", "slot"]
-            );
-            assert!(host.first.borrow().is_none());
+            assert_eq!(*host.events.borrow(), ["body"]);
             if stopped {
                 assert!(seen[0] == Verdict::Incomplete);
                 assert!(
@@ -287,41 +218,41 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
     });
 }
 
-#[trace("FR-226-AC-13")]
+#[trace("FR-107-AC-23")]
 #[test]
-fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
+fn ordinary_clause_runner_records_the_evaluated_result_without_an_output_owner() {
     fixture(|package, clauses| {
-        let owner = DiagnosticBudget::new(0, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
-        let host = Host::new(package, true, Some(&owner));
+        let host = Host::new(package);
         let group = [(&clauses[0].0, &clauses[0].1)];
         let mut results = Vec::new();
         let mut seen = Vec::new();
-        assert!(run_group(
+        assert!(!run_group(
             &host,
             &group,
             package.graph().scope().types(),
-            &mut || Meter::new(SCALAR_LIMITS_UNLIMITED),
+            &mut || {
+                let mut limits = SCALAR_LIMITS_UNLIMITED;
+                limits.work_units = 0;
+                Meter::new(limits)
+            },
             true,
             &mut results,
             &mut seen
         )
-        .is_err());
-        assert_eq!(
-            host.bodies.get(),
-            1,
-            "capacity preflight owns no future result LEN"
-        );
-        assert!(host.native_verdict.get() == Some(Verdict::False));
-        assert!(results.is_empty());
-        assert!(seen.is_empty());
-        assert_eq!(
-            *host.events.borrow(),
-            ["name", "capacity", "capacity", "body", "slot"]
-        );
-        assert!(
-            matches!(&*host.first.borrow(), Some(BudgetStop::Limit(original)) if original.setting() == fsl_foundation::Setting::AnalysisRetainedBytes && original.configured_bound() == 0 && original.actual() == u128::try_from(size_of::<ClauseSetEntry>()).unwrap())
-        );
-        assert_eq!(owner.usage().retained_bytes, 0);
+        .expect("ordinary evaluator reports its metered incomplete result"));
+        assert_eq!(host.bodies.get(), 1);
+        assert!(host.native_verdict.get() == Some(Verdict::Incomplete));
+        assert_eq!(results.len(), 1);
+        assert_eq!(seen, [Verdict::Incomplete]);
+        assert!(matches!(
+            &results[0].evaluation.evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Incomplete(original))
+                if original.limit_kind == filament_exact::LimitKind::WorkUnits
+                    && original.limit == 0
+                    && original.consumed == 0
+        ));
+        assert_eq!(*host.events.borrow(), ["body"]);
+        assert_eq!(super::combine(&seen), super::ClauseSetOutcome::Incomplete);
     });
 }
 
@@ -329,7 +260,7 @@ fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
 #[test]
 fn ordinary_clause_result_order_and_names_keep_the_existing_native_sequence() {
     fixture(|package, clauses| {
-        let host = Host::new(package, false, None);
+        let host = Host::new(package);
         let group: Vec<_> = clauses
             .iter()
             .map(|(name, observed)| (name, observed))
@@ -346,10 +277,7 @@ fn ordinary_clause_result_order_and_names_keep_the_existing_native_sequence() {
             &mut seen
         )
         .unwrap());
-        assert_eq!(
-            *host.events.borrow(),
-            ["body", "slot", "name", "slot", "body", "slot", "name", "slot"]
-        );
+        assert_eq!(*host.events.borrow(), ["body", "body"]);
         assert!(seen == [Verdict::False, Verdict::True]);
         assert_eq!(super::combine(&seen), super::ClauseSetOutcome::False);
         let ordinary_entries: Vec<_> = clauses

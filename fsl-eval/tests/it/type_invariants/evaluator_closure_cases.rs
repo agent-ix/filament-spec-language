@@ -39,7 +39,7 @@ fn value_invariants_change_with_the_actual_money_value_and_charge_each_compariso
         assert_eq!(
             results
                 .iter()
-                .filter(|(_, path, _)| *path == quoted)
+                .filter(|(_, path, _)| super::runtime_paths_equal(path, &quoted))
                 .map(|(_, _, holds)| *holds)
                 .collect::<Vec<_>>(),
             [expected]

@@ -178,6 +178,7 @@ fn visit_kind<'input, S: ReaderStorageSink<'input>>(
         | NodeKind::Lookup { .. }
         | NodeKind::Dispatch { .. }
         | NodeKind::StepRead { .. }
+        | NodeKind::StepIdentityProject { .. }
         | NodeKind::Pre(..)
         | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }

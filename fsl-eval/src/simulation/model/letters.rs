@@ -424,6 +424,7 @@ impl<'a> ModelSystem<'a> {
                 .with_literals(
                     self.evaluator()
                         .temporal_reference_literals(&clause.evaluator_view(), key),
+                    BTreeSet::new(),
                     &self.model,
                     self.types,
                     &self.populations,
@@ -565,6 +566,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
+                            self.preparation.system.types,
                             meter,
                             claim,
                             &mut budget,
@@ -584,6 +586,7 @@ impl ClauseLetters<'_, '_> {
                             captures,
                             &observed.observation.environment,
                             &self.preparation.reference_bindings,
+                            self.preparation.system.types,
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?

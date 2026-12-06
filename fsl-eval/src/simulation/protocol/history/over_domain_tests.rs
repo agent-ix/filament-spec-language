@@ -51,7 +51,7 @@ pub(super) fn fixture_source(
     text: &str,
     run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>),
 ) {
-    let models = fsl_semantics::model::intake::package_input([include_bytes!(
+    let models = fsl_model_intake::package_input([include_bytes!(
         "../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -63,7 +63,7 @@ pub(super) fn fixture_source(
 /// input. Existing callers immediately lend their unchanged original bytes.
 pub(super) fn fixture_source_with_models(
     text: &str,
-    models: &fsl_semantics::model::intake::PackageInput,
+    models: &fsl_semantics::model::intake::ModelPackageInput,
     run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>),
 ) {
     fixture_source_with_models_and_subjects(text, models, |source, bare, _, _| run(source, bare));
@@ -73,7 +73,7 @@ pub(super) fn fixture_source_with_models(
 /// subjects. Its callback never reconstructs a subject from a returned system.
 pub(super) fn fixture_source_with_models_and_subjects(
     text: &str,
-    models: &fsl_semantics::model::intake::PackageInput,
+    models: &fsl_semantics::model::intake::ModelPackageInput,
     run: impl for<'source, 'package> FnOnce(
         ProtocolSystem<'source, Sc>,
         ProtocolSystem<'package, Sc>,
@@ -109,7 +109,7 @@ pub(super) fn fixture_source_with_models_and_subjects(
 /// membership nor keys are inferred from the snapshot or returned values.
 pub(super) fn fixture_source_with_models_snapshot_and_universes(
     text: &str,
-    models: &fsl_semantics::model::intake::PackageInput,
+    models: &fsl_semantics::model::intake::ModelPackageInput,
     snapshot: &[u8],
     universes: Vec<PopulationUniverse>,
     run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>),
@@ -125,7 +125,7 @@ pub(super) fn fixture_source_with_models_snapshot_and_universes(
 
 fn fixture_source_using_snapshot(
     text: &str,
-    models: &fsl_semantics::model::intake::PackageInput,
+    models: &fsl_semantics::model::intake::ModelPackageInput,
     snapshot: impl FnOnce() -> Vec<u8>,
     universes: impl FnOnce(&filament_checked::key::DeclarationKey) -> Vec<PopulationUniverse>,
     run: impl for<'source, 'package> FnOnce(

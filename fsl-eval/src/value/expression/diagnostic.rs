@@ -355,6 +355,7 @@ mod tests {
             decimal_digits: 13,
             scale_expansion: 17,
             text_input_bytes: 19,
+            projection_bytes: 47,
             text_scalars: 23,
             normalized_scalars: 29,
             unit_edges: 31,
@@ -674,7 +675,7 @@ mod tests {
     #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
     #[test]
     fn native_diagnostic_accounting_preserves_each_original_scalar_denial() {
-        let caps = [11, 13, 17, 19, 23, 29, 31, 37, 41, 43];
+        let caps = [11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47];
         for (kind, cap) in LimitKind::ALL.into_iter().zip(caps) {
             let request = Cancel::new();
             let owner = DiagnosticBudget::new(0, limits(), &request);
@@ -690,7 +691,8 @@ mod tests {
                 | LimitKind::TextScalars
                 | LimitKind::NormalizedScalars
                 | LimitKind::UnitEdges
-                | LimitKind::ValueOccurrences => charge.size(kind, cap + 1),
+                | LimitKind::ValueOccurrences
+                | LimitKind::ProjectionBytes => charge.size(kind, cap + 1),
                 LimitKind::LiveOccurrences => unreachable!("not a scalar grant member"),
             };
             let original = meter

@@ -63,6 +63,7 @@ fn funded_diagnostic_visitation_keeps_canonical_order_and_first_denial() {
         decimal_digits: 4096,
         scale_expansion: 4096,
         text_input_bytes: 4096,
+        projection_bytes: 4096,
         text_scalars: 4096,
         normalized_scalars: 4096,
         unit_edges: 4096,
