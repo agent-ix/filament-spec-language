@@ -2861,6 +2861,10 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
         matches!(holds, ModelCheckOutcome::Holds { .. }),
         "{holds:?}"
     );
+    let source_stats = match &holds {
+        ModelCheckOutcome::Holds { stats, .. } => *stats,
+        other => panic!("expected original Holds source: {other:?}"),
+    };
     let ModelCheckOutcome::Memory {
         cause: MemoryCause::BoundReached { states, .. },
         ..
@@ -2872,7 +2876,19 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
         member: MemoryBoundMember::MaxStoreBuffer,
         value,
     };
-    let cut = two.settle(&tso, &holds, true, Some(1), &mut output_owner);
+    let cancel = Cancel::new();
+    let bounded = two.settle_holding_source(&tso, holds, Some(1), &mut output_owner, &cancel);
+    let Some(fsl_replay::model_check::settle::ModelCheckOutcomeView::Holds { certificate, stats }) =
+        bounded.original_view()
+    else {
+        panic!("bounded settlement retains the original Holds source");
+    };
+    assert!(matches!(
+        certificate,
+        fsl_replay::ProofCertificate::Closure(_) | fsl_replay::ProofCertificate::Component(_)
+    ));
+    assert_eq!(*stats, source_stats);
+    let cut = bounded.record();
     assert!(
         matches!(cut.value.native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
@@ -2888,7 +2904,19 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
             reached: true,
         })
     );
-    let proved = two.settle(&tso, &holds, true, None, &mut output_owner);
+    let original = bounded
+        .into_source()
+        .expect("the original Holds certificate and statistics return from custody");
+    let ModelCheckOutcome::Holds { certificate, stats } = &original else {
+        panic!("source holder restores the same Holds variant: {original:?}");
+    };
+    assert!(matches!(
+        certificate,
+        fsl_replay::ProofCertificate::Closure(_) | fsl_replay::ProofCertificate::Component(_)
+    ));
+    assert_eq!(*stats, source_stats);
+    let unbounded = two.settle_holding_source(&tso, original, None, &mut output_owner, &cancel);
+    let proved = unbounded.record();
     assert_eq!(proved.label, ResultLabel::Proved, "{proved:?}");
     assert_eq!(
         proved.memory_bound,
