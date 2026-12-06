@@ -235,9 +235,23 @@ mod tests {
             assert_eq!(
                 wire["details"],
                 serde_json::json!({
-                    "limit_kind": kind, "limit": limit, "consumed": consumed, "requested": requested,
+                    "limit_kind": kind, "limit": limit, "consumed": consumed,
                 })
             );
+            assert_eq!(
+                wire["details"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                ["consumed", "limit", "limit_kind"]
+            );
+            assert!(matches!(error.output_admission_failure().unwrap(),
+                OutputAdmissionFailure::Work { requested: actual, .. }
+                | OutputAdmissionFailure::OutputBytes { requested: actual, .. }
+                if actual == requested
+            ));
             let row = crate::OutcomeDocument::from_replay_output_failure(4, &error);
             let row = serde_json::to_value(row).expect("canonical outcome");
             assert_eq!(row["category"], code.category().as_str());
@@ -324,10 +338,27 @@ mod tests {
                     .unwrap();
             assert_eq!(wire["code"], "resource_exhausted");
             assert_eq!(wire["cause"], cause);
-            assert_eq!(
-                wire["details"],
-                serde_json::json!({"requested": requested.to_string()})
-            );
+            if cause == "allocation-failed" {
+                assert_eq!(
+                    wire["details"],
+                    serde_json::json!({"requested": requested.to_string()})
+                );
+                assert_eq!(
+                    wire["details"]
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>(),
+                    ["requested"]
+                );
+            } else {
+                assert!(
+                    wire["details"].is_null(),
+                    "capacity remains in the typed error"
+                );
+                assert_eq!(error.native_requested_bytes(), Some(requested));
+            }
             let refusal = crate::ReplayRefusal::WitnessCodec(error);
             let document =
                 serde_json::to_value(crate::OutcomeDocument::from_replay_refusal(&refusal))
@@ -385,11 +416,57 @@ mod tests {
         let wire = serde_json::to_value(crate::OutcomeDiagnostic::from_cause_codec_error(&storage))
             .unwrap();
         assert_eq!(wire["cause"], "reservation-size-overflow");
-        assert_eq!(
-            wire["details"],
-            serde_json::json!({
-                "requested": "71", "unit": "additional-elements",
-            })
+        assert!(
+            wire["details"].is_null(),
+            "native element amount/unit stay typed"
         );
+        let CauseCodecError::ValueWire(ValueWireError::Storage {
+            failure: EnvironmentFailure::Capacity(request),
+            ..
+        }) = &storage
+        else {
+            panic!("same native storage failure");
+        };
+        assert_eq!(request.amount(), 71);
+        assert_eq!(request.unit(), StorageUnit::AdditionalElements);
+        for (failure, expected) in [
+            (
+                EnvironmentFailure::Allocation(StorageRequest::new(73, StorageUnit::Bytes)),
+                serde_json::json!({"requested":"73"}),
+            ),
+            (
+                EnvironmentFailure::Allocation(StorageRequest::new(
+                    79,
+                    StorageUnit::AdditionalElements,
+                )),
+                serde_json::Value::Null,
+            ),
+            (
+                EnvironmentFailure::Capacity(StorageRequest::new(83, StorageUnit::Bytes)),
+                serde_json::Value::Null,
+            ),
+            (
+                EnvironmentFailure::Limit(
+                    filament_semantic_value::declaration::EnvironmentLimit::new(
+                        filament_semantic_value::declaration::EnvironmentLimitKind::WorkUnits,
+                        89,
+                        97,
+                    ),
+                ),
+                serde_json::Value::Null,
+            ),
+        ] {
+            let error = CauseCodecError::Storage {
+                member: "record",
+                failure,
+            };
+            let wire =
+                serde_json::to_value(crate::OutcomeDiagnostic::from_cause_codec_error(&error))
+                    .unwrap();
+            assert_eq!(
+                wire["details"], expected,
+                "no added native-storage wire members"
+            );
+        }
     }
 }
