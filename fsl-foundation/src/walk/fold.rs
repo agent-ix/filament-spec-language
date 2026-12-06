@@ -475,7 +475,7 @@ struct Adapter<'s, 'r, F: Fold> {
     before: Option<&'s dyn Fn(ValueFundingRequest) -> Result<(), ReservationDenied>>,
     overflow: Option<&'s dyn Fn() -> ReservationDenied>,
     stopped: &'s dyn Fn() -> bool,
-    reservation: Option<&'s RefCell<&'r mut dyn Reservation>,
+    reservation: Option<&'s RefCell<&'r mut dyn Reservation>>,
 }
 
 impl<F: Fold> Adapter<'_, '_, F> {
