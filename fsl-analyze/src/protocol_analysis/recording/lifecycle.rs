@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use filament_exact::NodeKey;
+use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 use super::{Observation, ObservationKind, RecordingRefusal};
@@ -731,6 +732,7 @@ mod tests {
 use filament_contract_model::NativeJoinChargeKind as ChargeKind;
 type MetadataCharge<'a> = dyn FnMut(ChargeKind, u128) -> Result<(), RecordingRefusal> + 'a;
 
+#[implements("FR-895-AC-58")]
 pub(super) fn metadata_text(
     value: &str,
     charge: &mut MetadataCharge<'_>,
@@ -1384,6 +1386,7 @@ fn summary(outcome: &str) -> Option<fsl_replay::ConformanceRecoveryOutcome> {
 
 /// Private algorithm stage. The eventual private controller supplies only actual
 /// original-node and sealed-record codec operations; no external facts enter.
+#[implements("FSpec-FR-737-AC-11", "FR-895-AC-54")]
 fn inspect_origin<'p, M: MemoryModel>(
     system: &'p ProtocolSystem<'_, M>,
     prefix: &NativeProtocolPrefixView<'p, M>,
@@ -2786,6 +2789,7 @@ fn own_text<M: MemoryModel>(
     )
     .map_err(RecordingRefusal::native_prefix_failure)
 }
+#[implements("FR-895-AC-58")]
 fn own_recording<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     original: &ReferenceBudget,

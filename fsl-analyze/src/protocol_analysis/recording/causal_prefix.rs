@@ -5,10 +5,12 @@ use super::{
     AdmittedRecording, Observation, RecordingAssessment, RecordingCause, RecordingClosure,
     RecordingRefusal, RecordingVerdict,
 };
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 // This sibling consumes the existing retained admission. It neither reparses a
 // document nor chooses a separating-witness root or claims semantic replay.
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(crate) fn recording_counterexample_indices_funded<
     M: fsl_eval::simulation::protocol::MemoryModel,
 >(
@@ -105,6 +107,7 @@ fn causal_size_overflow() -> RecordingRefusal {
     ))
 }
 
+#[implements("FR-895-AC-58")]
 pub(super) fn causal_storage<T>(
     count: usize,
     charge: &mut impl FnMut(
@@ -130,6 +133,7 @@ pub(super) fn causal_storage<T>(
     Ok(result)
 }
 
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(super) fn causal_prefix_order_admitted(
     admitted: &AdmittedRecording,
     charge: &mut impl FnMut(
@@ -184,6 +188,7 @@ pub(super) fn causal_prefix_order_admitted(
 // local-order windows plus correlations, minimum array position on every ready
 // tie, and cyclic remainder in original array order. Reservation uses actual Vec
 // element sizes; it does not guess the private allocation layout of BTreeSet.
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(super) fn causal_prefix_order_core(
     count: usize,
     mut edges: impl FnMut(
@@ -275,6 +280,7 @@ pub(super) fn causal_prefix_order_core(
 
 /// Semantic FR-737 encoding from the actual admitted owner. The kept-index
 /// vector remains private original-to-compact correspondence, never a wire field.
+#[implements("FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
 pub(crate) fn recording_counterexample_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     assessment: &RecordingAssessment,
     admitted: &AdmittedRecording,
@@ -301,6 +307,7 @@ pub(crate) fn recording_counterexample_funded<M: fsl_eval::simulation::protocol:
 
 /// Serialize a genuine selected causal subset for the original incremental owner.
 /// Its caller retains the same kept vector as the existing original-index argument.
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 pub(crate) fn recording_prefix_bytes_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     assessment: &RecordingAssessment,
     admitted: &AdmittedRecording,
@@ -377,6 +384,7 @@ struct RecordingPrefixCount<'a> {
     failure: Option<RecordingRefusal>,
 }
 impl std::io::Write for RecordingPrefixCount<'_> {
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if let Err(error) = (self.poll)() {
             self.failure = Some(error);
@@ -399,6 +407,7 @@ struct RecordingPrefixBytes<'a> {
     failure: Option<RecordingRefusal>,
 }
 impl std::io::Write for RecordingPrefixBytes<'_> {
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if let Err(error) = (self.poll)() {
             self.failure = Some(error);
@@ -507,6 +516,7 @@ impl serde::Serialize for BorrowedPrefixObservation<'_> {
 struct BorrowedPrefixOrders<'a>(&'a BorrowedRecordingPrefix<'a>);
 struct BorrowedPrefixOrder<'a>(&'a [usize], &'a [usize]);
 impl serde::Serialize for BorrowedPrefixOrders<'_> {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.0.admitted.local_order.len()))?;
@@ -517,6 +527,7 @@ impl serde::Serialize for BorrowedPrefixOrders<'_> {
     }
 }
 impl serde::Serialize for BorrowedPrefixOrder<'_> {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
         let mut seq = serializer.serialize_seq(None)?;
@@ -531,6 +542,7 @@ impl serde::Serialize for BorrowedPrefixOrder<'_> {
 struct BorrowedPrefixCorrelations<'a>(&'a BorrowedRecordingPrefix<'a>);
 struct BorrowedPrefixCorrelation(usize, usize);
 impl serde::Serialize for BorrowedPrefixCorrelations<'_> {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
         let mut seq = serializer.serialize_seq(None)?;
@@ -546,6 +558,7 @@ impl serde::Serialize for BorrowedPrefixCorrelations<'_> {
     }
 }
 impl serde::Serialize for BorrowedPrefixCorrelation {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(2))?;
@@ -584,6 +597,7 @@ struct BorrowedPrefixBindings<'a>(&'a [usize], &'a serde_json::Value, usize);
 struct BorrowedPrefixBinding<'a>(usize, &'a serde_json::Value);
 struct BorrowedPrefixHorizon<'a>(usize, &'a serde_json::Value, usize);
 impl serde::Serialize for BorrowedPrefixLifecycle<'_> {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let Some(fields) = self.1.as_object() else {
@@ -611,6 +625,7 @@ impl serde::Serialize for BorrowedPrefixLifecycle<'_> {
     }
 }
 impl serde::Serialize for BorrowedPrefixBindings<'_> {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
         let Some(values) = self.1.as_array() else {
@@ -638,6 +653,7 @@ impl serde::Serialize for BorrowedPrefixBindings<'_> {
     }
 }
 impl serde::Serialize for BorrowedPrefixBinding<'_> {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let Some(fields) = self.1.as_object() else {
@@ -655,6 +671,7 @@ impl serde::Serialize for BorrowedPrefixBinding<'_> {
     }
 }
 impl serde::Serialize for BorrowedPrefixHorizon<'_> {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let Some(fields) = self.1.as_object() else {
