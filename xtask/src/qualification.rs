@@ -1352,14 +1352,18 @@ fn settle_execution(
                     settle_vector_for_vector(vector, &vector.expected, &result.actual)
                 }
                 adapters::Partition::Unsupported => {
-                    if matches_vector_expected(vector, &vector.expected, &result.actual) {
+                    if protocol_projection_matches(vector, &vector.expected, &result.actual)
+                        .unwrap_or_else(|| matches_expected(&vector.expected, &result.actual))
+                    {
                         VectorOutcome::Passed
                     } else {
                         VectorOutcome::Unsupported
                     }
                 }
                 adapters::Partition::Incomplete => {
-                    if matches_vector_expected(vector, &vector.expected, &result.actual) {
+                    if protocol_projection_matches(vector, &vector.expected, &result.actual)
+                        .unwrap_or_else(|| matches_expected(&vector.expected, &result.actual))
+                    {
                         VectorOutcome::Passed
                     } else {
                         VectorOutcome::Incomplete
@@ -1454,18 +1458,21 @@ fn settle_vector(expected: &Expected, actual: &Value) -> VectorOutcome {
 
 #[implements("FR-350-AC-27")]
 fn settle_vector_for_vector(vector: &Vector, expected: &Expected, actual: &Value) -> VectorOutcome {
-    if matches_vector_expected(vector, expected, actual) {
-        VectorOutcome::Passed
-    } else {
-        settle_vector(expected, actual)
+    match protocol_projection_matches(vector, expected, actual) {
+        Some(true) => VectorOutcome::Passed,
+        Some(false) => VectorOutcome::Failed,
+        None => settle_vector(expected, actual),
     }
 }
 
-fn matches_vector_expected(vector: &Vector, expected: &Expected, actual: &Value) -> bool {
+fn protocol_projection_matches(
+    vector: &Vector,
+    expected: &Expected,
+    actual: &Value,
+) -> Option<bool> {
     match expected {
-        Expected::Value { value } => protocol_exploration_counts_equal(vector, value, actual)
-            .unwrap_or_else(|| json_equal(value, actual)),
-        Expected::Refusal { .. } => matches_expected(expected, actual),
+        Expected::Value { value } => protocol_exploration_counts_equal(vector, value, actual),
+        Expected::Refusal { .. } => None,
     }
 }
 
@@ -1822,7 +1829,7 @@ pub mod native_analysis_controls;
 #[cfg(test)]
 mod tests {
     use super::{
-        json_equal, matches_vector_expected, ConsumerType, Expected, Operation, Subject, Vector,
+        json_equal, protocol_projection_matches, ConsumerType, Expected, Operation, Subject, Vector,
     };
     use fsl_command::unique_json::{self, Deep};
     use ix_trace_rs::trace;
@@ -1883,7 +1890,10 @@ mod tests {
             Some(true),
             "all three protocol exploration counts may differ"
         );
-        assert!(matches_vector_expected(&vector, &vector.expected, &actual));
+        assert_eq!(
+            protocol_projection_matches(&vector, &vector.expected, &actual),
+            Some(true)
+        );
         actual["items"][0]["claim_name"] = serde_json::json!("mutated");
         assert_eq!(
             super::protocol_exploration_counts_equal(&vector, expected, &actual),
@@ -1902,6 +1912,17 @@ mod tests {
                 super::protocol_exploration_counts_equal(&vector, expected, &malformed),
                 Some(false),
                 "only canonical unsigned 64-bit count strings are admitted"
+            );
+            assert_eq!(
+                super::settle_vector_for_vector(
+                    &vector,
+                    &Expected::Value {
+                        value: Deep::new(malformed.clone()),
+                    },
+                    &malformed,
+                ),
+                super::VectorOutcome::Failed,
+                "identically malformed expected and actual outcomes still fail"
             );
         }
         let mut missing_count = expected.clone();
