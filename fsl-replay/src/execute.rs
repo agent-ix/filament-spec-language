@@ -841,7 +841,9 @@ impl ReplayRefusal {
             Self::PackageWithIdentity { refusal, .. } => refusal.code(),
             Self::PackageEvidence(refusal) => refusal.code(),
             Self::LimitAboveReader(_) => Code::InvalidRequest,
-            Self::RuntimeValuePathComparison(_) => Code::ResourceExhausted,
+            Self::RuntimeValuePathComparison(failure) => {
+                runtime_value_path_comparison_catalog(failure).0
+            }
             Self::SourceCount(_) => Code::InvalidRequest,
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
@@ -1094,10 +1096,12 @@ impl ReplayRefusal {
             | Self::NotAPredicate { .. }
             | Self::NotAValueFunction { .. }
             | Self::ParityBound(_)
-            | Self::RuntimeValuePathComparison(_)
             | Self::UnsupportedHelper(_)
             | Self::Cancelled(_)
             | Self::Fault(_) => None,
+            Self::RuntimeValuePathComparison(failure) => {
+                Some(runtime_value_path_comparison_catalog(failure).1)
+            }
         }
     }
 
@@ -1214,6 +1218,42 @@ impl ReplayRefusal {
             }
         }
         None
+    }
+}
+
+fn runtime_value_path_comparison_catalog(
+    failure: &fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure,
+) -> (Code, &'static str) {
+    use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure as CompareFailure;
+
+    match failure {
+        CompareFailure::Admission(failure) => output_admission_catalog(failure),
+        CompareFailure::ValueFunding(failure) => match failure {
+            filament_exact::ValueFundingError::Policy(failure) => output_admission_catalog(failure),
+            filament_exact::ValueFundingError::Allocation { .. } => {
+                (Code::ResourceExhausted, "allocation-failed")
+            }
+            filament_exact::ValueFundingError::Capacity { .. } => {
+                (Code::ResourceExhausted, "reservation-size-overflow")
+            }
+        },
+        CompareFailure::IncomparableMapKey => (Code::InvalidRuntimeInput, "invalid-value"),
+        CompareFailure::InvalidStepRank => {
+            (Code::RuntimeInvariant, "established-invariant-broken")
+        }
+    }
+}
+
+fn output_admission_catalog(
+    failure: &fsl_foundation::budget::OutputAdmissionFailure,
+) -> (Code, &'static str) {
+    match failure {
+        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
+            (Code::StageLimitExceeded, "output-bytes-exceeded")
+        }
     }
 }
 

@@ -94,6 +94,87 @@ const PROFILE: &str = "profile v = \"filament.value.complete/v1\";\n";
 /// The model profile, for units that dereference or write model queries.
 const MODEL_PROFILE: &str = "profile v = \"filament.model.complete/v1\";\n";
 
+/// FR-259-AC-6/7: replay exposes each typed path-comparison leaf's catalog pair.
+#[trace("FR-259-AC-6", "FR-259-AC-7")]
+#[test]
+fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    use fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure as CompareFailure;
+
+    let cases = [
+        (
+            CompareFailure::Admission(OutputAdmissionFailure::Work {
+                limit: 9,
+                consumed: 8,
+                requested: 2,
+            }),
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
+        ),
+        (
+            CompareFailure::Admission(OutputAdmissionFailure::OutputBytes {
+                limit: 20,
+                consumed: 19,
+                requested: 2,
+            }),
+            Code::StageLimitExceeded,
+            "output-bytes-exceeded",
+        ),
+        (
+            CompareFailure::ValueFunding(filament_exact::ValueFundingError::Policy(
+                OutputAdmissionFailure::Work {
+                    limit: 11,
+                    consumed: 10,
+                    requested: 2,
+                },
+            )),
+            Code::ResourceExhausted,
+            "insufficient-next-charge",
+        ),
+        (
+            CompareFailure::ValueFunding(filament_exact::ValueFundingError::Policy(
+                OutputAdmissionFailure::OutputBytes {
+                    limit: 30,
+                    consumed: 29,
+                    requested: 2,
+                },
+            )),
+            Code::StageLimitExceeded,
+            "output-bytes-exceeded",
+        ),
+        (
+            CompareFailure::ValueFunding(filament_exact::ValueFundingError::Allocation {
+                requested: 7,
+            }),
+            Code::ResourceExhausted,
+            "allocation-failed",
+        ),
+        (
+            CompareFailure::ValueFunding(filament_exact::ValueFundingError::Capacity {
+                requested: usize::MAX,
+            }),
+            Code::ResourceExhausted,
+            "reservation-size-overflow",
+        ),
+        (
+            CompareFailure::IncomparableMapKey,
+            Code::InvalidRuntimeInput,
+            "invalid-value",
+        ),
+        (
+            CompareFailure::InvalidStepRank,
+            Code::RuntimeInvariant,
+            "established-invariant-broken",
+        ),
+    ];
+
+    for (failure, expected_code, expected_cause) in cases {
+        let refusal = ReplayRefusal::RuntimeValuePathComparison(failure);
+        assert_eq!(refusal.code(), expected_code);
+        assert_eq!(refusal.cause(), Some(expected_cause));
+    }
+}
+
 /// The proved unit: `small` is the predicate a counterexample refutes.
 ///
 /// `f`/`p` (the QSL-22 Layer 3 exemplar's shape): `p` is a Boolean
