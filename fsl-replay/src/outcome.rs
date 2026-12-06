@@ -519,7 +519,7 @@ pub struct ItemDiagnostic {
 
 /// The typed cause an item's terminal record carries: its FR-331 spelling in
 /// `kind`, and the members that spelling names.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
@@ -1241,7 +1241,7 @@ impl ItemCause {
 /// Most outcome items retain the existing nullable cause member. A request
 /// disposition's unsupported item instead carries a diagnostic and omits
 /// cause entirely (FR-286, FSpec FR-331).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
 enum ItemCauseMember {
     Present { cause: Option<Box<ItemCause>> },
@@ -1302,7 +1302,7 @@ impl StateGraphInstance {
 
 /// One requested item of a `prove`, `analyze` or `monitor` outcome: its
 /// terminal record and its category.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(bound(serialize = "D: ProjectedDiagnosticEncoding"))]
 pub struct OutcomeItem<D = crate::RecordedDiagnosticStream> {
     request_index: usize,
