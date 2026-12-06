@@ -11,7 +11,10 @@ use ix_trace_rs::trace;
 fn published_specialized_samples_require_driver_analysis() {
     for number in ["014", "017", "019"] {
         for refusal in [false, true] {
-            let fixture = xtask::qualification::SpecializedFixture::packet(number, refusal);
+            let fixture =
+                xtask::qualification::specialized_test_fixture::SpecializedFixture::packet(
+                    number, refusal,
+                );
             let error = match fixture.execute(None) {
                 Err(error) => error,
                 Ok(execution) => panic!(
