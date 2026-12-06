@@ -81,6 +81,27 @@ impl filament_exact::Reservation for IdentityAdmission<'_> {
         self.remember(result)
             .map_err(|()| filament_exact::ReservationDenied)
     }
+    #[implements("FSpec-FR-331-AC-87")]
+    fn mechanical_work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        let result = self.owner.admit_work(units);
+        self.remember(result)
+            .map_err(|()| filament_exact::ReservationDenied)
+    }
+    #[implements("FSpec-FR-331-AC-87")]
+    fn initialize_integer(
+        &mut self,
+        previous_limbs32: usize,
+        initialized_limbs32: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        let result = self.owner.admit_value_funding(
+            filament_exact::ValueFundingRequest::InitializeInteger {
+                previous_limbs32,
+                initialized_limbs32,
+            },
+        );
+        self.remember(result)
+            .map_err(|()| filament_exact::ReservationDenied)
+    }
     fn initialize_payload(
         &mut self,
         bytes: usize,
@@ -310,5 +331,62 @@ mod tests {
                 }
             ))
         ));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn numeric_identity_copy_and_normalization_keep_the_original_owner_denial() {
+        use filament_exact::{Integer, IntegerReserveError, Rational, RationalReserveError};
+        let value = Rational::new(Integer::from(1_i64), Integer::from(3_i64)).unwrap();
+        let mut numeric_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100,
+            output_bytes: 7,
+        });
+        let mut numeric = IdentityAdmission::new(&mut numeric_owner);
+        assert!(matches!(
+            value.try_clone_with_budget(&mut numeric),
+            Err(IntegerReserveError::Denied)
+        ));
+        assert!(matches!(
+            numeric.stopped(),
+            Err(CauseCodecError::OutputAdmission(
+                OutputAdmissionFailure::OutputBytes {
+                    limit: 7,
+                    consumed: 4,
+                    requested: 4
+                }
+            ))
+        ));
+        assert_eq!(numeric_owner.output_bytes(), 4);
+        let mut work_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 100,
+        });
+        let mut work = IdentityAdmission::new(&mut work_owner);
+        assert!(matches!(
+            Rational::new_reserved(&Integer::from(0_i64), &Integer::from(1_i64), &mut work),
+            Err(RationalReserveError::Reserve(IntegerReserveError::Denied))
+        ));
+        assert!(matches!(
+            work.stopped(),
+            Err(CauseCodecError::OutputAdmission(
+                OutputAdmissionFailure::Work {
+                    limit: 0,
+                    consumed: 0,
+                    requested: 1
+                }
+            ))
+        ));
+        assert_eq!(work_owner.output_bytes(), 0);
+        let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100,
+            output_bytes: 100,
+        });
+        let actual = value
+            .try_clone_with_budget(&mut IdentityAdmission::new(&mut admitted))
+            .unwrap();
+        assert_eq!(actual, value);
+        assert_eq!(admitted.output_bytes(), 8);
+        assert!(admitted.work_units() > 0);
     }
 }
