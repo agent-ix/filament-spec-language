@@ -251,6 +251,7 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         replay_target: RequestTargetWire::default(),
         source: ReplaySource::ModelGraph(Box::new(envelope)),
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: obligation,
         backend: "test-backend".to_owned(),
