@@ -20,6 +20,7 @@ use fsl_eval::simulation::protocol::{
     FairnessOrigin, MemorySelection, ProtocolFairness, ProtocolSystem, ProtocolTarget, Tso,
 };
 use fsl_eval::temporal::AtomReading;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_replay::{
@@ -458,12 +459,17 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     ));
 
     let request = certificate_request(&documents, &package, &selection);
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 10_000_000,
+        output_bytes: 10_000_000,
+    });
     let record = settle_protocol_check(
-        &diagnostic,
+        diagnostic,
         &ModelCheckLimits::default(),
         &request,
+        &mut output_owner,
         &Cancel::new(),
-        |_| panic!("a diagnostic lasso must not enter standard replay"),
+        |_, _| panic!("a diagnostic lasso must not enter standard replay"),
     )
     .expect("the complete TSO fixture settles");
     assert!(matches!(
@@ -487,15 +493,16 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
         panic!("full fairness yields its component certificate: {full:?}");
     };
     let request = certificate_request(&documents, &package, &selection);
-    assert_eq!(
-        check_protocol_components(
-            &request,
-            &certificate,
-            &ModelCheckLimits::default(),
-            &Cancel::new()
-        )
-        .expect("all original fairness constraints are checked"),
-        TemporalCertificateCheck::Accepted
+    let check = check_protocol_components(
+        &request,
+        &certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("all original fairness constraints are checked");
+    assert!(
+        matches!(&check, TemporalCertificateCheck::Accepted),
+        "all original fairness constraints are checked: {check:?}"
     );
 
     let subject = documents.subject(&package, &selection);
@@ -539,15 +546,16 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
         panic!("the TSO liveness proof carries components: {outcome:?}");
     };
     let request = certificate_request(&documents, &package, &selection);
-    assert_eq!(
-        check_protocol_components(
-            &request,
-            &certificate,
-            &ModelCheckLimits::default(),
-            &Cancel::new(),
-        )
-        .expect("the component request is valid"),
-        TemporalCertificateCheck::Accepted
+    let check = check_protocol_components(
+        &request,
+        &certificate,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the component request is valid");
+    assert!(
+        matches!(&check, TemporalCertificateCheck::Accepted),
+        "the component request is valid: {check:?}"
     );
 
     let subject = documents.subject(&package, &selection);
