@@ -55,9 +55,8 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
     .expect("the explicit analysis request admits its output")
     .remove(0);
 
-    assert_eq!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(&TerminalValue::Refuted),
+    assert!(
+        matches!(record.terminal().map(|terminal| terminal.value()), Some(TerminalValue::Refuted)),
         "the scheduler's selected post-state that deletes the coin makes the read undefined; settlement: {:?}",
         record.settlement
     );
