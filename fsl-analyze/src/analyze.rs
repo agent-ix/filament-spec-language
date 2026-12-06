@@ -1771,6 +1771,9 @@ impl ItemDetail {
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The original typed refusal of a request-funded protocol witness comparison.
+    #[error(transparent)]
+    ProtocolComparison(fsl_replay::protocol_analysis::arena::ArenaError),
     /// The caller-supplied invocation reference has an empty label.
     #[error("the caller-selected invocation document reference is malformed")]
     InvocationInvalid,
@@ -3018,7 +3021,7 @@ type Work<'a> = Box<
             Option<&OccurrenceKey>,
             Option<DiagnosticExecution<'diagnostic>>,
             &mut fsl_foundation::budget::OutputAdmission,
-        ) -> EngineReport
+        ) -> Result<EngineReport, AnalyzeRefusal>
         + 'a,
 >;
 
@@ -3179,7 +3182,7 @@ impl<'a> AnalyzeItem<'a> {
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
-                move |cancel, _, claim, _diagnostic, _output| work(cancel, claim),
+                move |cancel, _, claim, _diagnostic, _output| Ok(work(cancel, claim)),
             ))),
             required: false,
             claim: None,
@@ -3232,7 +3235,9 @@ impl<'a> AnalyzeItem<'a> {
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
-                move |cancel, engine, _claim, diagnostic, _output| work(cancel, engine, diagnostic),
+                move |cancel, engine, _claim, diagnostic, _output| {
+                    Ok(work(cancel, engine, diagnostic))
+                },
             ))),
             required: false,
             claim: None,
@@ -3249,7 +3254,11 @@ impl<'a> AnalyzeItem<'a> {
         family: Option<DeclarationFamily>,
         mode: Mode,
         backend: &str,
-        work: impl FnOnce(&Cancel, &mut fsl_foundation::budget::OutputAdmission) -> EngineReport + 'a,
+        work: impl FnOnce(
+                &Cancel,
+                &mut fsl_foundation::budget::OutputAdmission,
+            ) -> Result<EngineReport, AnalyzeRefusal>
+            + 'a,
     ) -> Self {
         Self {
             index,
@@ -4151,12 +4160,12 @@ pub fn analyze_items(
     cancel: &Cancel,
     certification: CertificationPolicy,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Vec<AnalyzeRecord> {
+) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     // This entry has no diagnostic grant. A missing required policy invalidates
     // the whole group before even unrelated item or provider work dispatches.
     // FR-281's Rust API still returns one disposition record for each item.
     if diagnostics::required_grant_at(engines, &items).is_some() {
-        return items
+        return Ok(items
             .into_iter()
             .map(|item| {
                 AnalyzeRecord::of(
@@ -4171,7 +4180,7 @@ pub fn analyze_items(
                     }),
                 )
             })
-            .collect();
+            .collect());
     }
     analyze_items_with_context(
         engines,
@@ -4200,14 +4209,14 @@ pub fn analyze_items_with_diagnostics(
     diagnostics::admit_request(engines, &items, grant.as_ref())?;
     let owned = grant.map(|grant| (grant.budget(cancel), grant));
     let context = owned.as_ref().map(|(budget, grant)| (budget, grant));
-    Ok(analyze_items_with_context(
+    analyze_items_with_context(
         engines,
         items,
         cancel,
         certification,
         context,
         output_admission,
-    ))
+    )
 }
 
 #[implements("FSpec-FR-520-AC-12", "FSpec-FR-331-AC-81")]
@@ -4218,7 +4227,7 @@ fn analyze_items_with_context(
     certification: CertificationPolicy,
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Vec<AnalyzeRecord> {
+) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     let mut settled = crate::provider::settle_items(engines, &items, cancel);
     let mut records: Vec<AnalyzeRecord> = items
         .into_iter()
@@ -4232,9 +4241,9 @@ fn analyze_items_with_context(
                 output_admission,
             )
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     apply_certification_policy(certification, &mut records);
-    records
+    Ok(records)
 }
 
 /// The occurrence, request index, temporal form and method of one state-graph
@@ -4480,7 +4489,7 @@ fn run(
     settled: &mut crate::provider::Settled,
     diagnostic_execution: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> AnalyzeRecord {
+) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     let diagnostic_route = item.diagnostic_applicable(engines);
     let AnalyzeItem {
         index,
@@ -4496,7 +4505,7 @@ fn run(
         operation_contract_finite_bound_available,
         diagnostic_grant_required: _,
     } = item;
-    let record = |settlement| AnalyzeRecord::of(index, settlement);
+    let record = |settlement| Ok::<_, AnalyzeRefusal>(AnalyzeRecord::of(index, settlement));
     let disposed = |kind, diagnostic| {
         record(Settlement::Disposed(Disposed {
             kind,
@@ -4585,7 +4594,7 @@ fn run(
             claim.as_ref(),
             diagnostic_execution.filter(|_| diagnostic_route),
             output_admission,
-        ),
+        )?,
         ItemWork::Provider(work) => {
             crate::provider::finish(*work, settled.remove(&index), cancel, engine)
         }
@@ -4600,7 +4609,7 @@ fn run(
         }),
         (report, _, _) => report,
     };
-    settle_finished_report(
+    Ok(settle_finished_report(
         index,
         kind,
         engine,
@@ -4609,7 +4618,7 @@ fn run(
         claim,
         diagnostic_route,
         backend,
-    )
+    ))
 }
 
 /// The original final verdict/cancellation and shared main-record settlement.
