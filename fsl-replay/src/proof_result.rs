@@ -3123,6 +3123,48 @@ impl TerminalRecord {
         Self::declined(request_index, backend, cause, code).with_diagnostic(Some(diagnostic))
     }
 
+    /// Forward an already admitted plugin refusal without copying its source.
+    /// Plugin-specific body/diagnostic acceptance remains with the caller.
+    /// FSL decline metadata stays in its own catalog; STD-001 codes are never
+    /// remapped or required to be registered. Full diagnostics stay owned by
+    /// the caller beside this record.
+    ///
+    /// # Errors
+    /// Return the original value for a non-refusal or malformed native cause.
+    pub fn from_plugin_refusal_value(
+        request_index: RequestIndex,
+        backend: BackendId,
+        original: TerminalValue,
+    ) -> Result<Self, (TerminalValue, TerminalRecordRefusal)> {
+        if original.invalid_not_markov() {
+            return Err((original, TerminalRecordRefusal::InvalidNotMarkov));
+        }
+        let declined_diagnostic = match original.native_value() {
+            TerminalValue::Declined {
+                cause,
+                code: DeclineCode::Fsl(code),
+            } => Some(CatalogCode::new(code.as_str(), cause.as_str())),
+            TerminalValue::Declined {
+                code: DeclineCode::Std001(_),
+                ..
+            }
+            | TerminalValue::Failed
+            | TerminalValue::Unsupported(_)
+            | TerminalValue::ToolFailed(_)
+            | TerminalValue::Incomplete(_)
+            | TerminalValue::IncompleteShared(_) => None,
+            _ => {
+                let category = original.category();
+                return Err((original, TerminalRecordRefusal::NotAPluginRefusal(category)));
+            }
+        };
+        let mut record = Self::with_backend(request_index, backend, original);
+        if let Some(diagnostic) = declined_diagnostic {
+            record.diagnostic = Some(diagnostic);
+        }
+        Ok(record)
+    }
+
     /// FR-281: a `failed` record carrying the refusal's FR-272 diagnostic.
     pub fn failed_with(
         request_index: RequestIndex,
@@ -3599,6 +3641,12 @@ impl TerminalRecord {
 /// Why a public terminal-record construction was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TerminalRecordRefusal {
+    /// The value is not one of the admitted plugin-refusal terminal forms.
+    #[error("the plugin value is not a refusal terminal (category {0:?})")]
+    NotAPluginRefusal(Category),
+    /// The native not-Markov cause fails the existing record invariants.
+    #[error("the plugin refusal carries an invalid not-Markov cause")]
+    InvalidNotMarkov,
     /// The replay result did not settle as a reproduced violation.
     #[error("replay result settled as {0:?}, not violation")]
     ReplayDidNotRefute(Category),
