@@ -7625,21 +7625,31 @@ mod tests {
             )
             .expect("the declared fixture request admits");
             let value = records[0].terminal().expect("a terminal record").value();
-            assert_eq!(
-                matches!(value, TerminalValue::Proved { .. }),
-                proved,
-                "{value:?}"
-            );
-            assert_eq!(
-                matches!(
-                    value,
+            match (proved, value) {
+                (
+                    true,
+                    TerminalValue::Proved {
+                        basis: fsl_replay::ProofBasis::Inductive { depth: 0 },
+                        certification: fsl_replay::Certification::Uncertified,
+                    },
+                ) => {}
+                (
+                    false,
                     TerminalValue::Inconclusive(
-                        fsl_replay::InconclusiveCause::ProofNotCertified { .. }
-                    )
-                ),
-                !proved,
-                "{value:?}"
-            );
+                        fsl_replay::InconclusiveCause::RetainedProofNotCertified(original),
+                    ),
+                ) => {
+                    assert!(matches!(
+                        original.basis(),
+                        fsl_replay::ProofBasis::Inductive { depth: 0 }
+                    ));
+                    assert_eq!(
+                        original.certification(),
+                        fsl_replay::Certification::Uncertified
+                    );
+                }
+                _ => panic!("the policy must preserve the complete original proof: {value:?}"),
+            }
         }
     }
 
@@ -7891,6 +7901,10 @@ mod tests {
             json!({"code": "requires_bound", "cause": "requires-bound", "detail": {}})
         );
         assert_eq!(item["result"], "unsupported");
+        assert_eq!(item["record"]["settled_by"], "disposition");
+        assert_eq!(item["accounting"]["settled_by"], "disposition");
+        assert_eq!(item["accounting"]["request_index"], 0);
+        assert_eq!(item["request_index"], 0);
         let mut members: Vec<&str> = item
             .as_object()
             .expect("an item object")
@@ -7900,7 +7914,14 @@ mod tests {
         members.sort_unstable();
         assert_eq!(
             members,
-            ["category", "diagnostic", "request_index", "result"],
+            [
+                "accounting",
+                "category",
+                "diagnostic",
+                "record",
+                "request_index",
+                "result",
+            ],
             "a disposition carries no verdict, certificate or evidence: {item}"
         );
 
@@ -7922,6 +7943,10 @@ mod tests {
             })
         );
         assert_eq!(item["result"], "unsupported");
+        assert_eq!(item["record"]["settled_by"], "disposition");
+        assert_eq!(item["accounting"]["settled_by"], "disposition");
+        assert_eq!(item["accounting"]["request_index"], 0);
+        assert_eq!(item["request_index"], 0);
         let mut members: Vec<&str> = item
             .as_object()
             .expect("an item object")
@@ -7931,7 +7956,14 @@ mod tests {
         members.sort_unstable();
         assert_eq!(
             members,
-            ["category", "diagnostic", "request_index", "result"],
+            [
+                "accounting",
+                "category",
+                "diagnostic",
+                "record",
+                "request_index",
+                "result",
+            ],
             "a disposition carries no verdict, certificate or evidence: {item}"
         );
     }
@@ -7993,6 +8025,10 @@ mod tests {
             })
         );
         assert_eq!(item["result"], "unsupported");
+        assert_eq!(item["record"]["settled_by"], "disposition");
+        assert_eq!(item["accounting"]["settled_by"], "disposition");
+        assert_eq!(item["accounting"]["request_index"], 0);
+        assert_eq!(item["request_index"], 0);
         let mut members: Vec<&str> = item
             .as_object()
             .expect("an item object")
@@ -8002,7 +8038,14 @@ mod tests {
         members.sort_unstable();
         assert_eq!(
             members,
-            ["category", "diagnostic", "request_index", "result"],
+            [
+                "accounting",
+                "category",
+                "diagnostic",
+                "record",
+                "request_index",
+                "result",
+            ],
             "a disposition carries no verdict, certificate or evidence: {item}"
         );
     }

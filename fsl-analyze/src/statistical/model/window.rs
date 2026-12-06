@@ -1520,7 +1520,24 @@ mod idle_tail_tests {
             (Err(SampleHalt::Cancelled(actual)), Err(SampleHalt::Cancelled(expected))) => {
                 assert_eq!(actual, expected);
             }
-            _ => panic!("the original reading and exact native cancellation must agree: {actual:?}, {expected:?}"),
+            (Err(SampleHalt::Expansion(actual)), Err(SampleHalt::Expansion(expected))) => {
+                let fsl_eval::simulation::ExpansionStop {
+                    cause: actual_cause,
+                    limit: actual_limit,
+                    allocation_requested: actual_allocation,
+                } = actual;
+                let fsl_eval::simulation::ExpansionStop {
+                    cause: expected_cause,
+                    limit: expected_limit,
+                    allocation_requested: expected_allocation,
+                } = expected;
+                assert_eq!(actual_cause.code(), expected_cause.code());
+                assert_eq!(actual_cause.cause(), expected_cause.cause());
+                assert_eq!(actual_cause.prefix(), expected_cause.prefix());
+                assert_eq!(actual_limit, expected_limit);
+                assert_eq!(actual_allocation, expected_allocation);
+            }
+            _ => panic!("the original reading and complete native halt must agree: {actual:?}, {expected:?}"),
         }
     }
 
