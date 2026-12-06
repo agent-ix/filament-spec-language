@@ -635,13 +635,52 @@ mod tests {
                 }
             ))
         ));
+        let crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
+            original_failure,
+        )) = &error
+        else {
+            panic!("the original typed owner refusal must remain available before projection");
+        };
+        let original_pointer = std::ptr::from_ref(original_failure);
         assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
         let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
             .expect("the actual denial document serializes through its canonical writer");
+        assert_eq!(document["last_stage"], "S6c");
+        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
+        assert_eq!(
+            document["diagnostics"][0]["cause"],
+            "insufficient-next-charge"
+        );
         assert_eq!(document["diagnostics"][0]["details"]["limit_kind"], "work");
         assert_eq!(document["diagnostics"][0]["details"]["limit"], 0);
         assert_eq!(document["diagnostics"][0]["details"]["consumed"], 0);
-        assert_eq!(document["diagnostics"][0]["details"]["requested"], 1);
+        assert_eq!(
+            document["diagnostics"][0]["details"]
+                .as_object()
+                .expect("the owner diagnostic has its declared detail object")
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["consumed", "limit", "limit_kind"],
+        );
+        let crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
+            after_projection,
+        )) = &error
+        else {
+            panic!("projection must retain the original typed owner refusal");
+        };
+        assert!(std::ptr::eq(
+            original_pointer,
+            std::ptr::from_ref(after_projection)
+        ));
+        assert!(matches!(
+            after_projection,
+            OutputAdmissionFailure::Work {
+                limit: 0,
+                consumed: 0,
+                requested: 1,
+            }
+        ));
         assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
     }
 
