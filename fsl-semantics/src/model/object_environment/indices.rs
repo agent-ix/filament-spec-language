@@ -9,9 +9,8 @@ use filament_exact::{IntegerDecimalBudget, NodeKey, ObjectReference, Reservation
 use filament_semantic_value::declaration::FieldRef;
 
 use super::{
-    ContextReferenceOriginIndex, FieldReferenceOriginIndex, ObjectEnvironment,
-    ReferenceOriginPopulationCatalog, ReferenceOriginStorageSink, ReferenceOriginWrites,
-    ReferenceOrigins,
+    ContextOriginIndex, FieldOriginIndex, ObjectEnvironment, ReferenceOriginStorageSink,
+    ReferenceOriginWrites, ReferenceOrigins,
 };
 
 /// The actual admitted index roots, moved only by their original owner.
@@ -19,10 +18,10 @@ use super::{
 /// this product. An ordinary Clone shares those same allocations.
 #[derive(Clone, Debug)]
 pub struct ReferenceOriginIndices {
-    pub(super) fields: Option<Arc<FieldReferenceOriginIndex>>,
-    pub(super) delta: Option<Arc<FieldReferenceOriginIndex>>,
-    pub(super) contexts: Option<Arc<ContextReferenceOriginIndex>>,
-    pub(super) populations: Arc<ReferenceOriginPopulationCatalog>,
+    pub(super) fields: Option<Arc<FieldOriginIndex>>,
+    pub(super) delta: Option<Arc<FieldOriginIndex>>,
+    pub(super) contexts: Option<Arc<ContextOriginIndex>>,
+    pub(super) populations: Arc<std::collections::BTreeMap<NodeKey, super::PopulationProvenance>>,
 }
 
 /// Same-owner storage admission for these original index allocations.
@@ -33,20 +32,15 @@ pub struct ReferenceOriginIndices {
 pub trait ReferenceOriginIndexStorageSink: ReferenceOriginStorageSink {
     /// Admit the original base/delta index root. Content equality never makes
     /// a different allocation free; only actual shared storage may return false.
-    fn enter_field_index(
-        &mut self,
-        index: &Arc<FieldReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error>;
+    fn enter_field_index(&mut self, index: &Arc<FieldOriginIndex>) -> Result<bool, Self::Error>;
 
     /// Admit the original context index under the same root ownership rule.
-    fn enter_context_index(
-        &mut self,
-        index: &Arc<ContextReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error>;
+    fn enter_context_index(&mut self, index: &Arc<ContextOriginIndex>)
+        -> Result<bool, Self::Error>;
     /// Admit the SAME original declaration/population pairing catalog.
     fn enter_population_catalog(
         &mut self,
-        catalog: &Arc<ReferenceOriginPopulationCatalog>,
+        catalog: &Arc<std::collections::BTreeMap<NodeKey, super::PopulationProvenance>>,
     ) -> Result<bool, Self::Error>;
 
     /// Admit the actual negative-write mask root; this creates no evidence.
@@ -144,8 +138,8 @@ impl ObjectEnvironment {
 
 #[implements("FR-226-AC-9")]
 pub(super) fn field_origins_in<'a>(
-    fields: Option<&'a Arc<FieldReferenceOriginIndex>>,
-    delta: Option<&'a Arc<FieldReferenceOriginIndex>>,
+    fields: Option<&'a Arc<FieldOriginIndex>>,
+    delta: Option<&'a Arc<FieldOriginIndex>>,
     population: &NodeKey,
     owner: &str,
     field: &FieldRef,
@@ -349,10 +343,10 @@ pub fn visit_reference_origin_writes<S: ReferenceOriginIndexStorageSink>(
 
 #[implements("FR-226-AC-13")]
 fn clone_indices(
-    fields: &Option<Arc<FieldReferenceOriginIndex>>,
-    delta: &Option<Arc<FieldReferenceOriginIndex>>,
-    contexts: &Option<Arc<ContextReferenceOriginIndex>>,
-    populations: &Arc<ReferenceOriginPopulationCatalog>,
+    fields: &Option<Arc<FieldOriginIndex>>,
+    delta: &Option<Arc<FieldOriginIndex>>,
+    contexts: &Option<Arc<ContextOriginIndex>>,
+    populations: &Arc<std::collections::BTreeMap<NodeKey, super::PopulationProvenance>>,
     budget: &mut (impl IntegerDecimalBudget + ?Sized),
 ) -> Result<ReferenceOriginIndices, ReservationDenied> {
     fn copy<T>(
@@ -391,7 +385,7 @@ fn same_index_root<T>(left: &Option<Arc<T>>, right: &Option<Arc<T>>) -> bool {
 
 #[implements("FR-226-AC-9", "FR-226-AC-13")]
 fn visit_field_index<S: ReferenceOriginIndexStorageSink>(
-    root: Option<&Arc<FieldReferenceOriginIndex>>,
+    root: Option<&Arc<FieldOriginIndex>>,
     sink: &mut S,
 ) -> Result<(), S::Error> {
     sink.visit()?;
@@ -434,10 +428,10 @@ fn visit_field_index<S: ReferenceOriginIndexStorageSink>(
 
 #[implements("FR-226-AC-9", "FR-226-AC-13")]
 fn visit_indices<S: ReferenceOriginIndexStorageSink>(
-    fields: Option<&Arc<FieldReferenceOriginIndex>>,
-    delta: Option<&Arc<FieldReferenceOriginIndex>>,
-    contexts: Option<&Arc<ContextReferenceOriginIndex>>,
-    populations: &Arc<ReferenceOriginPopulationCatalog>,
+    fields: Option<&Arc<FieldOriginIndex>>,
+    delta: Option<&Arc<FieldOriginIndex>>,
+    contexts: Option<&Arc<ContextOriginIndex>>,
+    populations: &Arc<std::collections::BTreeMap<NodeKey, super::PopulationProvenance>>,
     sink: &mut S,
 ) -> Result<(), S::Error> {
     visit_field_index(fields, sink)?;

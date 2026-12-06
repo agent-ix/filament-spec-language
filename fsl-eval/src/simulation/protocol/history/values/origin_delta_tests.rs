@@ -16,10 +16,10 @@ use fsl_foundation::budget::{
     BudgetStop, DiagnosticBudget, DiagnosticPreparationBudget, DiagnosticUsage,
 };
 use fsl_semantics::model::object_environment::{
-    ContextReferenceOriginIndex, FieldReferenceOriginIndex, ObjectEnvironment, ReferenceOccurrence,
+    ContextOriginIndex, FieldOriginIndex, ObjectEnvironment, ReferenceOccurrence,
     ReferenceOriginBuilder, ReferenceOriginIndexStorageSink, ReferenceOriginIndices,
-    ReferenceOriginLocus, ReferenceOriginPopulationCatalog, ReferenceOriginStorageSink,
-    ReferenceOriginWrites, ReferenceOrigins, UnavailableReferenceOrigin,
+    ReferenceOriginLocus, ReferenceOriginStorageSink, ReferenceOriginWrites, ReferenceOrigins,
+    UnavailableReferenceOrigin,
 };
 use ix_trace_rs::trace;
 use std::sync::{Arc, Weak};
@@ -348,7 +348,7 @@ fn baseline<'a>(indices: &'a [&'a ReferenceOriginIndices]) -> BaselineRoots<'a> 
 
 #[derive(Default)]
 struct Probe {
-    delta: Option<Weak<FieldReferenceOriginIndex>>,
+    delta: Option<Weak<FieldOriginIndex>>,
     locus: Option<Weak<ReferenceOriginLocus>>,
     expected: Option<NodeKey>,
     selected_matches: Option<bool>,
@@ -380,22 +380,21 @@ impl ReferenceOriginStorageSink for Probe {
     }
 }
 impl ReferenceOriginIndexStorageSink for Probe {
-    fn enter_field_index(
-        &mut self,
-        value: &Arc<FieldReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error> {
+    fn enter_field_index(&mut self, value: &Arc<FieldOriginIndex>) -> Result<bool, Self::Error> {
         self.delta = Some(Arc::downgrade(value));
         Ok(true)
     }
-    fn enter_context_index(
-        &mut self,
-        _: &Arc<ContextReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error> {
+    fn enter_context_index(&mut self, _: &Arc<ContextOriginIndex>) -> Result<bool, Self::Error> {
         Ok(false)
     }
     fn enter_population_catalog(
         &mut self,
-        _: &Arc<ReferenceOriginPopulationCatalog>,
+        _: &Arc<
+            std::collections::BTreeMap<
+                filament_exact::NodeKey,
+                fsl_semantics::model::object_environment::PopulationProvenance,
+            >,
+        >,
     ) -> Result<bool, Self::Error> {
         Ok(false)
     }

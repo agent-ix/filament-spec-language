@@ -10,11 +10,10 @@ use filament_exact::{
 };
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::{
-    visit_reference_origin_writes, ContextReferenceOriginIndex, FieldReferenceOriginIndex,
-    ObjectEnvironment, ReferenceOccurrence, ReferenceOriginBuilder,
-    ReferenceOriginIndexStorageSink, ReferenceOriginIndices, ReferenceOriginLocus,
-    ReferenceOriginPopulationCatalog, ReferenceOriginProjectionError, ReferenceOriginStorageSink,
-    ReferenceOriginWrites, ReferenceOrigins,
+    visit_reference_origin_writes, ContextOriginIndex, FieldOriginIndex, ObjectEnvironment,
+    ReferenceOccurrence, ReferenceOriginBuilder, ReferenceOriginIndexStorageSink,
+    ReferenceOriginIndices, ReferenceOriginLocus, ReferenceOriginProjectionError,
+    ReferenceOriginStorageSink, ReferenceOriginWrites, ReferenceOrigins,
 };
 use ix_trace_rs::implements;
 
@@ -36,9 +35,16 @@ pub(super) struct LogicalOriginRetention<'owner> {
 enum Pin {
     Backing(Arc<ReferenceOriginBuilder>),
     Locus(Arc<ReferenceOriginLocus>),
-    FieldIndex(Arc<FieldReferenceOriginIndex>),
-    ContextIndex(Arc<ContextReferenceOriginIndex>),
-    PopulationCatalog(Arc<ReferenceOriginPopulationCatalog>),
+    FieldIndex(Arc<FieldOriginIndex>),
+    ContextIndex(Arc<ContextOriginIndex>),
+    PopulationCatalog(
+        Arc<
+            std::collections::BTreeMap<
+                filament_exact::NodeKey,
+                fsl_semantics::model::object_environment::PopulationProvenance,
+            >,
+        >,
+    ),
     WriteMask(Arc<ReferenceOriginWrites>),
 }
 
@@ -358,10 +364,7 @@ impl<'owner> LogicalOriginRetention<'owner> {
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn adopt_delta_index(
-        &mut self,
-        index: &Arc<FieldReferenceOriginIndex>,
-    ) -> Result<bool, ProjectionStop> {
+    fn adopt_delta_index(&mut self, index: &Arc<FieldOriginIndex>) -> Result<bool, ProjectionStop> {
         let id = OriginId::FieldIndex(Arc::as_ptr(index) as usize);
         for pin in &self.seen {
             work(self.owner, 1)?;
@@ -843,10 +846,7 @@ impl ReferenceOriginStorageSink for InputIndices<'_, '_, '_> {
     }
 }
 impl ReferenceOriginIndexStorageSink for InputIndices<'_, '_, '_> {
-    fn enter_field_index(
-        &mut self,
-        value: &Arc<FieldReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error> {
+    fn enter_field_index(&mut self, value: &Arc<FieldOriginIndex>) -> Result<bool, Self::Error> {
         self.inner
             .ledger
             .input_index(OriginId::FieldIndex(Arc::as_ptr(value) as usize), || {
@@ -855,7 +855,7 @@ impl ReferenceOriginIndexStorageSink for InputIndices<'_, '_, '_> {
     }
     fn enter_context_index(
         &mut self,
-        value: &Arc<ContextReferenceOriginIndex>,
+        value: &Arc<ContextOriginIndex>,
     ) -> Result<bool, Self::Error> {
         self.inner
             .ledger
@@ -865,7 +865,12 @@ impl ReferenceOriginIndexStorageSink for InputIndices<'_, '_, '_> {
     }
     fn enter_population_catalog(
         &mut self,
-        value: &Arc<ReferenceOriginPopulationCatalog>,
+        value: &Arc<
+            std::collections::BTreeMap<
+                filament_exact::NodeKey,
+                fsl_semantics::model::object_environment::PopulationProvenance,
+            >,
+        >,
     ) -> Result<bool, Self::Error> {
         self.inner.ledger.input_index(
             OriginId::PopulationCatalog(Arc::as_ptr(value) as usize),
@@ -930,10 +935,7 @@ impl ReferenceOriginStorageSink for KnownInput<'_, '_, '_> {
 }
 impl ReferenceOriginIndexStorageSink for KnownInput<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn enter_field_index(
-        &mut self,
-        index: &Arc<FieldReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error> {
+    fn enter_field_index(&mut self, index: &Arc<FieldOriginIndex>) -> Result<bool, Self::Error> {
         self.ledger
             .known_input(OriginId::FieldIndex(Arc::as_ptr(index) as usize))?;
         Ok(true)
@@ -941,7 +943,7 @@ impl ReferenceOriginIndexStorageSink for KnownInput<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn enter_context_index(
         &mut self,
-        index: &Arc<ContextReferenceOriginIndex>,
+        index: &Arc<ContextOriginIndex>,
     ) -> Result<bool, Self::Error> {
         self.ledger
             .known_input(OriginId::ContextIndex(Arc::as_ptr(index) as usize))?;
@@ -950,7 +952,12 @@ impl ReferenceOriginIndexStorageSink for KnownInput<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn enter_population_catalog(
         &mut self,
-        index: &Arc<ReferenceOriginPopulationCatalog>,
+        index: &Arc<
+            std::collections::BTreeMap<
+                filament_exact::NodeKey,
+                fsl_semantics::model::object_environment::PopulationProvenance,
+            >,
+        >,
     ) -> Result<bool, Self::Error> {
         self.ledger
             .known_input(OriginId::PopulationCatalog(Arc::as_ptr(index) as usize))?;
@@ -1008,16 +1015,13 @@ impl ReferenceOriginStorageSink for AdoptDelta<'_, '_, '_> {
 }
 impl ReferenceOriginIndexStorageSink for AdoptDelta<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn enter_field_index(
-        &mut self,
-        index: &Arc<FieldReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error> {
+    fn enter_field_index(&mut self, index: &Arc<FieldOriginIndex>) -> Result<bool, Self::Error> {
         self.ledger.adopt_delta_index(index)
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn enter_context_index(
         &mut self,
-        index: &Arc<ContextReferenceOriginIndex>,
+        index: &Arc<ContextOriginIndex>,
     ) -> Result<bool, Self::Error> {
         self.ledger
             .known_input(OriginId::ContextIndex(Arc::as_ptr(index) as usize))?;
@@ -1026,7 +1030,12 @@ impl ReferenceOriginIndexStorageSink for AdoptDelta<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn enter_population_catalog(
         &mut self,
-        index: &Arc<ReferenceOriginPopulationCatalog>,
+        index: &Arc<
+            std::collections::BTreeMap<
+                filament_exact::NodeKey,
+                fsl_semantics::model::object_environment::PopulationProvenance,
+            >,
+        >,
     ) -> Result<bool, Self::Error> {
         self.ledger
             .known_input(OriginId::PopulationCatalog(Arc::as_ptr(index) as usize))?;
@@ -1289,23 +1298,25 @@ impl ReferenceOriginStorageSink for MarkSink<'_, '_, '_> {
 
 impl ReferenceOriginIndexStorageSink for MarkSink<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn enter_field_index(
-        &mut self,
-        index: &Arc<FieldReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error> {
+    fn enter_field_index(&mut self, index: &Arc<FieldOriginIndex>) -> Result<bool, Self::Error> {
         self.enter(OriginId::FieldIndex(Arc::as_ptr(index) as usize))
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn enter_context_index(
         &mut self,
-        index: &Arc<ContextReferenceOriginIndex>,
+        index: &Arc<ContextOriginIndex>,
     ) -> Result<bool, Self::Error> {
         self.enter(OriginId::ContextIndex(Arc::as_ptr(index) as usize))
     }
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn enter_population_catalog(
         &mut self,
-        catalog: &Arc<ReferenceOriginPopulationCatalog>,
+        catalog: &Arc<
+            std::collections::BTreeMap<
+                filament_exact::NodeKey,
+                fsl_semantics::model::object_environment::PopulationProvenance,
+            >,
+        >,
     ) -> Result<bool, Self::Error> {
         self.enter(OriginId::PopulationCatalog(Arc::as_ptr(catalog) as usize))
     }
@@ -1405,10 +1416,7 @@ impl ReferenceOriginStorageSink for Sink<'_, '_, '_> {
 
 impl ReferenceOriginIndexStorageSink for Sink<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn enter_field_index(
-        &mut self,
-        index: &Arc<FieldReferenceOriginIndex>,
-    ) -> Result<bool, Self::Error> {
+    fn enter_field_index(&mut self, index: &Arc<FieldOriginIndex>) -> Result<bool, Self::Error> {
         self.ledger
             .index_pin(OriginId::FieldIndex(Arc::as_ptr(index) as usize), || {
                 Pin::FieldIndex(Arc::clone(index))
@@ -1417,7 +1425,7 @@ impl ReferenceOriginIndexStorageSink for Sink<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn enter_context_index(
         &mut self,
-        index: &Arc<ContextReferenceOriginIndex>,
+        index: &Arc<ContextOriginIndex>,
     ) -> Result<bool, Self::Error> {
         self.ledger
             .index_pin(OriginId::ContextIndex(Arc::as_ptr(index) as usize), || {
@@ -1427,7 +1435,12 @@ impl ReferenceOriginIndexStorageSink for Sink<'_, '_, '_> {
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     fn enter_population_catalog(
         &mut self,
-        catalog: &Arc<ReferenceOriginPopulationCatalog>,
+        catalog: &Arc<
+            std::collections::BTreeMap<
+                filament_exact::NodeKey,
+                fsl_semantics::model::object_environment::PopulationProvenance,
+            >,
+        >,
     ) -> Result<bool, Self::Error> {
         self.ledger.index_pin(
             OriginId::PopulationCatalog(Arc::as_ptr(catalog) as usize),

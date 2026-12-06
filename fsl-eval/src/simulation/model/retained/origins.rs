@@ -5,10 +5,9 @@ use ix_trace_rs::implements;
 
 use filament_exact::{EffectiveId, NodeKey, PopulationId, Value};
 use fsl_semantics::model::object_environment::{
-    visit_reference_origin_writes, ContextReferenceOriginIndex, FieldReferenceOriginIndex,
-    ReferenceOriginBuilder, ReferenceOriginIndexStorageSink, ReferenceOriginIndices,
-    ReferenceOriginLocus, ReferenceOriginPopulationCatalog, ReferenceOriginStorageSink,
-    ReferenceOriginWrites,
+    visit_reference_origin_writes, ContextOriginIndex, FieldOriginIndex, ReferenceOriginBuilder,
+    ReferenceOriginIndexStorageSink, ReferenceOriginIndices, ReferenceOriginLocus,
+    ReferenceOriginStorageSink, ReferenceOriginWrites,
 };
 use std::mem::size_of;
 use std::sync::Arc;
@@ -115,20 +114,22 @@ impl ReferenceOriginStorageSink for Storage {
 }
 impl ReferenceOriginIndexStorageSink for Storage {
     #[implements("FR-277-AC-1")]
-    fn enter_field_index(&mut self, value: &Arc<FieldReferenceOriginIndex>) -> Result<bool, ()> {
+    fn enter_field_index(&mut self, value: &Arc<FieldOriginIndex>) -> Result<bool, ()> {
         self.arc(value)
     }
     #[implements("FR-277-AC-1")]
-    fn enter_context_index(
-        &mut self,
-        value: &Arc<ContextReferenceOriginIndex>,
-    ) -> Result<bool, ()> {
+    fn enter_context_index(&mut self, value: &Arc<ContextOriginIndex>) -> Result<bool, ()> {
         self.arc(value)
     }
     #[implements("FR-277-AC-1")]
     fn enter_population_catalog(
         &mut self,
-        value: &Arc<ReferenceOriginPopulationCatalog>,
+        value: &Arc<
+            std::collections::BTreeMap<
+                filament_exact::NodeKey,
+                fsl_semantics::model::object_environment::PopulationProvenance,
+            >,
+        >,
     ) -> Result<bool, ()> {
         self.arc(value)
     }
