@@ -34,6 +34,16 @@ use crate::graph_world::{
 };
 use crate::state_graph::{no_samples, reachable, run, system, AB};
 
+macro_rules! assert_certificate_check {
+    ($actual:expr, $expected:expr $(,)?) => {{
+        let limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
+        crate::state_graph::assert_certificate_fields(&($actual), &($expected), &mut owner);
+    }};
+}
+
 mod false_claim;
 mod mutation;
 
@@ -367,14 +377,14 @@ fn the_checker_rejects_altered_rank_certificates() {
         .cloned()
         .collect();
     let first_reaching = config(&world, 1, 2).min(config(&world, 2, 1));
-    assert_eq!(
+    assert_certificate_check!(
         checked(&with_ranks(closure, &ranks), &defaults),
         rejected(CertificateRule::SuccessorMissing, first_reaching)
     );
 
     let mut changed = ranks.clone();
     changed.insert(config(&world, 1, 0), 2);
-    assert_eq!(
+    assert_certificate_check!(
         checked(
             &with_ranks(certificate.closure.clone(), &changed),
             &defaults
@@ -384,7 +394,7 @@ fn the_checker_rejects_altered_rank_certificates() {
 
     let mut unranked = ranks.clone();
     unranked.remove(&config(&world, 0, 0));
-    assert_eq!(
+    assert_certificate_check!(
         checked(
             &with_ranks(certificate.closure.clone(), &unranked),
             &defaults
@@ -433,21 +443,21 @@ fn malformed_state_graph_certificate_members_have_typed_loci() {
 
     let mut swapped = certificate.clone();
     swapped.closure.swap(0, 1);
-    assert_eq!(
+    assert_certificate_check!(
         check_reaches(&swapped),
         rejected(CertificateRule::Malformed, certificate.closure[0].clone())
     );
 
     let mut duplicate = certificate.clone();
     duplicate.closure[1] = duplicate.closure[0].clone();
-    assert_eq!(
+    assert_certificate_check!(
         check_reaches(&duplicate),
         rejected(CertificateRule::Malformed, certificate.closure[0].clone())
     );
 
     let mut invalid_key = certificate.clone();
     invalid_key.closure[0] = StateKey::from_canonical_bytes(b"not-a-state-key".to_vec());
-    assert_eq!(
+    assert_certificate_check!(
         check_reaches(&invalid_key),
         rejected(CertificateRule::Malformed, invalid_key.closure[0].clone())
     );
@@ -467,7 +477,7 @@ fn malformed_state_graph_certificate_members_have_typed_loci() {
     let mut descending = certificate.clone();
     descending.ranks.reverse();
     let second = usize::try_from(descending.ranks[1].0).expect("rank index");
-    assert_eq!(
+    assert_certificate_check!(
         check_reaches(&descending),
         rejected(
             CertificateRule::Malformed,
@@ -488,7 +498,7 @@ fn malformed_state_graph_certificate_members_have_typed_loci() {
     let state = certificate.closure[count_index].clone();
     let mut bad_count = certificate.clone();
     bad_count.counts[0].1 = 3;
-    assert_eq!(
+    assert_certificate_check!(
         check(
             &world,
             &["j"],
@@ -516,7 +526,7 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
     let (over, certificate) = reaches_two(&world);
     let mut wrong_counts = certificate.clone();
     wrong_counts.counts.push((0, 1, 0));
-    assert_eq!(
+    assert_certificate_check!(
         check(
             &world,
             AB,
@@ -567,7 +577,7 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
     };
     let mut wrong_ranks = certificate.clone();
     wrong_ranks.ranks.push((0, 0));
-    assert_eq!(
+    assert_certificate_check!(
         check(
             &world,
             &["j"],
@@ -618,7 +628,7 @@ fn the_checker_rejects_a_certificate_over_an_undefined_target() {
         .collect();
     assert!(undefined.contains(&config(&world, 2, 0)));
     let certificate = with_ranks(states.keys().cloned().collect(), &ranks);
-    assert_eq!(
+    assert_certificate_check!(
         check(
             &world,
             AB,
@@ -679,7 +689,7 @@ fn the_checker_rejects_altered_count_certificates() {
         counts,
     };
     let start = state_where(&world, &["j"], |state| flags(state) == (0, 0, 0));
-    assert_eq!(
+    assert_certificate_check!(
         check(
             &world,
             &["j"],
@@ -716,7 +726,7 @@ fn the_checker_rejects_altered_count_certificates() {
         .find(|(_, state)| world.value(state, "j", "done") == 0)
         .map(|(state_key, _)| state_key)
         .expect("a node other than `to`");
-    assert_eq!(
+    assert_certificate_check!(
         check(
             &world,
             &["j"],
@@ -832,7 +842,7 @@ fn an_undetermined_contract_at_a_reached_state_is_bad() {
     let ranks: BTreeMap<StateKey, u32> = BTreeMap::new();
     let certificate = with_ranks(states.keys().cloned().collect(), &ranks);
     let two = state_where(&world, &["f"], |state| world.value(state, "f", "pos") == 2);
-    assert_eq!(
+    assert_certificate_check!(
         check(
             &world,
             &["f"],
@@ -909,7 +919,7 @@ fn a_count_two_cycle_certifies_only_where_no_from_node_sits() {
         )),
         TemporalCertificateCheck::Accepted
     ));
-    assert_eq!(
+    assert_certificate_check!(
         check(
             &world,
             &["f"],
@@ -1005,11 +1015,7 @@ fn a_terminal_predicate_without_a_value_rejects_bad_state() {
         format!("{REFUSED}{BESIDE}"),
     ] {
         let (result, three) = checked(&terminals);
-        assert_eq!(
-            result,
-            rejected(CertificateRule::BadState, three),
-            "{terminals}"
-        );
+        assert_certificate_check!(result, rejected(CertificateRule::BadState, three));
     }
     for terminals in [
         "terminal Done using v on C when { self.value = 3 };\n",
