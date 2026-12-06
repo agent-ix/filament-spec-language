@@ -3332,6 +3332,18 @@ impl TerminalRecord {
         &self.value
     }
 
+    /// Move the terminal value through an in-crate settlement while retaining
+    /// every other record field, including original replay and diagnostic owners.
+    /// The caller applies its existing settlement and witness-admission rules.
+    #[implements("FR-226-AC-16")]
+    #[must_use]
+    pub(crate) fn map_value(self, map: impl FnOnce(TerminalValue) -> TerminalValue) -> Self {
+        Self {
+            value: map(self.value),
+            ..self
+        }
+    }
+
     /// The non-semantic FR-331 warnings, including an absent cross-check.
     #[implements("FR-226-AC-6")]
     pub fn warnings(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
