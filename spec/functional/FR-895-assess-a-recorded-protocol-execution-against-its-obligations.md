@@ -175,13 +175,34 @@ with `limit-reached`; the refused observation adds or changes no entry.
 - `refuted` when any obligation is `violated`. An observation-decided
   counterexample is the recording's prefix up to the first violating
   observation in causal order, with an FSpec FR-351 record whose
-  `trace_position` is that observation's actual index. A closed-absence
+  `trace_position` is that observation's actual array index within the retained
+  counterexample recording. A closed-absence
   decision follows the rule below;
 - `inconclusive`, cause `open-history`, otherwise.
 
 The record lists every obligation's verdict, with FR-893's outcome facts
 and FR-894's duplicate kinds. Every causal-order verdict, `satisfied` or
 `violated`, names its two observations as `witness` `[receiving, sending]`.
+
+**Recording index scopes.** When the counterexample retains a compact causal
+prefix, its published position and the FR-351 `trace_position` SHALL name the
+deciding observation's index in that prefix's `observations` array, not its causal
+rank. The original recording assessment's position, obligation witnesses and
+compensation-attempt indices SHALL remain in the original assessed recording's
+array scope. The producer SHALL retain the actual ordered kept-original-index
+association privately and explicitly translate the counterexample position and
+every observation-index reference carried by the projected recording into the
+compact array scope. This includes retained local-order, correlation and lifecycle
+bindings and any existing observation-indexed selection/workflow binding supplied
+with public replay; their checked identities and native transition identities
+remain unchanged. Original-context validation SHALL verify that translation
+against the actual original assessment and admitted prefix.
+The public raw replay reader SHALL assess the supplied compact recording in its
+own array scope; neither
+supplied metadata nor a claimed original position confers the private original
+association. No new wire index, sparse array, full-recording fallback, default
+position or implicit renumbering supplies it. Closed-absence decisions keep their
+absent position under the rule below.
 
 **Closed-absence counterexamples.** When a refutation is decided by missing
 evidence under that obligation's existing closed-recording rule and has no
@@ -441,6 +462,7 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-58 | Container/entry/key/chunk/Arc/scratch admission occurs before each relevant reserve or initialized append, including appends within spare capacity. Moving a funded key buffer into its Arc wrapper does not rebill its bytes; a second copied key does. Reallocation retains its existing full physical request without refund or logical prefix rebilling. Increasing spare capacity alone changes no logical retained footprint. An ownership-walk task-stack denial occurs before its growth; no post-charge estimator is used. | Test |
 | FR-895-AC-59 | Sc supplies constant zero dynamic component ownership without invoking its serializer for the footprint, while retaining its original full-key bytes. A memory owner without a funded ownership hook returns the original typed unsupported capability boundary and never executes as Sc. Existing FR-255 retained-byte, engine/model/evaluation and result-admission controls preserve their own units, effective limits, stops and cumulative scopes. | Test |
 | FR-895-AC-60 | Original source and genuine-package recordings with actual complete native coverage of an origin event prefix, no registrations, a declared but unobserved Finish and a closed complete closure scope retain the raw refuted closure obligation with `missing`, witness `[]`, the actual checked Finish node and no separating-witness trace position. The corresponding open recording stays pending. A closed missing window-clock reading retains its actual await/compensation subject and absent position under the window rule without importing the Finish complete-scope prerequisite; an actual evaluated reading retains its actual index. Counterexample and replay preserve the exact deciding checked association, actual closed causal scope and original index associations. An observed violation retains its actual causal prefix; no zero, prefix length, other observation, full-wrapper fallback or invented node supplies missing evidence. Semantic re-encoding preserves admitted facts while original raw duplicate/header/identity defects still refuse. | Test |
+| FR-895-AC-61 | Source and genuine-package observation-decided refutations with original array `[A,B,P,D]`, actual causal order `[2,3,0,1]` and deciding observation D at original index 3 retain the causal prefix with kept-original indices `[2,3]` as compact `[P,D]`: published counterexample and FR-351 position are 1, while original assessment/witness/attempt references to D remain 3. Permuting the same facts to `[D,A,P,B]` and remapping original relationships to causal order `[2,0,1,3]` retains kept indices `[0,2]` as compact `[D,P]` with local order `[1,0]`: original and compact D positions are 0 while its causal rank is 1. Public raw replay reproduces at the compact array position and rejects an incorrect original index or causal rank; original-context reading verifies the actual private kept association and rejects foreign mappings. All projected local-order, correlation, lifecycle and supplied selection/workflow observation references share the compact scope; original result rows stay in original scope and actual checked/native transition identities are unchanged. | Test |
 
 ## Dependencies
 
