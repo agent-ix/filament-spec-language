@@ -266,12 +266,14 @@ fn an_unadmitted_form_over_no_initial_state_settles_no_initial_state() {
             "{body}: {admitted:?}"
         );
         let record = settle(&World::with_initials(&model, &[]));
-        assert!(matches!(
-            record.terminal().map(|terminal| terminal.value()),
-            Some(fsl_replay::TerminalValue::Inconclusive(
-                fsl_replay::InconclusiveCause::NoInitialState
-            )),
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(fsl_replay::TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::NoInitialState
+                ))
+            ),
             "{body}: {record:?}"
-        ));
+        );
     }
 }
