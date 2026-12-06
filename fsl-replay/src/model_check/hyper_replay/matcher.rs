@@ -284,33 +284,34 @@ mod tests {
         let reader = MatchReader::new(&package, &clause, &cancel);
         let mut meter =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-        assert_eq!(
+        assert!(matches!(
             reader
                 .universal(&[], &[StepLabel::Stutter, StepLabel::Stutter], &mut meter)
                 .expect("the source equality completes"),
             MatchReading::Holds
-        );
+        ));
         assert!(meter.consumed(LimitKind::WorkUnits) > 0);
         let mut ended =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-        assert_eq!(
+        assert!(matches!(
             reader
                 .universal(&[], &[StepLabel::Ended, StepLabel::Stutter], &mut ended)
                 .expect("the ended trace skips its conjunct"),
             MatchReading::Holds
-        );
+        ));
         assert_eq!(ended.consumed(LimitKind::WorkUnits), 0);
         let mut malformed =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-        assert_eq!(
+        assert!(matches!(
             reader
                 .universal(&[], &[StepLabel::Stutter], &mut malformed)
                 .expect("the label arity fault is typed"),
-            MatchReading::Fault(InternalFault::new(
-                "S6a",
-                "step-predicate-reads-one-label-per-trace"
-            ))
-        );
+            MatchReading::Fault(fault)
+                if fault == InternalFault::new(
+                    "S6a",
+                    "step-predicate-reads-one-label-per-trace"
+                )
+        ));
         assert_eq!(malformed.consumed(LimitKind::WorkUnits), 0);
     }
 
@@ -333,12 +334,12 @@ mod tests {
             let reader = MatchReader::new(&package, &clause, &cancel);
             let mut meter =
                 Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-            assert_eq!(
+            assert!(matches!(
                 reader
                     .universal(&[], &labels, &mut meter)
                     .expect("inequality completes"),
                 MatchReading::Fails
-            );
+            ));
             let spent = meter.consumed(LimitKind::WorkUnits);
             assert!(spent > 0);
             if let Some(prefix) = prefix_work {
@@ -418,15 +419,16 @@ mod tests {
         // A malformed label arity is refused before any expression charge.
         let mut malformed =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-        assert_eq!(
+        assert!(matches!(
             reader
                 .universal(&[], &[], &mut malformed)
                 .expect("the arity refusal is a reading"),
-            MatchReading::Fault(InternalFault::new(
-                "S6a",
-                "step-predicate-reads-one-label-per-trace"
-            ))
-        );
+            MatchReading::Fault(fault)
+                if fault == InternalFault::new(
+                    "S6a",
+                    "step-predicate-reads-one-label-per-trace"
+                )
+        ));
         assert_eq!(malformed.consumed(LimitKind::WorkUnits), 0);
         // The package conjunct evaluates over the labels as the source
         // conjunct does over the same clause.
@@ -441,14 +443,15 @@ mod tests {
         let expected = source_reader
             .universal(&[], &labels, &mut source_meter)
             .expect("the source conjunct completes");
+        assert!(matches!(expected, MatchReading::Holds));
         let mut meter =
             Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-        assert_eq!(
+        assert!(matches!(
             reader
                 .universal(&[], &labels, &mut meter)
                 .expect("the package conjunct completes"),
-            expected
-        );
+            MatchReading::Holds
+        ));
         assert!(meter.consumed(LimitKind::WorkUnits) > 0);
         // Differing operation labels must fail the equality on both routes,
         // so a package evaluator that holds whatever it is given is caught.
@@ -462,27 +465,26 @@ mod tests {
             .expect("a canonical operation identity")
         };
         let (inc, dec) = (operation("\"inc\""), operation("\"dec\""));
-        for (first, second, reading) in [
-            (&inc, &dec, MatchReading::Fails),
-            (&inc, &inc, MatchReading::Holds),
-        ] {
+        for (first, second, holds) in [(&inc, &dec, false), (&inc, &inc, true)] {
             let labels = [StepLabel::Operation(first), StepLabel::Operation(second)];
             let mut source_meter =
                 Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
             let mut package_meter =
                 Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
-            assert_eq!(
-                source_reader
-                    .universal(&[], &labels, &mut source_meter)
-                    .expect("the source conjunct completes"),
-                reading
-            );
-            assert_eq!(
-                reader
-                    .universal(&[], &labels, &mut package_meter)
-                    .expect("the package conjunct completes"),
-                reading
-            );
+            let source_reading = source_reader
+                .universal(&[], &labels, &mut source_meter)
+                .expect("the source conjunct completes");
+            match (source_reading, holds) {
+                (MatchReading::Holds, true) | (MatchReading::Fails, false) => {}
+                (reading, _) => panic!("source conjunct returned {reading:?}"),
+            }
+            let package_reading = reader
+                .universal(&[], &labels, &mut package_meter)
+                .expect("the package conjunct completes");
+            match (package_reading, holds) {
+                (MatchReading::Holds, true) | (MatchReading::Fails, false) => {}
+                (reading, _) => panic!("package conjunct returned {reading:?}"),
+            }
         }
     }
 }
