@@ -2,7 +2,6 @@
 //! Actual native input-root preparation controls, not a history oracle.
 
 use filament_exact::{Cancel, CancelCause, Value};
-#[cfg(feature = "allocation-counter-tests")]
 use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
 use ix_trace_rs::trace;
@@ -414,7 +413,6 @@ fn point_column_preserves_late_child_denial_before_its_parent_slot() {
 
 /// Observe the REAL original holder allocations after fixture admission.
 /// This checks setup prefixes, not physical recovery of infallible Arc::new.
-#[cfg(feature = "allocation-counter-tests")]
 #[trace("FR-226-AC-13")]
 #[test]
 fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
@@ -434,7 +432,7 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
             &verdict,
         );
         let mut outcome = None;
-        let observed = allocation_counter::measure(|| {
+        let observed = crate::test_support::count_allocations(|| {
             outcome = Some(model.for_diagnostics_with_budget(
                 &owner,
                 crate::simulation::model::ExpansionLimits { max_candidates: 1 },
@@ -459,7 +457,7 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
             },
             &Cancel::new(),
         );
-        let charge_baseline = allocation_counter::measure(|| {
+        let charge_baseline = crate::test_support::count_allocations(|| {
             for attempt in 0..charge_attempts {
                 let charged = baseline_owner
                     .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1_u64)));
@@ -467,7 +465,7 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
             }
         });
         assert_eq!(
-            observed.count_total - charge_baseline.count_total,
+            observed - charge_baseline,
             allocations,
             "the next holder is not allocated ahead of its retained-byte admission"
         );
@@ -490,7 +488,7 @@ fn diagnostic_context_holders_are_admitted_at_each_actual_construction_step() {
     }
     // Warm only the existing observer; native fixture construction remains
     // outside every measured diagnostic constructor invocation.
-    let _ = allocation_counter::measure(|| {});
+    let _ = crate::test_support::count_allocations(|| {});
     for (bytes, work, allocations) in [
         (0, 10, 0),
         (264, 10, 1),

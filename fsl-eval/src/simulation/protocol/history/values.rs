@@ -1805,16 +1805,10 @@ mod tests {
             1,
             "only the external native probe remains after arena root and ledger pin release"
         );
-        #[cfg(feature = "allocation-counter-tests")]
         {
-            let cleanup = allocation_counter::measure(|| drop(dead_probe));
-            assert_eq!(
-                cleanup.count_total, 0,
-                "native final payload cleanup allocates nothing"
-            );
+            let cleanup = crate::test_support::count_allocations(|| drop(dead_probe));
+            assert_eq!(cleanup, 0, "native final payload cleanup allocates nothing");
         }
-        #[cfg(not(feature = "allocation-counter-tests"))]
-        drop(dead_probe);
         assert!(values
             .value(parent_index)
             .expect("tombstone lookup")
@@ -1884,16 +1878,10 @@ mod tests {
                 panic!("the original native live payload remains");
             };
             let live_holds = ValueArc::count(live_payload);
-            #[cfg(feature = "allocation-counter-tests")]
             {
-                let cleanup = allocation_counter::measure(|| drop(dead_probe));
-                assert_eq!(
-                    cleanup.count_total, 0,
-                    "native probe cleanup is allocation free"
-                );
+                let cleanup = crate::test_support::count_allocations(|| drop(dead_probe));
+                assert_eq!(cleanup, 0, "native probe cleanup is allocation free");
             }
-            #[cfg(not(feature = "allocation-counter-tests"))]
-            drop(dead_probe);
             (
                 setup, after, result, kept_dead, kept_live, dead_holds, live_holds,
             )
@@ -2073,16 +2061,10 @@ mod tests {
             1,
             "only the external probe keeps the dead producer payload"
         );
-        #[cfg(feature = "allocation-counter-tests")]
         {
-            let cleanup = allocation_counter::measure(|| drop(holder_probe));
-            assert_eq!(
-                cleanup.count_total, 0,
-                "native final holder cleanup allocates nothing"
-            );
+            let cleanup = crate::test_support::count_allocations(|| drop(holder_probe));
+            assert_eq!(cleanup, 0, "native final holder cleanup allocates nothing");
         }
-        #[cfg(not(feature = "allocation-counter-tests"))]
-        drop(holder_probe);
         assert_eq!(
             ValueArc::count(value_arc),
             2,
