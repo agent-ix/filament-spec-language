@@ -55,6 +55,7 @@ fn write_corpus(corpus: &Path, value: &Value) {
 #[derive(Default)]
 struct Host {
     analysis_calls: std::cell::Cell<usize>,
+    reference_hybrid: bool,
 }
 
 struct Refuse;
@@ -122,12 +123,18 @@ impl xtask::qualify::NativeAnalysis for Host {
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
         self.analysis_calls.set(self.analysis_calls.get() + 1);
+        let engines = if self.reference_hybrid {
+            vec![fsl_analyze::analyze::Engine::hybrid_reference()
+                .expect("Driver default hybrid registration")]
+        } else {
+            Vec::new()
+        };
         fsl_command::command::analyze_with_providers_and_limits(
             path,
             limits,
             caller,
             &Refuse,
-            Vec::new(),
+            engines,
             &fsl_analyze::provider::ProviderOptions::default(),
             cancel,
         )
@@ -161,7 +168,10 @@ fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
 fn the_checkout_induction_and_empty_registry_vectors_use_public_requests() {
     let corpus = std::env::var_os("FSPEC_CORPUS_DIR").expect("explicit FSpec fixtures checkout");
     let fspec = xtask::published_fspec::directory("proposals/");
-    let host = Host::default();
+    let host = Host {
+        reference_hybrid: true,
+        ..Host::default()
+    };
     let report = qualify_with_host(
         fspec.path(),
         Path::new(&corpus),
