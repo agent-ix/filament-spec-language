@@ -2169,6 +2169,12 @@ impl<D> TerminalRecord<D> {
     pub fn load_buffering_diagnostics(&self) -> Option<&D> {
         self.load_buffering_diagnostics.as_ref()
     }
+
+    /// Move the original diagnostic field into its final outcome holder.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    pub(crate) fn take_load_buffering_diagnostics(&mut self) -> Option<D> {
+        self.load_buffering_diagnostics.take()
+    }
 }
 
 impl TerminalRecord {
@@ -5504,6 +5510,55 @@ mod diagnostic_transport_tests {
             backend_identity: "en-1".into(),
             items: vec![record],
         }
+    }
+
+    #[trace("FR-226-AC-6", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn funded_outcome_moves_original_diagnostics_only_after_admission() {
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+
+        let mut terminal = with_stop(DiagnosticStop::Budget(
+            fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
+        ));
+        let original = terminal.load_buffering_diagnostics().unwrap().native() as *const _;
+        let mut denied = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 64,
+            output_bytes: 0,
+        });
+        assert!(matches!(
+            crate::OutcomeItem::from_terminal_using(&mut terminal, &mut denied),
+            Err(crate::CauseCodecError::OutputAdmission(_))
+        ));
+        assert!(std::ptr::eq(
+            terminal.load_buffering_diagnostics().unwrap().native(),
+            original
+        ));
+
+        let mut funded = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 64,
+            output_bytes: 65_536,
+        });
+        let item = crate::OutcomeItem::from_terminal_using(&mut terminal, &mut funded)
+            .expect("funded diagnostic handoff");
+        assert!(terminal.load_buffering_diagnostics().is_none());
+        let item = item
+            .try_map_load_buffering_diagnostics(|stream| {
+                assert!(std::ptr::eq(stream.as_ref().unwrap().native(), original));
+                Ok::<
+                    _,
+                    (
+                        Option<crate::RecordedDiagnosticStream>,
+                        core::convert::Infallible,
+                    ),
+                >(stream)
+            })
+            .expect("infallible inspection retains the original stream");
+        let wire = serde_json::to_value(item).unwrap();
+        assert_eq!(wire["load_buffering_diagnostics"]["status"], "incomplete");
+        assert_eq!(
+            wire["load_buffering_diagnostics"]["cause"]["source"],
+            "deadline"
+        );
     }
 
     /// The actual native frame error record moves into the leaf cause with

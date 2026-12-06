@@ -1417,6 +1417,7 @@ impl OutcomeItemRecord {
 mod diagnostic_encoding {
     pub trait Sealed {}
     impl Sealed for crate::RecordedDiagnosticStream {}
+    impl<D: Sealed + ?Sized> Sealed for &D {}
 }
 
 /// Diagnostic data whose original shared owner supplies the admitted outcome
@@ -1425,6 +1426,7 @@ mod diagnostic_encoding {
 pub trait ProjectedDiagnosticEncoding: Serialize + diagnostic_encoding::Sealed {}
 
 impl ProjectedDiagnosticEncoding for crate::RecordedDiagnosticStream {}
+impl<D: ProjectedDiagnosticEncoding + ?Sized> ProjectedDiagnosticEncoding for &D {}
 
 impl<D> OutcomeItem<D> {
     /// Convert the independently owned diagnostic field while moving all verdict
@@ -1757,6 +1759,7 @@ impl OutcomeItem {
 
     /// The item an FR-331 terminal record settles. A vacuous proof is
     /// `inconclusive` with its vacuity cause, never `proved`.
+    /// Moves the record's original diagnostic stream into the item.
     #[implements("FR-290-AC-16")]
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
@@ -1764,7 +1767,16 @@ impl OutcomeItem {
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub fn from_terminal(record: &TerminalRecord) -> Self {
+    pub fn from_terminal(record: &mut TerminalRecord) -> Self {
+        let mut item = Self::terminal_item(record);
+        item.load_buffering_diagnostics = record.take_load_buffering_diagnostics();
+        item
+    }
+
+    #[implements("FR-290-AC-16", "FSpec-FR-331-AC-39", "FSpec-FR-331-AC-74")]
+    #[implements("FR-226-AC-6", "FR-159-AC-3", "FR-621-AC-15")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    fn terminal_item(record: &TerminalRecord) -> Self {
         let value = record.value();
         let result = ItemLabel::of(value);
         let cause = match value {
@@ -2097,7 +2109,7 @@ impl OutcomeItem {
                 .then(|| record.cross_check().cloned())
                 .flatten(),
             accounting: accounting::OutcomeAccounting::from_terminal(record),
-            load_buffering_diagnostics: record.load_buffering_diagnostics().cloned(),
+            load_buffering_diagnostics: None,
             measured,
             verdict,
             notes,
@@ -2125,7 +2137,8 @@ impl OutcomeItem {
         record: &TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<serde_json::Value, crate::CauseCodecError> {
-        let item = Self::from_terminal_using(record, owner)?;
+        let item = Self::terminal_item_using(record, owner)?.borrow_terminal_diagnostics(record);
+        Self::admit_wire_bytes(&item, owner)?;
         Ok(serde_json::to_value(item)?)
     }
 
@@ -2133,12 +2146,11 @@ impl OutcomeItem {
     /// until the originating request has funded its projection and wire form.
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     pub fn from_terminal_using(
-        record: &TerminalRecord,
+        record: &mut TerminalRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, crate::CauseCodecError> {
         let item = Self::terminal_item_using(record, owner)?;
-        Self::admit_wire_bytes(&item, owner)?;
-        Ok(item)
+        Self::admit_terminal_item(item, record, owner)
     }
 
     fn terminal_item_using(
@@ -2166,7 +2178,7 @@ impl OutcomeItem {
                 .admit_output_materialization(additional)
                 .map_err(crate::CauseCodecError::OutputAdmission)?;
         }
-        let mut item = Self::from_terminal(record);
+        let mut item = Self::terminal_item(record);
         if let Some(cause) = family_cause {
             let fields = crate::incomplete_fields_json(cause, owner)?;
             let value_path = cause
@@ -2186,8 +2198,8 @@ impl OutcomeItem {
         Ok(item)
     }
 
-    fn admit_wire_bytes(
-        item: &Self,
+    fn admit_wire_bytes<D: ProjectedDiagnosticEncoding>(
+        item: &OutcomeItem<D>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), crate::CauseCodecError> {
         struct Counter(usize);
@@ -2210,10 +2222,52 @@ impl OutcomeItem {
             .map_err(crate::CauseCodecError::OutputAdmission)
     }
 
+    fn borrow_terminal_diagnostics(
+        self,
+        record: &TerminalRecord,
+    ) -> OutcomeItem<&crate::RecordedDiagnosticStream> {
+        match self.try_map_load_buffering_diagnostics(|_| {
+            Ok::<
+                _,
+                (
+                    Option<crate::RecordedDiagnosticStream>,
+                    core::convert::Infallible,
+                ),
+            >(record.load_buffering_diagnostics())
+        }) {
+            Ok(item) => item,
+            Err((_, never)) => match never {},
+        }
+    }
+
+    #[implements("FR-226-AC-6", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
+    fn admit_terminal_item(
+        item: Self,
+        record: &mut TerminalRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, crate::CauseCodecError> {
+        let borrowed = item.borrow_terminal_diagnostics(record);
+        Self::admit_wire_bytes(&borrowed, owner)?;
+        let mut item = match borrowed.try_map_load_buffering_diagnostics(|_| {
+            Ok::<
+                _,
+                (
+                    Option<&crate::RecordedDiagnosticStream>,
+                    core::convert::Infallible,
+                ),
+            >(None::<crate::RecordedDiagnosticStream>)
+        }) {
+            Ok(item) => item,
+            Err((_, never)) => match never {},
+        };
+        item.load_buffering_diagnostics = record.take_load_buffering_diagnostics();
+        Ok(item)
+    }
+
     /// Build an analyze item through the same request owner, including the
     /// selected counterexample in the cumulative wire-byte admission.
     pub fn from_analyze_using(
-        record: &TerminalRecord,
+        record: &mut TerminalRecord,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -2234,8 +2288,7 @@ impl OutcomeItem {
                 .map_err(crate::CauseCodecError::OutputAdmission)?;
             item.counterexample = Some(VerdictOutput::Native(counterexample));
         }
-        Self::admit_wire_bytes(&item, owner)?;
-        Ok(item)
+        Ok(Self::admit_terminal_item(item, record, owner)?)
     }
 
     /// The item an `analyze` or `prove` terminal record settles, with the
@@ -2250,7 +2303,7 @@ impl OutcomeItem {
     /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record
     /// given no counterexample; no item is built.
     pub fn from_analyze(
-        record: &TerminalRecord,
+        record: &mut TerminalRecord,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
     ) -> Result<Self, OutcomeItemError> {
@@ -2258,13 +2311,14 @@ impl OutcomeItem {
             Some((at, cause)) if matches!(record.value(), TerminalValue::Refuted) => {
                 Self::undefined_evaluation(record.request_index(), at, cause)
             }
-            _ => Self::from_terminal(record),
+            _ => Self::terminal_item(record),
         };
         if item.label == ItemLabel::Refuted {
             item.counterexample = Some(VerdictOutput::Native(
                 counterexample.ok_or(OutcomeItemError::MissingCounterexample)?,
             ));
         }
+        item.load_buffering_diagnostics = record.take_load_buffering_diagnostics();
         Ok(item)
     }
 
@@ -2278,7 +2332,7 @@ impl OutcomeItem {
     /// The FR-331 item for one settled state-graph claim instance, including
     /// FR-391's method parameters and effective run limits.
     pub fn from_state_graph_using(
-        record: &TerminalRecord,
+        record: &mut TerminalRecord,
         graph: &crate::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, OutcomeItemError> {
