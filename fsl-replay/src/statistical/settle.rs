@@ -71,8 +71,10 @@ impl StatisticalRecord {
 
     /// The record's FSpec FR-409 `measured` decision; `None` for every
     /// record that is not `measured`.
+    #[implements("FR-192-AC-1")]
     pub fn measured(&self) -> Option<Decision> {
-        match &self.value {
+        match self.value.native_value() {
+            TerminalValue::Shared(_) => unreachable!("native_value resolves shared storage"),
             TerminalValue::Measured(verdict) => Some(verdict.decision),
             TerminalValue::Proved { .. }
             | TerminalValue::Tested
@@ -587,6 +589,37 @@ mod tests {
         }))
     }
 
+    #[trace("FR-192-AC-1", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn shared_measured_value_keeps_its_decision_and_terminal_storage() {
+        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+        use std::sync::Arc;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 64,
+            output_bytes: 65_536,
+        });
+        owner.admit_work(3).unwrap();
+        let native = settle(completed(Decision::Rejected));
+        let (original, value) = native.value.try_split_for_retention(&mut owner).unwrap();
+        let TerminalValue::Shared(original) = original else {
+            panic!("the fixture must exercise admitted shared measured storage");
+        };
+        let prefix = (owner.work_units(), owner.output_bytes());
+        let record = StatisticalRecord {
+            value,
+            diagnostic: native.diagnostic,
+        };
+        assert_eq!(record.measured(), Some(Decision::Rejected));
+        assert_eq!(record.category(), Category::Violation);
+        let terminal = record.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+        assert!(std::ptr::eq(terminal.value(), original.native_value()));
+        let TerminalValue::Shared(actual) = terminal.into_value() else {
+            panic!("terminal conversion must keep the original retained source");
+        };
+        assert!(Arc::ptr_eq(&actual, &original));
+        assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
+    }
+
     fn stopped(stop: StatisticalStop) -> StatisticalOutcome {
         StatisticalOutcome::Stopped {
             stop,
@@ -633,7 +666,7 @@ mod tests {
             limit: actual_limit,
             value: actual_value,
             required,
-        }) = actual
+        }) = actual.native_value()
         else {
             panic!("expected a limit-reached terminal, got {actual:?}");
         };
