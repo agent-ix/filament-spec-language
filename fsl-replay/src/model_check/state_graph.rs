@@ -422,6 +422,7 @@ impl RunEnd {
     ///
     /// # Errors
     /// Returns the untouched native end and the actual admission failure.
+    #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
     #[allow(
         clippy::result_large_err,
         reason = "Admission denial returns the original native end without allocation"
@@ -443,6 +444,7 @@ impl RunEnd {
         })
     }
 
+    #[implements("FSpec-FR-331-AC-87")]
     fn shared_stop_bytes() -> usize {
         std::alloc::Layout::new::<(
             std::sync::atomic::AtomicUsize,
@@ -605,6 +607,7 @@ pub struct StateGraphInstanceOutcome {
 
 impl StateGraphInstanceOutcome {
     /// Normalize the one run end before evidence and settlement share it.
+    #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
     #[allow(
         clippy::result_large_err,
         reason = "Return the original evidence instance without allocating on denial"

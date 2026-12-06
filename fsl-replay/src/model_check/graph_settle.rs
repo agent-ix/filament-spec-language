@@ -180,6 +180,8 @@ pub fn settle_state_graph(
 }
 
 /// Settle borrowed evidence whose stopped run end has already been admitted.
+#[implements("FR-169-AC-19", "FR-160-AC-2", "FR-169-AC-4", "FR-169-AC-8")]
+#[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]
 fn settle_shared_state_graph(
     instance: &StateGraphInstanceOutcome,
     method: &StateGraphMethod,
@@ -419,6 +421,7 @@ fn settle_shared_state_graph(
 
 /// Project a named resource limit only in the terminal row; every other stop
 /// forwards the original source handle, leaving retained run evidence intact.
+#[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
 fn stopped_shared_row(cause: &std::sync::Arc<IncompleteCause>, limit: Option<ReachedLimit>) -> Row {
     if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
         return Row::stopped_run(IncompleteCause::ResourceExhausted, limit);
@@ -435,6 +438,7 @@ fn stopped_shared_row(cause: &std::sync::Arc<IncompleteCause>, limit: Option<Rea
 }
 
 /// Forward only the handle of a run end normalized by the owned entry.
+#[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
 fn shared_end(end: &RunEnd) -> RunEnd {
     match end {
         RunEnd::Completed => RunEnd::Completed,
