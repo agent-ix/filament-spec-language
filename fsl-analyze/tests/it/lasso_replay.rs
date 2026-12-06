@@ -11,6 +11,8 @@
 //! do not have; and the `interval` and `trace: "observed"` refusals of AC-3,
 //! since the payload carries neither member yet.
 
+use std::borrow::Borrow;
+
 use crate::lasso_support::bounded_fixture;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -67,10 +69,13 @@ pub(crate) fn subject_of(fixture: &Fixture) -> ModelTraceSubject {
 }
 
 /// Replay `payload` with the fixture's checked clause as the reading authority.
-pub(crate) fn replay_with(
+pub(crate) fn replay_with<P>(
     fixture: &Fixture,
-    payload: TemporalCounterexample,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    payload: P,
+) -> Result<ModelTraceReplayResult, ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload + Borrow<TemporalCounterexample>,
+{
     let (node, occurrence) = clause_identity(fixture);
     crate::model_intake_support::replay_model_trace_with_temporal_selections(
         request(
@@ -89,10 +94,13 @@ pub(crate) fn replay_with(
     )
 }
 
-fn replay_package_with(
+fn replay_package_with<P>(
     fixture: &Fixture,
-    payload: TemporalCounterexample,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    payload: P,
+) -> Result<ModelTraceReplayResult, ReplayRefusal>
+where
+    P: fsl_replay::FamilyPayload + Borrow<TemporalCounterexample>,
+{
     let cancel = filament_exact::Cancel::new();
     let emission = fsl_package::emit_checked(&fixture.package, fsl_package::EmitLimits::fixture())
         .expect("the package emits");
@@ -141,7 +149,7 @@ fn replay_package_with(
 /// The counterexample EN-1 finds for the fixture's clause.
 pub(crate) fn found(fixture: &Fixture, atom: fn(i64) -> Option<bool>) -> TemporalCounterexample {
     match fixture.decide(atom).expect("checked") {
-        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+        ModelCheckOutcome::Violated { counterexample, .. } => *counterexample,
         other => panic!("expected a violation, got {other:?}"),
     }
 }
@@ -203,9 +211,7 @@ pub(crate) fn hints_of(
     fixture: &Fixture,
     payload: &TemporalCounterexample,
 ) -> Vec<fsl_replay::StrongFairnessHint> {
-    replay_with(fixture, payload.clone())
-        .expect("replays")
-        .hints
+    replay_with(fixture, payload).expect("replays").hints
 }
 
 pub(crate) fn refusal(
@@ -231,8 +237,8 @@ pub(crate) fn refusal(
 fn a_lasso_reproduces_with_its_formula_false_on_the_unrolled_trace() {
     let stutter = counter(document(false), "", "always eventually holds(c.value = 0)");
     let payload = found(&stutter, is_zero);
-    assert_eq!(reproduced(replay_with(&stutter, payload.clone())), Some(0));
-    let first = replay_with(&stutter, payload.clone()).expect("replays");
+    assert_eq!(reproduced(replay_with(&stutter, &payload)), Some(0));
+    let first = replay_with(&stutter, &payload).expect("replays");
     let second = replay_with(&stutter, payload).expect("replays");
     let (
         ModelTraceSettlement::Reproduced {
@@ -481,7 +487,7 @@ fn an_unfair_lasso_refuses_naming_the_constraint() {
     let mut payload = found(&free, is_three);
     assert!(payload.fairness.is_empty());
 
-    let (cause, code, tag) = refusal(replay_with(&fair, payload.clone()));
+    let (cause, code, tag) = refusal(replay_with(&fair, &payload));
     assert!(
         matches!(&cause, ModelTraceRefusal::FairnessSet { payload, recompiled }
             if payload.is_empty() && recompiled.len() == 1),
@@ -517,14 +523,14 @@ fn fairness_admission_is_shared_by_source_and_package_replay() {
     let payload = found(&free, is_three);
     assert!(payload.fairness.is_empty());
     for result in [
-        replay_with(&free, payload.clone()),
-        replay_package_with(&free, payload.clone()),
+        replay_with(&free, &payload),
+        replay_package_with(&free, &payload),
     ] {
         assert_eq!(reproduced(result), Some(0));
     }
     for result in [
-        replay_with(&fair, payload.clone()),
-        replay_package_with(&fair, payload.clone()),
+        replay_with(&fair, &payload),
+        replay_package_with(&fair, &payload),
     ] {
         let (cause, code, tag) = refusal(result);
         assert!(matches!(
@@ -555,7 +561,7 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
                 &fixture.unit,
             ),
             &subject_of(&fixture),
-            &envelope_at(payload.clone(), node, occurrence),
+            &envelope_at(&payload, node, occurrence),
             None,
             &fixture.temporal_clock_selections,
             ReplayLimits::default(),
@@ -633,7 +639,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                     &fixture.unit,
                 ),
                 &subject_of(&fixture),
-                &envelope_at(counterexample.clone(), node.clone(), occurrence.clone()),
+                &envelope_at(counterexample, node.clone(), occurrence.clone()),
                 None,
                 &fixture.temporal_clock_selections,
                 ReplayLimits::default(),
@@ -746,7 +752,7 @@ fn an_authored_clauses_undefined_evaluation_replays() {
         panic!("expected an undefined evaluation: {payload:?}");
     };
     assert_eq!(claimed.site.position, 2);
-    let result = replay_with(&fixture, payload.clone()).expect("replays");
+    let result = replay_with(&fixture, &payload).expect("replays");
     let ModelTraceSettlement::Reproduced {
         value: ModelTraceValue::Undefined(actual),
         trace_position,
@@ -836,9 +842,7 @@ fn an_authored_clauses_letter_is_read_before_its_contract_conjunctions() {
     assert!(matches!(atom.site.locus, UndefinedLocus::Atom(_)));
 
     let settle = |fixture: &Fixture, payload: &TemporalCounterexample| {
-        replay_with(fixture, payload.clone())
-            .expect("replays")
-            .settlement
+        replay_with(fixture, payload).expect("replays").settlement
     };
     let reproduces =
         |fixture: &Fixture, payload: &TemporalCounterexample, evaluation: &UndefinedEvaluation| {
@@ -919,7 +923,7 @@ fn a_bounded_prefix_that_is_cut_short_refuses_and_a_covering_one_reproduces() {
     let violated = bounded_fixture("always[0,2] holds(c.value < 2)");
     let payload = found(&violated, below_two);
     assert_eq!(payload.prefix.len(), 2);
-    assert_eq!(reproduced(replay_with(&violated, payload.clone())), Some(2));
+    assert_eq!(reproduced(replay_with(&violated, &payload)), Some(2));
     let mut cut = payload;
     cut.prefix.pop();
     let (cause, ..) = refusal(replay_with(&violated, cut));
@@ -1052,7 +1056,7 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
             &fixture.unit,
         ),
         &subject_of(&fixture),
-        &envelope_at(*counterexample, clause_node, occurrence),
+        &envelope_at(counterexample.as_ref(), clause_node, occurrence),
         None,
         &fixture.temporal_clock_selections,
         ReplayLimits::default(),
@@ -1087,7 +1091,7 @@ fn an_untimed_counterexample_carries_no_delay() {
     assert_eq!(payload.prefix.len(), 2);
     assert!(payload.prefix.iter().all(|step| step.delay.is_none()));
     assert_eq!(payload.final_delay, None);
-    assert_eq!(reproduced(replay_with(&safety, payload.clone())), Some(2));
+    assert_eq!(reproduced(replay_with(&safety, &payload)), Some(2));
 
     let zero = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
     let mut delayed = payload.clone();
