@@ -3477,6 +3477,7 @@ impl<M: MemoryModel> super::ProtocolSystem<'_, M> {
     ///
     /// # Errors
     /// Original initial construction, resource and typed cancellation refusals.
+    #[implements("FR-126-AC-26", "FR-120-AC-42")]
     pub fn initial_at_for_prefix_with_budget(
         &self,
         selected: usize,
@@ -3520,6 +3521,7 @@ impl<M: MemoryModel> super::ProtocolSystem<'_, M> {
     ///
     /// # Errors
     /// Original expansion, resource and typed cancellation refusals.
+    #[implements("FR-120-AC-42")]
     pub fn concrete_successors_for_prefix_with_budget(
         &self,
         state: &super::ProtocolState<M>,

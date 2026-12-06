@@ -3738,6 +3738,7 @@ impl Enc {
 
     /// Inspect directly owned encoding material with an admitted explicit
     /// stack. The identity writer and clone retain their original tariffs.
+    #[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-58")]
     pub(crate) fn admit_prefix_ownership(
         &self,
         scope: &super::OwnershipScope<'_>,

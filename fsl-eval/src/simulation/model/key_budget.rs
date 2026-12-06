@@ -343,6 +343,7 @@ impl<'a> OwnershipScope<'a> {
             .tripped()
             .map_or(Ok(()), |cause| Err(ModelKeyError::Cancelled(cause)))
     }
+    #[implements("FR-895-AC-57")]
     pub(crate) fn visit(&self) -> Result<(), ModelKeyError> {
         self.poll()?;
         self.budget
@@ -351,6 +352,7 @@ impl<'a> OwnershipScope<'a> {
             .map_err(|_| ModelKeyError::Denied)?;
         self.poll()
     }
+    #[implements("FR-895-AC-54", "FR-895-AC-57")]
     pub(crate) fn owned(&self, units: u128) -> Result<(), ModelKeyError> {
         self.poll()?;
         self.budget.borrow_mut().owned_storage(units)?;
@@ -358,6 +360,7 @@ impl<'a> OwnershipScope<'a> {
     }
     // A buffer is one owned container plus its initialized byte length.
     // The closure is invoked only after its metadata inspection is admitted.
+    #[implements("FR-895-AC-55")]
     pub(crate) fn text<'v>(&self, get: impl FnOnce() -> &'v str) -> Result<(), ModelKeyError> {
         self.visit()?;
         let text = get();
@@ -367,6 +370,7 @@ impl<'a> OwnershipScope<'a> {
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )
     }
+    #[implements("FR-895-AC-55")]
     pub(crate) fn optional_text<'v>(
         &self,
         get: impl FnOnce() -> Option<&'v str>,
@@ -381,6 +385,7 @@ impl<'a> OwnershipScope<'a> {
             None => Ok(()),
         }
     }
+    #[implements("FR-895-AC-55")]
     pub(crate) fn bytes(&self, value: &[u8]) -> Result<(), ModelKeyError> {
         self.visit()?;
         self.owned(
@@ -389,14 +394,17 @@ impl<'a> OwnershipScope<'a> {
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )
     }
+    #[implements("FR-895-AC-55")]
     pub(crate) fn shared(&self) -> Result<(), ModelKeyError> {
         self.visit()?;
         self.owned(1)
     }
+    #[implements("FR-895-AC-54")]
     pub(crate) fn boxed(&self) -> Result<(), ModelKeyError> {
         self.visit()?;
         self.owned(1)
     }
+    #[implements("FR-895-AC-55")]
     pub(crate) fn integer(&self, value: &filament_exact::Integer) -> Result<(), ModelKeyError> {
         self.visit()?;
         self.budget
@@ -412,6 +420,7 @@ impl<'a> OwnershipScope<'a> {
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )
     }
+    #[implements("FR-895-AC-54", "FR-895-AC-57")]
     pub(crate) fn vector<T>(
         &self,
         value: &[T],
@@ -430,6 +439,7 @@ impl<'a> OwnershipScope<'a> {
         }
         Ok(())
     }
+    #[implements("FR-895-AC-54", "FR-895-AC-57")]
     pub(crate) fn map<K, V>(
         &self,
         value: &std::collections::BTreeMap<K, V>,
@@ -448,6 +458,7 @@ impl<'a> OwnershipScope<'a> {
         }
         Ok(())
     }
+    #[implements("FR-895-AC-54", "FR-895-AC-57")]
     pub(crate) fn set<T>(
         &self,
         value: &std::collections::BTreeSet<T>,
@@ -468,10 +479,12 @@ impl<'a> OwnershipScope<'a> {
     }
     // Scratch slots use the existing full-capacity physical reservation.
     // Do not count the same newly materialized slot again as a moved row.
+    #[implements("FR-895-AC-58")]
     pub(crate) fn scratch<T>(&self) -> Result<Vec<T>, ModelKeyError> {
         self.visit()?;
         Ok(Vec::new())
     }
+    #[implements("FR-895-AC-58")]
     pub(crate) fn push<T>(&self, list: &mut Vec<T>, value: T) -> Result<(), ModelKeyError> {
         self.visit()?;
         let needed = list

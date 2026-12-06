@@ -1219,6 +1219,7 @@ impl filament_canonical::Reservation for NativeProtocolPrefixReservation<'_, '_>
 /// # Errors
 /// Returns the exact original ownership, representation, resource or typed
 /// cancellation refusal before exposing any checkpoint view.
+#[implements("FR-895-AC-54", "FR-895-AC-56", "FR-895-AC-57")]
 pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1394,6 +1395,7 @@ pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
     Ok(result)
 }
 
+#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-59")]
 fn admit_native_prefix_transfer<M: MemoryModel + 'static>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,

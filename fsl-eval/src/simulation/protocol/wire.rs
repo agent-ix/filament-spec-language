@@ -116,6 +116,7 @@ pub fn over_reference(
 ///
 /// # Errors
 /// Original resource, representation and cancellation refusals.
+#[implements("FR-120-AC-42")]
 pub fn transition_bytes_with_budget(
     transition: &ProtocolTransition,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -135,6 +136,7 @@ pub fn transition_bytes_with_budget(
 ///
 /// # Errors
 /// Original resource, representation and cancellation refusals.
+#[implements("FR-120-AC-42")]
 pub fn send_record_bytes_with_budget(
     record: &SendRecord,
     identity: filament_semantic_value::identity_limits::IdentityLimits,

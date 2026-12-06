@@ -29,6 +29,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_semantics::source::{CheckedProtocol, ControlStep, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use super::identity::ThreadPath;
 use super::program::Program;
@@ -2197,6 +2198,7 @@ mod tests {
 }
 
 impl AccessShape {
+    #[implements("FR-895-AC-54")]
     fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2211,6 +2213,7 @@ impl AccessShape {
     }
 }
 impl WeakAccessFailure {
+    #[implements("FR-895-AC-54")]
     pub(super) fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
@@ -2225,6 +2228,7 @@ impl WeakAccessFailure {
     }
 }
 impl WeakAccessShape {
+    #[implements("FR-895-AC-54")]
     pub(super) fn admit_prefix_ownership(
         &self,
         scope: &crate::simulation::model::OwnershipScope<'_>,
