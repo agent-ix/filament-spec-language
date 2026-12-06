@@ -3222,6 +3222,7 @@ impl TerminalRecord {
     /// # Errors
     ///
     /// Return the same native report box on validation or retention denial.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn of_hyper(
         request_index: RequestIndex,
         backend: BackendId,
