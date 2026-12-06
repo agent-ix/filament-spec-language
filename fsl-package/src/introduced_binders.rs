@@ -19,29 +19,29 @@ use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm}
 /// The binders in force at a point of a walk: the names `let` and collection
 /// queries bound, and the nodes `case` arms bound.
 #[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Shadow {
+pub(crate) struct Shadow<'w> {
     names: BTreeSet<String>,
-    nodes: NodeSet,
+    nodes: NodeSet<'w>,
 }
 
 /// The ordinary route keeps its original tree. The paid route stores the
 /// same sorted, unique native IDs without invoking an unfunded raw-ID Ord.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum NodeSet {
-    Existing(BTreeSet<CheckedNodeId>),
-    Caller(Vec<CheckedNodeId>),
+enum NodeSet<'w> {
+    Existing(BTreeSet<&'w CheckedNodeId>),
+    Caller(Vec<&'w CheckedNodeId>),
 }
 
-impl Default for NodeSet {
+impl Default for NodeSet<'_> {
     #[implements("FR-226-AC-13")]
     fn default() -> Self {
         Self::Existing(BTreeSet::new())
     }
 }
 
-impl NodeSet {
+impl<'w> NodeSet<'w> {
     #[implements("FR-226-AC-13")]
-    fn iter(&self) -> impl Iterator<Item = &CheckedNodeId> {
+    fn iter(&self) -> impl Iterator<Item = &'w CheckedNodeId> + '_ {
         let (existing, caller) = match self {
             Self::Existing(ids) => (Some(ids.iter()), None),
             Self::Caller(ids) => (None, Some(ids.iter())),
@@ -49,13 +49,14 @@ impl NodeSet {
         existing
             .into_iter()
             .flatten()
-            .chain(caller.into_iter().flatten())
+            .copied()
+            .chain(caller.into_iter().flatten().copied())
     }
 }
 
-enum Seen {
-    Existing(BTreeSet<(CheckedNodeId, Shadow)>),
-    Caller(Vec<(CheckedNodeId, Shadow)>),
+enum Seen<'w> {
+    Existing(BTreeSet<(&'w CheckedNodeId, Shadow<'w>)>),
+    Caller(Vec<(&'w CheckedNodeId, Shadow<'w>)>),
 }
 
 /// The scopes an application opens.
@@ -176,6 +177,10 @@ pub(crate) type Lookup<'a, 'w> = dyn Fn(&CheckedNodeId) -> Option<&'w CheckedSem
 enum BinderProvision<'budget> {
     Existing,
     Caller(&'budget mut dyn filament_exact::IntegerDecimalBudget),
+    Native {
+        budget: &'budget mut filament_contract_model::NativeJoinBudget,
+        locus: filament_contract_model::NativeJoinLocus,
+    },
 }
 
 impl BinderProvision<'_> {
@@ -190,16 +195,29 @@ impl BinderProvision<'_> {
                 .work(u64::try_from(amount).map_err(|_| Error::SizeOverflow)?)
                 .map_err(|_| Error::Denied)?;
         }
+        if let Self::Native { budget, locus } = self {
+            crate::native_row::work(budget, *locus, amount as u128).map_err(|_| Error::Denied)?;
+        }
         Ok(())
     }
     #[implements("FR-226-AC-13")]
     fn storage(
         &mut self,
         bytes: usize,
+        logical: usize,
     ) -> Result<(), fsl_semantics::check::wire_id::WireGraphPreparationError> {
         if let Self::Caller(budget) = self {
             budget
                 .reserve(bytes)
+                .map_err(|_| fsl_semantics::check::wire_id::WireGraphPreparationError::Denied)?;
+        }
+        if let Self::Native { budget, locus } = self {
+            budget
+                .accounted_charge(
+                    filament_contract_model::NativeJoinChargeKind::Storage,
+                    logical as u128,
+                    *locus,
+                )
                 .map_err(|_| fsl_semantics::check::wire_id::WireGraphPreparationError::Denied)?;
         }
         Ok(())
@@ -214,21 +232,21 @@ impl BinderProvision<'_> {
             return Ok(());
         }
         self.work(1)?;
-        self.storage(std::mem::size_of::<T>())?;
+        match self {
+            Self::Native { budget, locus } => crate::native_row::items(budget, *locus, 1)
+                .map_err(|_| fsl_semantics::check::wire_id::WireGraphPreparationError::Denied)?,
+            Self::Caller(_) | Self::Existing => self.storage(std::mem::size_of::<T>(), 1)?,
+        }
         values.try_reserve_exact(1)?;
         Ok(())
     }
     #[implements("FR-226-AC-13")]
-    fn id(
+    fn id<'w>(
         &mut self,
-        id: &CheckedNodeId,
-    ) -> Result<CheckedNodeId, fsl_semantics::check::wire_id::WireGraphPreparationError> {
-        match self {
-            Self::Existing => Ok(id.clone()),
-            Self::Caller(budget) => {
-                fsl_semantics::check::wire_id::try_clone_node_id_with(id, *budget)
-            }
-        }
+        id: &'w CheckedNodeId,
+    ) -> Result<&'w CheckedNodeId, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        self.work(1)?;
+        Ok(id)
     }
     #[implements("FR-226-AC-13")]
     fn text(
@@ -239,34 +257,34 @@ impl BinderProvision<'_> {
             return Ok(text.to_owned());
         }
         self.work(text.len())?;
-        self.storage(text.len())?;
+        self.storage(text.len(), 1 + text.len())?;
         let mut copy = String::new();
         copy.try_reserve_exact(text.len())?;
         copy.push_str(text);
         Ok(copy)
     }
     #[implements("FR-226-AC-13")]
-    fn reference(
+    fn reference<'w>(
         &mut self,
-        shadow: &Rc<Shadow>,
-    ) -> Result<Rc<Shadow>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
-        self.storage(8)?;
+        shadow: &Rc<Shadow<'w>>,
+    ) -> Result<Rc<Shadow<'w>>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        self.storage(8, 1)?;
         Ok(Rc::clone(shadow))
     }
     #[implements("FR-226-AC-13")]
-    fn shadow(
+    fn shadow<'w>(
         &mut self,
-        shadow: Shadow,
-    ) -> Result<Rc<Shadow>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
-        self.storage(256)?;
-        self.storage(8)?;
+        shadow: Shadow<'w>,
+    ) -> Result<Rc<Shadow<'w>>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        self.storage(256, 1)?;
+        self.storage(8, 1)?;
         Ok(Rc::new(shadow))
     }
     #[implements("FR-226-AC-13")]
-    fn copy_shadow(
+    fn copy_shadow<'w>(
         &mut self,
-        shadow: &Shadow,
-    ) -> Result<Shadow, fsl_semantics::check::wire_id::WireGraphPreparationError> {
+        shadow: &Shadow<'w>,
+    ) -> Result<Shadow<'w>, fsl_semantics::check::wire_id::WireGraphPreparationError> {
         if matches!(self, Self::Existing) {
             return Ok(shadow.clone());
         }
@@ -278,7 +296,7 @@ impl BinderProvision<'_> {
             self.work(1)?;
             let name = self.text(name)?;
             self.name_comparisons(&name, result.names.len())?;
-            self.storage(256)?;
+            self.storage(256, 1)?;
             result.names.insert(name);
         }
         for node in shadow.nodes.iter() {
@@ -302,17 +320,17 @@ impl BinderProvision<'_> {
         Ok(())
     }
     #[implements("FR-226-AC-13")]
-    fn empty_ids(&self) -> NodeSet {
+    fn empty_ids<'w>(&self) -> NodeSet<'w> {
         match self {
             Self::Existing => NodeSet::default(),
-            Self::Caller(_) => NodeSet::Caller(Vec::new()),
+            Self::Caller(_) | Self::Native { .. } => NodeSet::Caller(Vec::new()),
         }
     }
     #[implements("FR-226-AC-13")]
-    fn empty_seen(&self) -> Seen {
+    fn empty_seen<'w>(&self) -> Seen<'w> {
         match self {
             Self::Existing => Seen::Existing(BTreeSet::new()),
-            Self::Caller(_) => Seen::Caller(Vec::new()),
+            Self::Caller(_) | Self::Native { .. } => Seen::Caller(Vec::new()),
         }
     }
     #[implements("FR-226-AC-13")]
@@ -326,12 +344,44 @@ impl BinderProvision<'_> {
             Self::Caller(budget) => {
                 crate::reader_protocol_projection::compare_node_ids(left, right, *budget)
             }
+            Self::Native { .. } => {
+                let locus = match self {
+                    Self::Native { locus, .. } => *locus,
+                    _ => unreachable!(),
+                };
+                filament_contract_model::with_checked_node_order(
+                    &[left, right],
+                    self,
+                    locus,
+                    |index, budget| {
+                        let left = index
+                            .rank_at(0, budget, locus)?
+                            .expect("first original input");
+                        let right = index
+                            .rank_at(1, budget, locus)?
+                            .expect("second original input");
+                        Ok(left.cmp(&right))
+                    },
+                )
+                .map_err(|error| match error {
+                    filament_contract_model::CheckedNodeComparisonError::Budget(error) => error,
+                    filament_contract_model::CheckedNodeComparisonError::Allocation {
+                        requested,
+                        source,
+                    } => {
+                        fsl_semantics::check::wire_id::WireGraphPreparationError::NativeAllocation {
+                            requested,
+                            source,
+                        }
+                    }
+                })
+            }
         }
     }
     #[implements("FR-226-AC-13")]
     fn position(
         &mut self,
-        ids: &[CheckedNodeId],
+        ids: &[&CheckedNodeId],
         id: &CheckedNodeId,
     ) -> WalkResult<Result<usize, usize>> {
         let (mut low, mut high) = (0, ids.len());
@@ -354,7 +404,11 @@ impl BinderProvision<'_> {
         }
     }
     #[implements("FR-226-AC-13")]
-    fn insert_owned_id(&mut self, ids: &mut NodeSet, id: CheckedNodeId) -> WalkResult<()> {
+    fn insert_owned_id<'w>(
+        &mut self,
+        ids: &mut NodeSet<'w>,
+        id: &'w CheckedNodeId,
+    ) -> WalkResult<()> {
         match ids {
             NodeSet::Existing(ids) => {
                 ids.insert(id);
@@ -371,14 +425,14 @@ impl BinderProvision<'_> {
         Ok(())
     }
     #[implements("FR-226-AC-13")]
-    fn insert_id(&mut self, ids: &mut NodeSet, id: &CheckedNodeId) -> WalkResult<()> {
+    fn insert_id<'w>(&mut self, ids: &mut NodeSet<'w>, id: &'w CheckedNodeId) -> WalkResult<()> {
         self.work(1)?;
         if self.contains_id(ids, id)? {
             return Ok(());
         }
         let id = self.id(id)?;
         if matches!(ids, NodeSet::Existing(_)) {
-            self.storage(256)?;
+            self.storage(256, 1)?;
         }
         self.insert_owned_id(ids, id)
     }
@@ -407,11 +461,11 @@ impl BinderProvision<'_> {
         }
     }
     #[implements("FR-226-AC-13")]
-    fn insert_seen(
+    fn insert_seen<'w>(
         &mut self,
-        seen: &mut Seen,
-        id: CheckedNodeId,
-        shadow: Shadow,
+        seen: &mut Seen<'w>,
+        id: &'w CheckedNodeId,
+        shadow: Shadow<'w>,
     ) -> WalkResult<bool> {
         match seen {
             Seen::Existing(seen) => Ok(seen.insert((id, shadow))),
@@ -433,6 +487,83 @@ impl BinderProvision<'_> {
 }
 type WalkResult<T> = Result<T, fsl_semantics::check::wire_id::WireGraphPreparationError>;
 
+#[implements("FR-226-AC-13")]
+pub(crate) fn compare_ids_native(
+    left: &CheckedNodeId,
+    right: &CheckedNodeId,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> WalkResult<std::cmp::Ordering> {
+    BinderProvision::Native { budget, locus }.compare_ids(left, right)
+}
+
+impl filament_contract_model::CheckedTraversalBudget for BinderProvision<'_> {
+    type Error = fsl_semantics::check::wire_id::WireGraphPreparationError;
+
+    #[implements("FR-226-AC-13")]
+    fn charge(
+        &mut self,
+        event: filament_contract_model::CheckedTraversalCharge,
+    ) -> Result<(), Self::Error> {
+        use filament_contract_model::{CheckedTraversalCharge, NativeJoinChargeKind};
+        let Self::Native { budget, .. } = self else {
+            unreachable!("native node ordering borrows the native provision")
+        };
+        let (kind, amount, locus) = match event {
+            CheckedTraversalCharge::Work { units, locus } => {
+                (NativeJoinChargeKind::Work, units, locus)
+            }
+            CheckedTraversalCharge::Storage { footprint, locus } => (
+                NativeJoinChargeKind::Storage,
+                footprint.logical_units,
+                locus,
+            ),
+            CheckedTraversalCharge::AllocationReservation { locus, .. } => {
+                (NativeJoinChargeKind::Work, 0, locus)
+            }
+        };
+        budget
+            .accounted_charge(kind, amount, locus)
+            .map_err(|_| Self::Error::Denied)
+    }
+}
+
+/// Run the same scope machine on the original native logical-unit ledger.
+/// A denied marker retains the exact unpaid charge on this supplied owner.
+#[implements("FR-226-AC-13", "FR-337-AC-12")]
+pub(crate) fn reach_term_native<'w, E>(
+    lookup: &mut impl FnMut(
+        &CheckedNodeId,
+        &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>,
+    start: &CheckedTerm,
+    watch: Option<&str>,
+    report: &mut impl FnMut(
+        &'w CheckedSemanticNodeV2,
+        &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<(), E>,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), E>
+where
+    E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
+{
+    let mut provision = BinderProvision::Native { budget, locus };
+    let mut lookup = |id: &CheckedNodeId, provision: &mut BinderProvision<'_>| {
+        let BinderProvision::Native { budget, .. } = provision else {
+            unreachable!()
+        };
+        lookup(id, budget)
+    };
+    let mut report = |node, provision: &mut BinderProvision<'_>| {
+        let BinderProvision::Native { budget, .. } = provision else {
+            unreachable!()
+        };
+        report(node, budget)
+    };
+    reach_term_using(&mut lookup, start, watch, &mut report, &mut provision)
+}
+
 type AdmittedLookup<'a, 'w, 'budget, E> = dyn FnMut(
         &CheckedNodeId,
         &mut BinderProvision<'budget>,
@@ -446,7 +577,7 @@ struct Walk<'a, 'w, 'budget, E> {
     lookup: &'a mut AdmittedLookup<'a, 'w, 'budget, E>,
     on_parameter: &'a mut AdmittedParameter<'a, 'w, 'budget, E>,
     provision: &'a mut BinderProvision<'budget>,
-    seen: Seen,
+    seen: Seen<'a>,
 }
 
 /// The existing ordinary scope walk, using the same implementation as the
@@ -510,9 +641,9 @@ where
 }
 
 #[implements("FR-226-AC-13")]
-fn reach_term_using<'a, 'w, 'budget, E>(
+fn reach_term_using<'a, 'w: 'a, 'budget, E>(
     lookup: &'a mut AdmittedLookup<'a, 'w, 'budget, E>,
-    start: &CheckedTerm,
+    start: &'a CheckedTerm,
     watch: Option<&'a str>,
     on_parameter: &'a mut AdmittedParameter<'a, 'w, 'budget, E>,
     provision: &'a mut BinderProvision<'budget>,
@@ -537,27 +668,27 @@ where
     walk.term(start, &root, &mut covered, &mut pending)?;
     while let Some((id, shadow)) = pending.pop() {
         walk.provision.work(1)?;
-        walk.node(&id, &shadow, &mut pending)?;
+        walk.node(id, &shadow, &mut pending)?;
     }
     Ok(())
 }
 
 /// One original borrowed term or case arm, preserving its original order.
-enum Reading<'t> {
-    Term(&'t CheckedTerm),
-    Arm(&'t CheckedTerm),
+enum Reading<'a> {
+    Term(&'a CheckedTerm),
+    Arm(&'a CheckedTerm),
 }
 
-impl<'w, E> Walk<'_, 'w, '_, E>
+impl<'a, 'w: 'a, E> Walk<'a, 'w, '_, E>
 where
     E: From<fsl_semantics::check::wire_id::WireGraphPreparationError>,
 {
     #[implements("FR-226-AC-13")]
-    fn reading<'t>(
+    fn reading(
         &mut self,
-        reading: &mut Vec<(Reading<'t>, Rc<Shadow>)>,
-        term: Reading<'t>,
-        shadow: Rc<Shadow>,
+        reading: &mut Vec<(Reading<'a>, Rc<Shadow<'a>>)>,
+        term: Reading<'a>,
+        shadow: Rc<Shadow<'a>>,
     ) -> Result<(), E> {
         self.provision.room(reading)?;
         reading.push((term, shadow));
@@ -566,10 +697,10 @@ where
     #[implements("FR-226-AC-13")]
     fn term(
         &mut self,
-        start: &CheckedTerm,
-        shadow: &Rc<Shadow>,
-        covered: &mut NodeSet,
-        pending: &mut Vec<(CheckedNodeId, Rc<Shadow>)>,
+        start: &'a CheckedTerm,
+        shadow: &Rc<Shadow<'a>>,
+        covered: &mut NodeSet<'a>,
+        pending: &mut Vec<(&'a CheckedNodeId, Rc<Shadow<'a>>)>,
     ) -> Result<(), E> {
         let mut reading = Vec::new();
         let root = self.provision.reference(shadow)?;
@@ -679,7 +810,7 @@ where
         Ok(())
     }
     #[implements("FR-226-AC-13")]
-    fn scoped(&mut self, shadow: &Rc<Shadow>, name: &str) -> Result<Rc<Shadow>, E> {
+    fn scoped(&mut self, shadow: &Rc<Shadow<'a>>, name: &str) -> Result<Rc<Shadow<'a>>, E> {
         self.provision.work(name.len())?;
         if let Some(watched) = self.watch {
             self.provision.work(watched.len())?;
@@ -693,7 +824,7 @@ where
                 let mut inner = self.provision.copy_shadow(shadow)?;
                 let copy = self.provision.text(name)?;
                 self.provision.name_comparisons(name, inner.names.len())?;
-                self.provision.storage(256)?;
+                self.provision.storage(256, 1)?;
                 inner.names.insert(copy);
                 Ok(self.provision.shadow(inner)?)
             }
@@ -702,9 +833,9 @@ where
     #[implements("FR-226-AC-13")]
     fn node(
         &mut self,
-        id: &CheckedNodeId,
-        shadow: &Rc<Shadow>,
-        pending: &mut Vec<(CheckedNodeId, Rc<Shadow>)>,
+        id: &'a CheckedNodeId,
+        shadow: &Rc<Shadow<'a>>,
+        pending: &mut Vec<(&'a CheckedNodeId, Rc<Shadow<'a>>)>,
     ) -> Result<(), E> {
         self.provision.work(1)?;
         let Some(node) = (self.lookup)(id, self.provision)? else {
@@ -754,7 +885,6 @@ where
     }
 }
 
-#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -1153,6 +1283,78 @@ mod tests {
             assert_eq!(used, measured);
             assert_eq!(cancellation, None);
         }
+    }
+
+    #[test]
+    #[trace("FR-337-AC-12", "FR-226-AC-13")]
+    fn native_capture_scope_walk_retains_original_logical_storage_denial() {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use fsl_semantics::check::wire_id::WireGraphPreparationError as Error;
+        let nodes: Vec<CheckedSemanticNodeV2> = ordering_nodes("let")
+            .into_iter()
+            .map(|value| serde_json::from_value(value).expect("native fixture node"))
+            .collect();
+        let start: CheckedTerm =
+            serde_json::from_value(reference("ordering")).expect("native root");
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "capture_parameters",
+        };
+        let run = |storage| {
+            let mut budget = NativeJoinBudget::new(1_000_000, storage);
+            let mut names = Vec::new();
+            let result = reach_term_native(
+                &mut |id, budget| {
+                    for node in &nodes {
+                        let mut provision = BinderProvision::Native { budget, locus };
+                        if provision.compare_ids(&node.node_id, id)?.is_eq() {
+                            return Ok::<_, Error>(Some(node));
+                        }
+                    }
+                    Ok(None)
+                },
+                &start,
+                None,
+                &mut |node, budget| {
+                    crate::native_row::items(budget, locus, 1).map_err(|_| Error::Denied)?;
+                    names.try_reserve_exact(1)?;
+                    names.push(
+                        crate::reader_protocol_projection::parameter_name(&node.body)
+                            .expect("native parameter name"),
+                    );
+                    Ok::<_, Error>(())
+                },
+                &mut budget,
+                locus,
+            );
+            names.sort();
+            names.dedup();
+            (result, names, budget)
+        };
+        let (result, names, measured) = run(1_000_000);
+        result.expect("native logical ledger funds the same scope machine");
+        assert_eq!(names, ["x", "y"]);
+        let required = measured.consumed().storage;
+        assert!(required > 0);
+        for bound in [0, required - 1] {
+            let (result, _, denied) = run(bound);
+            assert!(matches!(result, Err(Error::Denied)));
+            let original = denied
+                .first_unpaid()
+                .expect("original first unpaid native charge");
+            assert!(matches!(original.kind, NativeJoinChargeKind::Storage));
+            assert_eq!(denied.storage_limit(), bound);
+            assert_eq!(
+                denied.first_unpaid_locus().expect("original locus").form,
+                locus.form
+            );
+        }
+        let (result, actual, exact) = run(required);
+        result.expect("the exact original logical-unit grant succeeds");
+        assert_eq!(actual, names);
+        assert_eq!(exact.consumed().storage, required);
     }
     #[trace("FR-390-AC-68", "FR-226-AC-13")]
     #[test]
