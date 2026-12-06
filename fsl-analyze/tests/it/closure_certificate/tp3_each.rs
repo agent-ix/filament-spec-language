@@ -247,14 +247,14 @@ fn an_unguarded_on_each_tp3_proof_carries_monitor_keys_the_core_accepts() {
     let full = certificate(&outcome);
     assert!(!full.states.is_empty());
     let request = each.request(&world, UNLIMITED);
-    assert_eq!(check(&request, &full), TemporalCertificateCheck::Accepted);
-    assert_eq!(
+    assert!(matches!(check(&request, &full), TemporalCertificateCheck::Accepted));
+    assert!(matches!(
         settled(&world, &each, &outcome).value,
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
-    );
+    ));
     for state in &full.states {
         let key = key_json(state);
         assert_eq!(key[1][2], "infinite", "{key}");
@@ -287,17 +287,17 @@ fn an_unguarded_on_each_tp3_proof_carries_monitor_keys_the_core_accepts() {
     for state in &full.states {
         assert_eq!(key_json(state)[1][2], "each-when");
     }
-    assert_eq!(
+    assert!(matches!(
         check(&guarded.request(&world, UNLIMITED), &full),
         TemporalCertificateCheck::Accepted
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         settled(&world, &guarded, &outcome).value,
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
-    );
+    ));
 }
 
 /// FR-338-AC-30: each of three unguarded `on each` clauses is violated, and
@@ -323,12 +323,12 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
         ModelCheckOutcome::Violated { .. }
     ));
     let prefix = walked_before_violation(&world, &jump, &object, &[0, 1], &[is(2), is(0)], None);
-    assert_eq!(
-        check(&jump.request(&world, UNLIMITED), &prefix),
-        rejected(
+    assert_temporal_check(
+        &check(&jump.request(&world, UNLIMITED), &prefix),
+        &rejected(
             CertificateRule::BadState,
             jump.rejecting(&world, &object, 2)
-        )
+        ),
     );
 
     let stutter = claim(&world, EACH, STUTTER_PRIOR, pair(is(3), is(2)), None);
@@ -344,12 +344,12 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
         &[is(3), is(2)],
         None,
     );
-    assert_eq!(
-        check(&stutter.request(&world, UNLIMITED), &prefix),
-        rejected(
+    assert_temporal_check(
+        &check(&stutter.request(&world, UNLIMITED), &prefix),
+        &rejected(
             CertificateRule::BadState,
             stutter.rejecting(&world, &object, 3)
-        )
+        ),
     );
 
     let older = claim(&world, EACH, OLD_DEADLINE, pair(at_most_one, is(3)), None);
@@ -365,12 +365,12 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
         &[at_most_one, is(3)],
         None,
     );
-    assert_eq!(
-        check(&older.request(&world, UNLIMITED), &prefix),
-        rejected(
+    assert_temporal_check(
+        &check(&older.request(&world, UNLIMITED), &prefix),
+        &rejected(
             CertificateRule::BadState,
             older.rejecting(&world, &object, 2)
-        )
+        ),
     );
 
     // The accepted clause's certificate is a foreign context to each of
@@ -379,9 +379,9 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
     let accepted = prior_zero(&world, EACH, None);
     let full = certificate(&accepted.run(&world));
     for other in [&jump, &stutter, &older] {
-        assert_eq!(
-            check(&other.request(&world, UNLIMITED), &full),
-            rejected(CertificateRule::ShapeMismatch, least(&full.states))
+        assert_temporal_check(
+            &check(&other.request(&world, UNLIMITED), &full),
+            &rejected(CertificateRule::ShapeMismatch, least(&full.states)),
         );
     }
 }
@@ -401,9 +401,9 @@ fn a_tampered_on_each_tp3_certificate_is_rejected_at_the_tampered_state() {
     assert_eq!(one.len(), 1, "value 1 is reached at one position");
     let mut removed = full.clone();
     removed.states.retain(|state| *state != one[0]);
-    assert_eq!(
-        check(&request, &removed),
-        rejected(CertificateRule::SuccessorMissing, one[0].clone())
+    assert_temporal_check(
+        &check(&request, &removed),
+        &rejected(CertificateRule::SuccessorMissing, one[0].clone()),
     );
 
     let mut other_activation = full.clone();
@@ -413,12 +413,12 @@ fn a_tampered_on_each_tp3_certificate_is_rejected_at_the_tampered_state() {
         state.automaton_state =
             AutomatonStateKey::imported(serde_json::to_vec(&key).expect("array-only key"));
     }
-    assert_eq!(
-        check(&request, &other_activation),
-        rejected(
+    assert_temporal_check(
+        &check(&request, &other_activation),
+        &rejected(
             CertificateRule::ShapeMismatch,
             least(&other_activation.states)
-        )
+        ),
     );
 }
 
@@ -442,26 +442,23 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     let below = u64::try_from(full.states.len() - 1).expect("a small closure");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = usize::try_from(below).expect("a small closure");
-    assert_eq!(
-        check_closure(&request, &full, &limits, &Cancel::new()).expect("checked"),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
+    assert_temporal_check(
+        &check_closure(&request, &full, &limits, &Cancel::new()).expect("checked"),
+        &TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: below,
             required: None,
-        })
+        }),
     );
-    let record = settle_model_check(&outcome, &limits, &request, &Cancel::new(), |_| {
-        panic!("a proof replays nothing")
-    })
-    .expect("the fixture native construction succeeds");
-    assert_eq!(
+    let record = settle_without_replay(&outcome, &limits, &request, &Cancel::new());
+    assert!(matches!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
-            value: below,
+            value,
             required: None,
-        })
-    );
+        }) if *value == below
+    ));
 
     // Cancelled by the first charge the check makes, not before the call.
     let polls = Arc::new(AtomicU32::new(0));
@@ -476,22 +473,20 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     });
     assert!(handle.set(cancel.clone()).is_ok());
     assert_eq!(cancel.cause(), None, "not cancelled before the check");
-    let cancelled_record = settle_model_check(
+    let cancelled_record = settle_without_replay(
         &outcome,
         &ModelCheckLimits::default(),
         &request,
         &cancel,
-        |_| panic!("a proof replays nothing"),
-    )
-    .expect("the fixture native construction succeeds");
+    );
     assert!(polls.load(Ordering::Relaxed) >= 1, "the check polled");
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));
-    assert_eq!(
+    assert!(matches!(
         cancelled_record.value,
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })
-    );
+    ));
 
     let body = format!(
         "function odd_value using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n{CONTRACT}"
@@ -520,12 +515,12 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         &[odd_value_reading, is(0)],
         None,
     );
-    assert_eq!(
-        check(&undefined.request(&world, UNLIMITED), &prefix),
-        rejected(
+    assert_temporal_check(
+        &check(&undefined.request(&world, UNLIMITED), &prefix),
+        &rejected(
             CertificateRule::BadState,
             undefined.rejecting(&world, &object, 2)
-        )
+        ),
     );
 }
 
@@ -541,10 +536,10 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
     let each = prior_zero(&world, EACH, None);
     let outcome = each.run(&world);
     let full = certificate(&outcome);
-    assert_eq!(
+    assert!(matches!(
         check(&each.request(&world, UNLIMITED), &full),
         TemporalCertificateCheck::Accepted
-    );
+    ));
     // A distinct clause occurrence is declared by another package, not by
     // the request's. A display name alone is not an occurrence identity.
     // The checker names the clause by its claim occurrence (FR-1051 "No
@@ -573,13 +568,11 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         }))) => {}
         other => panic!("expected the clause-root-unresolved refusal, got {other:?}"),
     }
-    let record = settle_model_check(
+    let record = settle_without_replay(
         &outcome,
         &ModelCheckLimits::default(),
         &request,
         &Cancel::new(),
-        |_| panic!("a proof replays nothing"),
-    )
-    .expect("the fixture native construction succeeds");
-    assert_eq!(record.value, TerminalValue::Failed);
+    );
+    assert!(matches!(record.value, TerminalValue::Failed));
 }
