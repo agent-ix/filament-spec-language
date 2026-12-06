@@ -719,13 +719,7 @@ fn settle_hyper_check_with(
 /// Whether the native verdict permits retaining its checked certificates.
 #[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
 fn is_certified_proof(value: &TerminalValue) -> bool {
-    matches!(
-        value.native_value(),
-        TerminalValue::Proved {
-            certification: Certification::Certified,
-            ..
-        }
-    )
+    matches!(value.proof_view(), Some((_, Certification::Certified)))
 }
 
 /// Move an already retained semantic source directly into its terminal row.
@@ -1381,6 +1375,51 @@ mod certified_proof_tests {
     use super::*;
     use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace(
+        "FR-182-AC-1",
+        "FR-529-AC-12",
+        "FSpec-FR-492-AC-8",
+        "FSpec-FR-331-AC-87"
+    )]
+    fn byte_read_proof_cap_never_passes_certificate_retention() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 4096,
+        });
+        let original = TerminalValue::Proved {
+            basis: ProofBasis::Reduced {
+                reductions: vec![crate::AppliedReduction::CopySwap {
+                    classes: vec![vec!["original".to_owned()]],
+                }],
+            },
+            certification: Certification::Certified,
+        };
+        let (original, to_cap) = original
+            .try_split_for_retention(&mut output)
+            .expect("the actual owner funds the original proof source");
+        let (basis, certification) = original.proof_view().expect("original proof");
+        assert_eq!(certification, Certification::Certified);
+        assert!(is_certified_proof(&original));
+        let capped = to_cap
+            .try_cap_certification_from_bytes(&mut output)
+            .expect("the already admitted source supports a byte-read ceiling");
+        let (capped_basis, certification) = capped.proof_view().expect("capped proof");
+        assert!(std::ptr::eq(capped_basis, basis));
+        assert_eq!(certification, Certification::Uncertified);
+        assert!(!is_certified_proof(&capped));
+        let (retained, terminal) = capped
+            .try_split_for_retention(&mut output)
+            .expect("both readers preserve the original certification ceiling");
+        for value in [&retained, &terminal] {
+            let (effective_basis, certification) = value.proof_view().expect("shared capped proof");
+            assert!(std::ptr::eq(effective_basis, basis));
+            assert_eq!(certification, Certification::Uncertified);
+            assert!(!is_certified_proof(value));
+        }
+        assert!(is_certified_proof(&original));
+    }
 
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
