@@ -635,12 +635,14 @@ mod tests {
     #[trace("FR-146-AC-8", "FSpec-FR-331-AC-87")]
     #[test]
     fn certificate_retention_refusal_keeps_its_output_admission_diagnostic() {
+        let rejection = fsl_replay::HybridCertificateRejection {
+            rule: fsl_replay::HybridCertificateRule::BoxShape,
+            at: "/certificate/steps/0".to_owned(),
+        };
+        let original_locus = rejection.at.as_ptr();
         let report = fault_of(
             HybridReplayRefusal::CertificateRetention {
-                rejection: fsl_replay::HybridCertificateRejection {
-                    rule: fsl_replay::HybridCertificateRule::BoxShape,
-                    at: "/certificate/steps/0".to_owned(),
-                },
+                rejection,
                 failure: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
                     limit: 50,
                     consumed: 48,
@@ -660,6 +662,7 @@ mod tests {
         };
         assert_eq!(rejection.rule, fsl_replay::HybridCertificateRule::BoxShape);
         assert_eq!(rejection.at, "/certificate/steps/0");
+        assert_eq!(rejection.at.as_ptr(), original_locus);
         assert!(matches!(
             failure,
             fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
@@ -668,16 +671,36 @@ mod tests {
                 requested: 8
             }
         ));
+        let original_failure = std::ptr::from_ref(failure);
         let document = serde_json::to_value(error.document_for(fsl_replay::Operation::Analyze))
             .expect("the original refusal document encodes");
+        assert_eq!(document["last_stage"], "S6c");
         assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
         assert_eq!(document["diagnostics"][0]["cause"], "output-bytes-exceeded");
         assert_eq!(
-            document["diagnostics"][0]["details"]["limit_kind"],
-            "output_bytes"
+            document["diagnostics"][0]["details"],
+            serde_json::json!({
+                "limit_kind": "output_bytes",
+                "limit": 50,
+                "consumed": 48,
+            })
         );
-        assert_eq!(document["diagnostics"][0]["details"]["limit"], 50);
-        assert_eq!(document["diagnostics"][0]["details"]["consumed"], 48);
-        assert_eq!(document["diagnostics"][0]["details"]["requested"], 8);
+        let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
+            &error
+        else {
+            panic!("serialization retains the original typed refusal");
+        };
+        assert_eq!(rejection.rule, fsl_replay::HybridCertificateRule::BoxShape);
+        assert_eq!(rejection.at, "/certificate/steps/0");
+        assert_eq!(rejection.at.as_ptr(), original_locus);
+        assert_eq!(std::ptr::from_ref(failure), original_failure);
+        assert!(matches!(
+            failure,
+            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                limit: 50,
+                consumed: 48,
+                requested: 8,
+            }
+        ));
     }
 }
