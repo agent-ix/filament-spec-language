@@ -98,12 +98,21 @@ pub struct StepCertification {
 }
 
 /// Why certificate checking or owner-funded retention stopped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum StepCertificationError {
     /// Native query construction stopped.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
-    /// The output owner could not fund the one shared stopped cause.
+    /// The output owner could not fund one shared stopped cause.
     OutputAdmission(OutputAdmissionFailure),
+    /// The output owner could not retain the rejected certificate locus.
+    /// Preserve the original rule and locus so the caller can report the
+    /// native rejection even when its shared output carrier cannot be funded.
+    RejectedLocusAdmission {
+        /// The original certificate rejection, including its native locus.
+        rejection: CertificateRejection,
+        /// Why the output owner could not retain the shared locus.
+        failure: OutputAdmissionFailure,
+    },
 }
 
 impl StepCertification {
@@ -142,8 +151,12 @@ impl StepCertification {
                     _ => None,
                 };
                 let CertificateRejection { rule, at } = rejection;
-                let at = SharedCertificateLocus::try_new(at, &mut output_owner)
-                    .map_err(|(_, failure)| StepCertificationError::OutputAdmission(failure))?;
+                let at = SharedCertificateLocus::try_new(at, &mut output_owner).map_err(
+                    |(at, failure)| StepCertificationError::RejectedLocusAdmission {
+                        rejection: CertificateRejection { rule, at },
+                        failure,
+                    },
+                )?;
                 Some((rule, at, record))
             }
             None => None,
@@ -226,6 +239,43 @@ pub fn certify_step_records(
         rows,
         output_owner,
     )
+}
+
+#[cfg(test)]
+mod rejection_admission_tests {
+    use super::*;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn rejected_locus_admission_preserves_the_original_rule_and_native_point() {
+        let point = "/certificate/step/0".to_owned();
+        let original = point.as_ptr();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+
+        let error = StepCertification::of_check(
+            Some(Err(CertificateRejection {
+                rule: CertificateRule::ProofStepInvalid,
+                at: CertificateLocus::CertificatePointer(point),
+            })),
+            1,
+            owner,
+        )
+        .expect_err("the zero-capacity owner cannot retain the rejected locus");
+
+        let StepCertificationError::RejectedLocusAdmission { rejection, .. } = error else {
+            panic!("the retention error preserves the native rejection")
+        };
+        assert_eq!(rejection.rule, CertificateRule::ProofStepInvalid);
+        let CertificateLocus::CertificatePointer(point) = rejection.at else {
+            panic!("the native certificate pointer remains available")
+        };
+        assert_eq!(point.as_ptr(), original);
+    }
 }
 
 /// A refinement's per-step simulation records and its safety half, settled.
