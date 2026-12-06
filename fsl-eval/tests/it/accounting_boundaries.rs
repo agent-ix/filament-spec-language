@@ -206,7 +206,10 @@ fn requested(charge: &AdmittedCharge, kind: LimitKind) -> Option<u64> {
         LimitKind::NormalizedScalars => charge.normalized_scalars,
         LimitKind::UnitEdges => charge.unit_edges,
         LimitKind::ValueOccurrences => charge.value_occurrences,
-        LimitKind::WorkUnits | LimitKind::ResultUnits | LimitKind::LiveOccurrences => None,
+        LimitKind::WorkUnits
+        | LimitKind::ResultUnits
+        | LimitKind::ProjectionBytes
+        | LimitKind::LiveOccurrences => None,
     }
 }
 

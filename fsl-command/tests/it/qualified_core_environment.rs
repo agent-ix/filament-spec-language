@@ -79,10 +79,10 @@ fn lifecycle_outcome() -> JsonValue {
         },
         &SuppliedBackends::default(),
         &ExecuteLimits {
-            accounting: default_accounting(u64::MAX),
             prepare: PrepareLimits::default(),
             session: SessionLimits::default(),
         },
+        &mut filament_exact::Meter::new(default_accounting(u64::MAX)).with_cancel(cancel.clone()),
         &mut run,
         &cancel,
     )

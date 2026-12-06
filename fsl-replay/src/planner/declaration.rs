@@ -121,7 +121,7 @@ pub enum ClauseForm {
 }
 
 /// The facts of the declaration's temporal clause `P` the planner reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClauseFacts {
     /// The clause's claim node.
     pub node: NodeKey,
@@ -140,7 +140,7 @@ pub struct ClauseFacts {
 
 /// A scheduling premise an environment member supplies: the fairness the
 /// implementation executes a model operation under.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SchedulingPremise {
     /// The supplied constraint, over the model operation.
     pub constraint: FairnessConstraint,
@@ -150,7 +150,7 @@ pub struct SchedulingPremise {
 
 /// What an environment member supplies (FSpec FR-490 "Checked-package
 /// node").
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EnvSupplies {
     /// `fair K Q M::T::o`: a scheduling premise.
     Fairness(SchedulingPremise),
@@ -159,7 +159,7 @@ pub enum EnvSupplies {
 }
 
 /// One `environment E by "s" ...` member of the declaration.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EnvironmentMember {
     /// The member's name `E`.
     pub name: String,
@@ -192,7 +192,7 @@ pub enum SlotBacking {
 }
 
 /// One derived premise slot, in derived order.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DerivedSlot {
     /// The slot's closed role.
     pub role: SlotRole,
@@ -224,8 +224,12 @@ pub struct DerivedSlot {
 
 /// Everything the planner reads of one declaration. The front end builds it
 /// from the checked package; the planner reads no source.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlannerDeclaration {
+    /// Complete original effective requests, indexed by their derived slots.
+    pub(crate) original_requests: std::collections::BTreeMap<usize, serde_json::Value>,
+    /// Public request wire projected through each original component graph.
+    pub(crate) public_original_requests: std::collections::BTreeMap<usize, serde_json::Value>,
     /// Which kind of item the declaration is.
     pub(crate) role: ItemRole,
     /// The declaration node.

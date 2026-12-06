@@ -96,6 +96,12 @@ pub enum ProtocolSystemsRefusal {
     Subject(SubjectRefusal),
     /// The capacity binding is refused.
     Capacity(CapacityRefusal),
+    /// The native protocol opener's original typed refusal.
+    Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),
+    /// The authenticated dependency's original package-input construction refusal.
+    Package(fsl_eval::simulation::model::PendingPackageForm),
+    /// The original cumulative native ledger is absent or poisoned.
+    BudgetUnavailable,
     /// The capacity binding leaves these capacity names unbound:
     /// requires-bound.
     UnboundCapacity(Vec<UnboundCapacity>),
@@ -104,6 +110,99 @@ pub enum ProtocolSystemsRefusal {
 impl From<SubjectRefusal> for ProtocolSystemsRefusal {
     fn from(refusal: SubjectRefusal) -> Self {
         Self::Subject(refusal)
+    }
+}
+
+/// Visit the actual abstract declaration owner, retaining its native input locally.
+/// Dependency admission spends the concrete invocation's original ledger and
+/// releases its lock before evaluation or the callback can acquire it again.
+#[implements("FR-630-AC-13")]
+pub fn with_refinement_abstract_world<R>(
+    refinement: &dyn RefinementRead,
+    concrete: &ModelSimulationRequest<'_>,
+    root: &dyn RefinementWorld,
+    cancel: &filament_exact::Cancel,
+    visit: impl FnOnce(&dyn RefinementWorld) -> R,
+) -> Result<R, ProtocolSystemsRefusal> {
+    match refinement.member_view() {
+        super::read::RefinementMemberView::Source(owner) => {
+            let AbstractSide::Protocol {
+                dependency: Some(identity),
+                ..
+            } = owner.abstract_side()
+            else {
+                return Ok(visit(root));
+            };
+            let package = concrete
+                .input
+                .reference_source_owner()
+                .or_else(|| root.source_package())
+                .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+            let dependency = package
+                .dependencies()
+                .get(identity)
+                .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+            Ok(visit(dependency.as_ref()))
+        }
+        super::read::RefinementMemberView::Package(owner) => {
+            let Some(filament_contract_model::RefinementKey::External(key)) = owner.protocol else {
+                return Ok(visit(root));
+            };
+            let root = root
+                .package_model_input()
+                .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+            if root.package().package().name() == key.package.as_ref()
+                && root.package().package().term(&key.node).is_some()
+            {
+                return Ok(visit(root));
+            }
+            let dependency = root
+                .package()
+                .dependency_views()
+                .iter()
+                .find(|candidate| {
+                    candidate.package().name() == key.package.as_ref()
+                        && candidate.package().term(&key.node).is_some()
+                })
+                .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+            let (shared, identity) = concrete
+                .input
+                .reference_budget()
+                .ok_or(ProtocolSystemsRefusal::BudgetUnavailable)?;
+            let input = {
+                let mut budget = shared
+                    .lock()
+                    .map_err(|_| ProtocolSystemsRefusal::BudgetUnavailable)?;
+                fsl_eval::simulation::model::PackageModelInput::of_cancellable(
+                    dependency,
+                    concrete.packages,
+                    concrete.normalization,
+                    cancel,
+                    Some(&mut budget),
+                )
+                .map_err(|refusal| {
+                    ProtocolSystemsRefusal::Package(match refusal {
+                        fsl_eval::simulation::model::PendingPackageForm::World(
+                            fsl_package::BareSelectionFailure::NativeJoin(failure),
+                        ) => fsl_eval::simulation::model::PendingPackageForm::World(
+                            fsl_package::BareSelectionFailure::NativeJoin(
+                                failure.with_budget(&budget),
+                            ),
+                        ),
+                        fsl_eval::simulation::model::PendingPackageForm::Reward(
+                            fsl_package::BareSelectionFailure::NativeJoin(failure),
+                        ) => fsl_eval::simulation::model::PendingPackageForm::Reward(
+                            fsl_package::BareSelectionFailure::NativeJoin(
+                                failure.with_budget(&budget),
+                            ),
+                        ),
+                        original => original,
+                    })
+                })?
+            }
+            .with_reference_budget(std::sync::Arc::clone(shared), identity);
+            Ok(visit(&input))
+        }
     }
 }
 
@@ -262,8 +361,11 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
             admitted.unbound().to_vec(),
         ));
     }
-    let memory =
-        ResolvedMemory::resolve(protocol, &[]).map_err(|_| SubjectRefusal::ProtocolAbstractSide)?;
+    let memory = ResolvedMemory::resolve(protocol, &[]).map_err(|cause| {
+        ProtocolSystemsRefusal::Protocol(fsl_eval::simulation::protocol::ProtocolRefusal::Memory(
+            cause,
+        ))
+    })?;
     let subject = ProtocolSubject {
         model: ModelSubject {
             simulation: systems.abstract_request.clone(),
@@ -293,9 +395,134 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
         model
     };
     let protocol_system = super::protocol_system::AbstractProtocolSystem::new(model, &subject)
-        .map_err(|_| SubjectRefusal::ProtocolAbstractSide)?;
+        .map_err(ProtocolSystemsRefusal::Protocol)?;
     systems.abstract_protocol = Some(protocol_system);
     Ok(systems)
+}
+
+/// Keep the admitted protocol subject alive throughout replay and its output.
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
+pub fn with_protocol_systems_with_initial_limit<R>(
+    refinement: &dyn RefinementRead,
+    concrete: &ModelSimulationRequest<'_>,
+    abstract_package: &dyn RefinementWorld,
+    abstract_initial: AbstractInitial,
+    over: ModelInstance,
+    capacities: &[CapacityBinding],
+    max_states: Option<usize>,
+    visit: impl FnOnce(RefinementSystems<'_>) -> R,
+) -> Result<R, ProtocolSystemsRefusal> {
+    if abstract_package.source_package().is_some() {
+        return open_protocol_systems_with_initial_limit(
+            refinement,
+            concrete,
+            abstract_package,
+            abstract_initial,
+            over,
+            capacities,
+            max_states,
+        )
+        .map(visit);
+    }
+    let mapped = matches!(abstract_initial, AbstractInitial::Mapped);
+    let mut systems = open_systems_inner(
+        refinement,
+        concrete,
+        abstract_package,
+        abstract_initial,
+        true,
+        max_states,
+    )?;
+    let AbstractSide::Protocol { clause, .. } = refinement.abstract_side() else {
+        return Err(SubjectRefusal::ProtocolAbstractSide.into());
+    };
+    let input = &systems.abstract_request.input;
+    let definition = input
+        .protocol_definition(clause)
+        .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+    let admitted = Capacities::admit_definition(&definition, capacities)
+        .map_err(ProtocolSystemsRefusal::Protocol)?;
+    if !admitted.unbound().is_empty() {
+        return Err(ProtocolSystemsRefusal::UnboundCapacity(
+            admitted.unbound().to_vec(),
+        ));
+    }
+    let memory = ResolvedMemory::resolve_definition(&definition, &[]).map_err(|cause| {
+        ProtocolSystemsRefusal::Protocol(fsl_eval::simulation::protocol::ProtocolRefusal::Memory(
+            cause,
+        ))
+    })?;
+    let fsl_eval::simulation::model::ProtocolDefinition::Package(form) = definition else {
+        return Err(SubjectRefusal::ProtocolAbstractSide.into());
+    };
+    if !form.protocol.requirements().is_empty() {
+        return Err(SubjectRefusal::ProtocolAbstractSide.into());
+    }
+    if let super::read::RefinementMemberView::Package(owner) = refinement.member_view() {
+        let selected = match owner.protocol {
+            Some(filament_contract_model::RefinementKey::Local(node)) => node,
+            Some(filament_contract_model::RefinementKey::External(key)) => {
+                if input.admitted_package().map(|package| package.name())
+                    != Some(key.package.as_ref())
+                {
+                    return Err(SubjectRefusal::ProtocolAbstractSide.into());
+                }
+                &key.node
+            }
+            None => return Err(SubjectRefusal::ProtocolAbstractSide.into()),
+        };
+        if form.protocol.clause() != selected {
+            return Err(SubjectRefusal::ProtocolAbstractSide.into());
+        }
+    }
+    let program = fsl_eval::simulation::protocol::PackageProtocolProgram::with_memory(
+        input,
+        *form,
+        memory.clone(),
+    )
+    .map_err(|cause| ProtocolSystemsRefusal::Protocol(cause.into_protocol()))?;
+    let roles = program
+        .roles
+        .iter()
+        .filter(|role| !role.replicated && !role.whole_model)
+        .map(|role| RoleBinding {
+            role: role.name.clone(),
+            model: role.model_package.clone(),
+        })
+        .collect();
+    let subject = ProtocolSubject {
+        model: ModelSubject {
+            simulation: systems.abstract_request.clone(),
+            proof_bounds: Vec::new(),
+        },
+        protocol: clause.clone(),
+        over,
+        roles,
+        capacities: capacities.to_vec(),
+        memory,
+    };
+    let model = ModelSystem::over_model(subject.model.simulation.clone(), &systems.abstract_model)
+        .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?;
+    let model = if mapped {
+        let initial = systems
+            .abstract_system
+            .initial_states()
+            .map_err(SubjectRefusal::Stopped)?
+            .iter()
+            .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
+            .collect::<Result<Vec<_>, ExpansionStop>>()
+            .map_err(SubjectRefusal::Stopped)?;
+        model
+            .with_initial_states(initial)
+            .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?
+    } else {
+        model
+    };
+    systems.abstract_protocol = Some(
+        super::protocol_system::AbstractProtocolSystem::new_package(model, &subject)
+            .map_err(ProtocolSystemsRefusal::Protocol)?,
+    );
+    Ok(visit(systems))
 }
 
 #[implements("FR-940-AC-61")]

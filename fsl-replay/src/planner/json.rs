@@ -3,6 +3,8 @@
 //! `invalid_runtime_input` causes a request or item defect names, and the
 //! member helpers the readers share.
 
+use ix_trace_rs::implements;
+
 use std::cell::RefCell;
 use std::fmt;
 
@@ -109,35 +111,71 @@ pub(crate) enum Parsed {
 
 /// Parse `bytes` as one JSON document, reporting the first duplicate member
 /// in document order. `serde_json::Value` alone drops duplicates.
+#[implements("FR-529-AC-6", "FSpec-FR-492-AC-2")]
 pub(crate) fn parse_strict(bytes: &[u8]) -> Parsed {
+    parse_strict_accounted(bytes, None).unwrap_or(Parsed::Malformed)
+}
+
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+#[implements("FR-529-AC-6", "FSpec-FR-492-AC-2")]
+pub(super) fn parse_strict_accounted(
+    bytes: &[u8],
+    context: Option<&super::accounting::Context>,
+) -> Result<Parsed, super::RequestRefusal> {
+    if let Some(context) = context {
+        context.bytes(bytes, "planner_request_parse")?;
+    }
     let duplicate = RefCell::new(None);
+    let failure = RefCell::new(None);
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     let seed = Seed {
         path: String::new(),
         duplicate: &duplicate,
+        context,
+        failure: &failure,
     };
     let value = match seed.deserialize(&mut deserializer) {
         Ok(value) => value,
-        Err(_) => return Parsed::Malformed,
+        Err(_) => {
+            return match failure.into_inner() {
+                Some(error) => Err(error),
+                None => Ok(Parsed::Malformed),
+            }
+        }
     };
     if deserializer.end().is_err() {
-        return Parsed::Malformed;
+        return Ok(Parsed::Malformed);
     }
-    match duplicate.into_inner() {
+    Ok(match duplicate.into_inner() {
         Some(pointer) => Parsed::Duplicate(pointer),
         None => Parsed::Document(value),
-    }
+    })
 }
 
 struct Seed<'a> {
     path: String,
     duplicate: &'a RefCell<Option<String>>,
+    context: Option<&'a super::accounting::Context>,
+    failure: &'a RefCell<Option<super::RequestRefusal>>,
 }
 
 impl<'de> DeserializeSeed<'de> for Seed<'_> {
     type Value = Value;
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        if let Some(context) = self.context {
+            if let Err(error) = context.charge(
+                1,
+                std::mem::size_of::<Value>() as u128,
+                "planner_json_value",
+            ) {
+                *self.failure.borrow_mut() = Some(error);
+                return Err(serde::de::Error::custom(
+                    "original planner allowance stopped",
+                ));
+            }
+        }
         deserializer.deserialize_any(self)
     }
 }
@@ -183,12 +221,25 @@ impl<'de> Visitor<'de> for Seed<'_> {
         Ok(Value::Null)
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut items = Vec::new();
         loop {
+            if let Some(context) = self.context {
+                // A separator and at most 20 decimal digits for a u64 index.
+                let path_bytes = self.path.len() as u128 + 21;
+                if let Err(error) = context.charge(path_bytes, path_bytes, "planner_json_pointer") {
+                    *self.failure.borrow_mut() = Some(error);
+                    return Err(serde::de::Error::custom(
+                        "original planner allowance stopped",
+                    ));
+                }
+            }
             let seed = Seed {
                 path: format!("{}/{}", self.path, items.len()),
                 duplicate: self.duplicate,
+                context: self.context,
+                failure: self.failure,
             };
             match seq.next_element_seed(seed)? {
                 Some(item) => items.push(item),
@@ -197,13 +248,31 @@ impl<'de> Visitor<'de> for Seed<'_> {
         }
     }
 
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut members = Map::new();
         while let Some(name) = map.next_key::<String>()? {
+            if let Some(context) = self.context {
+                // Escaping can double the member name. Both the visitor's
+                // pointer and its child's retained path must be paid first.
+                let path_bytes = self.path.len() as u128 + 1 + 2 * name.len() as u128;
+                if let Err(error) = context.charge(
+                    1 + path_bytes,
+                    (std::mem::size_of::<String>() + name.len()) as u128 + 2 * path_bytes,
+                    "planner_json_member",
+                ) {
+                    *self.failure.borrow_mut() = Some(error);
+                    return Err(serde::de::Error::custom(
+                        "original planner allowance stopped",
+                    ));
+                }
+            }
             let path = child(&self.path, &name);
             let value = map.next_value_seed(Seed {
                 path: path.clone(),
                 duplicate: self.duplicate,
+                context: self.context,
+                failure: self.failure,
             })?;
             if members.contains_key(&name) {
                 let mut first = self.duplicate.borrow_mut();
@@ -344,6 +413,51 @@ fn write_canonical(value: &Value, out: &mut String) {
 mod deep_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-492-AC-19")]
+    fn accounted_json_pointer_growth_preserves_original_storage_denial() {
+        let name = "x".repeat(1024);
+        let mut value = Value::Null;
+        for _ in 0..6 {
+            value = Value::Object(Map::from_iter([(name.clone(), value)]));
+        }
+        let bytes = serde_json::to_vec(&value).unwrap();
+        const STORAGE: u64 = 8192;
+        assert!(bytes.len() < STORAGE as usize);
+        let original = (
+            std::sync::Arc::new(std::sync::Mutex::new(
+                filament_contract_model::NativeJoinBudget::new(1_000_000, STORAGE),
+            )),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+        let context =
+            super::super::accounting::Context::new(&original, &filament_exact::Cancel::new());
+        let Err(error) = parse_strict_accounted(&bytes, Some(&context)) else {
+            panic!("growing pointers must refuse before allocation");
+        };
+        let super::super::RequestRefusal::Native {
+            denied,
+            configured_bound,
+            locus: Some(locus),
+            attempted_total,
+        } = error
+        else {
+            panic!("original storage denial: {error:?}")
+        };
+        assert_eq!(
+            denied.kind,
+            filament_contract_model::NativeJoinChargeKind::Storage
+        );
+        assert_eq!(configured_bound, STORAGE);
+        assert_eq!(locus.form, "planner_json_member");
+        assert!(
+            denied.amount > 2 * name.len() as u128,
+            "the growing retained paths are paid before allocation"
+        );
+        assert!(attempted_total > u128::from(STORAGE));
+        assert_eq!(original.0.lock().unwrap().first_unpaid(), Some(denied));
+    }
 
     /// FR-356-AC-5: a value nested 100,000 deep is written on a 512 KiB stack.
     #[trace("FR-356-AC-5")]

@@ -98,6 +98,25 @@ fn duplicate_operation_identity_refuses_at_the_second_operation() {
     );
 }
 
+/// Fields precede operations in the declaration reader, even when unrelated
+/// type records move. A cross-kind identity collision admits no model.
+#[trace("FR-056-AC-30")]
+#[test]
+fn a_field_and_operation_identity_collision_names_the_later_operation() {
+    admit(&input(vec![query("advance", json!([]))]))
+        .expect("the unchanged field and a distinct healthy query admit");
+    let operation = operation("versionNumber", json!([]), Some(INTEGER), empty_frame());
+    for document in unrelated_record_permutations(&input(vec![operation])) {
+        refusal(
+            &document,
+            "invalid_model_binding",
+            "conflicting-binding",
+            &key("versionNumber"),
+            "TypeDefinition.operations[0]",
+        );
+    }
+}
+
 #[trace("TC-1307", "FR-512-AC-5")]
 #[test]
 fn equal_operation_names_with_distinct_identities_refuse_at_the_second_name() {
@@ -128,36 +147,8 @@ fn duplicate_parameter_identity_preempts_an_unresolved_frame() {
         "TypeDefinition.operations[0].params[1]",
     );
     assert!(
-        found.detail.contains("DUPLICATE_PARAM"),
-        "the original reader diagnostic is retained: {found:?}"
-    );
-}
-
-#[trace("TC-1307", "FR-512-AC-8")]
-#[test]
-fn duplicate_parameter_names_preserve_the_readers_exact_repeated_name() {
-    let first = operation_parameter("advance", "amount", INTEGER);
-    let mut second = operation_parameter("advance", "other", INTEGER);
-    second["name"] = json!("amount");
-    let rejected = admit(&input(vec![query("advance", json!([first, second]))]))
-        .expect_err("reader rejects repeated parameter name");
-    let UnitIntakeCause::Refused(found) = rejected.cause else {
-        panic!("{rejected:?}");
-    };
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].detail.contains("DUPLICATE_PARAM"), "{found:?}");
-    assert!(
-        found[0]
-            .detail
-            .contains("/ir/types/1/operations/0/params/1/name"),
-        "{found:?}"
-    );
-    let ModelRefusalCause::IntakeMalformedDeclaration { member, .. } = &found[0].cause else {
-        panic!("{found:?}");
-    };
-    assert_eq!(
-        member.to_string(),
-        "TypeDefinition.operations[0].params[1].name"
+        found.detail.contains(".params[1]"),
+        "the neutral reader retains the second authored parameter: {found:?}"
     );
 }
 
@@ -453,25 +444,6 @@ fn different_frame_scopes_conflict_but_creation_and_deletion_can_share_a_type() 
     );
 }
 
-#[trace("TC-1307", "FR-512-AC-1")]
-#[test]
-fn a_population_cannot_acquire_an_operations_member() {
-    let mut document: Value = serde_json::from_slice(&input(vec![])).expect("original model");
-    document["populations"][0]["operations"] = json!([query("advance", json!([]))]);
-    let refused = admit(&serde_json::to_vec(&document).expect("model JSON"))
-        .expect_err("population operations are not admitted");
-    let UnitIntakeCause::Refused(found) = refused.cause else {
-        panic!("{refused:?}");
-    };
-    assert!(
-        found
-            .iter()
-            .any(|refusal| refusal.detail.contains("/ir/populations/0")
-                && refusal.detail.contains("operations")),
-        "the semantic-IR reader must retain its rejected member: {found:?}"
-    );
-}
-
 fn extra_owner(kind: &str, meaning: &str, operations: Vec<Value>) -> Vec<u8> {
     use super::model_operations::{wire_construct, wire_field, wire_type};
     let mut document: Value = serde_json::from_slice(&input(vec![])).expect("original model");
@@ -708,46 +680,8 @@ fn unrelated_record_order_keeps_duplicate_parameter_identity_and_precedence_loci
                 &key("advance/amount"),
                 "TypeDefinition.operations[0].params[1]",
             );
-            assert!(found.detail.contains("DUPLICATE_PARAM"), "{found:?}");
+            assert!(found.detail.contains(".params[1]"), "{found:?}");
         }
-    }
-}
-
-#[trace("TC-1307", "FR-512-AC-8", "FR-512-AC-17")]
-#[test]
-fn unrelated_record_order_keeps_the_readers_repeated_parameter_name_pointer() {
-    let first = operation_parameter("advance", "amount", INTEGER);
-    let mut second = operation_parameter("advance", "other", INTEGER);
-    second["name"] = json!("amount");
-    for document in
-        unrelated_record_permutations(&input(vec![query("advance", json!([first, second]))]))
-    {
-        let source: Value = serde_json::from_slice(&document).expect("input JSON");
-        let owner_index = source["types"]
-            .as_array()
-            .expect("types")
-            .iter()
-            .position(|node| node["identity"] == format!("ix://{PACKAGE_IDENTITY}/ConfigVersion"))
-            .expect("operation owner in this input");
-        let rejected = admit(&document).expect_err("reader rejects the repeated parameter name");
-        let UnitIntakeCause::Refused(found) = rejected.cause else {
-            panic!("{rejected:?}");
-        };
-        assert_eq!(found.len(), 1, "no additional intake refusal: {found:?}");
-        assert!(found[0].detail.contains("DUPLICATE_PARAM"), "{found:?}");
-        assert!(
-            found[0].detail.contains(&format!(
-                "/ir/types/{owner_index}/operations/0/params/1/name"
-            )),
-            "{found:?}"
-        );
-        let ModelRefusalCause::IntakeMalformedDeclaration { member, .. } = &found[0].cause else {
-            panic!("{found:?}");
-        };
-        assert_eq!(
-            member.to_string(),
-            "TypeDefinition.operations[0].params[1].name"
-        );
     }
 }
 

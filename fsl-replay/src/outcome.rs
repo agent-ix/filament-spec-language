@@ -24,8 +24,14 @@
 //! non-proof evaluation outcome such as `execute`.
 
 pub mod accounting;
+use filament_semantic_value::catalog::CatalogCoded;
 mod counterexample;
-pub(crate) use counterexample::{binding_wire, model_clause_wire};
+mod refinement_replay;
+pub(crate) use counterexample::{
+    binding_wire, model_clause_wire, write_protocol_temporal, write_temporal, Derived,
+    ProtocolWireKind,
+};
+pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
 pub mod hint;
 pub use counterexample::{
     assignments_wire, assignments_wire_with_enum_members, graph_evidence_wire,
@@ -4160,6 +4166,7 @@ pub enum OutcomeReadError {
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-331-AC-81")]
 #[implements("FR-621-AC-38")]
+#[implements("FR-630-AC-14")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     read_outcome_document_in_context(bytes, None, None)
 }
@@ -4276,7 +4283,26 @@ fn read_outcome_document_in_context(
                 .map(|(_, stream, legacy)| (stream.as_ref(), *legacy))
         })?;
     }
-
+    if let Some(items) = wire.get("items").and_then(serde_json::Value::as_array) {
+        for (index, item) in items.iter().enumerate() {
+            if let Some(replay) = item
+                .get("replay")
+                .filter(|replay| replay.get("status").is_some())
+            {
+                let replay: RefinementReplayOutput = serde_json::from_value(replay.clone())
+                    .map_err(|source| OutcomeReadError::Member {
+                        path: format!("/items/{index}/replay"),
+                        source,
+                    })?;
+                replay
+                    .validate_shape()
+                    .map_err(|error| OutcomeReadError::Schema {
+                        pointer: format!("/items/{index}/replay"),
+                        message: error.to_string(),
+                    })?;
+            }
+        }
+    }
     let mut document: OutcomeDocumentRead =
         serde_path_to_error::deserialize(wire).map_err(|error| OutcomeReadError::Member {
             path: error.path().to_string(),
@@ -5096,6 +5122,27 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
+            ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
+                crate::ProtocolSystemsRefusal::Package(
+                    fsl_eval::simulation::model::PendingPackageForm::World(
+                        fsl_package::BareSelectionFailure::NativeJoin(failure),
+                    )
+                    | fsl_eval::simulation::model::PendingPackageForm::Reward(
+                        fsl_package::BareSelectionFailure::NativeJoin(failure),
+                    ),
+                ) => failure
+                    .limit()
+                    .and_then(|limit| limit.catalog_fields())
+                    .map(|fields| {
+                        fields
+                            .into_iter()
+                            .map(|(name, value)| {
+                                (name.to_owned(), serde_json::Value::String(value))
+                            })
+                            .collect()
+                    }),
+                _ => None,
+            },
             ReplayRefusal::Admission(
                 AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
             ) if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED => Some(

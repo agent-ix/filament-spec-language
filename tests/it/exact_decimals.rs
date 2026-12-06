@@ -255,7 +255,7 @@ fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
         ]
     );
     let consumed: Vec<_> = LimitKind::ALL.map(|kind| meter.consumed(kind)).to_vec();
-    assert_eq!(consumed, [8, 3, 2, 0, 0, 0, 0, 2, 5, 1]);
+    assert_eq!(consumed, [8, 3, 2, 0, 0, 0, 0, 2, 5, 1, 0]);
 
     let one_less = ScalarLimits {
         work_units: 4,
@@ -930,7 +930,7 @@ fn d22_result_retention_charges_the_target_scale_upscale_analytically() {
             ChargePoint::DecimalResultRetain,
         ]
     );
-    assert_eq!(consumed, [3323, 1001, 1000, 0, 0, 0, 0, 2, 4, 1]);
+    assert_eq!(consumed, [3323, 1001, 1000, 0, 0, 0, 0, 2, 4, 1, 0]);
 
     let denied = |limit_kind, limit, consumed, next: u64| {
         Outcome::Incomplete(Incomplete {
@@ -979,7 +979,11 @@ fn d23_the_largest_target_scale_is_sized_without_materializing_its_power() {
             ChargePoint::DecimalArithmetic,
         ]
     );
-    assert_eq!(consumed[LimitKind::ALL.len() - 2], 3);
+    let work_index = LimitKind::ALL
+        .iter()
+        .position(|kind| *kind == LimitKind::WorkUnits)
+        .expect("work units has a counter");
+    assert_eq!(consumed[work_index], 3);
 }
 
 fn big(value: &BigInt) -> Integer {

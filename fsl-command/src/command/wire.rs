@@ -728,11 +728,10 @@ impl RequestKind for AnalyzeRequest {
     }
 }
 
-/// The members of `native-analyze/1`'s request, in the order of the reader
-/// below (FSpec FR-520 "Document members" and FSL FR-640, FR-660). The one
-/// list `native-generate/1` takes its shared members from (FSpec FR-834: the
-/// analyze members plus `kani`); a test pins it to the reader's own fields.
-pub(super) const ANALYZE_REQUEST_MEMBERS: &[&str] = &[
+/// The shared analyze request members that generate also reads (FR-834).
+/// Analyze's `engine_set` selects only its own registry and is not shared.
+/// A test compares this list with both readers' closed field sets.
+pub(super) const SHARED_ANALYZE_REQUEST_MEMBERS: &[&str] = &[
     "invocation",
     "boundary",
     "diagnostics",
@@ -758,6 +757,9 @@ pub(super) const ANALYZE_REQUEST_MEMBERS: &[&str] = &[
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AnalyzeRequest {
+    /// FR-964: a present selector is validated before stage execution.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub engine_set: Option<serde_json::Value>,
     /// FSpec FR-520: caller-selected identity for function-target replay;
     /// absent when the selected items cannot emit such a replay.
     #[serde(default, deserialize_with = "present_json_value")]

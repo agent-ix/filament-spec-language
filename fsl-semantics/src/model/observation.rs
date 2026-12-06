@@ -5203,6 +5203,7 @@ mod helpers {
                 value_occurrences: 64,
                 work_units,
                 result_units: 64,
+                projection_bytes: 1_000_000,
             }
         }
 

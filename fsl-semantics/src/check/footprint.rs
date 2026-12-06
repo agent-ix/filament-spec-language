@@ -2907,6 +2907,7 @@ mod funded_population_tests {
             value_occurrences: 64,
             work_units: work,
             result_units: 64,
+            projection_bytes: 1_000_000,
         }
     }
 

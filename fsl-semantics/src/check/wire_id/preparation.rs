@@ -178,7 +178,7 @@ pub enum WireGraphPreparationError {
     Wire(#[from] WireIdError),
 }
 
-pub(super) trait GraphProvision: KeyProvision {
+pub(super) trait GraphProvision: KeyWork {
     fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error>;
     fn root(&mut self) -> Result<(), Self::Error>;
     fn position(&mut self, position: usize) -> Result<u64, Self::Error>;
@@ -362,7 +362,7 @@ struct CallerKey<'a, B: ?Sized> {
     budget: &'a mut B,
 }
 
-impl<B: IntegerDecimalBudget + ?Sized> CallerKey<'_, B> {
+impl<B: DiagnosticPreparationBudget + ?Sized> CallerKey<'_, B> {
     #[implements("FR-226-AC-13")]
     fn storage(&mut self, bytes: usize) -> Result<(), WireGraphPreparationError> {
         self.budget
@@ -451,23 +451,11 @@ impl<B: IntegerDecimalBudget + ?Sized> CallerKey<'_, B> {
         &mut self,
         key: &NodeKey,
     ) -> Result<(usize, usize), WireGraphPreparationError> {
-        let mut sink = KeyComparison {
-            provision: self,
-            structure: 0,
-            text: 0,
-            depth: 0,
-        };
-        project_node_key(key, &mut sink)?;
-        let amount = sink
-            .structure
-            .checked_add(sink.text)
-            .and_then(|total| sink.structure.checked_mul(total))
-            .ok_or(WireGraphPreparationError::SizeOverflow)?;
-        Ok((amount, sink.depth))
+        comparison_profile_with(key, self.budget)
     }
 }
 
-impl<B: IntegerDecimalBudget + ?Sized> KeyWork for CallerKey<'_, B> {
+impl<B: DiagnosticPreparationBudget + ?Sized> KeyProvision for CallerKey<'_, B> {
     type Error = WireGraphPreparationError;
     #[implements("FR-226-AC-13")]
     fn work(&mut self) -> Result<(), Self::Error> {
@@ -490,21 +478,12 @@ impl<B: IntegerDecimalBudget + ?Sized> KeyWork for CallerKey<'_, B> {
         Ok(text)
     }
     #[implements("FR-226-AC-13")]
-    fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error> {
-        self.work()?;
-        self.storage(8)?;
-        Ok(Arc::clone(value))
-    }
-    #[implements("FR-226-AC-13")]
     fn cache_room(&mut self, cache: &mut StructuralKeys) -> Result<(), Self::Error> {
         self.work()?;
         self.storage(256)?;
         cache.by_operand.try_reserve(1)?;
         Ok(())
     }
-}
-
-impl<B: DiagnosticPreparationBudget + ?Sized> KeyProvision for CallerKey<'_, B> {
     #[implements("FR-226-AC-13")]
     fn key(
         &mut self,
@@ -547,6 +526,15 @@ impl<B: DiagnosticPreparationBudget + ?Sized> KeyProvision for CallerKey<'_, B> 
     }
 }
 
+impl<B: DiagnosticPreparationBudget + ?Sized> KeyWork for CallerKey<'_, B> {
+    #[implements("FR-226-AC-13")]
+    fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error> {
+        self.work()?;
+        self.storage(8)?;
+        Ok(Arc::clone(value))
+    }
+}
+
 impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B> {
     fn id_reference(&mut self, id: &Arc<CheckedNodeId>) -> Result<Arc<CheckedNodeId>, Self::Error> {
         self.work()?;
@@ -584,17 +572,36 @@ impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B
     }
 }
 
-struct KeyComparison<'a, 'b, B: ?Sized> {
-    provision: &'a mut CallerKey<'b, B>,
+fn comparison_profile_with<B: IntegerDecimalBudget + ?Sized>(
+    key: &NodeKey,
+    budget: &mut B,
+) -> Result<(usize, usize), WireGraphPreparationError> {
+    let mut sink = KeyComparison {
+        budget,
+        structure: 0,
+        text: 0,
+        depth: 0,
+    };
+    project_node_key(key, &mut sink)?;
+    let amount = sink
+        .structure
+        .checked_add(sink.text)
+        .and_then(|total| sink.structure.checked_mul(total))
+        .ok_or(WireGraphPreparationError::SizeOverflow)?;
+    Ok((amount, sink.depth))
+}
+
+struct KeyComparison<'a, B: ?Sized> {
+    budget: &'a mut B,
     structure: usize,
     text: usize,
     depth: usize,
 }
-impl<B: IntegerDecimalBudget + ?Sized> NodeIdentitySink for KeyComparison<'_, '_, B> {
+impl<B: IntegerDecimalBudget + ?Sized> NodeIdentitySink for KeyComparison<'_, B> {
     type Error = WireGraphPreparationError;
     #[implements("FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        self.provision.work()?;
+        self.budget.work(1).map_err(|_| Self::Error::Denied)?;
         self.structure = self
             .structure
             .checked_add(2)
@@ -645,7 +652,11 @@ impl<B: IntegerDecimalBudget + ?Sized> NodeIdentitySink for KeyComparison<'_, '_
                 .checked_add(1)
                 .ok_or(Self::Error::SizeOverflow)?,
         );
-        self.provision.room(stack)?;
+        self.budget.work(1).map_err(|_| Self::Error::Denied)?;
+        self.budget
+            .reserve(std::mem::size_of::<NodePathIter<'a>>())
+            .map_err(|_| Self::Error::Denied)?;
+        stack.try_reserve_exact(1)?;
         stack.push(path);
         Ok(())
     }
@@ -858,6 +869,7 @@ mod tests {
             value_occurrences: 1_000_000,
             work_units,
             result_units: 1_000_000,
+            projection_bytes: 1_000_000,
         }
     }
     fn id(name: &str, tail: Vec<CheckedNodePathSegment>) -> CheckedNodeId {
@@ -1168,7 +1180,53 @@ pub fn try_clone_node_id_with(
     id: &CheckedNodeId,
     budget: &mut (impl IntegerDecimalBudget + ?Sized),
 ) -> Result<CheckedNodeId, WireGraphPreparationError> {
-    CallerKey { budget }.copy_id(id)
+    budget
+        .work(1)
+        .map_err(|_| WireGraphPreparationError::Denied)?;
+    budget
+        .reserve(8)
+        .map_err(|_| WireGraphPreparationError::Denied)?;
+    let package = Arc::clone(&id.package);
+    let mut path = Vec::new();
+    for segment in &id.path {
+        budget
+            .work(1)
+            .map_err(|_| WireGraphPreparationError::Denied)?;
+        budget
+            .reserve(std::mem::size_of::<CheckedNodePathSegment>())
+            .map_err(|_| WireGraphPreparationError::Denied)?;
+        path.try_reserve_exact(1)?;
+        path.push(match segment {
+            CheckedNodePathSegment::Name(text) => {
+                budget
+                    .reserve(8)
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                CheckedNodePathSegment::Name(Arc::clone(text))
+            }
+            CheckedNodePathSegment::Node(node) => {
+                budget
+                    .reserve(8)
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                CheckedNodePathSegment::Node(Arc::clone(node))
+            }
+            CheckedNodePathSegment::Index(index) => CheckedNodePathSegment::Index(*index),
+            CheckedNodePathSegment::Operand(slot) => CheckedNodePathSegment::Operand(*slot),
+            CheckedNodePathSegment::Dependency { package, node } => {
+                budget
+                    .reserve(8)
+                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                CheckedNodePathSegment::Dependency {
+                    package: Arc::clone(package),
+                    node: *node,
+                }
+            }
+        });
+    }
+    Ok(CheckedNodeId {
+        package,
+        path,
+        ordinal: id.ordinal,
+    })
 }
 
 impl WireGraph {
@@ -1219,5 +1277,14 @@ pub fn admit_node_key_comparisons_with(
     entries: usize,
     budget: &mut (impl IntegerDecimalBudget + ?Sized),
 ) -> Result<(), WireGraphPreparationError> {
-    CallerKey { budget }.comparisons(key, entries)
+    if entries == 0 {
+        return Ok(());
+    }
+    let (one, _) = comparison_profile_with(key, budget)?;
+    let amount = one
+        .checked_mul(entries)
+        .ok_or(WireGraphPreparationError::SizeOverflow)?;
+    budget
+        .work(u64::try_from(amount).map_err(|_| WireGraphPreparationError::SizeOverflow)?)
+        .map_err(|_| WireGraphPreparationError::Denied)
 }

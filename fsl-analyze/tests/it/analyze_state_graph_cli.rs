@@ -26,7 +26,7 @@ fn steps(path: &Value) -> usize {
 
 /// FR-628-AC-1: `possible (value = 3)` proves with a three-step witness path
 /// that replays, and `possible (value > 3)` refutes with a replayed trap.
-#[trace("TC-1588", "FR-628-AC-1")]
+#[trace("TC-1588", "FR-628-AC-1", "FR-621-AC-37")]
 #[test]
 fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
     let run = run(
@@ -38,7 +38,7 @@ fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
     assert_eq!(proved["record"]["certification"], "certified");
     assert_eq!(proved["record"]["evidence"]["arm"], "witness");
     assert_eq!(steps(&proved["record"]["evidence"]["paths"][0]["path"]), 3);
-    assert_eq!(proved["record"]["method"], "explicit-state");
+    assert_eq!(proved["accounting"]["method"], "exploration");
     let refuted = run.item(1);
     assert_eq!(label(&refuted), "refuted");
     assert_eq!(refuted["counterexample"]["arm"], "trap");
@@ -48,7 +48,7 @@ fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
 
 /// FSpec FR-391-AC-2: a closed cyclic component with no target refutes
 /// `possible`, including under the request's explicit two-second deadline.
-#[trace("TC-1588", "FR-628-AC-1", "FSpec-FR-391-AC-2")]
+#[trace("TC-1588", "FR-628-AC-1", "FSpec-FR-391-AC-2", "FR-621-AC-37")]
 #[test]
 fn a_possible_claim_refutes_a_closed_cyclic_trap_under_its_deadline() {
     let run = analyze(&resetting_counter_request(
@@ -62,7 +62,7 @@ fn a_possible_claim_refutes_a_closed_cyclic_trap_under_its_deadline() {
     assert_eq!(item["axes"]["settlement"], "closed-scope", "{item}");
     assert_eq!(item["exploration"]["states"], "4", "{item}");
     assert_eq!(item["exploration"]["transitions"], "7", "{item}");
-    assert_eq!(item["record"]["witness_samples"], 64, "{item}");
+    assert_eq!(item["accounting"]["witness_samples"], 64, "{item}");
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
     assert_eq!(run.exit, 10);
 }
@@ -92,7 +92,7 @@ fn an_always_possible_claim_refutes_with_a_path_to_a_trap() {
 
 /// FR-628-AC-3: seeded witness sampling is reproducible, and the item echoes
 /// the sampling members it ran under.
-#[trace("TC-1588", "FR-628-AC-3")]
+#[trace("TC-1588", "FR-628-AC-3", "FR-621-AC-37")]
 #[test]
 fn sampled_witnesses_repeat_under_one_seed() {
     let items = json!([{"claim": "ReachThree", "temporal": {"witness_samples": 3, "seed": 7}}]);
@@ -111,8 +111,8 @@ fn sampled_witnesses_repeat_under_one_seed() {
             .is_some_and(|index| index < 3),
         "{evidence}"
     );
-    assert_eq!(first.item(0)["record"]["seed"], "7");
-    assert_eq!(first.item(0)["record"]["witness_samples"], 3);
+    assert_eq!(first.item(0)["accounting"]["seed"], "7");
+    assert_eq!(first.item(0)["accounting"]["witness_samples"], 3);
     assert_eq!(first.item(0)["request"]["temporal"]["witness_samples"], 3);
 }
 
@@ -311,4 +311,6 @@ fn a_backend_that_decides_no_state_graph_form_is_unsupported() {
         item["accounting"],
         json!({"request_index":0,"settled_by":"disposition"})
     );
+    assert!(item["record"].get("accounting").is_none(), "{item}");
+    assert!(item["record"].get("record").is_none(), "{item}");
 }

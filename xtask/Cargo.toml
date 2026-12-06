@@ -104,3 +104,8 @@ missing_docs = "warn"
 
 [lints.clippy]
 all = "deny"
+
+[[test]]
+name = "qualification_determinism"
+path = "tests/qualification_determinism.rs"
+required-features = ["test-support"]

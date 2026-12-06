@@ -1070,6 +1070,7 @@ mod tests {
             value_occurrences: 1_000_000,
             work_units: 1_000_000,
             result_units: 1_000_000,
+            projection_bytes: 1_000_000,
         };
         for (key, scope) in &source.declarations {
             let owner = fsl_foundation::budget::DiagnosticBudget::new(0, limits, &request);
@@ -1280,6 +1281,7 @@ mod tests {
             value_occurrences: 1_000_000,
             work_units: 1_000_000,
             result_units: 1_000_000,
+            projection_bytes: 1_000_000,
         };
         for (scope, expected) in [(&place.template.scope, true), (&foreign, false)] {
             assert_eq!(

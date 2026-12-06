@@ -585,6 +585,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-620-AC-17", "FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 #[implements("FR-1044-AC-16")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -668,6 +669,35 @@ fn with_package_settlement<R>(
     let composition_selected = named
         .iter()
         .any(|named| matches!(named, Named::Composition { .. }));
+    let mut protocol_refinements = Vec::new();
+    for selected in &named {
+        let Named::Refinement {
+            index, declaration, ..
+        } = selected
+        else {
+            continue;
+        };
+        if !matches!(
+            package.package().term(declaration),
+            Some(filament_contract_model::CheckedTerm::Refinement {
+                protocol: Some(_),
+                ..
+            })
+        ) {
+            continue;
+        }
+        let view = package
+            .refinement_with_fairness(declaration)
+            .map_err(|refusal| {
+                PackageRunError::Pending(PendingPackageFamily {
+                    request_index: Some(*index),
+                    family: PendingFamily::RefinementFact(refusal.fact),
+                    node: Some(declaration.clone()),
+                    note: None,
+                })
+            })?;
+        protocol_refinements.push(view);
+    }
     // The input is built only for an item that runs, so a request whose
     // items all settle by name settles as the source route's does.
     let mut input = runnable
@@ -689,6 +719,15 @@ fn with_package_settlement<R>(
                         limits.normalization,
                     )
                 }
+            } else if !protocol_refinements.is_empty() {
+                PackageModelInput::of_protocol_refinements_cancellable(
+                    package,
+                    &protocol_refinements,
+                    binding.packages,
+                    limits.normalization,
+                    cancel,
+                    &mut budget,
+                )
             } else if composition_selected {
                 PackageModelInput::of_with_native_budget(
                     package,
@@ -1153,6 +1192,34 @@ fn with_package_settlement<R>(
         negotiate,
         &ItemReads {
             admit: &admit,
+            extent: &|item| {
+                let owner = if package.package().name() == item.claim.node().package() {
+                    Some(package)
+                } else {
+                    component_packages.iter().find_map(|component| {
+                        (component.artifact.identity == item.claim.node().package())
+                            .then_some(component.package)
+                    })
+                };
+                let Some(owner) = owner else { return Ok(None) };
+                let role = fsl_package::occurrence_role(item.claim.origin().role().as_str());
+                let row = owner.package().requirement_items().iter().find(|row| {
+                    owner.node_key(&row.claim).as_ref() == Some(item.claim.node())
+                        && Some(&row.occurrence.role) == role.as_ref()
+                        && row.occurrence.ordinal == item.claim.origin().ordinal()
+                        && serde_json::to_value(row.kind).ok().as_ref()
+                            == Some(&json!(item.kind.to_wire()))
+                });
+                row.map(|row| {
+                    let extent = super::package_value::extent(owner, row).ok_or_else(|| {
+                        <serde_json::Error as serde::ser::Error>::custom(
+                            "original requirement extent is unreadable",
+                        )
+                    })?;
+                    super::native_requirement_extent(&extent)
+                })
+                .transpose()
+            },
             owner: &owner,
             family: &family,
             engines: limits.engines,
@@ -1189,6 +1256,10 @@ fn with_package_settlement<R>(
         })
         .collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let required = echoes
+        .iter()
+        .map(|(index, echo)| (*index, echo.required))
+        .collect();
     let claim_names = echoes
         .values()
         .map(|echo| echo.claim_name.clone())
@@ -1401,6 +1472,12 @@ fn with_package_settlement<R>(
         requests,
         claim_names,
         admitted_routes,
+        required,
+        Some((reference_budget, reference_identity)),
+        Some(cancel.clone()),
+        None,
+        Some(package),
+        certification,
         execute,
     )))
 }
@@ -2399,6 +2476,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         );
         let temporal = selection.temporal.clone().unwrap_or_default();
         let mut form = temporal_settings(&temporal);
+        if let Err(member) = subject.bind_abstract_protocol(&mut form) {
+            return Ok(Resolution::Settled(super::invalid_member(
+                index, name, member,
+            )));
+        }
         form.pending_reductions.clone_from(&selection.reductions);
         let own_subject = self.own_subject(index, selection)?;
         let item = ClaimItem {

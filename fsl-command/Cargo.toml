@@ -55,7 +55,7 @@ thiserror = "2.0.20"
 # share the same public syntax and evaluator types.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "46529e7f748d8d6bb3296c51f18eb7b6aa2e3499" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "82b3b86fadc2416247b67ec1e08382de82d032fa" }
 
 fsl-model-intake = { path = "../fsl-model-intake" }
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -65,6 +65,7 @@ libproc = "0.14.11"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
+filament-specification = { workspace = true }
 base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"

@@ -26,8 +26,8 @@ pub(crate) use path::materialize_protocol_path;
 pub(crate) use position::physical_clock_block_count;
 pub(crate) use protocol_system::AbstractProtocolSystem;
 pub(crate) use read::{
-    abstract_internal, abstract_operation_fairness, abstract_side, concrete_operation_fairness,
-    object_mappings, step_mappings, step_simulation_occurrences,
+    abstract_internal_names, abstract_operation_fairness, abstract_side,
+    concrete_operation_fairness, object_mappings, step_mappings, step_simulation_occurrences,
 };
 pub(crate) use step::{
     abstract_step_arguments, check_initial, check_protocol_initial_with_transition_limit,
@@ -40,7 +40,7 @@ pub(crate) use step_view::step_view_over;
 #[cfg(test)]
 pub(crate) use subject::open_protocol_systems;
 pub(crate) use subject::{
-    open_protocol_systems_with_initial_limit, open_systems, open_systems_with_initial_limit,
+    open_systems, open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
     RefinementSystems,
 };
 

@@ -11,7 +11,7 @@ use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit
 use crate::ReplayRefusal;
 
 use super::{
-    open_protocol_systems_with_initial_limit, open_systems_with_initial_limit,
+    open_systems_with_initial_limit, with_protocol_systems_with_initial_limit,
     AbstractProtocolBinding, ProtocolSystemsRefusal, RefinementRead, RefinementSystems,
     RefinementWorld, SubjectRefusal,
 };
@@ -96,32 +96,38 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
         Declared::Package(_, refinement) => refinement,
     };
     let abstract_world: &dyn RefinementWorld = match &declared {
-        Declared::Source(package, _) => match refinement.abstract_side() {
-            AbstractSide::Protocol {
-                dependency: Some(identity),
-                ..
-            } => package
-                .dependencies()
-                .get(identity)
-                .map(std::sync::Arc::as_ref)
-                .ok_or_else(|| {
-                    ReplayRefusal::RefinementSubject(Box::new(ProtocolSystemsRefusal::Subject(
-                        SubjectRefusal::ProtocolAbstractSide,
-                    )))
-                })?,
-            _ => *package,
-        },
+        Declared::Source(package, _) => *package,
         Declared::Package(owner, _) => *owner,
     };
     let concrete = request.subject.concrete.simulation();
+    super::subject::with_refinement_abstract_world(
+        refinement,
+        &concrete,
+        abstract_world,
+        request.cancel,
+        |world| with_world_accounted(request, refinement, &concrete, world, stopped, read),
+    )
+    .map_err(|refusal| ReplayRefusal::RefinementSubject(Box::new(refusal)))?
+}
+
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
+fn with_world_accounted<R: ReplayCompletion>(
+    request: &RefinementReplayRequest<'_, '_>,
+    refinement: &dyn RefinementRead,
+    concrete: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
+    abstract_world: &dyn RefinementWorld,
+    stopped: impl FnOnce(ReachedLimit) -> R,
+    read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
+) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
     let opened = match refinement.abstract_side() {
         AbstractSide::Model => open_systems_with_initial_limit(
             refinement,
-            &concrete,
+            concrete,
             abstract_world,
             request.subject.abstract_initial.clone(),
             request.limits.limits.max_states,
         )
+        .map(|systems| read_opened(request, refinement, systems, read))
         .map_err(ProtocolSystemsRefusal::Subject),
         AbstractSide::Protocol { .. } => {
             let binding = request.abstract_protocol_binding.as_ref().ok_or_else(|| {
@@ -129,22 +135,20 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
                     SubjectRefusal::ProtocolAbstractSide,
                 )))
             })?;
-            open_protocol_systems_with_initial_limit(
+            with_protocol_systems_with_initial_limit(
                 refinement,
-                &concrete,
+                concrete,
                 abstract_world,
                 request.subject.abstract_initial.clone(),
                 binding.over.clone(),
                 &binding.capacities,
                 Some(request.limits.limits.max_states),
+                |systems| read_opened(request, refinement, systems, read),
             )
         }
     };
-    let mut systems = match opened {
-        Ok(systems) => {
-            crate::model_check::replay::poll_cancel(request.cancel)?;
-            systems
-        }
+    match opened {
+        Ok(result) => return result,
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
             return Ok((
                 stopped(ReachedLimit {
@@ -178,7 +182,17 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
             return Err(ReplayRefusal::Admission(*failure));
         }
         Err(refusal) => return Err(ReplayRefusal::RefinementSubject(Box::new(refusal))),
-    };
+    }
+}
+
+#[implements("FR-630-AC-12", "FR-630-AC-13")]
+fn read_opened<R: ReplayCompletion>(
+    request: &RefinementReplayRequest<'_, '_>,
+    refinement: &dyn RefinementRead,
+    mut systems: RefinementSystems<'_>,
+    read: impl FnOnce(&dyn RefinementRead, &RefinementSystems<'_>) -> Result<R, ReplayRefusal>,
+) -> Result<(R, Option<(u64, u64)>), ReplayRefusal> {
+    crate::model_check::replay::poll_cancel(request.cancel)?;
     systems.concrete = systems
         .concrete
         .with_proof_bounds(&request.subject.concrete.proof_bounds);

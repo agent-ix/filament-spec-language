@@ -69,6 +69,7 @@ fn funded_diagnostic_visitation_keeps_canonical_order_and_first_denial() {
         value_occurrences: 4096,
         work_units,
         result_units: 4096,
+        projection_bytes: 1_000_000,
     };
     let visit = |graph: &FslCheckedGraph, work| {
         let request = Cancel::new();

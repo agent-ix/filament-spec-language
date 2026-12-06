@@ -580,6 +580,127 @@ pub struct ReachedLimit {
     pub value: u64,
 }
 
+impl ReachedLimit {
+    /// Read a closed native limit/setting pair through the existing limit owner.
+    /// The value remains the original configured allowance, including zero.
+    #[implements("FR-630-AC-14")]
+    pub fn from_wire(name: &str, setting: &str, value: u64) -> Option<Self> {
+        use filament_exact::LimitKind;
+        [
+            ModelCheckLimit::MaxStates,
+            ModelCheckLimit::MaxTransitions,
+            ModelCheckLimit::MaxAutomatonStates,
+            ModelCheckLimit::SpillMemoryBytes,
+            ModelCheckLimit::ExactProbMaxStates,
+            ModelCheckLimit::ExactProbMaxTransitions,
+            ModelCheckLimit::ExactProbMaxAutomatonStates,
+            ModelCheckLimit::ExactProbMaxIterations,
+            ModelCheckLimit::ExactProbMaxPrecisionBits,
+            ModelCheckLimit::ExactProbMaxRationalBits,
+            ModelCheckLimit::ExactProbMaxPolicyIterations,
+            ModelCheckLimit::ExactProbMaxWitnessPaths,
+            ModelCheckLimit::ExactProbMaxClocks,
+            ModelCheckLimit::ExactProbMaxClockScale,
+            ModelCheckLimit::ExactProbMaxClockCap,
+            ModelCheckLimit::MaxCandidates,
+            ModelCheckLimit::SolverSteps,
+            ModelCheckLimit::SmtMaxSolverSteps,
+            ModelCheckLimit::SmtMaxSolverTime,
+            ModelCheckLimit::SmtEncodingMaxConstants,
+            ModelCheckLimit::SmtEncodingMaxApplications,
+            ModelCheckLimit::SmtEncodingMaxMonitorAtoms,
+            ModelCheckLimit::SmtEncodingMaxMonitorStates,
+            ModelCheckLimit::SmtEncodingMaxCandidates,
+            ModelCheckLimit::SmtEncodingMaxScriptBytes,
+            ModelCheckLimit::WitnessSamples,
+            ModelCheckLimit::MaxWalkSteps,
+            ModelCheckLimit::MaxWitnessSet,
+            ModelCheckLimit::MaxRelationTuples,
+            ModelCheckLimit::ProtocolMaxMessages,
+            ModelCheckLimit::CompensationMaxDefinitions,
+            ModelCheckLimit::CompensationMaxRegistrations,
+            ModelCheckLimit::CompensationMaxOrderNodes,
+            ModelCheckLimit::CompensationMaxOrderEdges,
+            ModelCheckLimit::CompensationMaxAttempts,
+            ModelCheckLimit::CompensationMaxIdentityBytes,
+            ModelCheckLimit::MaxWindowValues,
+            ModelCheckLimit::ZoneMaxSymbolicStates,
+            ModelCheckLimit::ZoneMaxSymbolicTransitions,
+            ModelCheckLimit::ZoneMaxAutomatonStates,
+            ModelCheckLimit::ZoneMaxZoneBytes,
+            ModelCheckLimit::ZoneMaxCheckWork,
+            ModelCheckLimit::AnalysisRetainedBytes,
+            ModelCheckLimit::TaskProductWork,
+            ModelCheckLimit::MaxClocks,
+            ModelCheckLimit::IdentityInputBytes,
+            ModelCheckLimit::CertificateMaxEdges,
+            ModelCheckLimit::CertificateMaxBytes,
+            ModelCheckLimit::CertificateMaxWorkingBytes,
+            ModelCheckLimit::CertificateMaxRank,
+            ModelCheckLimit::ValueCheckMaxCases,
+            ModelCheckLimit::ContractCheckMaxCases,
+            ModelCheckLimit::ScheduleMaxDemandPoints,
+            ModelCheckLimit::I2InputBytes,
+            ModelCheckLimit::I2Nodes,
+            ModelCheckLimit::I2Edges,
+            ModelCheckLimit::I2Occurrences,
+            ModelCheckLimit::I2Diagnostics,
+            ModelCheckLimit::I2WorkUnits,
+            ModelCheckLimit::Statistical(
+                crate::limits::statistical_limits::StatisticalLimit::MaxSamples,
+            ),
+            ModelCheckLimit::Statistical(
+                crate::limits::statistical_limits::StatisticalLimit::MaxDraws,
+            ),
+            ModelCheckLimit::Statistical(
+                crate::limits::statistical_limits::StatisticalLimit::MaxCycleSteps,
+            ),
+            ModelCheckLimit::Statistical(
+                crate::limits::statistical_limits::StatisticalLimit::MaxSampleSteps { value },
+            ),
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::IntegerBits,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::DecimalDigits,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::ScaleExpansion,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::TextInputBytes,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::TextScalars,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::NormalizedScalars,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::UnitEdges,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::ValueOccurrences,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::WorkUnits,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::ResultUnits,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::ProjectionBytes,
+            },
+            ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::LiveOccurrences,
+            },
+        ]
+        .into_iter()
+        .find(|limit| limit.as_str() == name && limit.setting() == setting)
+        .map(|limit| Self { limit, value })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ExactProbLimits, ModelCheckLimit};
@@ -743,9 +864,7 @@ mod tests {
                 }
                 LimitKind::WorkUnits => ("work_units", "accounting.work_units"),
                 LimitKind::ResultUnits => ("result_units", "accounting.result_units"),
-                LimitKind::ProjectionBytes => {
-                    ("projection_bytes", "accounting.projection_bytes")
-                }
+                LimitKind::ProjectionBytes => ("projection_bytes", "accounting.projection_bytes"),
                 LimitKind::LiveOccurrences => ("live_occurrences", "evaluation.live_occurrences"),
             },
             ModelCheckLimit::MaxCandidates => ("max_candidates", "expansion.max_candidates"),
@@ -790,6 +909,30 @@ mod tests {
             ModelCheckLimit::ProtocolMaxMessages => {
                 ("max_messages", "temporal.limits.max_messages")
             }
+            ModelCheckLimit::CompensationMaxDefinitions => (
+                "max_compensation_definitions",
+                "conformance.max_compensation_definitions",
+            ),
+            ModelCheckLimit::CompensationMaxRegistrations => (
+                "max_compensation_registrations",
+                "conformance.max_compensation_registrations",
+            ),
+            ModelCheckLimit::CompensationMaxOrderNodes => (
+                "max_compensation_order_nodes",
+                "conformance.max_compensation_order_nodes",
+            ),
+            ModelCheckLimit::CompensationMaxOrderEdges => (
+                "max_compensation_order_edges",
+                "conformance.max_compensation_order_edges",
+            ),
+            ModelCheckLimit::CompensationMaxAttempts => (
+                "max_compensation_attempts",
+                "conformance.max_compensation_attempts",
+            ),
+            ModelCheckLimit::CompensationMaxIdentityBytes => (
+                "max_compensation_identity_bytes",
+                "conformance.max_compensation_identity_bytes",
+            ),
             ModelCheckLimit::MaxWindowValues => ("max_window_values", "monitor.max_window_values"),
             ModelCheckLimit::Statistical(budget) => match budget {
                 StatisticalLimit::MaxSamples => ("max_samples", "statistical.max_samples"),
@@ -838,6 +981,12 @@ mod tests {
     /// Every limit, one instance per variant, meter and statistical budget.
     fn every_limit() -> Vec<ModelCheckLimit> {
         let mut all = vec![
+            ModelCheckLimit::CompensationMaxDefinitions,
+            ModelCheckLimit::CompensationMaxRegistrations,
+            ModelCheckLimit::CompensationMaxOrderNodes,
+            ModelCheckLimit::CompensationMaxOrderEdges,
+            ModelCheckLimit::CompensationMaxAttempts,
+            ModelCheckLimit::CompensationMaxIdentityBytes,
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
             ModelCheckLimit::MaxAutomatonStates,
@@ -918,6 +1067,10 @@ mod tests {
         for limit in every_limit() {
             let (name, setting) = row(limit);
             assert_eq!((limit.as_str(), limit.setting()), (name, setting));
+            assert_eq!(
+                super::ReachedLimit::from_wire(name, setting, 1),
+                Some(super::ReachedLimit { limit, value: 1 })
+            );
             assert!(
                 name.starts_with(|c: char| c.is_ascii_lowercase())
                     && name

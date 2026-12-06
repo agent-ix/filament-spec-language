@@ -1187,10 +1187,10 @@ fn package_decimal_capture_empty_run_preserves_source_result() {
     assert_eq!(label(&item), "proved", "{item}");
 }
 
-/// An enclosing optional Decimal keeps its original unsupported type projection.
+/// An enclosing optional Decimal preserves the source result through package projection.
 #[trace("TC-2958", "FR-940-AC-6")]
 #[test]
-fn package_decimal_capture_nested_type_preserves_projection_refusal() {
+fn package_decimal_capture_nested_type_preserves_source_result() {
     let ws = Workspace::new("package-decimal-capture-nested-type");
     let path = channel_capture_request(
         &ws,
@@ -1198,30 +1198,8 @@ fn package_decimal_capture_nested_type_preserves_projection_refusal() {
         "closing",
         "capture nested: Option<Decimal[0, 0; 0, 0; exact]> = absent;",
     );
-    let source = analyze(&path);
-    assert!(
-        source.item(0).get("record").is_some(),
-        "{}",
-        source.document()
-    );
-    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
-    let (package_path, _) = package_request(&ws, &path);
-    std::fs::remove_file(ws.path("program.fsl")).expect("remove source before type refusal");
-    let package = analyze(&package_path);
-    let item = package.item(0);
-    assert_eq!(package.exit, 21, "{}", package.document());
-    let diagnostic = &item["record"]["diagnostic"];
-    assert_eq!(diagnostic["code"], "unknown_required_feature", "{item}");
-    assert_eq!(diagnostic["cause"], "unsupported-feature", "{item}");
-    assert_eq!(diagnostic["detail"]["fact"], "parameter-type", "{item}");
-    assert_eq!(
-        diagnostic["detail"]["reason"], "missing-type-representation",
-        "{item}"
-    );
-    assert!(!diagnostic["detail"]["node"].is_null(), "{item}");
-    assert!(!diagnostic["detail"]["locus"].is_null(), "{item}");
-    assert!(item.get("exploration").is_none(), "{item}");
-    assert!(item.get("counterexample").is_none(), "{item}");
+    let item = repeat_parity(&ws, &path);
+    assert_eq!(label(&item), "proved", "{item}");
 }
 
 /// A bounded repeat executes its body at most max times and then its authored exhaustion.

@@ -55,6 +55,7 @@ fn write_corpus(corpus: &Path, value: &Value) {
 #[derive(Default)]
 struct Host {
     analysis_calls: std::cell::Cell<usize>,
+    reference_hybrid: bool,
 }
 
 struct Refuse;
@@ -69,6 +70,17 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         Option<fsl_analyze::analyze::Diagnostic>,
     ) {
         use fsl_semantics::check::Capability;
+        if let fsl_route::CandidateOutcome::Candidates(set) = candidates {
+            if set.candidates().is_empty() {
+                return (
+                    fsl_route::routing::Disposition::Unsupported,
+                    Some(fsl_analyze::analyze::Diagnostic {
+                        code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                        payload: fsl_analyze::analyze::Payload::Kind(item.kind),
+                    }),
+                );
+            }
+        }
         if matches!(
             item.kind,
             Capability::LocalProjection | Capability::Realizability
@@ -99,7 +111,8 @@ impl xtask::qualify::NativeAnalysis for Host {
         _subject: &xtask::qualification::Subject,
         _expected: &xtask::qualification::Expected,
     ) -> Option<bool> {
-        Some(false)
+        // Driver owns policy preflight; this host only exercises public commands.
+        None
     }
 
     fn analyze(
@@ -110,12 +123,18 @@ impl xtask::qualify::NativeAnalysis for Host {
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
         self.analysis_calls.set(self.analysis_calls.get() + 1);
+        let engines = if self.reference_hybrid {
+            vec![fsl_analyze::analyze::Engine::hybrid_reference()
+                .expect("Driver default hybrid registration")]
+        } else {
+            Vec::new()
+        };
         fsl_command::command::analyze_with_providers_and_limits(
             path,
             limits,
             caller,
             &Refuse,
-            Vec::new(),
+            engines,
             &fsl_analyze::provider::ProviderOptions::default(),
             cancel,
         )
@@ -134,6 +153,44 @@ impl xtask::qualify::NativeAnalysis for Host {
 
 fn qualify(fspec: &Path, corpus: &Path, capabilities: &[&str]) -> Value {
     qualify_with_host(fspec, corpus, capabilities, &Host::default())
+}
+
+#[test]
+#[ignore = "needs the FSpec fixtures directory named by FSPEC_CORPUS_DIR"]
+#[trace(
+    "FR-964-AC-5",
+    "FR-964-AC-6",
+    "FR-1064-AC-10",
+    "FSpec-FR-322-AC-667",
+    "FSpec-FR-520-AC-21",
+    "FSpec-FR-336-AC-1"
+)]
+fn the_checkout_induction_and_empty_registry_vectors_use_public_requests() {
+    let corpus = std::env::var_os("FSPEC_CORPUS_DIR").expect("explicit FSpec fixtures checkout");
+    let fspec = xtask::published_fspec::directory("proposals/");
+    let host = Host {
+        reference_hybrid: true,
+        ..Host::default()
+    };
+    let report = qualify_with_host(
+        fspec.path(),
+        Path::new(&corpus),
+        &["V1-EXPR-028", "V1-TEMP-026"],
+        &host,
+    );
+    assert_eq!(
+        host.analysis_calls.get(),
+        2,
+        "both authored vectors execute"
+    );
+    for capability in ["V1-EXPR-028", "V1-TEMP-026"] {
+        assert_eq!(
+            capability_outcome(&report, capability),
+            "passed",
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap()
+        );
+    }
 }
 
 fn qualify_with_host(fspec: &Path, corpus: &Path, capabilities: &[&str], host: &Host) -> Value {
@@ -514,7 +571,11 @@ fn missing_export_member_and_missing_prove_request_are_corpus_decode_failures() 
         json!([{"kind": "model", "path": "inputs/plan-counter.semantic-ir.json"}]);
     write_corpus(corpus.path(), &value);
     let report = qualify(fspec.path(), corpus.path(), &["V1-TOOL-002"]);
-    let vector = vector_report(&report, "V1-TOOL-002", "V1-TOOL-002-refusal-prove-wrong-wire");
+    let vector = vector_report(
+        &report,
+        "V1-TOOL-002",
+        "V1-TOOL-002-refusal-prove-wrong-wire",
+    );
     assert_eq!(vector["outcome"], "tool-failure", "{vector}");
     assert_eq!(vector["actual"]["cause"], "corpus-decode", "{vector}");
 }
@@ -559,6 +620,91 @@ fn protocol_and_cst_vectors_execute_against_independent_oracles() {
                 "{id}: {report}"
             );
         }
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-43", "FSpec-FR-322-AC-667")]
+fn induction_expression_vectors_execute_through_the_pinned_compile_route() {
+    let (fspec, corpus) = published_corpus();
+    let report = qualify(fspec.path(), corpus.path(), &["V1-EXPR-028"]);
+    assert_eq!(
+        capability_outcome(&report, "V1-EXPR-028"),
+        "passed",
+        "{report}"
+    );
+    for id in ["V1-EXPR-028-positive", "V1-EXPR-028-refusal"] {
+        assert_eq!(
+            vector_outcome(&report, "V1-EXPR-028", id),
+            "passed",
+            "{id}: {report}"
+        );
+    }
+}
+
+#[test]
+#[trace(
+    "FR-350-AC-43",
+    "FR-350-AC-73",
+    "FSpec-FR-336-AC-1",
+    "FSpec-FR-336-AC-4"
+)]
+fn linked_assembly_tool_vectors_execute_through_the_public_adapter() {
+    let (fspec, corpus) = published_corpus();
+    let mut value = read_corpus(corpus.path());
+    value["vectors"] = Value::Array(
+        value["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|vector| {
+                vector["id"] == "V1-PROT-003-linked-assembly-positive"
+                    || vector["id"] == "V1-PROT-003-linked-assembly-refusal"
+            })
+            .cloned()
+            .collect(),
+    );
+    value["results"] = Value::Array(
+        value["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|result| {
+                result["vector_id"] == "V1-PROT-003-linked-assembly-positive"
+                    || result["vector_id"] == "V1-PROT-003-linked-assembly-refusal"
+            })
+            .cloned()
+            .collect(),
+    );
+    write_corpus(corpus.path(), &value);
+    let report = qualify(fspec.path(), corpus.path(), &["V1-PROT-003"]);
+    assert_eq!(
+        capability_outcome(&report, "V1-PROT-003"),
+        "passed",
+        "{report}"
+    );
+    for id in [
+        "V1-PROT-003-linked-assembly-positive",
+        "V1-PROT-003-linked-assembly-refusal",
+    ] {
+        assert_eq!(
+            vector_outcome(&report, "V1-PROT-003", id),
+            "passed",
+            "{id}: {report}"
+        );
+    }
+    let row = report["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["capability_id"] == "V1-PROT-003")
+        .unwrap();
+    for class in ["positive", "refusal"] {
+        assert_eq!(row["vector_counts"][class]["executed"], 1, "{class}");
+        assert_eq!(
+            row["vector_counts"][class]["outcomes"]["passed"], 1,
+            "{class}"
+        );
     }
 }
 

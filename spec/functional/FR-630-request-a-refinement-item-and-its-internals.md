@@ -174,6 +174,10 @@ compiles, and only this item finds it.
 
 | FR-630-AC-11 | For the `native-analyze/1` source request `tests/corpus/refinement/refinement-identity.analyze.json`, with its `program` file `tests/corpus/refinement/refinement-identity.native`, selected model `fsl-conformance/cases/counter-step-package.json`, abstract document `fsl-conformance/cases/counter-step-v0.json` and initial state and universe `test`/`v0`, the source route's first item has `claim_name` `CounterIdentity` and settles `proved`, `certified`, using backend `en-1`, and exits 0. | Test (TC-1590) |
 
+| FR-630-AC-12 | A refinement abstract_subject.protocol binds the declaration's actual abstract owner, protocol, instance, static roles and capacities; the admitted selection and binding survive source/package item echoes, canonical identity, checking, replay and output opening. Changing an owner, snapshot, protocol or capacity changes request meaning or refuses; model-only absence preserves existing behavior. | Test |
+| FR-630-AC-13 | An admitted-package protocol refinement retains its checked protocol/internal/class and step correspondence rows and authenticates an external abstract owner through its actual dependency input. Checking and replay execute the retained package protocol without a source-package substitute. Missing owner or unsupported role overrides refuse explicitly. | Test |
+| FR-630-AC-14 | Native refinement retains the actual RefinementTraceSettlement through its result writer and strict reader. Reproduced maps to reproduced-with-evaluated-witness, Inconclusive retains its disagreement cause and Stopped its reached limit; absence is null. A protocol refinement retains its refinement replay target, and contradictory failure kind/position becomes actual replay-parity rather than a synthesized success. | Test |
+
 ## Dependencies
 
 - FR-135 to FR-149 own refinement checking; FR-027 owns the

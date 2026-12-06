@@ -501,12 +501,16 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     );
 }
 
-/// QSL-4214: the package route has no source-to-package target map, so a
-/// clause's authored protocol-node target is refused with the typed
-/// `UnknownProtocolTarget` naming the protocol, rather than resolved against
-/// a package control by guess. Pin until the mapping lands.
+/// Authored root fairness has the same member and ordering through source
+/// and package routes; genuinely absent control targets still refuse.
 #[test]
-fn package_route_refuses_authored_protocol_targets_with_a_typed_error() {
+#[trace(
+    "FR-212-AC-3",
+    "FR-940-AC-74",
+    "FSpec-FR-430-AC-4",
+    "FSpec-FR-430-AC-6"
+)]
+fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     use filament_checked::model::protocol::CheckedProtocolTarget;
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_eval::simulation::protocol::ProtocolFairnessError;
@@ -561,16 +565,54 @@ fn package_route_refuses_authored_protocol_targets_with_a_typed_error() {
     let package =
         ProtocolSystem::new_package(model, &native, Sc).expect("package protocol subject");
 
-    package
+    let scheduler = package
         .fairness_set_with_targets(&[], &[])
         .expect("the package route builds the scheduler set without authored targets");
-    for target in [
+    let source = system(&fixture);
+    assert_eq!(
+        scheduler,
+        source.fairness_set_with_targets(&[], &[]).unwrap()
+    );
+    let root = filament_checked::construct::checked_protocol_fairness(
+        "Refunds".to_owned(),
         CheckedProtocolTarget::Root,
-        CheckedProtocolTarget::AttemptNode {
-            node: filament_checked::construct::protocol_node_id(0),
-        },
+        filament_semantic_value::fairness::FairnessKind::Weak,
+        filament_semantic_value::fairness::FairnessGranularity::Whole,
+    );
+    let actual = package
+        .fairness_set_with_targets(&[], &[root.clone()])
+        .unwrap();
+    let expected = source.fairness_set_with_targets(&[], &[root]).unwrap();
+    assert_eq!(
+        actual, expected,
+        "complete source/package fairness membership and order"
+    );
+    let authored = fsl_eval::simulation::protocol::ProtocolFairness::new(
+        filament_semantic_value::fairness::FairnessKind::Weak,
+        fsl_eval::simulation::protocol::ProtocolTarget::Root,
+        filament_semantic_value::fairness::FairnessGranularity::Whole,
+        fsl_eval::simulation::protocol::FairnessOrigin::Authored,
+    );
+    assert!(actual.contains(&authored));
+    assert_eq!(actual.len(), scheduler.len() + 1);
+    assert!(scheduler.iter().all(|member| actual.contains(member)));
+    let absent = filament_checked::construct::protocol_node_id(usize::MAX);
+    assert!(
+        fixture
+            .package
+            .graph()
+            .protocol("Refunds")
+            .unwrap()
+            .controls
+            .controls
+            .iter()
+            .all(|control| control.node.0 != absent.index()),
+        "the negative target is genuinely absent"
+    );
+    for target in [
+        CheckedProtocolTarget::AttemptNode { node: absent },
         CheckedProtocolTarget::Branch {
-            parallel: filament_checked::construct::protocol_node_id(0),
+            parallel: absent,
             branch: "left".to_owned(),
         },
     ] {
@@ -582,7 +624,7 @@ fn package_route_refuses_authored_protocol_targets_with_a_typed_error() {
         );
         let refusal = package
             .fairness_set_with_targets(&[], &[authored])
-            .expect_err("the package route has no source-to-package target map");
+            .expect_err("the package route refuses the genuinely absent control target");
         assert!(
             matches!(
                 &refusal,

@@ -17,6 +17,80 @@ use serde::Serialize;
 
 use super::RoutedItems;
 
+#[cfg(all(test, feature = "test-support"))]
+mod composition_authoring_tests;
+
+impl super::AnalyzeExecution<'_> {
+    /// Read and settle one original effective composition with its retained owners.
+    ///
+    /// # Errors
+    /// Returns original typed declaration, request and planner refusals. No caller
+    /// premise supplies binding authority or replenishes native work allowances.
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    pub fn settle_composition(
+        &self,
+        request_index: u64,
+        bytes: &[u8],
+        limits: &fsl_replay::planner::ReadLimits,
+        budget: fsl_replay::planner::Budget,
+    ) -> Result<fsl_replay::planner::PlannerResult, Box<crate::command::RunError>> {
+        let dependencies = self.composition_dependency_graphs(request_index)?;
+        let fail = |refusal| {
+            Box::new(crate::command::RunError {
+                cause: crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
+                sources: self.sources.clone(),
+            })
+        };
+        match &self.inputs.package {
+            Package::Source(package) => self
+                .admitted
+                .settle_composition_bound(
+                    request_index,
+                    package,
+                    &dependencies,
+                    bytes,
+                    limits,
+                    budget,
+                )
+                .map_err(fail),
+            Package::Admitted(_, _, _, package) => self
+                .admitted
+                .settle_composition_bound_admitted(
+                    request_index,
+                    package,
+                    &dependencies,
+                    bytes,
+                    limits,
+                    budget,
+                )
+                .map_err(fail),
+        }
+    }
+
+    #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn composition_dependency_graphs(
+        &self,
+        request_index: u64,
+    ) -> Result<fsl_replay::planner::DependencyGraphs, Box<crate::command::RunError>> {
+        let result = match &self.inputs.package {
+            Package::Source(package) => self
+                .admitted
+                .source_composition_dependency_graphs(request_index, package),
+            Package::Admitted(_, bytes, artifacts, package) => self
+                .admitted
+                .admitted_composition_dependency_graphs(request_index, package, bytes, artifacts),
+        };
+        result.map_err(|refusal| {
+            Box::new(crate::command::RunError {
+                cause: crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
+                sources: self.sources.clone(),
+            })
+        })
+    }
+}
+
 /// Why an admitted operation could not supply bounded canonical meaning.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeMeaningError {
@@ -46,6 +120,7 @@ pub(super) struct AnalyzeInputs<'a> {
     pub(super) documents: &'a DocumentProvision,
     pub(super) limits: AnalyzeLimits,
     pub(super) certification: Option<CertificationPolicy>,
+    pub(super) effective_certification: CertificationPolicy,
     pub(super) selections: &'a [ItemSelection],
     pub(super) subject: &'a SubjectSelection,
     pub(super) invocation: Option<&'a filament_semantic_value::value_path::InvocationDocumentRef>,
@@ -65,6 +140,10 @@ impl<'a> AnalyzeInputs<'a> {
             documents: &routed.documents,
             limits: routed.limits,
             certification: routed.certification,
+            effective_certification: super::certification_for_profile(
+                routed.certification,
+                package.graph().assurance_profile_selected(),
+            ),
             selections: routed.items.as_deref().unwrap_or_default(),
             subject: &routed.subject,
             invocation: routed.invocation.as_ref(),
@@ -74,11 +153,11 @@ impl<'a> AnalyzeInputs<'a> {
     }
 
     #[implements("FR-621-AC-34")]
-    pub(super) fn required(&self, index: u64) -> bool {
+    #[implements("FR-620-AC-19")]
+    pub(super) fn required(&self, selected: &AnalyzeSelection<'_>, index: u64) -> bool {
         usize::try_from(index)
             .ok()
-            .and_then(|index| self.selections.get(index))
-            .and_then(|selection| selection.required)
+            .and_then(|index| selected.required(fsl_foundation::RequestIndex::new(index)))
             .unwrap_or(true)
     }
 
@@ -172,7 +251,6 @@ impl<'a> AnalyzeInputs<'a> {
             .selections
             .iter()
             .any(|selection| selection.simulation.is_some())
-            || (!self.selections.is_empty() && selected.requests().len() != self.selections.len())
         {
             return Err(AnalyzeMeaningError::Unavailable);
         }
@@ -251,8 +329,7 @@ impl<'a> AnalyzeInputs<'a> {
                 request["request_index"]
                     .as_u64()
                     .and_then(|index| usize::try_from(index).ok())
-                    .and_then(|index| self.selections.get(index))
-                    .and_then(|selection| selection.required)
+                    .and_then(|index| selected.required(fsl_foundation::RequestIndex::new(index)))
                     .unwrap_or(true)
             })
             .collect();
@@ -315,7 +392,8 @@ impl<'a> AnalyzeInputs<'a> {
             requests: selected.requests(),
             settings,
             required,
-            require_certified: self.certification == Some(CertificationPolicy::RequireCertified),
+            require_certified: self.effective_certification
+                == CertificationPolicy::RequireCertified,
             fingerprint,
             spill: self
                 .limits

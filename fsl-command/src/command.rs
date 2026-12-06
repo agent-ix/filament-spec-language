@@ -1300,6 +1300,9 @@ pub enum RunCause {
     /// trace materialization charge.
     #[error("plan output admission failed: {0:?}")]
     PlanOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// The operation-owned contextual composition preserved its typed refusal.
+    #[error(transparent)]
+    AnalyzeComposition(Box<fsl_analyze::analyze::document::CompositionSettlementRefusal>),
     /// FSL FR-621 "Node ids in an item": the request's package, or a dependency
     /// an item is analyzed over, has no admitted emission, so the document's
     /// node ids cannot be held. The run stops with the limit or the reader's
@@ -1525,6 +1528,18 @@ impl RunCause {
             Self::AnalyzeRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
+            Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
+                    ..
+                } => Code::StageLimitExceeded,
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
+                    Code::from_code(refusal.code()).unwrap_or(Code::RuntimeInvariant)
+                }
+                fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetPoisoned => {
+                    Code::RuntimeInvariant
+                }
+                _ => Code::InvalidRuntimeInput,
+            },
             Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
             Self::AnalyzeAmbiguousTimedPrecondition { .. }
@@ -1671,6 +1686,7 @@ impl RunError {
         "FR-255-AC-51"
     )]
     #[implements("FR-1037-AC-3", "FR-1037-AC-4")]
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -1940,6 +1956,47 @@ impl RunError {
                         "path".to_owned(),
                         serde_json::Value::String(member.clone()),
                     )]))),
+                ])
+            }
+            RunCause::AnalyzeComposition(refusal) => {
+                let cause = match refusal.as_ref() {
+                    fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
+                        limit,
+                        ..
+                    } => Some(limit.kind().catalog_cause()),
+                    fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(
+                        refusal,
+                    ) => Some(refusal.cause()),
+                    _ => None,
+                };
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        cause,
+                        self.cause.code().as_str(),
+                        None,
+                        self.outcome_message(),
+                    )
+                    .with_details(
+                        refusal
+                            .native_limit()
+                            .map(|limit| package_read_limit_details(limit, None))
+                            .or_else(|| {
+                                refusal.cancelled().map(|source| {
+                                    serde_json::Map::from_iter([(
+                                        "source".to_owned(),
+                                        serde_json::Value::String(
+                                            match source {
+                                                filament_exact::CancelCause::Requested => {
+                                                    "requested"
+                                                }
+                                                filament_exact::CancelCause::Deadline => "deadline",
+                                            }
+                                            .to_owned(),
+                                        ),
+                                    )])
+                                })
+                            }),
+                    ),
                 ])
             }
             RunCause::Io { .. }
@@ -6981,7 +7038,7 @@ mod tests {
             r#"{"function":"f","arguments":[],"accounting":{"integer_bits":1,
             "decimal_digits":2,"scale_expansion":3,"text_input_bytes":4,
             "text_scalars":5,"normalized_scalars":6,"unit_edges":7,
-            "value_occurrences":8,"work_units":9,"result_units":10}}"#,
+            "value_occurrences":8,"work_units":9,"result_units":10,"projection_bytes":10}}"#,
         );
         assert_eq!(
             all,

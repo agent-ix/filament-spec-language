@@ -308,7 +308,11 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
                 .count(),
             2
         );
-        std::fs::write(directory.path().join("plant.json"), document.as_slice()).unwrap();
+        std::fs::write(
+            directory.path().join("plant.json"),
+            package_document_bytes(&packages, "test/plant"),
+        )
+        .unwrap();
         let path = compile_request(
             directory.path(),
             &[],
@@ -836,9 +840,9 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         fsl_cst::Limits::default().source_bytes,
     )
     .expect("the model source metadata is admitted");
-    let document = fsl_model_intake::package_input_from_sources([("example/shop", &model_source)])
-        .expect("the source compiles to its Semantic IR document")["example/shop"]
-        .clone();
+    let packages = fsl_model_intake::package_input_from_sources([("example/shop", &model_source)])
+        .expect("the source compiles to its Semantic IR document");
+    let document = package_document_bytes(&packages, "example/shop");
     std::fs::write(
         directory.path().join("shop.semantic-ir.json"),
         document.as_slice(),

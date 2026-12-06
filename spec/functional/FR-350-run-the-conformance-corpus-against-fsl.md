@@ -91,6 +91,11 @@ the entry point a caller of that subject uses:
 | `runtime` | the reference runtime, native analysis and the replay facade | `run`, `analyze`, `replay` |
 | `tool` | the formatter, native analysis and the prove route | `format`, `analyze`, `prove` |
 | `tool` (protocol analysis projection) | one public native local-projection or realizability outcome | `protocol-analysis` |
+| `tool` (linked protocol roles) | native compilation and strict package readback | `linked-protocol` |
+| `tool` (contextual composition) | the scoped admitted composition settlement | `planner-settlement` |
+| `tool` (composition cycles) | the public native cycle outcome and independent control | `composition-analysis` |
+| `tool` (protocol refinement) | native check and actual typed replay on source or admitted package | `protocol-refinement` |
+| `tool` (linked semantic assembly) | public model-input assembly across independently named source packages | `linked-assembly` |
 | `tool` (concrete syntax) | the public lossless parser's round trip and recovery ownership | `parse-cst` |
 | `language` (export) | the explicit-export route | `export` |
 
@@ -247,6 +252,18 @@ each recovery range satisfies `start <= end <= input byte length`). This
 compares explicit source-correspondent loci without fixing the parser's
 choice of insertion or deletion strategy. The projection SHALL contain no constant checked-package
 member and SHALL neither apply the edits nor admit a semantic package.
+
+The `tool/linked-assembly` subject SHALL admit exactly one listed
+`native-compile/1` request whose `request.models` references resolve to at
+least two distinct model package identities and whose source, library and model
+references all resolve to files listed in the vector. It SHALL run source admission, cross-unit model
+assembly and checked-package admission through the public compiler and
+model-intake APIs. Its value projection SHALL retain each protocol and role's
+selected model package and original member identity in protocol/role order.
+A missing linked member SHALL retain the owning typed refusal and original
+source region; it SHALL NOT bind to an equal-named member from another package.
+Reordering independent source and model rows SHALL preserve each binding. This
+route adds no compile, package or model wire.
 
 ### Native batch monitor input
 
@@ -705,7 +722,7 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-40 | The worked Pick request independently checks canonical integer candidate 7 for square 49 and matches the whole synthesis wrapper and thirteen-member outcome, including actual explored/work counts, limits, lineage and nulls. Missing declaration or zero work bound retains the owning public Execute refusal document. A bare 7 or a generator-only assertion cannot satisfy comparison. | Test |
 | FR-350-AC-41 | Independently changing an expected retained trace witness, provenance member, plan step disposition or synthesis candidate fails full-value comparison although the outer status is unchanged. Real conditional members and nulls are preserved. Two equal executions retain their actual complete public document bytes for determinism; an absent lifecycle outcome on a valid specialized success is not a tool failure and never causes a fabricated lifecycle wrapper. | Test |
 | FR-350-AC-42 | In a fixture holding one valid function-entry vector and one valid vector of each recognized specialized family, the shared parity caller builds only the function case and reports the three specialized vectors not selected under FR-563. No function call, executed comparison, parity PASS or unbuildable finding is attributed to those three specialized modes. Selected defective function cases retain their existing unbuildable-case behavior; corpus equality does not establish specialized parity. | Test |
-| FR-350-AC-43 | Every vector whose subject is `tool/prove`, `tool/analyze`, `language/export`, `tool/protocol-analysis` or `tool/parse-cst` executes instead of being skipped; no vector of those subjects settles `uncovered` because of its subject. Each pair is claimed in one table that the runner dispatches from, so a later subject adds its pair in one place. | Test |
+| FR-350-AC-43 | Every vector whose subject is `tool/prove`, `tool/analyze`, `language/export`, `tool/protocol-analysis`, `tool/parse-cst`, `tool/linked-protocol`, `tool/linked-assembly`, `tool/planner-settlement`, `tool/composition-analysis` or `tool/protocol-refinement` executes instead of being skipped; no vector of those subjects settles `uncovered` because of its subject. Each pair is claimed in one table that the runner dispatches from, so a later subject adds its pair in one place. | Test |
 | FR-350-AC-44 | A `tool/prove` vector runs its one listed `native-prove/1` request, else its one listed `source` file as the operand, through the public prove route (`prove_with_limits`) under the effective limits and compares the settled outcome's first diagnostic, else its result, with the category's exit code as `exit_code`, to the authored expectation as a value. A corpus expectation that the route no longer gives settles `failed`, never `unsupported`; the runner simulates no route it does not call. A prove request that negotiates claim items, or a vector with no request or source, is a corpus-decode failure. A `tool/analyze` vector runs the same native analyze route as AC-27. | Test |
 | FR-350-AC-45 | A `language/export` vector carrying one listed `native-run/1` request with an `export` member runs the public explicit-export route and matches its authored value or refusal; a request without an `export` member, or a vector with no request, is a corpus-decode failure. | Test |
 | FR-350-AC-46 | Every `(consumer_type, operation)` pair of the pinned published fixture is executed by an adapter or named, with a reason, in the runner's out-of-scope list; a pair in neither fails the test. `tool/generate` is listed out of scope because its public route needs a driver-owned `GenerateExecutor` (lowering and backend dispatch) that FSL does not supply. | Test |
@@ -723,6 +740,12 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-67 | A `tool/protocol-analysis` realizability vector compares the same public item projection for independently authored positive, refuted and horizon cases. The request preserves the distinct JSON-encoded strings `null` and `[]` in its realizability-only `options.role_knowledge` and `options.environment`; it neither adds these options to local projection nor substitutes default premises. Changing an expected counterexample kind or cause makes comparison failed. | Test |
 | FR-350-AC-68 | A `tool/parse-cst` vector over a complete source with retained trivia reports byte-identical round trip, recovered false and valid recovery loci. Removing its final closing brace preserves byte-identical round trip, reports recovered true and retains valid recovery loci. Foreign source ownership, an inverted range or a range beyond input bytes makes recovery_loci_valid false. Changing expected recovered or recovery_loci_valid makes the vector and capability failed. Multiple source inputs fail as corpus-decode, and fatal source or limit diagnostics retain the public parser's typed result. | Test |
 
+
+| FR-350-AC-69 | A tool/linked-protocol vector compiles its original native source array and reads the emitted package using evidence from its listed models. Its ordered protocol/role projection retains the original model_member package and node strings. A missing role type retains the typed refusal's role, context, source owner and byte region. Reordering source/model listings preserves ownership; substituting an expected foreign package or member fails comparison. | Test |
+| FR-350-AC-70 | A tool/planner-settlement vector admits its full FR-492 request through the original admitted analyze operation and selected effective composition, retaining the bound declaration, effective profile policy, original cumulative native ledger and complete original request references/settings. Its semantic projection retains all slot outcomes and discharge sources. Wrong source-authorized assumptions and mismatching embedded full request/result pairs retain their distinct typed refusal pointers. | Test |
+| FR-350-AC-71 | A tool/composition-analysis vector compares the actual public native cycle disposition, ordered cycle members and absent backend/basis, alongside its independent Local result. Changing the expected cycle cause or a discharge pool index fails comparison. No supplied premise authorizes another declaration or operation. | Test |
+| FR-350-AC-72 | A tool/protocol-refinement vector reaches actual native admission, checking and replay and compares label, proof basis, certification, settlement basis, typed failure and actual typed replay status/cause/limit. Source and genuinely admitted-package routes agree for the independently authored CAS and lost-update cases; a changed expected failure position fails comparison. No Boolean or result label supplies replay authority. | Test |
+| FR-350-AC-73 | A tool/linked-assembly vector's `request.models` references resolve to at least two distinct model package identities through public model intake; it compiles and reads the checked package, and compares each selected role member's original package and node identity. Equal local port names across packages remain distinct; an unresolved port retains its typed source-owned refusal. Reordering independent listed units preserves each binding; substituting the expected package/member makes comparison fail. | Test |
 
 ## Dependencies
 

@@ -405,10 +405,14 @@ fn fields<T: serde::de::DeserializeOwned>() -> BTreeSet<String> {
 }
 
 #[test]
-#[trace("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22")]
+#[trace("FSpec-FR-834-AC-21", "FSpec-FR-834-AC-22", "FSpec-FR-520-AC-21")]
 fn generate_admits_every_shared_request_member_and_adds_only_kani() {
-    let analyze = fields::<AnalyzeRequest>();
-    let listed: BTreeSet<String> = crate::command::wire::ANALYZE_REQUEST_MEMBERS
+    let mut analyze = fields::<AnalyzeRequest>();
+    assert!(
+        analyze.remove("engine_set"),
+        "analyze owns its registry selector"
+    );
+    let listed: BTreeSet<String> = crate::command::wire::SHARED_ANALYZE_REQUEST_MEMBERS
         .iter()
         .map(|name| (*name).to_owned())
         .collect();
@@ -436,6 +440,11 @@ fn generate_admits_every_shared_request_member_and_adds_only_kani() {
         );
     }
     let document = json!({"format":"native-generate/1","request":{"no-such-member":1}});
+    assert_eq!(
+        GenerateRequest::admit(document).unwrap_err().message,
+        "unknown request member"
+    );
+    let document = json!({"format":"native-generate/1","request":{"engine_set":"empty"}});
     assert_eq!(
         GenerateRequest::admit(document).unwrap_err().message,
         "unknown request member"

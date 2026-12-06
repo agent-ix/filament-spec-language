@@ -1213,6 +1213,48 @@ fn defective_clock_selections_are_request_refusals() {
 #[test]
 fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let mut world = world();
+    let package = world.window.unit.package();
+    assert!(
+        package
+            .graph()
+            .model_roots()
+            .any(|(selection, _)| selection.identity == "test/counter"),
+        "the strict-read refusal control must select the real counter model root"
+    );
+    let cancel = Cancel::new();
+    let mut owner =
+        fsl_package::UseEmissionBudget::new(SpineLimits::default().package.emit(), &cancel);
+    let emission = package
+        .source_emission_operation(&mut owner)
+        .expect("the prepared source owns its emission")
+        .emit_with_temporal_selections_and_cancel(
+            &world.window.selections,
+            &cancel,
+            SpineLimits::default().package.emit(),
+        )
+        .expect("the selected model emits before testing invalid registries");
+    let wire: serde_json::Value =
+        serde_json::from_slice(emission.package().bytes()).expect("emitted package JSON");
+    assert!(
+        wire["semantic_graph"]["nodes"]
+            .as_array()
+            .expect("emitted nodes")
+            .iter()
+            .any(|node| node["semantic_form"] == "model_root"
+                && node["owner"]["identity"] == "test/counter"),
+        "the authentication emission must retain the selected counter model root"
+    );
+    assert!(
+        matches!(
+            filament_contract_model::CheckedPackageV2::read(
+                emission.package().bytes(),
+                filament_contract_model::CheckedPackageReadLimits::bounded(),
+                emission.evidence(),
+            ),
+            filament_contract_model::CheckedPackageV2ReadResult::Refused(_)
+        ),
+        "the emitted model root must refuse direct strict admission without its domain document"
+    );
     let refs = world.refs("p", &[0, 2, 0]);
     let trace = window(refs, &[0, 2, 5], 5, binding("model-steps"));
     let selections = world.window.selections.clone();
@@ -1228,32 +1270,37 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     // reaches the strict read: the closure of a package with no
     // `dependency_selections` is empty, so `Closure` has no input here.
     let missing = fsl_semantics::model::intake::ModelPackageInput::default();
-    let mut truncated = world.documents.packages.clone();
-    let original = truncated
+    let mut truncated = fsl_semantics::model::intake::ModelPackageInput::new();
+    let original = world
+        .documents
+        .packages
         .get(&identity)
         .expect("the package is supplied")
         .clone();
     let mut invalid_value = original.tree().clone();
-    invalid_value["domain_package"] = serde_json::Value::Null;
+    invalid_value
+        .as_object_mut()
+        .expect("the authentic domain document is an object")
+        .remove("types")
+        .expect("the authentic domain document has required types");
+    let incomplete_document =
+        fsl_semantics::model::intake::ModelPackageDocument::from_value(invalid_value);
+    let incomplete_bytes = u64::try_from(incomplete_document.to_json_bytes().len())
+        .expect("the fixture document byte count fits u64");
     truncated
-        .insert(
-            identity.clone(),
-            fsl_semantics::model::intake::ModelPackageDocument::from_value(invalid_value),
-            world
-                .documents
-                .packages
-                .source_bytes(&identity)
-                .unwrap_or(0),
-        )
+        .insert(identity.clone(), incomplete_document, incomplete_bytes)
         .expect("identity is unique");
-    let mut another = world.documents.packages.clone();
-    let mut another_value = original.tree().clone();
-    another_value["types"] = serde_json::json!("not-an-array");
+    let mut another = fsl_semantics::model::intake::ModelPackageInput::new();
+    let other_bytes = crate::litmus::document();
+    let other_document =
+        fsl_model_intake::parse_document(&other_bytes, fsl_model_intake::IntakeLimits::default())
+            .expect("the other model is a valid domain document");
+    assert_ne!(other_document.tree()["package"]["identity"], identity);
     another
         .insert(
             identity,
-            fsl_semantics::model::intake::ModelPackageDocument::from_value(another_value),
-            1,
+            other_document,
+            u64::try_from(other_bytes.len()).expect("the other document byte count fits u64"),
         )
         .expect("identity is unique");
     for (name, packages) in [
@@ -1261,8 +1308,16 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
         ("truncated", truncated),
         ("another document", another),
     ] {
+        let result = window_run(&world, &trace, &selections, &packages);
+        assert!(
+            matches!(
+                &result,
+                Err(StageFailure::Refused(MonitorRefusal::ClauseRefused { .. }))
+            ),
+            "{name} must refuse before observation: {result:?}"
+        );
         assert_eq!(
-            request_defect(window_run(&world, &trace, &selections, &packages)),
+            request_defect(result),
             (
                 "Window".to_owned(),
                 "invalid_runtime_input".to_owned(),

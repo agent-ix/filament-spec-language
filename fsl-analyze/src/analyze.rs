@@ -1621,8 +1621,10 @@ impl std::fmt::Debug for DocumentGraphs {
 }
 
 /// What an item's engine reported beside its terminal record (FR-621).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ItemDetail {
+    /// The actual refinement replay, retained independently of the verdict label.
+    pub refinement_replay: Option<fsl_replay::RefinementTraceSettlement>,
     /// The item's request index.
     pub request_index: RequestIndex,
     /// The actual non-diagnostic accounting captured before route settlement.
@@ -1678,6 +1680,9 @@ pub struct FiniteReplayDetail {
     /// The `where` of a protocol expression undefined at a replayed state:
     /// `{position, state_key, locus}`.
     pub undefined_where: Option<serde_json::Value>,
+    /// The original cause of that protocol expression, without a substituted
+    /// temporal evaluation or a reason parsed from diagnostic prose.
+    pub undefined_cause: Option<fsl_eval::temporal::UndefinedCause>,
 }
 
 impl ItemDetail {
@@ -1686,6 +1691,7 @@ impl ItemDetail {
         let model = record.model_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
+            refinement_replay: record.refinement_replay.clone(),
             request_index: record.request_index,
             accounting: record.accounting.clone(),
             recording_identity: record.recording_identity.clone(),
@@ -2776,6 +2782,7 @@ pub(crate) enum EngineReport {
         Box<ModelCheckRecord>,
         Option<serde_json::Value>,
         Option<fsl_replay::ReferenceOutput>,
+        Option<fsl_replay::RefinementTraceSettlement>,
     ),
     /// EN-1's record over a protocol subject, settled by
     /// `settle_protocol_check`.
@@ -3404,6 +3411,8 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     /// `steps`, the abstract image of each position, and `step_simulations`,
     /// the FR-146 step records.
     pub refinement_steps: Option<serde_json::Value>,
+    /// The settlement returned by this invocation's actual refinement replay.
+    pub refinement_replay: Option<fsl_replay::RefinementTraceSettlement>,
     /// The protocol subject an EN-1 protocol counterexample was found over
     /// (FSpec FR-433's `subject`).
     pub protocol_subject: Option<fsl_replay::ProtocolWire>,
@@ -3680,6 +3689,7 @@ impl AnalyzeRecord {
             region_cause: None,
             over_reference: None,
             refinement_steps: None,
+            refinement_replay: None,
             protocol_subject: None,
             replayed_steps: None,
             finite_replay: None,
@@ -4779,6 +4789,7 @@ fn claim_terminal(
 #[implements("FR-286-AC-43")]
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 #[implements("FR-281-AC-27")]
+#[implements("FR-941-AC-8")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -4862,9 +4873,10 @@ fn settle(
             settled.backend_counterexample = wire;
             settled
         }
-        EngineReport::Refinement(model, steps, wire) => {
+        EngineReport::Refinement(model, steps, wire, replay) => {
             let mut settled = settle(index, kind, engine, EngineReport::Model(model));
             settled.refinement_steps = steps;
+            settled.refinement_replay = replay;
             settled.backend_counterexample = wire;
             settled
         }
@@ -4993,10 +5005,20 @@ fn settle(
                     finite_replay = Some(FiniteReplayDetail {
                         evaluation: Some(evaluation),
                         undefined_where: None,
+                        undefined_cause: None,
                     });
                     terminal
                 }
                 FiniteReplayReport::UndefinedStep { refuted, at } => {
+                    let undefined_cause =
+                        refuted.record.counterexample.as_ref().and_then(|found| {
+                            match &found.kind {
+                                CounterexampleKind::UndefinedEvaluation(evaluation) => {
+                                    Some(evaluation.cause.clone())
+                                }
+                                _ => None,
+                            }
+                        });
                     let terminal = refuted
                         .record
                         .to_terminal(index, backend.clone())
@@ -5006,6 +5028,7 @@ fn settle(
                     finite_replay = Some(FiniteReplayDetail {
                         evaluation: None,
                         undefined_where: Some(at),
+                        undefined_cause,
                     });
                     terminal
                 }

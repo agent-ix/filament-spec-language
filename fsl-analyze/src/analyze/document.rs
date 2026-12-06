@@ -47,7 +47,7 @@ use fsl_eval::simulation::model::PopulationUniverse;
 
 mod admitted;
 pub mod effect_decision;
-pub use admitted::{AdmittedAnalyze, AnalyzeSelection};
+pub use admitted::{AdmittedAnalyze, AnalyzeSelection, CompositionSettlementRefusal};
 
 /// The request document format FR-620 reads.
 pub const REQUEST_FORMAT: &str = fsl_foundation::wire_format::WireFormat::AnalyzeRequest.as_str();
@@ -59,7 +59,7 @@ fn present_json_value<'de, D: serde::Deserializer<'de>>(
 }
 
 /// A `{authority, identity}` reference to a provisioned document.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentSelection {
     /// The document's declared authority.
@@ -154,7 +154,7 @@ fn unique_source_population(
 }
 
 /// FSL FR-1033: an `over` binding, FSpec FR-433's `{reference}` spelling.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct OverSelection {
     /// The object reference.
@@ -162,7 +162,7 @@ pub struct OverSelection {
 }
 
 /// The population identity and key an `over` binding names.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReferenceSelection {
     /// The population identity.
@@ -172,7 +172,7 @@ pub struct ReferenceSelection {
 }
 
 /// A role's `{type, selection}` binding.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RoleSelection {
     /// The binding's type, `model-binding`.
@@ -181,14 +181,14 @@ pub struct RoleSelection {
     /// The domain package identity bound to the role.
     pub selection: String,
     /// The caller's expected external RoleSpec, independent of the assignment.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_role_spec: Option<QuireIdentity>,
     /// The caller's selected organizational unit/team, independent of the assignment.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_scope: Option<QuireIdentity>,
     /// The optional, already-classified Quire RoleAssignment used as input
     /// provenance for this protocol role. FSL never resolves or classifies it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quire_assignment: Option<QuireRoleAssignmentSelection>,
 }
 
@@ -240,13 +240,13 @@ pub struct QuireRoleAssignmentSelection {
 }
 
 /// FSL FR-1033: the `protocol` member of a subject.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ProtocolSelection {
     /// The protocol clause's qualified name.
     pub protocol: String,
     /// The `over` binding; the item settles `declined` when absent.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<OverSelection>,
     /// Each static role's binding.
     #[serde(default)]
@@ -1142,6 +1142,9 @@ pub struct AbstractSubjectSelection {
     pub identity: String,
     /// The abstract subject's initial-state snapshots, in request order.
     pub initial_states: Vec<DocumentSelection>,
+    /// The declaration-owned abstract protocol's explicit instance and capacities.
+    #[serde(default)]
+    pub protocol: Option<ProtocolSelection>,
 }
 
 /// FSpec FR-331's `temporal` member of a document item, without the
@@ -3035,6 +3038,64 @@ fn resolve_one_at_occurrence(
         let mut form = temporal_item(package, &claim, &temporal);
         form.pending_reductions.clone_from(&selection.reductions);
         form.protocol = protocol.clone();
+        if let Some(refinement) = super::refinement_item::refinement_at(package, &claim) {
+            match refinement.abstract_side() {
+                fsl_semantics::check::AbstractSide::Model => {
+                    if form.abstract_protocol_selection.is_some() {
+                        return invalid_member(index, name, "temporal.abstract_subject.protocol");
+                    }
+                }
+                fsl_semantics::check::AbstractSide::Protocol { clause, dependency } => {
+                    let Some(selection) = form.abstract_protocol_selection.as_ref() else {
+                        return invalid_member(index, name, "temporal.abstract_subject.protocol");
+                    };
+                    let owner = match dependency {
+                        Some(identity) => package.dependencies().get(identity).map(AsRef::as_ref),
+                        None => Some(package),
+                    };
+                    let Some(owner) = owner else {
+                        return invalid_member(index, name, "temporal.abstract_subject.identity");
+                    };
+                    let Some(protocol) = owner.graph().protocol(clause) else {
+                        return invalid_member(index, name, "temporal.abstract_subject.protocol");
+                    };
+                    if selection.protocol != *clause
+                        || selection.roles.len() != protocol.roles.len()
+                        || protocol.roles.iter().any(|role| {
+                            selection.roles.get(&role.name).is_none_or(|selected| {
+                                selected.kind != "model-binding"
+                                    || role.model_selection.as_deref().or_else(|| {
+                                        role.context
+                                            .as_ref()
+                                            .map(|context| context.original().package())
+                                    }) != Some(selected.selection.as_str())
+                            })
+                        })
+                    {
+                        return invalid_member(
+                            index,
+                            name,
+                            "temporal.abstract_subject.protocol.roles",
+                        );
+                    }
+                    let selected = match selection.binding(owner, &[]) {
+                        Ok(selected) => selected,
+                        Err(refusal) => return refusal.settled(index, name),
+                    };
+                    let Some(over) = selected.over else {
+                        return invalid_member(
+                            index,
+                            name,
+                            "temporal.abstract_subject.protocol.over",
+                        );
+                    };
+                    form.abstract_protocol_binding = Some(fsl_replay::AbstractProtocolBinding {
+                        over: super::protocol_item::over_instance(binding, &over),
+                        capacities: selected.capacities,
+                    });
+                }
+            }
+        }
         Some(ItemForm::Temporal(form))
     } else if refinement_operation_contract {
         Some(ItemForm::Temporal(temporal_item(
@@ -3555,7 +3616,13 @@ fn invalid_member_cause(
 /// FSL FR-1033 and FR-730: a protocol freedom or loop-proof item whose
 /// `claim` names the scoped control path is decided over that protocol.
 /// `None` when the selection names no eligible control.
-#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+#[implements(
+    "FR-1048-AC-5",
+    "FR-1048-AC-6",
+    "FSpec-FR-785-AC-3",
+    "FSpec-FR-336-AC-20",
+    "FSpec-FR-368-AC-14"
+)]
 fn resolve_protocol_freedom(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3644,18 +3711,16 @@ fn resolve_protocol_freedom(
     ) {
         return Some(refused);
     }
-    let declaration = OccurrenceKey::declaration(node);
     let claim = match repeat {
-        Some(repeat) => fsl_route::deadlock::ProtocolTemporalItem {
-            occurrence: &declaration,
-            subject: &binding,
-            protocol: checked,
-            models: &binding.effective,
-            non_atomic_access: false,
+        Some(repeat) => {
+            let repeat_node = package
+                .graph()
+                .protocol_node_keys(owner)?
+                .nodes
+                .get(&repeat)?;
+            OccurrenceKey::declaration(repeat_node.clone())
         }
-        .reading()
-        .protocol_loop_anchor(repeat)?,
-        None => declaration,
+        None => OccurrenceKey::declaration(node),
     };
     let candidates = registry.restrict_to_timing(
         registry.candidates(Capability::TemporalSatisfaction, named.as_ref()),
@@ -3894,6 +3959,20 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
                 .map(DocumentSelection::reference)
                 .collect()
         }),
+        abstract_subject: selection.abstract_subject.as_ref().and_then(|subject| {
+            Some(fsl_route::request::AbstractSubject {
+                library: fsl_semantics::library::LibraryName::new(subject.identity.clone()).ok()?,
+                initial_states: subject
+                    .initial_states
+                    .iter()
+                    .map(DocumentSelection::reference)
+                    .collect(),
+            })
+        }),
+        abstract_protocol_selection: selection
+            .abstract_subject
+            .as_ref()
+            .and_then(|subject| subject.protocol.clone()),
         ..TemporalItem::default()
     };
     if let Some(limits) = &selection.limits {
@@ -4277,6 +4356,7 @@ fn derived_items_for_selections(
                 item,
                 (RequestIndex::new(first + offset), timed),
                 None,
+                None,
             )
         })
         .collect()
@@ -4293,6 +4373,7 @@ fn derived_claim(
     item: &fsl_route::request::RequestItem,
     (index, timed): (RequestIndex, bool),
     protocol: Option<&super::request::ProtocolBinding>,
+    claim: Option<OccurrenceKey>,
 ) -> ResolvedItem {
     let candidates = registry.restrict_to_timing(
         item.candidates()
@@ -4308,7 +4389,7 @@ fn derived_claim(
     ResolvedItem::Claim(Box::new(ResolvedClaim {
         item: ClaimItem {
             request_index: index,
-            claim: item.occurrence().clone(),
+            claim: claim.unwrap_or_else(|| item.occurrence().clone()),
             kind: item.kind(),
             extent: item.extent(),
             backend: None,
@@ -4345,6 +4426,7 @@ fn derived_claim(
 /// subject `subject` binds, written beside the authored items of `authored`
 /// that are decided over it: a `deadlock-freedom` item, and, when a resolved
 /// model is weak and an access is non-atomic, a `race-freedom` item.
+#[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
 fn protocol_derived_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -4416,6 +4498,23 @@ fn protocol_derived_items(
         })
         .enumerate()
         .map(|(offset, item)| {
+            let claim = match item.item_kind() {
+                Some(ItemKind::LoopInvariant | ItemKind::LoopTermination) => {
+                    let repeat = usize::try_from(item.occurrence().origin().ordinal())
+                        .ok()
+                        .map(fsl_semantics::check::ProtocolNodeId);
+                    let node = repeat
+                        .and_then(|repeat| {
+                            graph
+                                .protocol_node_keys(&binding.protocol)?
+                                .nodes
+                                .get(&repeat)
+                        })
+                        .expect("checked protocol loop proof has a keyed repeat node");
+                    Some(OccurrenceKey::declaration(node.clone()))
+                }
+                _ => None,
+            };
             derived_claim(
                 package,
                 subject,
@@ -4423,6 +4522,7 @@ fn protocol_derived_items(
                 item,
                 (RequestIndex::new(first + offset), timed(package)),
                 Some(&binding),
+                claim,
             )
         })
         .collect()
@@ -4456,6 +4556,19 @@ impl ClaimItem {
             match self.extent {
                 ExtentClassification::Bounded => {
                     json!({"classification": "bounded", "bounds": []})
+                }
+                ExtentClassification::Unbounded {
+                    finite_bound_available,
+                } if self.kind == Capability::Composition
+                    && matches!(self.form, Some(ItemForm::Composition(_))) =>
+                {
+                    crate::provider::unbounded_extent_wire(
+                        std::iter::empty(),
+                        finite_bound_available,
+                        |node| {
+                            serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone()))
+                        },
+                    )?
                 }
                 ExtentClassification::Unbounded {
                     finite_bound_available,
@@ -4536,6 +4649,30 @@ impl ClaimItem {
             let mut member = Map::new();
             member.insert("subject".to_owned(), subject.wire());
             member.insert("item_kind".to_owned(), json!(temporal.item_kind.to_wire()));
+            if let Some(abstract_subject) = &temporal.abstract_subject {
+                let mut selected = serde_json::Map::new();
+                selected.insert(
+                    "identity".to_owned(),
+                    json!(abstract_subject.library.as_str()),
+                );
+                selected.insert(
+                    "initial_states".to_owned(),
+                    json!(abstract_subject
+                        .initial_states
+                        .iter()
+                        .map(|reference| {
+                            DocumentSelection {
+                                authority: reference.authority.clone(),
+                                identity: reference.identity.clone(),
+                            }
+                        })
+                        .collect::<Vec<_>>()),
+                );
+                if let Some(protocol) = &temporal.abstract_protocol_selection {
+                    selected.insert("protocol".to_owned(), serde_json::to_value(protocol)?);
+                }
+                member.insert("abstract_subject".to_owned(), Value::Object(selected));
+            }
             if let Some(protocol) = &self.options.protocol_analysis {
                 member.insert("profile".to_owned(), json!(protocol.profile));
                 if let Some(max_history) = protocol.max_history {
@@ -5053,7 +5190,7 @@ fn settle_run_for_operation<'a>(
         cancel,
         evidence,
         operation,
-        |_, _, _, _, _, execute| execute(),
+        |_, _, _, _, _, _, _, execute| execute(),
     )?
 }
 
@@ -5068,6 +5205,7 @@ fn settle_run_for_operation<'a>(
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 #[implements("FR-620-AC-17")]
+#[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
@@ -5075,13 +5213,15 @@ pub fn with_admitted_analyze<'a, R>(
     cancel: &'a Cancel,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
+    let source_owner = run.package;
+    let certification = run.certification;
     with_settlement(
         run,
         negotiate,
         cancel,
         &[],
         fsl_replay::Operation::Analyze,
-        |selected, requests, claim_names, routes, emission, execute| {
+        |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
             visit(AdmittedAnalyze::new(
                 registry,
                 emission,
@@ -5089,6 +5229,12 @@ pub fn with_admitted_analyze<'a, R>(
                 requests,
                 claim_names,
                 routes,
+                required,
+                Some(reference_budget),
+                Some(cancel.clone()),
+                Some(source_owner),
+                None,
+                certification,
                 execute,
             ))
         },
@@ -5111,7 +5257,9 @@ fn with_settlement<'a, R>(
         Vec<Value>,
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
+        BTreeMap<RequestIndex, bool>,
         Option<&fsl_package::Emission>,
+        fsl_eval::simulation::model::ReferenceBudget,
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
@@ -5155,10 +5303,13 @@ fn with_settlement<'a, R>(
     // owners and native-join allowance, after the native package admission.
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = invocation.clone();
-    analysis.model = analysis.model.with_reference_budget(
+    let reference_budget = (
         std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
         super::reference_output::identity_limits(&limits),
     );
+    analysis.model = analysis
+        .model
+        .with_reference_budget(reference_budget.0.clone(), reference_budget.1);
     analysis
         .model
         .prepare_normalized_models(binding.packages, limits.normalization)
@@ -5199,6 +5350,7 @@ fn with_settlement<'a, R>(
         negotiate,
         &ItemReads {
             admit: &|item| admit_reductions(&analysis.model, &binding, &limits, item),
+            extent: &|item| source_request_extent(package, item),
             owner: &|claim| {
                 package
                     .graph()
@@ -5274,6 +5426,10 @@ fn with_settlement<'a, R>(
         })
         .collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let required = echoes
+        .iter()
+        .map(|(index, echo)| (*index, echo.required))
+        .collect();
     let claim_names = echoes
         .values()
         .map(|echo| echo.claim_name.clone())
@@ -5678,7 +5834,9 @@ fn with_settlement<'a, R>(
                 requests,
                 claim_names,
                 admitted_routes,
+                required,
                 emission,
+                reference_budget,
                 execute,
             )
         },
@@ -5846,12 +6004,54 @@ mod composition_gate_tests {
     }
 }
 
+/// The original checked requirement's extent, without deriving a new request.
+#[implements("FSpec-FR-491-AC-11")]
+fn source_request_extent(
+    package: &CheckedPackage,
+    item: &ClaimItem,
+) -> Result<Option<Value>, serde_json::Error> {
+    let owner = if package.graph().package_name() == item.claim.node().package() {
+        Some(package)
+    } else {
+        fsl_semantics::library::LibraryName::new(item.claim.node().package())
+            .ok()
+            .and_then(|name| package.dependencies().get(&name).map(AsRef::as_ref))
+    };
+    owner
+        .and_then(|owner| {
+            owner
+                .graph()
+                .requirements()
+                .get_kind(&item.claim, item.kind)
+        })
+        .map(|record| native_requirement_extent(record.requirements().extent()))
+        .transpose()
+}
+
+/// Encode the domains of an admitted requirement using the native identity form.
+#[implements("FSpec-FR-491-AC-11")]
+fn native_requirement_extent(
+    extent: &fsl_semantics::family::ClaimExtent,
+) -> Result<Value, serde_json::Error> {
+    use fsl_semantics::family::ClaimExtent;
+    match extent {
+        ClaimExtent::Bounded => Ok(json!({"classification": "bounded", "bounds": []})),
+        ClaimExtent::Unbounded(domains) => crate::provider::unbounded_extent_wire(
+            domains.iter(),
+            domains.all_boundable(),
+            |node| serde_json::to_value(fsl_foundation::node_wire::NodeId(node.clone())),
+        ),
+    }
+}
+
 /// What a run reads of its package while it negotiates its items: the
 /// source route reads its checked package, the package route (FR-850) the
 /// package forms of its items' claims.
 struct ItemReads<'r> {
     /// FR-623's admission of an item's pending `reductions`.
     admit: &'r dyn Fn(&mut ClaimItem) -> Result<(), super::reduction_item::ReductionIssue>,
+    /// Extent facts from this item's original checked requirement owner.
+    extent: &'r dyn Fn(&ClaimItem) -> Result<Option<Value>, serde_json::Error>,
     /// The model package owning an item's claim, which its certificate
     /// identity names.
     owner: &'r dyn Fn(&OccurrenceKey) -> Option<String>,
@@ -5925,9 +6125,16 @@ fn negotiate_items(
             unrouted,
         } = claim;
         let admitted = (reads.admit)(&mut item);
-        let echo = item
+        let mut echo = item
             .request_item_wire(&subject)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
+        if !(item.kind == Capability::Composition
+            && matches!(item.form, Some(ItemForm::Composition(_))))
+        {
+            if let Some(extent) = (reads.extent)(&item).map_err(|_| AnalyzeDocumentError::Fault)? {
+                echo["extent"] = extent;
+            }
+        }
         let owning = match &owner {
             Some(owner) => owner.owning_model.clone(),
             None => (reads.owner)(&item.claim),
@@ -6810,10 +7017,84 @@ fn name_rejection_locus(verdict: &mut Value, locus: &Value) {
     }
 }
 
+#[ix_trace_rs::string_edge]
+#[implements("FR-941-AC-8")]
+fn generic_finite_replay_disposition(
+    record: &Map<String, Value>,
+    detail: Option<&super::ItemDetail>,
+) -> Result<Option<Value>, AnalyzeDocumentError> {
+    use fsl_replay::spine::ItemRunOutcome;
+
+    let outcome = match record.get("result").and_then(Value::as_str) {
+        Some("proved") => {
+            if detail.and_then(|detail| detail.replayed_steps).is_none() {
+                return Err(AnalyzeDocumentError::Fault);
+            }
+            ItemRunOutcome::Settled(true)
+        }
+        Some("declined") => {
+            let diagnostic = record
+                .get("diagnostic")
+                .and_then(Value::as_object)
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let text = |member| {
+                diagnostic
+                    .get(member)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .ok_or(AnalyzeDocumentError::Fault)
+            };
+            let mut fields = BTreeMap::new();
+            if let Some(details) = diagnostic.get("detail").and_then(Value::as_object) {
+                if let Some(position) = details.get("position") {
+                    fields.insert(
+                        "position",
+                        position
+                            .as_u64()
+                            .ok_or(AnalyzeDocumentError::Fault)?
+                            .to_string(),
+                    );
+                }
+                if let Some(path) = details.get("path") {
+                    fields.insert(
+                        "path",
+                        path.as_str().ok_or(AnalyzeDocumentError::Fault)?.to_owned(),
+                    );
+                }
+            }
+            ItemRunOutcome::Unadmitted {
+                code: text("code")?,
+                cause: text("cause")?,
+                fields,
+            }
+        }
+        Some("refuted") => {
+            let Some(finite) = detail.and_then(|detail| detail.finite_replay.as_ref()) else {
+                return Ok(None);
+            };
+            if finite.undefined_where.is_none() {
+                return Ok(None);
+            }
+            let cause = finite
+                .undefined_cause
+                .as_ref()
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            return fsl_replay::spine::undefined_item_disposition_value(cause)
+                .map(Some)
+                .map_err(|_| AnalyzeDocumentError::Fault);
+        }
+        _ => return Ok(None),
+    };
+    fsl_replay::spine::item_run_disposition_value(&outcome)
+        .map(Some)
+        .map_err(|_| AnalyzeDocumentError::Fault)
+}
+
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-941-AC-8")]
 fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeDocumentError> {
     let ItemMembers {
         accounting,
@@ -6831,6 +7112,8 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
     let Value::Object(mut record) = written else {
         return Err(AnalyzeDocumentError::Fault);
     };
+    record.remove("accounting");
+    record.remove("record");
     let index = record.remove("request_index").unwrap_or(Value::Null);
     let category = record.remove("category").unwrap_or(Value::Null);
     let counterexample = record.remove("counterexample");
@@ -6855,7 +7138,9 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
     item.insert("request_index".to_owned(), index);
     item.insert(
         "claim_name".to_owned(),
-        claim_name.map_or(Value::Null, Value::String),
+        claim_name
+            .as_ref()
+            .map_or(Value::Null, |name| Value::String(name.clone())),
     );
     item.insert("request".to_owned(), request.unwrap_or(Value::Null));
     item.insert("category".to_owned(), category);
@@ -6903,9 +7188,21 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
         }
     }
     let mut spelled = None;
+    let refinement_replay = detail
+        .as_ref()
+        .and_then(|detail| detail.refinement_replay.as_ref());
+    if let Some(replay) = refinement_replay {
+        let name = claim_name.as_deref().ok_or(AnalyzeDocumentError::Fault)?;
+        let replay = fsl_replay::outcome::RefinementReplayOutput::from_settlement(name, replay)
+            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        item.insert(
+            "replay".to_owned(),
+            serde_json::to_value(replay).map_err(|_| AnalyzeDocumentError::Fault)?,
+        );
+    }
     if let Some(counterexample) = counterexample {
         spelled = Some(counterexample.clone());
-        if let Some(target) = target {
+        if let Some(target) = target.filter(|_| refinement_replay.is_none()) {
             item.insert(
                 "replay".to_owned(),
                 json!({"target": target, "reproduced": true}),
@@ -7013,6 +7310,24 @@ fn item_document(written: Value, members: ItemMembers) -> Result<Value, AnalyzeD
             (&finite.undefined_where, record.get_mut("cause"))
         {
             cause.insert("where".to_owned(), at.clone());
+        }
+    }
+    if !disposed
+        && item
+            .get("request")
+            .and_then(|request| request.get("kind"))
+            .and_then(Value::as_str)
+            == Some("finite-replay")
+        && detail
+            .as_ref()
+            .and_then(|detail| detail.finite_replay.as_ref())
+            .is_none_or(|finite| finite.evaluation.is_none())
+    {
+        if let Some(disposition) = generic_finite_replay_disposition(&record, detail.as_ref())? {
+            if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis")) {
+                axes["settlement"] = basis.clone();
+            }
+            item.insert("disposition".to_owned(), disposition);
         }
     }
     // FR-450 "Settlement": a `hybrid-trace` disagreement retains the complete

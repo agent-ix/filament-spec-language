@@ -1067,6 +1067,42 @@ impl<'p> PackageModelInput<'p> {
         )
     }
 
+    /// Build the existing model input for selected admitted protocol refinements.
+    /// Only their authenticated, redundant Boolean transition rows may join
+    /// the original model-operation clauses; ordinary intake remains strict.
+    #[implements("FR-630-AC-13")]
+    pub fn of_protocol_refinements_cancellable(
+        package: &'p BarePackage<'p>,
+        refinements: &[fsl_package::RefinementView<'p>],
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: &mut fsl_package::NativeJoinBudget,
+    ) -> Result<Self, PendingPackageForm> {
+        let input = Self::of_trace_input_for_refinements(
+            package,
+            packages,
+            normalization,
+            cancel,
+            false,
+            false,
+            Some(native_budget),
+            Some(refinements),
+        )?;
+        input
+            .model
+            .require_object_attributes()
+            .map_err(|failure| match failure {
+                fsl_semantics::model::state::StateObjectTypesFailure::Admission(failure) => {
+                    PendingPackageForm::Model(failure)
+                }
+                fsl_semantics::model::state::StateObjectTypesFailure::Assembly(refusal) => {
+                    PendingPackageForm::Operations(refusal)
+                }
+            })?;
+        Ok(input)
+    }
+
     /// Build a probabilistic model-check input over source-object rows and
     /// their uniquely joined FR-496 operation effects.
     ///
@@ -1143,9 +1179,44 @@ impl<'p> PackageModelInput<'p> {
         source_objects: bool,
         native_budget: Option<&mut fsl_package::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input_for_refinements(
+            package,
+            packages,
+            normalization,
+            cancel,
+            timed_trace,
+            source_objects,
+            native_budget,
+            None,
+        )
+    }
+
+    #[implements("FR-630-AC-13")]
+    fn of_trace_input_for_refinements(
+        package: &'p BarePackage<'p>,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        timed_trace: bool,
+        source_objects: bool,
+        mut native_budget: Option<&mut fsl_package::NativeJoinBudget>,
+        refinements: Option<&[fsl_package::RefinementView<'p>]>,
+    ) -> Result<Self, PendingPackageForm> {
         // Timed nodes are validated in full below before a simulation input
         // is published. Supplied trace stamps keep their existing route.
-        let unread = if source_objects {
+        let unread = if let Some(refinements) = refinements {
+            let budget = native_budget.as_deref_mut().ok_or_else(|| {
+                PendingPackageForm::World(fsl_package::BareSelectionFailure::Slot(
+                    fsl_package::SlotSelectionFailure::Fault(InternalFault::new(
+                        "protocol-refinement-input",
+                        "the-original-native-budget-is-retained",
+                    )),
+                ))
+            })?;
+            package
+                .first_unread_protocol_refinement_form(refinements, None, budget)
+                .map_err(PendingPackageForm::World)?
+        } else if source_objects {
             package.first_unread_source_object_form()
         } else {
             package.first_unread_timed_trace_form()
@@ -1170,8 +1241,27 @@ impl<'p> PackageModelInput<'p> {
             normalization,
             cancel,
             source_objects,
-            native_budget,
+            native_budget.as_deref_mut(),
         )?;
+        if let Some(refinements) = refinements {
+            let budget = native_budget.as_deref_mut().ok_or_else(|| {
+                PendingPackageForm::World(fsl_package::BareSelectionFailure::Slot(
+                    fsl_package::SlotSelectionFailure::Fault(InternalFault::new(
+                        "protocol-refinement-input",
+                        "the-original-native-budget-is-retained",
+                    )),
+                ))
+            })?;
+            if let Some((form, node)) = package
+                .first_unread_protocol_refinement_form(refinements, Some(&model), budget)
+                .map_err(PendingPackageForm::World)?
+            {
+                return Err(PendingPackageForm::Form {
+                    form,
+                    node: node.clone(),
+                });
+            }
+        }
         for row in package.package().claim_names().unwrap_or_default() {
             if !package.package().resolved_graph().nodes.iter().any(|node| {
                 node.node_id == row.declaration

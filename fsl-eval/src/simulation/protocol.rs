@@ -2913,6 +2913,109 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .expect("the source protocol accessor is used on a source route")
     }
 
+    /// The selected declaration's name on either native execution route.
+    #[implements("FR-630-AC-13")]
+    pub fn protocol_name(&self) -> &str {
+        &self.protocol_name
+    }
+
+    /// Declared binder names for a concrete protocol transition.
+    #[implements("FR-630-AC-13")]
+    pub fn transition_binder_names(&self, transition: &ProtocolTransition) -> Option<Vec<String>> {
+        let path = transition.node()?;
+        if let Some(protocol) = self.protocol {
+            let control = protocol
+                .controls
+                .controls
+                .iter()
+                .find(|control| control.path.join("/") == path)?;
+            return Some(
+                protocol
+                    .slots
+                    .binders
+                    .iter()
+                    .filter(|binder| binder.node == Some(control.node))
+                    .map(|binder| binder.name.clone())
+                    .collect(),
+            );
+        }
+        let program = self.package_program.as_ref()?;
+        let binder = program
+            .controls
+            .values()
+            .find(|control| control.path.join("/") == path)
+            .and_then(|control| control.binder.as_ref())
+            .or_else(|| (transition.kind() == StepKind::Finish).then_some(&program.finish_binder));
+        let Some(binder) = binder else {
+            return Some(Vec::new());
+        };
+        let name = self
+            .model
+            .input()
+            .admitted_package()?
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| node.node_id == *binder)?
+            .declaration
+            .as_ref()?
+            .qualified_name
+            .last()?;
+        Some(vec![name.to_string()])
+    }
+
+    /// Binder value types in declaration order for a unique protocol node path.
+    #[implements("FR-630-AC-13")]
+    pub fn protocol_node_binder_types(&self, node: &str) -> Vec<ValueType> {
+        let matches = |path: &[String]| {
+            if node.contains('/') {
+                path.join("/") == node
+            } else {
+                path.last().is_some_and(|last| last == node)
+            }
+        };
+        if let Some(protocol) = self.protocol {
+            let mut controls = protocol
+                .controls
+                .controls
+                .iter()
+                .filter(|control| matches(&control.path));
+            let (Some(control), None) = (controls.next(), controls.next()) else {
+                return Vec::new();
+            };
+            return protocol
+                .slots
+                .binders
+                .iter()
+                .filter(|binder| binder.node == Some(control.node))
+                .map(|binder| binder.value_type.clone())
+                .collect();
+        }
+        let Some(program) = self.package_program.as_ref() else {
+            return Vec::new();
+        };
+        let mut controls = program
+            .controls
+            .values()
+            .filter(|control| matches(&control.path));
+        match (controls.next(), controls.next()) {
+            (Some(control), None) => control.binder_type.iter().cloned().collect(),
+            (None, None)
+                if program
+                    .form
+                    .finish
+                    .node
+                    .declaration
+                    .as_ref()
+                    .and_then(|declaration| declaration.qualified_name.last())
+                    .is_some_and(|name| node.rsplit('/').next() == Some(name.as_ref())) =>
+            {
+                vec![program.finish_binder_type.clone()]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// FR-212 (ADR-027 PA-3, FSpec FR-430): the fairness set of an
     /// infinite-trace clause whose authored constraints are `authored`
     /// over this subject: the authored members, unless the protocol

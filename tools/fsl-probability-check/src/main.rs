@@ -101,6 +101,7 @@ struct Request {
     limits: Limits,
 }
 
+#[implements("FR-201-AC-90")]
 fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
     if request.undefined_witness {
         return check_undefined(request, cancel);
@@ -111,7 +112,9 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
     });
     let model_packages =
         fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
-            .map_err(|error| error.to_string())?;
+            .map_err(|refusal| {
+                fsl_replay::ReplayRefusal::DomainPackages(Box::new(refusal)).to_string()
+            })?;
     let provision = ByteProvision::admit(
         request.byte_provision,
         request.documents,

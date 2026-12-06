@@ -192,6 +192,18 @@ Three concepts, three types:
 - **Mode** is a property of a backend advertisement: `fsl_route::Mode{Bounded,
   Unbounded}`, which exists.
 
+**Premise-only composition root.** FSpec FR-491's composition root has the
+separate extent classification `unbounded` with `finite_bound_available:
+false`. It quantifies over no independent domain and admits no independent
+B-4 substitution. Its exact FR-331 extent is
+`{"classification":"unbounded","domains":[],"finite_bound_available":false}`
+for both native and process requests. Each component premise retains its
+own classified domains and proof bounds. The root is neither a malformed
+`ClaimExtent` nor a union of component domains. Planner work limits bound
+settlement work, not semantic extent. A bounded-only composition provider
+settles `unsupported`/`unbounded-extent`, never `requires-bound`. The ordinary
+`UnboundedDomains` invariant remains nonempty; no new domain kind is added.
+
 **Domain key.** SV `bound::DomainKey` names one unbounded domain by its
 subject, an enum with one variant per kind of subject, so a key of one kind
 never equals a key of another:

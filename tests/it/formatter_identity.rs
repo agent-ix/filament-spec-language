@@ -79,6 +79,365 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
 )]
 mod semantic_models;
 
+#[path = "../support/decimal_value_fixture.rs"]
+mod producer_decimal_fixture;
+
+/// Reader-owned negatives use actual producer bytes, sharing the authored
+/// fixtures with the neutral model controls.
+mod producer_validation {
+    use super::{producer_decimal_fixture as decimal, semantic_models};
+    use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    fn valid(document: &Value) {
+        fsl_model_intake::parse_document(
+            &serde_json::to_vec(document).unwrap(),
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("the actual producer accepts the base before mutation");
+    }
+
+    fn refused(document: &Value) -> ModelRefusal {
+        fsl_model_intake::parse_document(
+            &serde_json::to_vec(document).unwrap(),
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect_err("producer-invalid bytes create no neutral package document")
+    }
+
+    fn query(parameters: Value) -> Value {
+        semantic_models::operation(
+            "advance",
+            parameters,
+            Some("ix://filament/native/Integer"),
+            semantic_models::empty_frame(),
+        )
+    }
+
+    fn operations(operations: Vec<Value>) -> Value {
+        serde_json::from_slice(&semantic_models::config_version_document_with_operations(
+            operations,
+        ))
+        .unwrap()
+    }
+
+    #[trace("FR-056-AC-63", "FR-260-AC-6")]
+    #[test]
+    fn policy_less_cash_alias_member_refuses_once() {
+        let document = decimal::policy_less_cash_alias_document();
+        let mut with_policy = document.clone();
+        decimal::type_mut(&mut with_policy, "Cash")["decimal"] =
+            json!({"precision": 5, "scale": 2});
+        valid(&with_policy);
+        let refusal = refused(&document);
+        assert_eq!(refusal.code.as_str(), "invalid_model_binding");
+        assert!(
+            matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+            if node == "ix://test/decimal/Meter/cash" && member.to_string() == "TypeDefinition.fields[8]"),
+            "{refusal:?}"
+        );
+        assert!(
+            refusal.detail.contains("DECIMAL_POLICY_MISSING"),
+            "{refusal:?}"
+        );
+        assert!(
+            refusal.detail.contains("/ir/types/8/target")
+                && refusal.detail.contains("ix://test/decimal/Cash"),
+            "{refusal:?}"
+        );
+    }
+
+    #[trace("FR-056-AC-19", "FR-260-AC-6")]
+    #[test]
+    fn cyclic_decimal_alias_refuses_at_intake() {
+        let mut document = decimal::golden();
+        let amount = decimal::rename_rate_to_amount(&mut document);
+        amount["constraints"] = json!([]);
+        amount["decimal"] = json!({"precision": 5, "scale": 2});
+        valid(&document);
+        decimal::type_mut(&mut document, "Amount")["target"] = json!("ix://test/decimal/Amount");
+        let refusal = refused(&document);
+        assert_eq!(refusal.code.as_str(), "invalid_model_binding");
+        assert!(
+            matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+            if node == "ix://test/decimal/Amount" && member.to_string() == "TypeDefinition.target"),
+            "{refusal:?}"
+        );
+        assert!(refusal.detail.contains("ALIAS_CYCLE"), "{refusal:?}");
+    }
+
+    #[trace("FR-056-AC-72")]
+    #[test]
+    fn decimal_policy_defects_refuse_once() {
+        valid(&decimal::golden());
+        for (name, document, cause, diagnostic, _) in
+            decimal::policy_defects().into_iter().filter(|case| case.4)
+        {
+            let refusal = refused(&document);
+            assert_eq!(
+                refusal.code.as_str(),
+                "invalid_model_binding",
+                "{name}: {refusal:?}"
+            );
+            assert_eq!(refusal.cause.as_str(), cause, "{name}: {refusal:?}");
+            assert!(
+                matches!(
+                    refusal.cause,
+                    ModelRefusalCause::IntakeMalformedDeclaration { .. }
+                ),
+                "{name}: {refusal:?}"
+            );
+            assert!(refusal.detail.contains(diagnostic), "{name}: {refusal:?}");
+        }
+    }
+
+    #[trace("FR-512-AC-1")]
+    #[test]
+    fn a_population_cannot_acquire_an_operations_member() {
+        let mut document = operations(vec![]);
+        valid(&document);
+        document["populations"][0]["operations"] = json!([query(json!([]))]);
+        let refusal = refused(&document);
+        assert_eq!(refusal.code.as_str(), "invalid_model_binding");
+        assert!(
+            refusal.detail.contains("/ir/populations/0") && refusal.detail.contains("operations"),
+            "{refusal:?}"
+        );
+    }
+
+    fn repeated_parameter_name_document() -> Value {
+        let first = semantic_models::operation_parameter(
+            "advance",
+            "amount",
+            "ix://filament/native/Integer",
+        );
+        let mut second = semantic_models::operation_parameter(
+            "advance",
+            "other",
+            "ix://filament/native/Integer",
+        );
+        second["name"] = json!("amount");
+        operations(vec![query(json!([first, second]))])
+    }
+
+    fn repeated_parameter_name_refusal(document: &Value) {
+        let owner = document["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+            .unwrap();
+        let refusal = refused(document);
+        assert_eq!(refusal.code.as_str(), "invalid_model_binding");
+        assert!(refusal.detail.contains("DUPLICATE_PARAM"), "{refusal:?}");
+        assert!(
+            refusal
+                .detail
+                .contains(&format!("/ir/types/{owner}/operations/0/params/1/name")),
+            "{refusal:?}"
+        );
+        assert!(
+            matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+            if member.to_string() == "TypeDefinition.operations[0].params[1].name"),
+            "{refusal:?}"
+        );
+    }
+
+    #[trace("FR-512-AC-8", "FR-260-AC-6")]
+    #[test]
+    fn duplicate_parameter_names_preserve_the_readers_exact_repeated_name() {
+        valid(&operations(vec![query(json!([]))]));
+        repeated_parameter_name_refusal(&repeated_parameter_name_document());
+    }
+
+    #[trace("FR-512-AC-8", "FR-512-AC-17", "FR-260-AC-6")]
+    #[test]
+    fn unrelated_record_order_keeps_the_readers_repeated_parameter_name_pointer() {
+        let mut document = repeated_parameter_name_document();
+        document["types"].as_array_mut().unwrap().insert(
+            0,
+            semantic_models::wire_type(
+                "ix://example/config-version/Unrelated",
+                "object_type",
+                json!({"fields": [], "operations": [], "supertypes": []}),
+            ),
+        );
+        repeated_parameter_name_refusal(&document);
+        document["types"].as_array_mut().unwrap().reverse();
+        repeated_parameter_name_refusal(&document);
+    }
+
+    #[trace(
+        "FR-056-AC-19",
+        "FR-056-AC-26",
+        "FR-056-AC-30",
+        "FR-512-AC-4",
+        "FR-512-AC-7",
+        "FR-260-AC-6"
+    )]
+    #[test]
+    fn duplicate_reader_identities_keep_the_second_member_and_all_reader_details() {
+        let operation = query(json!([]));
+        valid(&operations(vec![operation.clone()]));
+        let duplicate_operation = operations(vec![operation.clone(), operation]);
+        let parameter = semantic_models::operation_parameter(
+            "advance",
+            "amount",
+            "ix://filament/native/Integer",
+        );
+        let operation = query(json!([parameter.clone(), parameter]));
+        let mut with_bad_frame = operation.clone();
+        with_bad_frame["frame"]["modifies"] =
+            json!(["ix://example/config-version/ConfigVersion/missingField"]);
+        let first = refused(&operations(vec![with_bad_frame]));
+        assert!(
+            matches!(&first.cause, ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+            if node == "ix://example/config-version/ConfigVersion/advance"
+                && member.to_string() == "Operation.frame.modifies[0]"),
+            "{first:?}"
+        );
+        let frame = first
+            .detail
+            .find("UNRESOLVED_FRAME_PATH")
+            .expect("first reader error");
+        let identity = first
+            .detail
+            .find("DUPLICATE_IDENTITY")
+            .expect("retained identity diagnostic");
+        let parameter = first
+            .detail
+            .find("DUPLICATE_PARAM")
+            .expect("retained parameter diagnostic");
+        assert!(frame < identity && identity < parameter, "{first:?}");
+        for (document, node, path, parameter) in [
+            (
+                duplicate_operation,
+                "ix://example/config-version/ConfigVersion/advance",
+                "TypeDefinition.operations[1]",
+                false,
+            ),
+            (
+                operations(vec![operation]),
+                "ix://example/config-version/ConfigVersion/advance/amount",
+                "TypeDefinition.operations[0].params[1]",
+                true,
+            ),
+        ] {
+            let refusal = refused(&document);
+            assert_eq!(refusal.code.as_str(), "invalid_model_binding");
+            assert!(
+                matches!(&refusal.cause, ModelRefusalCause::ConflictingBinding { key, member: Some(member) }
+                if key.node == node && member.to_string() == path),
+                "{refusal:?}"
+            );
+            assert!(refusal.detail.contains("DUPLICATE_IDENTITY"), "{refusal:?}");
+            if parameter {
+                assert!(refusal.detail.contains("DUPLICATE_PARAM"), "{refusal:?}");
+            }
+        }
+        let mut document = operations(vec![]);
+        let mut construct = semantic_models::wire_construct(
+            "variant_type",
+            "filament.meaning.model.variant-type/v1",
+            json!({"variants": "required"}),
+        );
+        construct["construct"]["shape"] = json!("enumeration");
+        document["constructs"]
+            .as_array_mut()
+            .unwrap()
+            .push(construct);
+        let case = |name| {
+            json!({
+                "identity": "ix://example/config-version/variant/Tier-Gold", "name": name,
+                "origin": {"source": {"sourceIdentity": "ix://example/config-version/spec", "path": "tier.fspec", "startLine": 10, "startColumn": 3}},
+            })
+        };
+        document["types"]
+            .as_array_mut()
+            .unwrap()
+            .push(semantic_models::wire_type(
+                "ix://example/config-version/Tier",
+                "variant_type",
+                json!({"variants": [case("Gold")]}),
+            ));
+        valid(&document);
+        let owner = document["types"].as_array().unwrap().len() - 1;
+        for names in [["Gold", "Gold"], ["Gold", "Silver"], ["Silver", "Gold"]] {
+            document["types"][owner]["variants"] = json!([case(names[0]), case(names[1])]);
+            let refusal = refused(&document);
+            assert!(
+                matches!(&refusal.cause, ModelRefusalCause::ConflictingBinding { key, member: Some(member) }
+                if key.node == "ix://example/config-version/variant/Tier-Gold" && member.to_string() == "TypeDefinition.variants[1]"),
+                "{refusal:?}"
+            );
+            assert!(refusal.detail.contains("DUPLICATE_IDENTITY"), "{refusal:?}");
+        }
+    }
+}
+
+#[trace("TC-897", "FR-056-AC-43", "FR-260-AC-6")]
+#[test]
+fn the_outer_adapter_requires_a_decimal_parameter_policy() {
+    let mut parameter = semantic_models::operation_parameter(
+        "attemptUpdate",
+        "note",
+        "ix://filament/native/Decimal",
+    );
+    let document = |parameter| {
+        semantic_models::config_version_document(
+            semantic_models::attempt_update(
+                serde_json::json!([parameter]),
+                serde_json::json!({"modifies": [], "creates": [], "deletes": []}),
+            ),
+            Vec::new(),
+            Vec::new(),
+            serde_json::json!([]),
+        )
+    };
+    parameter["decimal"] = serde_json::json!({"precision": 5, "scale": 2});
+    fsl_model_intake::parse_document(
+        &document(parameter.clone()),
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the producer fixture admits with its authored policy before mutation");
+    parameter
+        .as_object_mut()
+        .expect("the parameter is an object")
+        .remove("decimal")
+        .expect("remove only the admitted Decimal policy");
+    let refused = fsl_model_intake::parse_document(
+        &document(parameter.clone()),
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect_err("the actual producer adapter rejects a missing Decimal policy");
+    assert_eq!(refused.code.as_str(), "invalid_model_binding");
+    assert!(
+        matches!(
+            &refused.cause,
+            fsl_semantics::model::refusal::ModelRefusalCause::IntakeMalformedDeclaration {
+                node, member, ..
+            } if node == "ix://example/config-version/ConfigVersion/attemptUpdate/note"
+                && member.to_string() == "TypeDefinition.operations[0].params[0]"
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        refused.detail.contains("DECIMAL_POLICY_MISSING"),
+        "{refused:?}"
+    );
+    assert!(
+        refused.detail.contains("/ir/types/1/operations/0/params/0"),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .detail
+            .contains(parameter["identity"].as_str().expect("parameter identity")),
+        "{refused:?}"
+    );
+}
+
 mod protocol_attempt_fixture {
     use fsl_semantics as semantics;
     include!("../../fsl-semantics/tests/fixtures/protocol_attempt.rs");
