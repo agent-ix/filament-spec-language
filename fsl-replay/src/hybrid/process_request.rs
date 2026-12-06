@@ -539,7 +539,7 @@ impl AdmittedHybridProcessRequest {
                 .get("cause")
                 .ok_or(HybridProcessRequestRefusal::ResultMismatch)?,
         )?;
-        if cause != InconclusiveCause::NoInitialState {
+        if !matches!(&cause, InconclusiveCause::NoInitialState) {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
         TerminalRecord::from_plugin_inconclusive(item.request_index, backend, cause)
