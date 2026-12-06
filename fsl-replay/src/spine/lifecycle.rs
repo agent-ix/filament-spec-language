@@ -2816,11 +2816,11 @@ fn package_with_temporal_selections_impl(
                 })
                 .cloned()
                 .collect();
+            let mut owner = pkg::UseEmissionBudget::new(limits.emit(), cancel);
             let protocol_emission = charged(cancel, &mut work.e4, || {
                 // E4 is an explicit independent request: it supplies its own
                 // owner under the caller's limits and cancellation, borrows the
                 // retained source captures, and pays its own traversal.
-                let mut owner = pkg::UseEmissionBudget::new(limits.emit(), cancel);
                 let mut operation = checked.package.source_emission_operation(&mut owner)?;
                 #[cfg(feature = "test-support")]
                 if let Some(probe) = probe {
@@ -2865,7 +2865,7 @@ fn package_with_temporal_selections_impl(
                         ))
                     })?
                 }
-                fsl_package::ProtocolEmissionAggregate::Refused { primary } => {
+                fsl_package::ProtocolEmissionAggregate::Refused { .. } => {
                     let refusal = checked.protocol_failure.as_ref().map_or_else(
                         || {
                             Box::new(check_failure(
@@ -4551,7 +4551,7 @@ impl<'a> Resolution<'a> {
                     if let Some(refusal) = refusals.iter().find_map(|refusal| {
                         super::clocks::check_clock_refusal(clocks, refusal, &regions)
                     }) {
-                        return refusal;
+                        return Err(refusal);
                     }
                 }
                 let mut refusals = refusals;
