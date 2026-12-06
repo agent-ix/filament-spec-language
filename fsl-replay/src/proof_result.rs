@@ -3332,6 +3332,12 @@ impl TerminalRecord {
         &self.value
     }
 
+    /// Move the terminal value out after reading any other required evidence.
+    #[must_use]
+    pub fn into_value(self) -> TerminalValue {
+        self.value
+    }
+
     /// Move the terminal value through an in-crate settlement while retaining
     /// every other record field, including original replay and diagnostic owners.
     /// The caller applies its existing settlement and witness-admission rules.
@@ -5657,7 +5663,14 @@ mod diagnostic_transport_tests {
             work_units: 64,
             output_bytes: 65_536,
         });
-        let item = crate::OutcomeItem::from_terminal_using(&mut terminal, &mut funded)
+        let borrowed_wire =
+            crate::OutcomeItem::wire_from_analyze_using(&terminal, None, None, &mut funded)
+                .expect("funded borrowed analyze output");
+        assert!(std::ptr::eq(
+            terminal.load_buffering_diagnostics().unwrap().native(),
+            original
+        ));
+        let item = crate::OutcomeItem::from_analyze_using(&mut terminal, None, None, &mut funded)
             .expect("funded diagnostic handoff");
         assert!(terminal.load_buffering_diagnostics().is_none());
         let item = item
@@ -5673,6 +5686,7 @@ mod diagnostic_transport_tests {
             })
             .expect("infallible inspection retains the original stream");
         let wire = serde_json::to_value(item).unwrap();
+        assert_eq!(wire, borrowed_wire);
         assert_eq!(wire["load_buffering_diagnostics"]["status"], "incomplete");
         assert_eq!(
             wire["load_buffering_diagnostics"]["cause"]["source"],

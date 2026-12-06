@@ -2200,8 +2200,8 @@ impl OutcomeItem {
         Ok(item)
     }
 
-    fn admit_wire_bytes<D: ProjectedDiagnosticEncoding>(
-        item: &OutcomeItem<D>,
+    fn admit_wire_bytes(
+        item: &impl Serialize,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(), crate::CauseCodecError> {
         struct Counter(usize);
@@ -2268,8 +2268,35 @@ impl OutcomeItem {
 
     /// Build an analyze item through the same request owner, including the
     /// selected counterexample in the cumulative wire-byte admission.
+    #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     pub fn from_analyze_using(
         record: &mut TerminalRecord,
+        counterexample: Option<serde_json::Value>,
+        undefined: Option<(String, String)>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, OutcomeItemError> {
+        let item = Self::analyze_item_using(record, counterexample, undefined, owner)?;
+        Ok(Self::admit_terminal_item(item, record, owner)?)
+    }
+
+    /// Fund an analyze item's complete wire form while borrowing its original
+    /// terminal evidence and diagnostic stream from the same request.
+    #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    pub fn wire_from_analyze_using(
+        record: &TerminalRecord,
+        counterexample: Option<serde_json::Value>,
+        undefined: Option<(String, String)>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<serde_json::Value, OutcomeItemError> {
+        let item = Self::analyze_item_using(record, counterexample, undefined, owner)?
+            .borrow_terminal_diagnostics(record);
+        Self::admit_wire_bytes(&item, owner)?;
+        Ok(serde_json::to_value(item).map_err(crate::CauseCodecError::from)?)
+    }
+
+    #[implements("FR-286-AC-4", "FR-286-AC-14", "FSpec-FR-331-AC-87")]
+    fn analyze_item_using(
+        record: &TerminalRecord,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -2282,15 +2309,10 @@ impl OutcomeItem {
         };
         if item.label == ItemLabel::Refuted {
             let counterexample = counterexample.ok_or(OutcomeItemError::MissingCounterexample)?;
-            let mut bytes = Vec::new();
-            serde_json::to_writer(&mut bytes, &counterexample)
-                .map_err(crate::CauseCodecError::from)?;
-            owner
-                .admit_output_bytes(bytes.len())
-                .map_err(crate::CauseCodecError::OutputAdmission)?;
+            Self::admit_wire_bytes(&counterexample, owner)?;
             item.counterexample = Some(VerdictOutput::Native(counterexample));
         }
-        Ok(Self::admit_terminal_item(item, record, owner)?)
+        Ok(item)
     }
 
     /// The item an `analyze` or `prove` terminal record settles, with the
