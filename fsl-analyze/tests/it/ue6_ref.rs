@@ -164,7 +164,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         },
     );
     let record = settle_refinement_safety(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
