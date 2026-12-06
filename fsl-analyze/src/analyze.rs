@@ -7819,6 +7819,26 @@ mod proof_value_tests {
             assert_eq!(admitted.work_units(), 1);
             let bytes = admitted.output_bytes();
             assert!(bytes > 0);
+            let (retained, value) = retained
+                .into_settlement(&outcome(!checked), &mut admitted)
+                .expect("the same request admits one additional source reference");
+            let Some(TerminalValue::IncompleteShared(additional_source)) = value else {
+                panic!("reusing a retained proof must preserve its incomplete value");
+            };
+            assert!(Arc::ptr_eq(&terminal_source, &additional_source));
+            assert!(matches!(
+                &retained.verdict,
+                ProofVerdict::CheckedStoppedShared(source) | ProofVerdict::StoppedShared(source)
+                    if Arc::ptr_eq(source, &terminal_source)
+            ));
+            assert_eq!(admitted.work_units(), 2);
+            assert_eq!(
+                admitted.output_bytes(),
+                bytes
+                    + u64::try_from(std::mem::size_of::<Arc<IncompleteCause>>())
+                        .expect("a source handle fits output accounting"),
+                "the original source is reused and the actual new reference is cumulatively funded"
+            );
 
             let original = make();
             let certificate_pointer = original
