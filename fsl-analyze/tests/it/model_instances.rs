@@ -373,7 +373,7 @@ impl World {
         let [instances] = run.items.as_slice() else {
             panic!("one item");
         };
-        if matches!(instances.as_slice(), [instance] if instance.outcome == fsl_replay::StateGraphOutcome::NoInstance)
+        if matches!(instances.as_slice(), [instance] if matches!(&instance.outcome, fsl_replay::StateGraphOutcome::NoInstance))
         {
             return Ok(Vec::new());
         }
@@ -1770,10 +1770,19 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         };
         let from_source = run(source, node.clause(), &source_letters);
         let from_bytes = run(bytes, &package_source_clause, &bytes_letters);
-        assert_eq!(
-            from_bytes, from_source,
-            "outcome, instance, position and cause: {activation} {formula}"
-        );
+        match (&from_bytes, &from_source) {
+            (ModelCheckOutcome::Holds { certificate: bytes, stats: bytes_stats },
+             ModelCheckOutcome::Holds { certificate: source, stats: source_stats }) => {
+                assert_eq!(bytes, source, "certificate: {activation} {formula}");
+                assert_eq!(bytes_stats, source_stats, "exploration: {activation} {formula}");
+            }
+            (ModelCheckOutcome::Violated { counterexample: bytes, stats: bytes_stats },
+             ModelCheckOutcome::Violated { counterexample: source, stats: source_stats }) => {
+                assert_eq!(bytes, source, "instance, position and cause: {activation} {formula}");
+                assert_eq!(bytes_stats, source_stats, "exploration: {activation} {formula}");
+            }
+            _ => panic!("outcome differs or is not decisive: {activation} {formula}: {from_bytes:?}, {from_source:?}"),
+        }
         from_bytes
     };
     let undefined = parity(
@@ -2562,20 +2571,75 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         seed: 0,
         state_constraint: false,
     };
-    let held = settle_existential(&request, &run.instances[0], &method, &Cancel::new())
-        .expect("replay binds the key the engine listed");
+    let mut instances = run.instances.into_iter();
+    let original = instances.next().expect("one admitted binding");
+    assert!(instances.next().is_none());
+    let original_binding = original.instance.as_ptr();
+    let original_stats = original.stats;
+    let original_certificate = original
+        .certificate
+        .as_ref()
+        .expect("the positive product certificate")
+        .instance
+        .as_ptr();
+    let fsl_replay::ExistentialOutcome::Witnessed { lassos } = &original.outcome else {
+        panic!("the positive product supplies original witness lassos")
+    };
+    let original_lassos = lassos.as_ptr();
+    let held = settle_existential(
+        &request,
+        original,
+        &method,
+        &mut graph_output_owner,
+        &Cancel::new(),
+    )
+    .expect("replay binds the key the engine listed");
     assert_eq!(held.record.label, ResultLabel::Proved);
+    let mut original = held
+        .into_source()
+        .expect("the same witnessed source returns after settlement");
+    assert_eq!(original.instance.as_ptr(), original_binding);
+    assert_eq!(original.stats, original_stats);
+    assert_eq!(
+        original.certificate.as_ref().unwrap().instance.as_ptr(),
+        original_certificate
+    );
+    let fsl_replay::ExistentialOutcome::Witnessed { lassos } = &original.outcome else {
+        panic!("positive settlement must restore its original witness variant")
+    };
+    assert_eq!(lassos.as_ptr(), original_lassos);
     for key in ["a", "spare"] {
-        let mut foreign = run.instances[0].clone();
-        foreign.instance = bound(key);
-        assert!(
-            matches!(
-                settle_existential(&request, &foreign, &method, &Cancel::new()),
-                Err(ProductClosureRefusal::Input("HP-5-instance"))
-            ),
-            "{key}"
+        let admitted_binding = std::mem::replace(&mut original.instance, bound(key));
+        let foreign_binding = original.instance.as_ptr();
+        let refusal = settle_existential(
+            &request,
+            original,
+            &method,
+            &mut graph_output_owner,
+            &Cancel::new(),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{key}: the binding must be refused"));
+        let ProductClosureRefusal::InvalidExistentialInstance { instance } = refusal else {
+            panic!(
+                "{key}: expected the typed binding refusal with original source, got {refusal:?}"
+            )
+        };
+        original = instance;
+        assert_eq!(original.instance.as_ptr(), foreign_binding);
+        assert_eq!(original.instance, bound(key));
+        assert_eq!(original.stats, original_stats);
+        assert_eq!(
+            original.certificate.as_ref().unwrap().instance.as_ptr(),
+            original_certificate
         );
+        let fsl_replay::ExistentialOutcome::Witnessed { lassos } = &original.outcome else {
+            panic!("{key}: binding refusal must preserve original witness metadata")
+        };
+        assert_eq!(lassos.as_ptr(), original_lassos);
+        original.instance = admitted_binding;
     }
+    assert_eq!(original.instance.as_ptr(), original_binding);
 }
 
 /// The `native-analyze/1` run of the claim `body` declares over the
