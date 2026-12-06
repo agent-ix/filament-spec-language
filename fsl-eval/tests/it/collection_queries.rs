@@ -2,6 +2,10 @@
 //! TC-190 collection query and conversion algebra over the real `value`
 //! checker and evaluator boundary (FR-145).
 
+#[macro_use]
+#[path = "support/cause_assertions.rs"]
+mod cause_assertions;
+
 use filament_eval::FamilyOutcome;
 use filament_exact::EffectiveId;
 use filament_exact::NodeKey;
@@ -628,7 +632,7 @@ fn q04_empty_fold_uses_identity_and_empty_reduce_is_undefined_or_refused() {
     let refusal = &linked[0];
     assert_eq!(refusal.cause.code().as_str(), "undefined_expression");
     assert_eq!(refusal.cause.cause(), Some("unproved-range"));
-    assert_eq!(
+    assert_cause_eq!(
         *refusal.cause,
         CheckCause::Unproved(Obligation::NonemptyReduction {
             size: Box::new(ProvedInterval {
@@ -1197,7 +1201,7 @@ fn q13_sum_proves_every_prefix_inside_its_domain_for_every_order() {
 
         // A negative summand makes a prefix of `-3` reachable in some order.
         let signed = [("q", of(kind, int_type(-1, 2), 0, 3))];
-        assert_eq!(
+        assert_cause_eq!(
             check_linked(&package, &signed, &sum("Small", "q", name("x")))
                 .unwrap_err()
                 .cause
@@ -1582,7 +1586,7 @@ fn tc_441_an_unbounded_source_has_no_proved_size_maximum() {
     let bounded = [("q", of(CollectionKind::Sequence, int_type(0, 2), 0, 3))];
     check_linked(&package, &bounded, &sum("Small", "q", name("x"))).unwrap();
     let open = [("q", unbounded(CollectionKind::Sequence, int_type(0, 2)))];
-    assert_eq!(
+    assert_cause_eq!(
         check_linked(&package, &open, &sum("Small", "q", name("x")))
             .unwrap_err()
             .cause
@@ -2362,7 +2366,7 @@ fn q14_count_refuses_unproved_range_at_check() {
     let package = plain();
     for kind in COUNTED_KINDS {
         let source = [("q", integers(kind, 0, 5))];
-        assert_eq!(
+        assert_cause_eq!(
             check_linked(&package, &source, &count("Three", "q", positive()))
                 .unwrap_err()
                 .cause
@@ -2372,7 +2376,7 @@ fn q14_count_refuses_unproved_range_at_check() {
         );
     }
     let three = [("q", integers(CollectionKind::Sequence, 0, 3))];
-    assert_eq!(
+    assert_cause_eq!(
         check_linked(
             &package,
             &three,
@@ -2384,7 +2388,7 @@ fn q14_count_refuses_unproved_range_at_check() {
         &unproved_count((1, 3), (0, Some(3)))
     );
     let open = [("q", unbounded(CollectionKind::Sequence, ValueType::Integer))];
-    assert_eq!(
+    assert_cause_eq!(
         check_linked(
             &package,
             &open,
@@ -2478,7 +2482,7 @@ fn q14_count_under_a_size_guard_proves() {
         let source = [("q", integers(kind, 0, 5))];
         check_linked(&package, &source, &guarded(3))
             .unwrap_or_else(|refusal| panic!("{kind:?}: {refusal:?}"));
-        assert_eq!(
+        assert_cause_eq!(
             check_linked(&package, &source, &guarded(4))
                 .unwrap_err()
                 .cause
