@@ -29,7 +29,9 @@ use crate::model_check::hyper_smt_outcome::{HyperSmtOutcome, HyperSmtResult};
 use crate::model_check::hyper_smt_query::{HyperProductIdentity, HyperQueryRequest};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits, ReachedLimit};
 use crate::model_check::replay::ModelTraceSettlement;
-use crate::model_check::settle::{Execution, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION};
+use crate::model_check::settle::{
+    Execution, ModelCheckSettlementError, ResultLabel, Row, Truth, EXPLICIT_STATE, K_INDUCTION,
+};
 use crate::witness::FamilyPayload;
 use filament_exact::Cancel;
 use fsl_eval::simulation::TransitionSystem;
@@ -111,6 +113,9 @@ pub fn settle_hyper_form(form: &HyperForm) -> Option<TerminalValue> {
 /// Why a hyper outcome settles no record.
 #[derive(Debug, thiserror::Error)]
 pub enum HyperSettleRefusal {
+    /// The original shared settlement failure, including native replay refusal.
+    #[error(transparent)]
+    Settlement(#[from] ModelCheckSettlementError),
     /// The original native initial domain failed physically.
     #[error("{0:?}")]
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
@@ -168,6 +173,7 @@ impl HyperSettleRefusal {
     /// The original physical request retained before hyper verdict reduction.
     pub fn allocation_requested(&self) -> Option<usize> {
         match self {
+            Self::Settlement(error) => error.native_allocation_requested(),
             Self::NativeConstruction(stop) => stop.allocation_requested,
             Self::Certificate(refusal) => refusal.allocation_requested(),
             Self::ItemIdentity(SmtEncodingRefusal::Allocation { requested }) => Some(*requested),
@@ -539,7 +545,7 @@ fn settle_hyper_check_with(
                 count = held;
                 Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
-            Err(refusal) => Row::refused(&refusal)?,
+            Err(refusal) => Row::refused(refusal)?,
         },
         HyperOutcome::BoundReached {
             depth: reached,
@@ -722,7 +728,7 @@ pub fn settle_hyper_smt(
                             replay_count = count;
                             Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                         }
-                        Err(refusal) => Row::refused(&refusal)?,
+                        Err(refusal) => Row::refused(refusal)?,
                     }
                 }
                 HyperSmtResult::BoundReached { depth } => {
@@ -923,6 +929,90 @@ fn with_hyper_replay<T>(
         cancel,
     };
     Ok(run(&replay))
+}
+
+#[cfg(test)]
+mod replay_refusal_tests {
+    use super::*;
+    use crate::model_check::hyper_counterexample::{HyperCounterexampleKind, HyperTrace};
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
+    fn hyper_replay_owner_denial_returns_the_original_refusal() {
+        let first = HyperTrace {
+            variable: "first".to_owned(),
+            alias: "model".to_owned(),
+            initial: 0,
+            steps: Vec::new(),
+            results: Vec::new(),
+            marks: Vec::new(),
+        };
+        let original_variable = first.variable.as_ptr();
+        let payload = HyperCounterexample {
+            kind: HyperCounterexampleKind::Projected,
+            instance: Vec::new(),
+            traces: vec![
+                first,
+                HyperTrace {
+                    variable: "second".to_owned(),
+                    alias: "model".to_owned(),
+                    initial: 0,
+                    steps: Vec::new(),
+                    results: Vec::new(),
+                    marks: Vec::new(),
+                },
+            ],
+            trace_position: 0,
+        };
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let original_owner = std::ptr::from_mut(&mut output);
+        let result = settle_hyper_check(
+            HyperOutcome::Violated {
+                counterexample: Box::new(payload),
+                stats: Default::default(),
+            },
+            &ModelCheckLimits::default(),
+            &[],
+            None,
+            &mut output,
+            &Cancel::new(),
+            |payload, loan| {
+                assert_eq!(std::ptr::from_mut(loan), original_owner);
+                assert_eq!(payload.traces[0].variable.as_ptr(), original_variable);
+                loan.admit_output_materialization(1)
+                    .map_err(ReplayRefusal::OutputAdmission)?;
+                panic!("the originating zero-byte owner must refuse this copy")
+            },
+        );
+        let Err(HyperSettleRefusal::Settlement(error)) = result else {
+            panic!("hyper settlement must preserve its materialization refusal")
+        };
+        assert_eq!(
+            error.admission_failure(),
+            Some(&OutputAdmissionFailure::OutputBytes {
+                limit: 0,
+                consumed: 0,
+                requested: 1,
+            })
+        );
+        assert!(matches!(
+            error.replay_refusal(),
+            Some(ReplayRefusal::OutputAdmission(
+                OutputAdmissionFailure::OutputBytes {
+                    limit: 0,
+                    consumed: 0,
+                    requested: 1
+                }
+            ))
+        ));
+        assert_eq!(error.native_allocation_requested(), None);
+        assert_eq!(output.output_bytes(), 0);
+    }
 }
 
 #[cfg(test)]
