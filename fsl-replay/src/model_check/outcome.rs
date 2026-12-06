@@ -274,10 +274,21 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
         /// The run's counts.
         stats: RunStats,
     },
+    /// A stopped run whose original cause is already retained by the
+    /// request owner for sharing with sibling graph instances.
+    StoppedShared {
+        /// The original cause in request-admitted shared storage.
+        cause: std::sync::Arc<IncompleteCause>,
+        /// The limit reached; `None` for cancellation or an unnamed stop.
+        limit: Option<ReachedLimit>,
+        /// The run's counts.
+        stats: RunStats,
+    },
 }
 
 impl<T: SubjectTransition> ModelCheckOutcome<T> {
     /// The run's counts.
+    #[implements("FR-126-AC-26")]
     pub fn stats(&self) -> RunStats {
         match self {
             Self::Holds { stats, .. }
@@ -290,12 +301,14 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
             | Self::RefutedIgnoringConstraints { stats }
             | Self::BoundReached { stats, .. }
             | Self::Undecided { stats, .. }
-            | Self::Stopped { stats, .. } => *stats,
+            | Self::Stopped { stats, .. }
+            | Self::StoppedShared { stats, .. } => *stats,
         }
     }
 
     /// The same outcome carrying `stats`: a binding's outcome is settled
     /// before the run's totals are known.
+    #[implements("FR-126-AC-26")]
     #[must_use]
     pub fn with_stats(mut self, stats: RunStats) -> Self {
         match &mut self {
@@ -309,7 +322,8 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
             | Self::RefutedIgnoringConstraints { stats: slot }
             | Self::BoundReached { stats: slot, .. }
             | Self::Undecided { stats: slot, .. }
-            | Self::Stopped { stats: slot, .. } => *slot = stats,
+            | Self::Stopped { stats: slot, .. }
+            | Self::StoppedShared { stats: slot, .. } => *slot = stats,
         }
         self
     }

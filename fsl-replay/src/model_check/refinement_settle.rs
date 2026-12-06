@@ -251,6 +251,7 @@ fn refinement_record(
 /// when its lasso replays, and the same rows as the safety half's otherwise.
 #[implements("FR-127-AC-20")]
 #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FR-169-AC-8")]
 fn settle_liveness(
     outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
@@ -264,6 +265,12 @@ fn settle_liveness(
         ModelCheckOutcome::Stopped { cause, limit, .. } => {
             return Ok((
                 record_of(Row::stopped_run(cause, limit), limits, None, None),
+                None,
+            ));
+        }
+        ModelCheckOutcome::StoppedShared { cause, limit, .. } => {
+            return Ok((
+                record_of(Row::stopped_shared_run(&cause, limit), limits, None, None),
                 None,
             ));
         }
@@ -328,7 +335,9 @@ fn settle_liveness(
         ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
             Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
         }
-        ModelCheckOutcome::Stopped { .. } => unreachable!("stopped outcomes are moved above"),
+        ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
+            unreachable!("stopped outcomes are moved above")
+        }
         ModelCheckOutcome::FingerprintComplete {
             fingerprint_bits,
             fingerprint_seed,

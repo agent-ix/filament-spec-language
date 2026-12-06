@@ -820,7 +820,10 @@ fn settle_protocol_check_using(
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
-    let stopped = matches!(&outcome, ModelCheckOutcome::Stopped { .. });
+    let stopped = matches!(
+        &outcome,
+        ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. }
+    );
     let stats = outcome.stats();
     let mut record = settle(
         outcome,
@@ -1025,6 +1028,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
 #[implements("FR-159-AC-3", "FR-159-AC-4")]
 #[implements("FR-259-AC-7")]
 #[implements("FSpec-FR-331-AC-81")]
+#[implements("FR-169-AC-8")]
 fn settle<T: SubjectTransition>(
     outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -1041,28 +1045,18 @@ fn settle<T: SubjectTransition>(
     );
     let outcome = match outcome {
         ModelCheckOutcome::Stopped { cause, limit, .. } => {
-            let row = Row::stopped_run(cause, limit);
-            return Ok(ModelCheckRecord {
-                canonical_refusal: row.canonical_refusal,
-                value: row.value,
-                label: row.label,
-                basis: row.basis,
-                execution: row.execution,
-                truth: row.truth,
-                method: EXPLICIT_STATE.to_owned(),
-                depth: None,
-                limits: limits.used(),
-                limit_reached: row.limit_reached,
-                counterexample: None,
-                hints: Vec::new(),
-                warnings: Vec::new(),
-                load_buffering_diagnostics: None,
-                verdict_cancellation: None,
-                memory_bound: None,
-                instance_bound: None,
-                exploration: has_exploration.then_some(stats),
-                checker: None,
-            });
+            return Ok(stopped_record(
+                Row::stopped_run(cause, limit),
+                limits,
+                has_exploration.then_some(stats),
+            ));
+        }
+        ModelCheckOutcome::StoppedShared { cause, limit, .. } => {
+            return Ok(stopped_record(
+                Row::stopped_shared_run(&cause, limit),
+                limits,
+                has_exploration.then_some(stats),
+            ));
         }
         outcome => outcome,
     };
@@ -1172,7 +1166,9 @@ fn settle<T: SubjectTransition>(
         ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
             Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
         }
-        ModelCheckOutcome::Stopped { .. } => unreachable!("stopped outcomes are moved above"),
+        ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
+            unreachable!("stopped outcomes are moved above")
+        }
         ModelCheckOutcome::Violated {
             counterexample: payload,
             ..
@@ -1248,6 +1244,34 @@ fn settle<T: SubjectTransition>(
         exploration: has_exploration.then_some(stats),
         checker,
     })
+}
+
+fn stopped_record<T: SubjectTransition>(
+    row: Row,
+    limits: &ModelCheckLimits,
+    exploration: Option<RunStats>,
+) -> ModelCheckRecord<T> {
+    ModelCheckRecord {
+        canonical_refusal: row.canonical_refusal,
+        value: row.value,
+        label: row.label,
+        basis: row.basis,
+        execution: row.execution,
+        truth: row.truth,
+        method: EXPLICIT_STATE.to_owned(),
+        depth: None,
+        limits: limits.used(),
+        limit_reached: row.limit_reached,
+        counterexample: None,
+        hints: Vec::new(),
+        warnings: Vec::new(),
+        load_buffering_diagnostics: None,
+        verdict_cancellation: None,
+        memory_bound: None,
+        instance_bound: None,
+        exploration,
+        checker: None,
+    }
 }
 
 /// One row of an EN-1 settlement map: the terminal value with its label,
@@ -2035,6 +2059,45 @@ mod diagnostic_handoff_tests {
             terminal.load_buffering_diagnostics().is_none(),
             "the model-only settlement has no protocol diagnostic producer"
         );
+    }
+}
+
+#[cfg(test)]
+mod shared_stop_outcome_tests {
+    use super::*;
+    use filament_exact::CancelCause;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-126-AC-26", "FR-169-AC-8", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn shared_stop_outcome_updates_stats_and_forwards_original_cause_handle() {
+        let cause = std::sync::Arc::new(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        });
+        let stats = RunStats {
+            product_states: 3,
+            ..RunStats::default()
+        };
+        let outcome = ModelCheckOutcome::<ModelTransition>::StoppedShared {
+            cause: std::sync::Arc::clone(&cause),
+            limit: None,
+            stats: RunStats::default(),
+        }
+        .with_stats(stats);
+        assert_eq!(outcome.stats(), stats);
+
+        let record = settle(
+            outcome,
+            &ModelCheckLimits::default(),
+            |_| panic!("a stopped run has no certificate to check"),
+            |_| panic!("a stopped run has no counterexample to replay"),
+        )
+        .expect("sharing an already admitted stop cannot fail settlement");
+        assert_eq!(record.exploration, Some(stats));
+        let TerminalValue::IncompleteShared(retained) = record.value else {
+            panic!("a non-limit shared cause remains shared in the terminal row");
+        };
+        assert!(std::sync::Arc::ptr_eq(&cause, &retained));
     }
 }
 
