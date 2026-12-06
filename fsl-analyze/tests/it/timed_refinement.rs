@@ -1360,10 +1360,10 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     ));
     let (record, _output_admission) =
         analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("settled").value(),
-        &fsl_replay::TerminalValue::Refuted
-    );
+        fsl_replay::TerminalValue::Refuted
+    ));
     assert_eq!(record.counterexample(), Some(&original_trace));
     let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
     let [found] = counterexamples.as_slice() else {
@@ -1415,7 +1415,7 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let (record, mut output_admission) = analyzed_with_reference_budget(&violated, None);
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(*terminal.value(), TerminalValue::Refuted);
+    assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(
         terminal.backend().map(fsl_foundation::BackendId::as_str),
         Some(BACKEND_ID)
@@ -1449,13 +1449,13 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     let Settlement::Terminal(terminal) = &record.settlement else {
         panic!("a terminal record: {:?}", record.settlement);
     };
-    assert_eq!(
-        *terminal.value(),
+    assert!(matches!(
+        terminal.value(),
         TerminalValue::Proved {
             basis: ProofBasis::ZoneCertified,
             certification: Certification::Certified,
         }
-    );
+    ));
     assert_eq!(
         terminal.backend().map(fsl_foundation::BackendId::as_str),
         Some(BACKEND_ID)
