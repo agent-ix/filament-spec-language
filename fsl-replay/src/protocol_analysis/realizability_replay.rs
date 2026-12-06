@@ -13,6 +13,7 @@ use filament_contract_model::CheckedNodeId;
 use fsl_eval::simulation::model::TerminalClass;
 use fsl_eval::simulation::protocol::{ProtocolState, Sc};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::budget::OutputAdmission;
 
 use super::arena::{finding_value, Arena, ArenaError, FindingValue, Seen};
 use super::{
@@ -97,6 +98,7 @@ pub fn replay_realizability_counterexample(
     key: &ProtocolAnalysisKey,
     root: &AssessedRoot,
     counterexample: &RealizabilityCounterexample,
+    owner: &mut OutputAdmission,
 ) -> Result<Result<(), RealizabilityDisagreement>, ArenaError> {
     let ProtocolAnalysisKey::Realizability(held) = key else {
         return Ok(Err(RealizabilityDisagreement::KeyMismatch));
@@ -139,7 +141,14 @@ pub fn replay_realizability_counterexample(
     if stated_key != key {
         return Ok(Err(RealizabilityDisagreement::KeyMismatch));
     }
-    if root.record(obligation, position).ok().as_ref() != Some(record) {
+    let Some(expected_record) = root.record(obligation, position).ok() else {
+        return Ok(Err(RealizabilityDisagreement::RecordMismatch));
+    };
+    if !crate::execute::separating_records_equal_with_funding(
+        &expected_record,
+        record,
+        owner,
+    )? {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     }
     match counterexample {
