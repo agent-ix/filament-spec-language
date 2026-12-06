@@ -5795,6 +5795,8 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         ReplayRefusal::RuntimeValuePathComparison(_) => Some(OutcomeStage::S8),
         ReplayRefusal::CertificateRetention { .. } => Some(OutcomeStage::S8),
         ReplayRefusal::OutputAdmission(_) => Some(OutcomeStage::S8),
+        ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
+        | ReplayRefusal::ReplayMaterializationReservationSizeOverflow => Some(OutcomeStage::S8),
     }
 }
 
