@@ -171,15 +171,15 @@ fn a_literal_outside_i128_refuses_at_the_literal() {
         let [only] = refusals.as_slice() else {
             panic!("{body}: not one refusal: {refusals:?}");
         };
-        assert_eq!(
-            only.cause,
-            Box::new(CheckCause::IntegerOutsideI128(IntegerOutsideI128 {
-                site: IntegerSite::Literal,
-                value: literal.to_owned(),
-                limit: I128Limit::Max,
-            })),
-            "{body}"
-        );
+        let CheckCause::IntegerOutsideI128(actual) = only.cause.as_ref() else {
+            panic!(
+                "{body}: expected the literal range cause, got {:?}",
+                only.cause
+            );
+        };
+        assert_eq!(actual.site, IntegerSite::Literal, "{body}");
+        assert_eq!(actual.value, literal, "{body}");
+        assert_eq!(actual.limit, I128Limit::Max, "{body}");
         assert_eq!(covered(&source, &refusal), literal, "{body}");
         assert_eq!(refusal.code().as_str(), "ill_typed");
         assert_eq!(refusal.cause(), Some("type-mismatch"));
