@@ -193,12 +193,8 @@ fn a_state_clause_still_refuses_its_obligation_under_kernel() {
 #[test]
 fn kernel_mode_still_refuses_a_nonterminating_recursion() {
     let missing = |refusal: &SemanticCheckRefusal, path: &[usize]| {
-        assert_eq!(
-            refusal.cause.as_ref(),
-            &CheckCause::UnprovedDecrease {
-                cycle: vec!["f".to_owned(), "f".to_owned()],
-                obligation: MeasureObligation::MissingMeasure,
-            }
+        assert!(
+            matches!(refusal.cause.as_ref(), CheckCause::UnprovedDecrease { cycle: found_cycle, obligation: found_obligation } if found_cycle == &(vec!["f".to_owned(), "f".to_owned()]) && found_obligation == &(MeasureObligation::MissingMeasure))
         );
         assert!(
             matches!(&refusal.location.origin, Origin::Body { function, .. } if function == "f"),
