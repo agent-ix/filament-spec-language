@@ -46,11 +46,20 @@ fn assert_same_terminal_records(
         assert_eq!(left.diagnostic(), right.diagnostic());
         assert_eq!(left.diagnostic_detail(), right.diagnostic_detail());
         assert_eq!(left.disposition_detail(), right.disposition_detail());
-        assert_eq!(left.settled_by_disposition(), right.settled_by_disposition());
+        assert_eq!(
+            left.settled_by_disposition(),
+            right.settled_by_disposition()
+        );
         assert_eq!(left.warning_copy_bytes(), right.warning_copy_bytes());
         assert_eq!(left.verdict_cancellation(), right.verdict_cancellation());
-        assert_eq!(left.exact_certificate_document(), right.exact_certificate_document());
-        assert_eq!(left.exact_counterpart_document(), right.exact_counterpart_document());
+        assert_eq!(
+            left.exact_certificate_document(),
+            right.exact_certificate_document()
+        );
+        assert_eq!(
+            left.exact_counterpart_document(),
+            right.exact_counterpart_document()
+        );
         assert_eq!(
             std::mem::discriminant(left.value()),
             std::mem::discriminant(right.value())
@@ -157,7 +166,7 @@ impl ExternalProvider for SequenceProvider {
                 let answer = ProviderAnswer::new(item.index(), verdict.clone())
                     .expect("a test request index is an FR-331-safe count");
                 match plugin.clone() {
-                    Some(plugin) => answer.with_plugin_input(plugin.clone()),
+                    Some(plugin) => answer.with_plugin_input((*plugin).clone()),
                     None => answer,
                 }
             })
@@ -406,7 +415,7 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
         ProviderOrigin::Linked,
         false,
     );
-    let (analyzed, served) = both_entries(
+    let (mut analyzed, mut served) = both_entries(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -419,7 +428,10 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
         2,
         "each entry calls the provider"
     );
-    assert!(matches!(analyzed.records[0].value(), TerminalValue::Refuted));
+    assert!(matches!(
+        analyzed.records[0].value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(
         analyzed.records[0].backend().map(BackendId::as_str),
         Some(EXTERNAL)
@@ -458,7 +470,7 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
         ProviderOrigin::Process,
         false,
     );
-    let (outcome, _) = both_entries(
+    let (mut outcome, _) = both_entries(
         &reproduced,
         &replay_engines,
         ExtentClassification::Unbounded {
@@ -490,7 +502,7 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
         ProviderOrigin::Process,
         false,
     );
-    let (outcome, _) = both_entries(
+    let (mut outcome, _) = both_entries(
         &parity,
         &engines,
         ExtentClassification::Unbounded {
@@ -532,7 +544,8 @@ fn a_bounded_external_candidate_keeps_its_unknown_verdict_instead_of_a_native_re
         ProviderOrigin::Linked,
         false,
     );
-    let (analyzed, served) = both_entries(&fixture, &engines, ExtentClassification::Bounded, false);
+    let (mut analyzed, mut served) =
+        both_entries(&fixture, &engines, ExtentClassification::Bounded, false);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(matches!(
         analyzed.records[0].value(),
@@ -561,7 +574,7 @@ fn a_nonviolating_external_assignment_is_never_promoted_to_refuted() {
         ProviderOrigin::Linked,
         false,
     );
-    let (analyzed, served) = both_entries(
+    let (mut analyzed, mut served) = both_entries(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -638,7 +651,7 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
         false,
         ProviderOrigin::Process,
     );
-    let (outcome, served) = both_entries(
+    let (mut outcome, mut served) = both_entries(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -682,7 +695,7 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
         false,
         ProviderOrigin::Process,
     );
-    let (outcome, served) = both_entries(
+    let (mut outcome, mut served) = both_entries(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -707,7 +720,7 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
 fn external_provider_accounting_is_captured_by_item_detail() {
     let fixture = Fixture::new(UNBOUNDED);
     let engines = engines_for(Box::new(AccountingProvider), false, ProviderOrigin::Process);
-    let (outcome, _) = both_entries(
+    let (mut outcome, _) = both_entries(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -771,7 +784,7 @@ fn external_request_body_refusal_keeps_each_items_diagnostic() {
             RequestIndex::new(8),
         ),
     ];
-    let (outcome, served) = both_entries_with_items(
+    let (mut outcome, mut served) = both_entries_with_items(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -828,7 +841,7 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
             false,
             ProviderOrigin::Process,
         );
-        let (outcome, _) = both_entries(
+        let (mut outcome, _) = both_entries(
             &fixture,
             &engines,
             ExtentClassification::Unbounded {
@@ -880,8 +893,8 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
         )
         .0
     };
-    let first = run("request parse failed: package member");
-    let second = run("request parse failed with different free text");
+    let mut first = run("request parse failed: package member");
+    let mut second = run("request parse failed with different free text");
     assert_same_terminal_records(&first.records, &second.records);
     let first = serde_json::to_value(first.document().expect("first document"))
         .expect("first document serializes");
@@ -918,7 +931,7 @@ fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
         false,
         ProviderOrigin::Process,
     );
-    let (outcome, _) = both_entries(
+    let (mut outcome, _) = both_entries(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -951,7 +964,7 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
         ProviderOrigin::Linked,
         false,
     );
-    let (analyzed, served) = both_entries(
+    let (mut analyzed, mut served) = both_entries(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -960,12 +973,12 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
         true,
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert!(matches!(
-            analyzed.records[0].value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
-        ));
+    assert!(matches!(
+        analyzed.records[0].value(),
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested
+        })
+    ));
     assert!(analyzed.counterexamples.is_empty());
     assert!(served.counterexamples.is_empty());
 }
@@ -982,7 +995,7 @@ fn cancellation_from_each_external_callback_keeps_no_candidate_counterexample() 
         ProviderOrigin::Linked,
         true,
     );
-    let (analyzed, served) = both_entries(
+    let (mut analyzed, mut served) = both_entries(
         &fixture,
         &engines,
         ExtentClassification::Unbounded {
@@ -1021,7 +1034,7 @@ fn process_failure_result(verdict: ProviderVerdict) -> (AnalyzeOutcome, Provider
 }
 
 fn assert_process_failure(verdict: ProviderVerdict, cause: ToolFailure) {
-    let (analyzed, served) = process_failure_result(verdict);
+    let (mut analyzed, mut served) = process_failure_result(verdict);
     assert!(matches!(
         analyzed.records[0].value(),
         TerminalValue::ToolFailed(actual) if *actual == cause
@@ -1197,7 +1210,10 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
             }
             let (analyzed, served) =
                 process_failure_result(ProviderVerdict::Failed { limit, cause });
-            assert!(matches!(analyzed.records[0].value(), TerminalValue::Failed), "{limit:?} {cause:?}");
+            assert!(
+                matches!(analyzed.records[0].value(), TerminalValue::Failed),
+                "{limit:?} {cause:?}"
+            );
             assert_eq!(
                 analyzed.records[0].diagnostic(),
                 Some(limit_mismatch),
@@ -1211,7 +1227,10 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
             continue;
         }
         let (analyzed, _) = process_failure_result(ProviderVerdict::ProcessFailed { cause });
-        assert!(matches!(analyzed.records[0].value(), TerminalValue::Failed), "{cause:?}");
+        assert!(
+            matches!(analyzed.records[0].value(), TerminalValue::Failed),
+            "{cause:?}"
+        );
         assert_eq!(
             analyzed.records[0].diagnostic(),
             Some(process_mismatch),
