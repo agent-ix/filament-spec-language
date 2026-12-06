@@ -36,11 +36,11 @@ use crate::state_graph::{no_samples, reachable, run, system, AB};
 
 macro_rules! assert_certificate_check {
     ($actual:expr, $expected:expr $(,)?) => {{
-        let limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        crate::state_graph::assert_certificate_fields(
+            &($actual),
+            &($expected),
+            &mut graph_output_owner,
         );
-        let mut owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
-        crate::state_graph::assert_certificate_fields(&($actual), &($expected), &mut owner);
     }};
 }
 
@@ -609,6 +609,11 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
 #[trace("TC-644", "FR-169-AC-10")]
 #[test]
 fn the_checker_rejects_a_certificate_over_an_undefined_target() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
     let world = config_kernel_world(DIVIDES, &[(0, 0)]);
     let states = reachable(&world, AB).0;
     let va = |state: &ModelSimState| world.value(state, "a", "versionNumber");
@@ -833,6 +838,11 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
 #[trace("TC-644")]
 #[test]
 fn an_undetermined_contract_at_a_reached_state_is_bad() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
     let world = fork_kernel_world(
         "function remainder using v(divisor: Integer): Integer pure { 6 mod divisor }\n\
          pre Odd using v on F::Fork::fromB { remainder(2 - self.pos) >= 0 }\n\
@@ -941,6 +951,11 @@ fn a_count_two_cycle_certifies_only_where_no_from_node_sits() {
 #[trace("TC-644", "FR-169-AC-11")]
 #[test]
 fn an_undefined_guard_at_a_reached_state_rejects_bad_state() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
     const GUARD: &str = "pre Guard using v on Config::ConfigVersion::attemptUpdate { \
                          quotient(2 - self.versionNumber) >= 1 }\n";
     let checked = |extra: &str| {
@@ -965,7 +980,11 @@ fn an_undefined_guard_at_a_reached_state_rejects_bad_state() {
         (result, va(2))
     };
     let (guarded, two) = checked(GUARD);
-    assert_eq!(guarded, rejected(CertificateRule::BadState, two));
+    crate::state_graph::assert_certificate_fields(
+        &(guarded),
+        &(rejected(CertificateRule::BadState, two)),
+        &mut graph_output_owner,
+    );
     assert!(matches!(
         &(checked("").0),
         TemporalCertificateCheck::Accepted
@@ -980,6 +999,11 @@ fn an_undefined_guard_at_a_reached_state_rejects_bad_state() {
 #[trace("TC-644", "FR-169-AC-18")]
 #[test]
 fn a_terminal_predicate_without_a_value_rejects_bad_state() {
+    let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut graph_output_owner =
+        crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
     const UNDEFINED: &str = "terminal Done using v on C when { remainder(3 - self.value) = 0 };\n";
     const REFUSED: &str = "terminal Done using v on C when { narrow(self.value) = 0 };\n";
     const BESIDE: &str = "terminal Stop using v on N when { remainder(3 - self.value) = 0 };\n";
@@ -1015,7 +1039,11 @@ fn a_terminal_predicate_without_a_value_rejects_bad_state() {
         format!("{REFUSED}{BESIDE}"),
     ] {
         let (result, three) = checked(&terminals);
-        assert_certificate_check!(result, rejected(CertificateRule::BadState, three));
+        crate::state_graph::assert_certificate_fields(
+            &(result),
+            &(rejected(CertificateRule::BadState, three)),
+            &mut graph_output_owner,
+        );
     }
     for terminals in [
         "terminal Done using v on C when { self.value = 3 };\n",
