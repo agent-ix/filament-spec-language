@@ -4697,7 +4697,6 @@ mod tests {
         };
         use filament_semantic_value::incomplete::IncompleteCoded;
         use fsl_foundation::semantic_incomplete::SemanticIncomplete;
-        use std::convert::Infallible;
 
         #[derive(Debug)]
         struct Cause;
@@ -4719,9 +4718,16 @@ mod tests {
             }
         }
 
-        let fields = incomplete_fields_with_funding(&Cause, &mut |_| Ok::<(), Infallible>(()))
-            .expect("test owner admits projection")
-            .expect("cause provides fields");
+        let mut projection_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: 1_000_000,
+            },
+        );
+        let fields = incomplete_fields_with_funding(&Cause, &mut |request| projection_owner.admit_value_funding(request))
+            .expect("the actual fixture owner admits projection")
+            .expect("the cause supports projection")
+            .expect("the cause provides fields");
 
         let terminal = |fields| {
             TerminalRecord::incomplete(
@@ -4740,7 +4746,7 @@ mod tests {
             )
         };
         let bare = source(vec![terminal(None)]);
-        let result = source(vec![terminal(Some(Box::new(fields)))]);
+        let result = source(vec![terminal(Some(fields))]);
         let measured = measured_encoded_bytes(&result, ReplayLimits::default())
             .expect("the fixture's diagnostic traversal is admitted");
         let expected_field_bytes = "field".len() + "Aλ".len();
