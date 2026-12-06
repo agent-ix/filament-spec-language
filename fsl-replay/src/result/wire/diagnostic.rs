@@ -48,6 +48,7 @@ impl CauseCodecError {
                 filament_contract_model::CheckedNodeComparisonError::Budget(never),
             ) => match *never {},
             Self::PathAdmissionSizeOverflow
+            | Self::ValueWire(ValueWireError::PathAdmissionSizeOverflow)
             | Self::IdentityComparison(ValueFundingError::Capacity { .. })
             | Self::ProofBasisIdentityCopy(ValueFundingError::Capacity { .. })
             | Self::IncompleteProjectionNative(IncompleteProjectionNativeFailure::Capacity {
@@ -298,6 +299,27 @@ mod tests {
         assert_eq!(
             CauseCodecError::Shape("record").catalog(),
             (Code::OutputFailure, "output-failure")
+        );
+        assert_eq!(
+            CauseCodecError::ValueWire(ValueWireError::PathAdmissionSizeOverflow).catalog(),
+            overflow.catalog(),
+        );
+        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
+        let storage = CauseCodecError::ValueWire(ValueWireError::Storage {
+            member: "record",
+            failure: EnvironmentFailure::Capacity(StorageRequest::new(
+                71,
+                StorageUnit::AdditionalElements,
+            )),
+        });
+        let wire = serde_json::to_value(crate::OutcomeDiagnostic::from_cause_codec_error(&storage))
+            .unwrap();
+        assert_eq!(wire["cause"], "reservation-size-overflow");
+        assert_eq!(
+            wire["details"],
+            serde_json::json!({
+                "requested": "71", "unit": "additional-elements",
+            })
         );
     }
 }
