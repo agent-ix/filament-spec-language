@@ -740,6 +740,8 @@ fn claim_item<F: CompositionFront>(
             trace: None,
             traces: None,
             recording: None,
+            assessed_root: None,
+            assessed_root_draft: None,
             execution_instance: None,
             workflow_bindings: None,
             population: None,

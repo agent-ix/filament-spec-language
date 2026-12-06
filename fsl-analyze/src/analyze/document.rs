@@ -1267,7 +1267,7 @@ pub struct ItemSelection {
     #[serde(default)]
     pub premises: Option<Value>,
     /// FSpec FR-331 `assessed_root`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_json_value")]
     pub assessed_root: Option<Value>,
     /// A `finite-replay` item's supplied trace.
     #[serde(default)]
@@ -1322,7 +1322,7 @@ struct ItemSelectionWire {
     correspondence: Option<Value>,
     #[serde(default)]
     premises: Option<Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_json_value")]
     assessed_root: Option<Value>,
     #[serde(default)]
     trace: Option<DocumentSelection>,
@@ -1497,7 +1497,10 @@ impl ItemSelection {
         self.hybrid.is_some()
             || self.correspondence.is_some()
             || (self.premises.is_some() && !protocol_analysis)
-            || (self.assessed_root.is_some() && !protocol_analysis)
+            || (self.assessed_root.is_some()
+                && !protocol_analysis
+                && !(self.kind.as_deref() == Some(Capability::GlobalConformance.to_wire())
+                    && self.recording.is_some()))
             || (self.trace.is_some()
                 && self.kind.as_deref() != Some(Capability::FiniteReplay.to_wire()))
             || (self.recording.is_some()
@@ -2578,6 +2581,8 @@ fn resolve_call_item(
             trace: None,
             traces: None,
             recording: None,
+            assessed_root: None,
+            assessed_root_draft: None,
             execution_instance: None,
             workflow_bindings: None,
             population: None,
@@ -2806,6 +2811,10 @@ fn resolve_one_at_occurrence(
         Capability::LocalProjection | Capability::Realizability
     );
     let protocol_global_kind = kind == Capability::GlobalConformance;
+    let assessed_root_draft = match recording_assessed_root(index, name, selection, kind) {
+        Ok(root) => root,
+        Err(refused) => return refused,
+    };
     let record = own.iter().find(|record| record.kind() == kind);
     if selection.probabilistic.is_some() && kind != Capability::ProbabilisticSatisfaction {
         return invalid_value(index, name, "probabilistic");
@@ -3218,6 +3227,11 @@ fn resolve_one_at_occurrence(
                 .recording
                 .as_ref()
                 .map(DocumentSelection::reference),
+            assessed_root: assessed_root_draft
+                .as_ref()
+                .and(selection.assessed_root.as_ref())
+                .cloned(),
+            assessed_root_draft,
             execution_instance: selection.execution_instance.clone(),
             workflow_bindings: selection.workflow_bindings.clone(),
             population: selection.population.clone(),
@@ -3403,6 +3417,8 @@ fn resolve_derived(
         trace: None,
         traces: None,
         recording: None,
+        assessed_root: None,
+        assessed_root_draft: None,
         execution_instance: None,
         workflow_bindings: None,
         population: None,
@@ -3521,6 +3537,8 @@ fn resolve_schedule_claim(
                 trace: None,
                 traces: None,
                 recording: None,
+                assessed_root: None,
+                assessed_root_draft: None,
                 execution_instance: None,
                 workflow_bindings: None,
                 population: selection.population.clone(),
@@ -3678,6 +3696,60 @@ fn invalid_member(index: RequestIndex, name: &str, member: &str) -> ResolvedItem
     invalid_member_cause(index, name, member, "missing-member")
 }
 
+/// Admit the caller's recording root once, before the item can execute.
+fn recording_assessed_root(
+    index: RequestIndex,
+    name: &str,
+    selection: &ItemSelection,
+    kind: Capability,
+) -> Result<Option<fsl_replay::protocol_analysis::AssessedRootDraft>, ResolvedItem> {
+    if kind != Capability::GlobalConformance {
+        return Ok(None);
+    }
+    if selection.recording.is_none() {
+        return if selection.assessed_root.is_some() {
+            Err(invalid_member_cause(
+                index,
+                name,
+                "assessed_root",
+                "invalid-value",
+            ))
+        } else {
+            Ok(None)
+        };
+    }
+    let root = selection
+        .assessed_root
+        .as_ref()
+        .ok_or_else(|| invalid_member(index, name, "assessed_root"))?;
+    // Presence determines the request refusal; the shared reader below owns
+    // all shape, object-tag and structural-identity validation.
+    for (parent, value, fields) in [
+        ("assessed_root", Some(root), &["observation", "subject"][..]),
+        (
+            "assessed_root.observation",
+            root.get("observation"),
+            &["authority", "identity"][..],
+        ),
+        (
+            "assessed_root.subject",
+            root.get("subject"),
+            &["tag", "universe", "type", "object_identity"][..],
+        ),
+    ] {
+        if let Some(object) = value.and_then(Value::as_object) {
+            for field in fields {
+                if !object.contains_key(*field) {
+                    return Err(invalid_member(index, name, &format!("{parent}.{field}")));
+                }
+            }
+        }
+    }
+    fsl_replay::protocol_analysis::AssessedRootDraft::read_wire(root)
+        .map(Some)
+        .map_err(|member| invalid_member_cause(index, name, member, "invalid-value"))
+}
+
 #[implements("FR-636-AC-9", "FR-636-AC-10")]
 fn invalid_member_cause(
     index: RequestIndex,
@@ -3832,6 +3904,8 @@ fn resolve_protocol_freedom(
                 trace: None,
                 traces: selection.traces.as_ref().map(DocumentSelection::reference),
                 recording: None,
+                assessed_root: None,
+                assessed_root_draft: None,
                 execution_instance: None,
                 workflow_bindings: None,
                 population: selection.population.clone(),
@@ -4490,6 +4564,8 @@ fn derived_claim(
                 trace: None,
                 traces: None,
                 recording: None,
+                assessed_root: None,
+                assessed_root_draft: None,
                 execution_instance: None,
                 workflow_bindings: None,
                 population: None,
@@ -4692,6 +4768,9 @@ impl ClaimItem {
                 "recording".to_owned(),
                 json!({"authority": recording.authority, "identity": recording.identity}),
             );
+        }
+        if let Some(root) = &self.options.assessed_root {
+            item.insert("assessed_root".to_owned(), root.clone());
         }
         if let Some(instance) = &self.options.execution_instance {
             item.insert(

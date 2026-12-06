@@ -2988,6 +2988,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 )));
             }
         };
+        let assessed_root_draft = match super::recording_assessed_root(index, name, selection, kind)
+        {
+            Ok(root) => root,
+            Err(refused) => return Ok(Resolution::Settled(refused)),
+        };
         let form = input
             .package()
             .protocol_execution_named(name)
@@ -3064,6 +3069,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             )));
         }
         let item_form = (kind == Capability::GlobalConformance).then(|| ItemForm::Temporal(form));
+        let mut item_options = options(selection, backend_options);
+        item_options.assessed_root = assessed_root_draft
+            .as_ref()
+            .and(selection.assessed_root.as_ref())
+            .cloned();
+        item_options.assessed_root_draft = assessed_root_draft;
         Ok(Resolution::Claim(
             Box::new(ResolvedClaim {
                 item: ClaimItem {
@@ -3073,7 +3084,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     extent: ExtentClassification::Bounded,
                     backend: named,
                     candidates: candidate_list(&candidates),
-                    options: options(selection, backend_options),
+                    options: item_options,
                     form: item_form,
                 },
                 claim_name: name.to_owned(),
@@ -4032,6 +4043,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     .as_ref()
                     .map(super::DocumentSelection::reference),
                 recording: None,
+                assessed_root: None,
+                assessed_root_draft: None,
                 execution_instance: None,
                 workflow_bindings: None,
                 population: None,
@@ -4289,6 +4302,8 @@ fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>)
             .recording
             .as_ref()
             .map(super::DocumentSelection::reference),
+        assessed_root: None,
+        assessed_root_draft: None,
         execution_instance: selection.execution_instance.clone(),
         workflow_bindings: selection.workflow_bindings.clone(),
         population: selection.population.clone(),
