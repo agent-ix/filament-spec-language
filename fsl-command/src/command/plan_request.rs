@@ -960,7 +960,7 @@ mod tests {
     /// FR-090-AC-27: planning's stopped cause retains dynamic family strings,
     /// arbitrary fields and occurrence identity.
     #[test]
-    #[ix_trace_rs::trace("FR-090-AC-27")]
+    #[trace("FR-090-AC-27")]
     fn family_incomplete_plan_stop_preserves_owned_snapshot() {
         #[derive(Debug)]
         struct DynamicFields;
