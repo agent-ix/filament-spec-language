@@ -5841,9 +5841,9 @@ fn a_package_clause_run_applies_the_callers_limits_as_the_source_run_does() {
     }
 }
 
-/// FR-255-AC-31: a replay of a clause over a model, with the caller's
-/// `emit.output_bytes` at 1, returns `stage_limit_exceeded` with bound 1 and
-/// that setting. The package route emits nothing, so only the source route is bounded.
+/// FR-255-AC-31: a clause run over a model under the caller's one-byte
+/// `emit.output_bytes` ceiling stops at output, retaining the output-byte
+/// limit and the consumed counter in its refusal.
 #[test]
 #[trace("FR-255-AC-31")]
 fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
@@ -5860,13 +5860,26 @@ fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
         },
     );
     assert_eq!(code, 22, "{value}");
-    let text = value.to_string();
-    assert!(text.contains("stage_limit_exceeded"), "{value}");
-    assert!(text.contains("emit.output_bytes"), "{value}");
-    let fields = &value["disposition"]["refusal"]["fields"];
-    assert_eq!(fields["bound"], "1", "{value}");
-    assert_eq!(fields["actual"], "2", "{value}");
-    assert_eq!(fields["setting"], "emit.output_bytes", "{value}");
+    assert_eq!(value["stage"].as_str(), Some("output"), "{value}");
+    assert_eq!(value["basis"].as_str(), Some("unavailable"), "{value}");
+    assert_eq!(
+        value["code"].as_str(),
+        Some("stage_limit_exceeded"),
+        "{value}"
+    );
+    assert_eq!(
+        value["cause"].as_str(),
+        Some("output-bytes-exceeded"),
+        "{value}"
+    );
+    let details = &value["details"];
+    assert_eq!(
+        details["limit_kind"].as_str(),
+        Some("output_bytes"),
+        "{value}"
+    );
+    assert_eq!(details["limit"].as_u64(), Some(1), "{value}");
+    assert_eq!(details["consumed"].as_u64(), Some(0), "{value}");
 }
 
 /// FR-255-AC-32: a `tl_lowering` cross-evaluation charges the caller's
