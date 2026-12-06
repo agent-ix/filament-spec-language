@@ -101,8 +101,6 @@ pub use footprint::{
 pub use identity::{
     Actor, BlockedThread, BusinessEffectOccurrence, CarriedComponent, DeliveryIdentity,
     MessageOccurrence, PathStep, PositionAnchor, ProtocolRecommendation, ProtocolTransition,
-    QueueFlow, RegistrationKey, RestKind, RestPoint, SendOutcome, SendRecord, StepKind, ThreadPath,
-    WaitCause,
     ProtocolWireEncode, QueueFlow, RegistrationKey, RestKind, RestPoint, SendOutcome, SendRecord,
     StepKind, ThreadPath, VisibilityRead, WaitCause,
 };
