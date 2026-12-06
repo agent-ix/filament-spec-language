@@ -519,15 +519,20 @@ mod tests {
         };
         let (left, right) = (initial(&first), initial(&second));
         let mut spent = meter(&cancel);
-        assert_eq!(
+        assert!(matches!(
             letters.atom(atom_of(&clause), &bound, &[&left, &left], &mut spent),
             Ok(AtomReading::True)
-        );
+        ));
         assert!(spent.consumed(LimitKind::WorkUnits) > 0);
-        assert_eq!(
-            letters.atom(atom_of(&clause), &bound, &[&left, &right], &mut meter(&cancel)),
+        assert!(matches!(
+            letters.atom(
+                atom_of(&clause),
+                &bound,
+                &[&left, &right],
+                &mut meter(&cancel)
+            ),
             Ok(AtomReading::False)
-        );
+        ));
     }
 
     #[test]
