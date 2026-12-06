@@ -1711,7 +1711,7 @@ impl ModelSystem<'_> {
     #[must_use]
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub fn native_protocol_session_policy(&self) -> filament_eval::SessionLimits {
-        self.input.native_protocol_session_policy()
+        crate::value::native_protocol_session_policy()
     }
 
     /// Preserve the first original diagnostic cause by move. A caller without
