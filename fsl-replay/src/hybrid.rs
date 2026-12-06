@@ -1235,14 +1235,14 @@ mod tests {
                 exhaustive: BTreeSet::from([BoundDimension::Time]),
             },
         };
-        assert_eq!(
+        assert!(matches!(
             result.terminal_value(&ClaimHorizon::ModelTime(Some(horizon(10)))),
             TerminalValue::Inconclusive(InconclusiveCause::InsufficientHorizon {
-                horizon: horizon(1),
+                horizon: actual,
                 jumps: 1,
-                exhaustive: BTreeSet::from([BoundDimension::Time]),
-            })
-        );
+                exhaustive,
+            }) if actual == horizon(1) && exhaustive == BTreeSet::from([BoundDimension::Time])
+        ));
         assert_eq!(
             result.basis(&ClaimHorizon::ModelTime(Some(horizon(10)))),
             SettlementBasis::Unsettled
@@ -1257,7 +1257,7 @@ mod tests {
             outcome: SolverOutcome::EnclosureDisjoint,
             coverage: SolverCoverage::Inductive,
         };
-        assert_eq!(
+        assert!(matches!(
             result.terminal_value(&ClaimHorizon::ModelTime(None)),
             TerminalValue::Proved {
                 basis: ProofBasis::InductiveSolver {
@@ -1265,7 +1265,7 @@ mod tests {
                 },
                 certification: Certification::Uncertified,
             }
-        );
+        ));
         assert_eq!(
             result.basis(&ClaimHorizon::ModelTime(None)),
             SettlementBasis::ClosedScope
@@ -1280,10 +1280,10 @@ mod tests {
             outcome: SolverOutcome::NoInitialState,
             coverage: SolverCoverage::Inductive,
         };
-        assert_eq!(
+        assert!(matches!(
             result.terminal_value(&ClaimHorizon::ModelTime(None)),
             TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
-        );
+        ));
         assert_eq!(
             result.basis(&ClaimHorizon::ModelTime(None)),
             SettlementBasis::Unsettled
@@ -1353,9 +1353,9 @@ mod tests {
     }
 
     fn item(result: &SolverResult) -> serde_json::Value {
-        let record =
+        let mut record =
             TerminalRecord::from_value(RequestIndex::new(0), result.terminal_value(&claim()));
-        serde_json::to_value(OutcomeItem::from_terminal(&record)).expect("serializes")
+        serde_json::to_value(OutcomeItem::from_terminal(&mut record)).expect("serializes")
     }
 
     const NO_INITIAL_STATE_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -1462,18 +1462,18 @@ mod tests {
     #[test]
     fn a_sound_unsat_settles_proved_uncertified_with_horizon_and_jumps() {
         let sound = result(SolverMethod::DeltaComplete, SolverOutcome::Unsat);
-        assert_eq!(
+        assert!(matches!(
             sound.terminal_value(&claim()),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedSolver {
                     method: SolverMethod::DeltaComplete,
-                    horizon: horizon(10),
+                    horizon: actual,
                     jumps: 3,
-                    exhaustive: BTreeSet::from([BoundDimension::Time]),
+                    exhaustive,
                 },
                 certification: Certification::Uncertified,
-            }
-        );
+            } if actual == horizon(10) && exhaustive == BTreeSet::from([BoundDimension::Time])
+        ));
         assert_eq!(
             item(&sound),
             json!({
@@ -1526,12 +1526,14 @@ mod tests {
         ];
         for result in &unsound {
             assert_eq!(result.basis(&claim()), SettlementBasis::Unsettled);
-            assert_eq!(
-                result.terminal_value(&claim()),
-                TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
-                    trace: None,
-                    replay: None
-                }),
+            assert!(
+                matches!(
+                    result.terminal_value(&claim()),
+                    TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
+                        trace: None,
+                        replay: None
+                    })
+                ),
                 "{result:?}"
             );
         }
@@ -1570,14 +1572,14 @@ mod tests {
                 "category": "incomplete",
             })
         );
-        let frontend_deadline = TerminalRecord::from_value(
+        let mut frontend_deadline = TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Deadline,
             }),
         );
         let frontend_deadline =
-            serde_json::to_value(OutcomeItem::from_terminal(&frontend_deadline))
+            serde_json::to_value(OutcomeItem::from_terminal(&mut frontend_deadline))
                 .expect("the frontend deadline record serializes");
         assert_eq!(frontend_deadline["cause"]["kind"], "cancelled");
         assert_eq!(frontend_deadline["cause"]["source"], "deadline");
@@ -1658,48 +1660,54 @@ mod tests {
             let (value, basis) = (settled.terminal_value(&claim()), settled.basis(&claim()));
             match expect {
                 Proved => {
-                    assert_eq!(
-                        value,
-                        TerminalValue::Proved {
-                            basis: ProofBasis::BoundedSolver {
-                                method,
-                                horizon: horizon(10),
-                                jumps: 3,
-                                exhaustive: BTreeSet::from([BoundDimension::Time]),
-                            },
-                            certification: Certification::Uncertified,
-                        },
+                    assert!(
+                        matches!(
+                            value,
+                            TerminalValue::Proved {
+                                basis: ProofBasis::BoundedSolver {
+                                    method: actual_method,
+                                    horizon: actual_horizon,
+                                    jumps: 3,
+                                    exhaustive,
+                                },
+                                certification: Certification::Uncertified,
+                            } if actual_method == method && actual_horizon == horizon(10)
+                                && exhaustive == BTreeSet::from([BoundDimension::Time])
+                        ),
                         "{method:?} {outcome:?}"
                     );
                     assert_eq!(basis, SettlementBasis::ClosedScope);
                 }
                 Inconclusive => {
-                    assert_eq!(
-                        value,
-                        TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
-                            trace: None,
-                            replay: None
-                        }),
+                    assert!(
+                        matches!(
+                            value,
+                            TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
+                                trace: None,
+                                replay: None
+                            })
+                        ),
                         "{method:?} {outcome:?}"
                     );
                     assert_eq!(basis, SettlementBasis::Unsettled);
                 }
                 TimedOut => {
-                    assert_eq!(
-                        value,
-                        TerminalValue::Incomplete(IncompleteCause::TimedOut),
+                    assert!(
+                        matches!(value, TerminalValue::Incomplete(IncompleteCause::TimedOut)),
                         "{method:?} {outcome:?}"
                     );
                     assert_eq!(basis, SettlementBasis::Unavailable);
                 }
                 StepsReached => {
-                    assert_eq!(
-                        value,
-                        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::SolverSteps,
-                            value: 1,
-                            required: None,
-                        }),
+                    assert!(
+                        matches!(
+                            value,
+                            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                                limit: ModelCheckLimit::SolverSteps,
+                                value: 1,
+                                required: None,
+                            })
+                        ),
                         "{method:?} {outcome:?}"
                     );
                     assert_eq!(basis, SettlementBasis::Unavailable);
@@ -1980,9 +1988,9 @@ mod tests {
             SolverMethod::DeltaComplete,
             SolverOutcome::Stopped(SolverStop::Time),
         );
-        let record =
+        let mut record =
             TerminalRecord::from_value(RequestIndex::new(0), timed.terminal_value(&claim()));
-        let wire = serde_json::to_value(OutcomeItem::from_terminal(&record))
+        let wire = serde_json::to_value(OutcomeItem::from_terminal(&mut record))
             .expect("the timed-out record serializes");
         assert_eq!(wire["cause"]["kind"], "timed-out");
         assert!(!wire.to_string().contains("max_solver_time"));
@@ -1999,7 +2007,6 @@ mod tests {
             outcome: SolverOutcome::NoInitialState,
             coverage: SolverCoverage::Inductive,
         };
-        let expected = TerminalValue::Inconclusive(InconclusiveCause::NoInitialState);
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: u64::MAX,
@@ -2014,12 +2021,14 @@ mod tests {
                 &mut output_owner,
             )
             .expect("the no-initial-state result requires no replay");
-        assert_eq!(settlement.value, expected);
+        assert!(matches!(
+            settlement.value,
+            TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
+        ));
         assert!(settlement.counterexample.is_none());
-        let in_process = serde_json::to_value(OutcomeItem::from_terminal(
-            &TerminalRecord::from_value(RequestIndex::new(0), settlement.value.clone()),
-        ))
-        .expect("the in-process result serializes");
+        let mut record = TerminalRecord::from_value(RequestIndex::new(0), settlement.value);
+        let in_process = serde_json::to_value(OutcomeItem::from_terminal(&mut record))
+            .expect("the in-process result serializes");
         assert_eq!(in_process["result"], "inconclusive");
         assert_eq!(in_process["cause"]["kind"], "no-initial-state");
         assert!(in_process.get("counterexamples").is_none());
@@ -2048,7 +2057,7 @@ mod tests {
             admitted.items()[0].budget().resolved(60, 1_000_000),
             (60, 1_000_000)
         );
-        let process = admitted
+        let mut process = admitted
             .read_no_initial_state_result(&json!({
                 "request_index": 0,
                 "backend": "hybrid-fixture",
@@ -2067,7 +2076,7 @@ mod tests {
             })),
             Err(HybridProcessRequestRefusal::ResultMismatch)
         ));
-        let process = serde_json::to_value(OutcomeItem::from_terminal(&process))
+        let process = serde_json::to_value(OutcomeItem::from_terminal(&mut process))
             .expect("the process result serializes");
         assert_eq!(process["result"], "inconclusive");
         assert_eq!(process["cause"]["kind"], "no-initial-state");
