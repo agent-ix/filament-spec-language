@@ -58,7 +58,7 @@ impl filament_semantic_value::relationship_extent::TypeEnvironmentOwner for Bare
 impl BareWorld {
     /// Whether this world retains the actual original package owner.
     #[implements("FR-533-AC-6", "FR-226-AC-9")]
-    pub(crate) fn belongs_to(&self, package: &BarePackage<'_>) -> bool {
+    pub fn belongs_to(&self, package: &BarePackage<'_>) -> bool {
         std::sync::Arc::ptr_eq(&self.owner, package.owner_ref())
     }
 

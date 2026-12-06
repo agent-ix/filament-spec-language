@@ -52,7 +52,9 @@ pub(crate) use clause_root::resolve_clause_root_base;
 pub use clause_root::{clause_roots, resolve_clause_root, ClauseRoot, ClauseRootUnresolved};
 #[cfg(test)]
 pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
-pub(crate) use hybrid::{decimal_range_type, float_rounding_type};
+pub(crate) use hybrid::{
+    decimal_range_type, decimal_range_type_using, float_rounding_type, float_rounding_type_using,
+};
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
 pub(crate) use hyper_root::{
     emitted_identity as emitted_hyper_identity, emitted_wrapper as emitted_hyper_wrapper,
