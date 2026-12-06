@@ -459,7 +459,7 @@ fn a_qualified_edge_naming_an_unknown_edge_refuses_missing_name() {
             panic!("a state model refusal");
         };
         assert_eq!(model.cause.code().category().exit_code(), 20);
-        assert_eq!(model.cause, CheckCause::MissingName(edge.to_owned()));
+        assert!(matches!(&model.cause, CheckCause::MissingName(name) if name == edge));
     }
 }
 
