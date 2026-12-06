@@ -16,6 +16,8 @@ use crate::limits::CallerLimits;
 use crate::model_check::counterexample::{ModelStep, StepSite};
 use crate::{ModelCounterexampleWire, ProtocolCounterexampleWire, ProtocolWire};
 use filament_exact::ObjectReference;
+use fsl_eval::simulation::protocol::ProtocolState;
+use fsl_eval::simulation::StateKey;
 use serde_json::Value as Json;
 
 /// The checked item a gate replays over: its own checked package, the model
@@ -302,6 +304,64 @@ struct WireRun<'r> {
     over: ObjectReference,
 }
 
+/// The member that could not select a concrete native successor.
+#[derive(Clone, Copy)]
+enum ProtocolStepMismatch {
+    Transition,
+    SendRecord,
+    PostState,
+}
+
+/// Match one raw step using the owner's wire writers, concrete key encoder
+/// and comparison admission. The caller retains its own resource and refusal
+/// policy; matching itself imports no state or transition from the document.
+#[allow(
+    clippy::type_complexity,
+    reason = "a native successor, its supplied-member mismatch, or the caller's typed refusal"
+)]
+fn matching_protocol_successor<M: MemoryModel, E>(
+    step: &crate::ProtocolWireStep,
+    successors: impl IntoIterator<Item = (ProtocolTransition, ProtocolState<M>)>,
+    mut transition_wire: impl FnMut(&ProtocolTransition) -> Result<Option<Json>, E>,
+    mut send_record_wire: impl FnMut(&ProtocolTransition) -> Result<Option<Json>, E>,
+    mut state_key: impl FnMut(&ProtocolState<M>) -> Result<StateKey, E>,
+    mut same_value: impl FnMut(&Json, &Json) -> Result<bool, E>,
+    mut same_key: impl FnMut(&StateKey, &StateKey) -> Result<bool, E>,
+) -> Result<Result<(ProtocolTransition, ProtocolState<M>, StateKey), ProtocolStepMismatch>, E> {
+    let mut named_transition = false;
+    let mut named_record = false;
+    for (transition, next) in successors {
+        let Some(written) = transition_wire(&transition)? else {
+            continue;
+        };
+        if !same_value(&written, step.transition())? {
+            continue;
+        }
+        named_transition = true;
+        let record = send_record_wire(&transition)?;
+        let same_record = match (record.as_ref(), step.send_record()) {
+            (None, None) => true,
+            (Some(written), Some(supplied)) => same_value(written, supplied)?,
+            _ => false,
+        };
+        if !same_record {
+            continue;
+        }
+        named_record = true;
+        let key = state_key(&next)?;
+        if same_key(&key, step.post_state())? {
+            return Ok(Ok((transition, next, key)));
+        }
+    }
+    Ok(Err(if named_record {
+        ProtocolStepMismatch::PostState
+    } else if named_transition {
+        ProtocolStepMismatch::SendRecord
+    } else {
+        ProtocolStepMismatch::Transition
+    }))
+}
+
 impl WireRun<'_> {
     fn settle<M: MemoryModel>(
         &self,
@@ -342,29 +402,26 @@ impl WireRun<'_> {
                 Ok(expansion) => expansion,
                 Err(_) => return Err(native(&step.pointer)),
             };
-            let mut named = false;
-            let mut matched = None;
-            for (transition, next) in expansion.successors {
-                if protocol_transition_wire(&transition).as_ref() != Some(&step.transition) {
-                    continue;
+            let matched = matching_protocol_successor(
+                step,
+                expansion.successors,
+                |transition| Ok(protocol_transition_wire(transition)),
+                |transition| Ok(transition.send_record().and_then(protocol_send_record_wire)),
+                |state| state_key_of(system, state),
+                |left, right| Ok(left == right),
+                |left, right| Ok(left == right),
+            )?;
+            let (transition, next, key) = match matched {
+                Ok(matched) => matched,
+                Err(mismatch) => {
+                    let member = match mismatch {
+                        ProtocolStepMismatch::PostState => "post_state",
+                        ProtocolStepMismatch::Transition | ProtocolStepMismatch::SendRecord => {
+                            "transition"
+                        }
+                    };
+                    return Err(native(format!("{}/{member}", step.pointer)));
                 }
-                let record = transition.send_record().map(protocol_send_record_wire);
-                if record.flatten() != step.send_record {
-                    continue;
-                }
-                named = true;
-                let key = state_key_of(system, &next)?;
-                if key == step.post_state {
-                    matched = Some((transition, next, key));
-                    break;
-                }
-            }
-            let Some((transition, next, key)) = matched else {
-                return Err(native(format!(
-                    "{}/{}",
-                    step.pointer,
-                    if named { "post_state" } else { "transition" }
-                )));
             };
             prefix.push(ModelStep {
                 transition,

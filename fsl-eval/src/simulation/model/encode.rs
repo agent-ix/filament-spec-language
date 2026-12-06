@@ -11,12 +11,13 @@
 //! [`Canonicalizer`] writes with a work list as well; comparing and cloning
 //! use heap work lists too.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, RwLock};
 
-use filament_canonical::{Encode, Error, Limits, Sink, Writer};
+use filament_canonical::{Encode, Error, InitializedKind, Limits, Sink, WorkKind, Writer};
 use filament_exact::{
     EffectiveId, FieldValue, NodeKey, ObjectReference, OriginalDeclarationKey, PathSegmentView,
     UniverseId, Value, ValueType,
@@ -88,8 +89,12 @@ impl Encode for Enc {
         let limits = Limits::new(u64::MAX);
         let canonical = Canonicalizer::default();
         let mut orders = Orders::new();
-        let mut steps = vec![Step::Value(self)];
+        let mut steps = Vec::new();
+        writer.reserve_list(&mut steps, 1)?;
+        writer.admit_initialized(InitializedKind::EncodeTask, size_of::<Step<'_>>())?;
+        steps.push(Step::Value(self));
         while let Some(step) = steps.pop() {
+            writer.admit_work(WorkKind::DocumentVisit, 1)?;
             let value = match step {
                 Step::Value(value) => value,
                 Step::BeginArray => {
@@ -125,15 +130,47 @@ impl Encode for Enc {
                 Self::Str(value) => writer.string(value)?,
                 Self::Json(value) => value.encode_into(writer)?,
                 Self::Array(items) => {
+                    let count = items.len().checked_add(2).ok_or(Error::Allocation {
+                        requested: usize::MAX,
+                    })?;
+                    writer.reserve_list(&mut events, count)?;
+                    writer.admit_initialized(
+                        InitializedKind::EncodeTask,
+                        count
+                            .checked_mul(size_of::<Step<'_>>())
+                            .ok_or(Error::Allocation {
+                                requested: usize::MAX,
+                            })?,
+                    )?;
                     events.push(Step::BeginArray);
                     events.extend(items.iter().map(Step::Value));
                     events.push(Step::EndArray);
                 }
                 Self::Node(key) => BorrowedIdentity::Node(key).encode_into(writer)?,
                 Self::Effective(id) => BorrowedIdentity::Effective(id).encode_into(writer)?,
-                Self::Shared(shared) => events.push(Step::Value(&shared.value)),
+                Self::Shared(shared) => {
+                    writer.reserve_list(&mut events, 1)?;
+                    writer.admit_initialized(InitializedKind::EncodeTask, size_of::<Step<'_>>())?;
+                    events.push(Step::Value(&shared.value));
+                }
                 Self::Declaration(key) => BorrowedIdentity::Declaration(key).encode_into(writer)?,
                 Self::Object(members) => {
+                    let count = members
+                        .len()
+                        .checked_mul(2)
+                        .and_then(|count| count.checked_add(2))
+                        .ok_or(Error::Allocation {
+                            requested: usize::MAX,
+                        })?;
+                    writer.reserve_list(&mut events, count)?;
+                    writer.admit_initialized(
+                        InitializedKind::EncodeTask,
+                        count
+                            .checked_mul(size_of::<Step<'_>>())
+                            .ok_or(Error::Allocation {
+                                requested: usize::MAX,
+                            })?,
+                    )?;
                     events.push(Step::BeginObject);
                     for (name, value) in members {
                         events.push(Step::Name(name));
@@ -144,28 +181,23 @@ impl Encode for Enc {
                 Self::Map(entries) => {
                     // A key with no encoding sorts first, so writing it
                     // refuses before any other entry is written.
-                    let id: *const [(Enc, Enc)] = entries.as_slice();
-                    // Only an order among several entries needs the bytes of
-                    // a key. A map nested in a key had its order found with
-                    // that key's bytes, so it is not encoded again.
-                    let order: Vec<usize> = match orders.get(&id) {
-                        Some(order) => order.clone(),
-                        None if entries.len() > 1 => {
-                            let mut keyed: Vec<(Vec<u8>, usize)> = entries
-                                .iter()
-                                .enumerate()
-                                .map(|(index, (key, _))| {
-                                    let bytes = canonical
-                                        .written_recording(key, limits, &mut orders)
-                                        .unwrap_or_default();
-                                    (bytes, index)
-                                })
-                                .collect();
-                            keyed.sort_by(|left, right| left.0.cmp(&right.0));
-                            keyed.into_iter().map(|(_, index)| index).collect()
-                        }
-                        None => (0..entries.len()).collect(),
-                    };
+                    let order = map_order(entries, &mut orders, &canonical, limits, writer)?;
+                    let count = entries
+                        .len()
+                        .checked_mul(6)
+                        .and_then(|count| count.checked_add(7))
+                        .ok_or(Error::Allocation {
+                            requested: usize::MAX,
+                        })?;
+                    writer.reserve_list(&mut events, count)?;
+                    writer.admit_initialized(
+                        InitializedKind::EncodeTask,
+                        count
+                            .checked_mul(size_of::<Step<'_>>())
+                            .ok_or(Error::Allocation {
+                                requested: usize::MAX,
+                            })?,
+                    )?;
                     events.push(Step::BeginObject);
                     events.push(Step::Name("entries"));
                     events.push(Step::BeginArray);
@@ -184,6 +216,16 @@ impl Encode for Enc {
                 }
                 Self::Unencodable(what) => return Err(unencodable(what)),
             }
+            writer.reserve_list(&mut steps, events.len())?;
+            writer.admit_initialized(
+                InitializedKind::EncodeTask,
+                events
+                    .len()
+                    .checked_mul(size_of::<Step<'_>>())
+                    .ok_or(Error::Allocation {
+                        requested: usize::MAX,
+                    })?,
+            )?;
             steps.extend(events.into_iter().rev());
         }
         Ok(())
@@ -586,12 +628,18 @@ impl Out {
     }
 
     /// Append `bytes`, stopping past the bound.
-    fn push(&mut self, bytes: &[u8]) -> Option<()> {
+    fn push<S: Sink + ?Sized>(
+        &mut self,
+        bytes: &[u8],
+        scratch: &mut Scratch<'_, '_, S>,
+    ) -> Option<()> {
         let length = u64::try_from(self.bytes.len().checked_add(bytes.len())?).ok()?;
         if length > self.bound {
             return None;
         }
-        self.bytes.try_reserve(bytes.len()).ok()?;
+        scratch.work(bytes.len())?;
+        scratch.grow(&mut self.bytes, bytes.len())?;
+        scratch.initialize::<u8>(bytes.len())?;
         self.bytes.extend_from_slice(bytes);
         Some(())
     }
@@ -607,7 +655,393 @@ impl Out {
 
 /// The order found for each map of two entries or more written while a key
 /// was: the indices of its entries, ascending by their keys' bytes.
-type Orders = HashMap<*const [(Enc, Enc)], Vec<usize>>;
+struct Orders {
+    slots: Vec<Option<OrderEntry>>,
+    len: usize,
+}
+
+struct OrderEntry {
+    id: *const [(Enc, Enc)],
+    order: Vec<usize>,
+}
+
+impl Orders {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+
+    fn slot<S: Sink + ?Sized>(
+        slots: &[Option<OrderEntry>],
+        id: *const [(Enc, Enc)],
+        scratch: &mut Scratch<'_, '_, S>,
+    ) -> Option<usize> {
+        use std::hash::{Hash, Hasher};
+        scratch.work(1)?;
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hash);
+        let mut at = hash.finish() as usize & (slots.len() - 1);
+        for _ in 0..slots.len() {
+            scratch.work(1)?;
+            match &slots[at] {
+                None => return Some(at),
+                Some(entry) if std::ptr::eq(entry.id, id) => return Some(at),
+                Some(_) => at = (at + 1) & (slots.len() - 1),
+            }
+        }
+        None
+    }
+
+    fn get<S: Sink + ?Sized>(
+        &self,
+        id: *const [(Enc, Enc)],
+        scratch: &mut Scratch<'_, '_, S>,
+    ) -> Option<&[usize]> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let at = Self::slot(&self.slots, id, scratch)?;
+        self.slots[at].as_ref().map(|entry| entry.order.as_slice())
+    }
+
+    fn insert<S: Sink + ?Sized>(
+        &mut self,
+        id: *const [(Enc, Enc)],
+        order: Vec<usize>,
+        scratch: &mut Scratch<'_, '_, S>,
+    ) -> Option<()> {
+        // At most half full: ordinary lookup stays expected constant time,
+        // while every collision and every rehash step is admitted separately.
+        if self.len >= self.slots.len() / 2 {
+            let count = self.slots.len().checked_mul(2)?.max(8);
+            let mut slots = Vec::new();
+            scratch.work(count)?;
+            scratch.grow(&mut slots, count)?;
+            scratch.initialize::<Option<OrderEntry>>(count)?;
+            slots.resize_with(count, || None);
+            for entry in &mut self.slots {
+                scratch.work(1)?;
+                if let Some(entry) = entry.take() {
+                    let at = Self::slot(&slots, entry.id, scratch)?;
+                    scratch.work(1)?;
+                    slots[at] = Some(entry);
+                }
+            }
+            self.slots = slots;
+        }
+        let at = Self::slot(&self.slots, id, scratch)?;
+        scratch.work(1)?;
+        if self.slots[at].is_none() {
+            self.len += 1;
+        }
+        self.slots[at] = Some(OrderEntry { id, order });
+        Some(())
+    }
+}
+
+/// Working storage in the original tree walker is admitted through its
+/// caller's canonical writer. The direct unreserved canonicalizer retains
+/// its existing fallible-allocation fast path.
+struct Scratch<'w, 's, S: Sink + ?Sized> {
+    writer: Option<&'w mut Writer<'s, S>>,
+    refusal: Option<Error>,
+}
+
+impl<'w, 's, S: Sink + ?Sized> Scratch<'w, 's, S> {
+    fn unreserved() -> Self {
+        Self {
+            writer: None,
+            refusal: None,
+        }
+    }
+
+    fn admitted(writer: &'w mut Writer<'s, S>) -> Self {
+        Self {
+            writer: Some(writer),
+            refusal: None,
+        }
+    }
+
+    fn remember<T>(&mut self, result: Result<T, Error>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                if self.refusal.is_none() {
+                    self.refusal = Some(error);
+                }
+                None
+            }
+        }
+    }
+
+    fn work(&mut self, units: usize) -> Option<()> {
+        if self.refusal.is_some() {
+            return None;
+        }
+        let result = match self.writer.as_deref_mut() {
+            Some(writer) => writer.admit_work(WorkKind::DocumentVisit, units),
+            None => Ok(()),
+        };
+        self.remember(result)
+    }
+
+    fn grow<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Option<()> {
+        if self.refusal.is_some() {
+            return None;
+        }
+        let result = match self.writer.as_deref_mut() {
+            Some(writer) => writer.reserve_list(values, additional),
+            None => values
+                .try_reserve(additional)
+                .map_err(|_| Error::Allocation {
+                    requested: additional.saturating_mul(size_of::<T>()),
+                }),
+        };
+        self.remember(result)
+    }
+
+    fn initialize<T>(&mut self, count: usize) -> Option<()> {
+        let bytes = count.checked_mul(size_of::<T>());
+        let result = match (self.writer.as_deref_mut(), bytes) {
+            (_, None) => Err(Error::Allocation {
+                requested: usize::MAX,
+            }),
+            (Some(writer), Some(bytes)) => {
+                writer.admit_initialized(InitializedKind::EncodeTask, bytes)
+            }
+            (None, Some(_)) => Ok(()),
+        };
+        self.remember(result)
+    }
+
+    fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Option<()> {
+        self.work(1)?;
+        self.grow(values, 1)?;
+        self.initialize::<T>(1)?;
+        values.push(value);
+        Some(())
+    }
+
+    fn extend<T>(
+        &mut self,
+        values: &mut Vec<T>,
+        incoming: impl ExactSizeIterator<Item = T>,
+    ) -> Option<()> {
+        self.work(incoming.len())?;
+        self.grow(values, incoming.len())?;
+        self.initialize::<T>(incoming.len())?;
+        values.extend(incoming);
+        Some(())
+    }
+
+    fn sorted<T>(
+        &mut self,
+        values: &mut [T],
+        comparison_work: impl Fn(&T, &T) -> usize,
+        compare: impl Fn(&T, &T) -> Ordering,
+    ) -> Option<()> {
+        // Sort indices with the original position as a tie breaker, keeping
+        // stable duplicate ordering without moving or cloning source values.
+        // Heap sorting bounds comparisons by O(n log n), including on the
+        // original unreserved route. Both working lists are admitted first.
+        let mut indices = Vec::new();
+        self.extend(&mut indices, 0..values.len())?;
+        let compare_indices = |left: usize, right: usize| {
+            compare(&values[left], &values[right]).then_with(|| left.cmp(&right))
+        };
+        let compare_work = |left: usize, right: usize| {
+            comparison_work(&values[left], &values[right]).saturating_add(1)
+        };
+        for root in (0..indices.len() / 2).rev() {
+            self.sift_indices(&mut indices, root, &compare_work, &compare_indices)?;
+        }
+        for end in (1..indices.len()).rev() {
+            self.work(1)?;
+            indices.swap(0, end);
+            self.sift_indices(&mut indices[..end], 0, &compare_work, &compare_indices)?;
+        }
+        let mut destinations = Vec::new();
+        self.extend(&mut destinations, 0..values.len())?;
+        for (destination, source) in indices.into_iter().enumerate() {
+            self.work(1)?;
+            destinations[source] = destination;
+        }
+        for at in 0..values.len() {
+            loop {
+                self.work(1)?;
+                let destination = destinations[at];
+                if destination == at {
+                    break;
+                }
+                self.work(2)?;
+                values.swap(at, destination);
+                destinations.swap(at, destination);
+            }
+        }
+        Some(())
+    }
+
+    fn sift_indices(
+        &mut self,
+        indices: &mut [usize],
+        mut root: usize,
+        comparison_work: &impl Fn(usize, usize) -> usize,
+        compare: &impl Fn(usize, usize) -> Ordering,
+    ) -> Option<()> {
+        while root < indices.len() / 2 {
+            self.work(1)?;
+            let mut child = root * 2 + 1;
+            if child + 1 < indices.len() {
+                self.work(comparison_work(indices[child], indices[child + 1]))?;
+                if compare(indices[child], indices[child + 1]).is_lt() {
+                    child += 1;
+                }
+            }
+            self.work(comparison_work(indices[root], indices[child]))?;
+            if !compare(indices[root], indices[child]).is_lt() {
+                break;
+            }
+            self.work(1)?;
+            indices.swap(root, child);
+            root = child;
+        }
+        Some(())
+    }
+
+    fn bytes(&mut self, value: &impl Encode, limits: Limits) -> Option<Vec<u8>> {
+        let Some(writer) = self.writer.as_deref_mut() else {
+            return self.remember(filament_canonical::to_vec(value, limits));
+        };
+        let shared = RefCell::new(writer);
+        let refusal = RefCell::new(None);
+        let mut sink = ScratchBytes {
+            bytes: Vec::new(),
+            writer: &shared,
+            refusal: &refusal,
+        };
+        let mut reservation = ScratchReservation {
+            writer: &shared,
+            refusal: &refusal,
+        };
+        let result =
+            filament_canonical::encode_with_reservation(&mut sink, value, limits, &mut reservation);
+        let bytes = std::mem::take(&mut sink.bytes);
+        drop(sink);
+        drop(reservation);
+        drop(shared);
+        if let Some(error) = refusal.into_inner() {
+            return self.remember(Err(error));
+        }
+        self.remember(result.map(|_| bytes))
+    }
+}
+
+fn map_order<S: Sink + ?Sized>(
+    entries: &[(Enc, Enc)],
+    orders: &mut Orders,
+    canonical: &Canonicalizer,
+    limits: Limits,
+    writer: &mut Writer<'_, S>,
+) -> Result<Vec<usize>, Error> {
+    let mut scratch = Scratch::admitted(writer);
+    let result = (|| {
+        let mut order = Vec::new();
+        if let Some(known) = orders.get(entries, &mut scratch) {
+            scratch.extend(&mut order, known.iter().copied())?;
+        } else if entries.len() > 1 {
+            let mut keyed = Vec::new();
+            for (index, (key, _)) in entries.iter().enumerate() {
+                scratch.work(1)?;
+                let bytes = canonical
+                    .written_recording_with_scratch(key, limits, orders, &mut scratch)
+                    .unwrap_or_default();
+                scratch.push(&mut keyed, (bytes, index))?;
+            }
+            scratch.sorted(
+                &mut keyed,
+                |left, right| left.0.len().min(right.0.len()).saturating_add(1),
+                |left, right| left.0.cmp(&right.0),
+            )?;
+            scratch.extend(&mut order, keyed.into_iter().map(|(_, index)| index))?;
+        } else {
+            scratch.extend(&mut order, 0..entries.len())?;
+        }
+        Some(order)
+    })();
+    match scratch.refusal {
+        Some(error) => Err(error),
+        None => result.ok_or_else(|| unencodable("map ordering")),
+    }
+}
+
+fn scratch_result(
+    refusal: &RefCell<Option<Error>>,
+    result: Result<(), Error>,
+) -> Result<(), Error> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let mut first = refusal.borrow_mut();
+            if first.is_none() {
+                *first = Some(error);
+            }
+            Err(Error::ReservationDenied { requested: 0 })
+        }
+    }
+}
+
+struct ScratchReservation<'a, 'w, 's, S: Sink + ?Sized> {
+    writer: &'a RefCell<&'w mut Writer<'s, S>>,
+    refusal: &'a RefCell<Option<Error>>,
+}
+
+impl<S: Sink + ?Sized> filament_canonical::Reservation for ScratchReservation<'_, '_, '_, S> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        scratch_result(self.refusal, self.writer.borrow_mut().reserve(bytes))
+            .map_err(|_| filament_canonical::ReservationDenied)
+    }
+
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        let result = match request {
+            filament_canonical::ReservationRequest::Capacity { bytes } => {
+                self.writer.borrow_mut().reserve(bytes)
+            }
+            filament_canonical::ReservationRequest::Work { kind, units } => {
+                self.writer.borrow_mut().admit_work(kind, units)
+            }
+            filament_canonical::ReservationRequest::Initialized { kind, bytes } => {
+                self.writer.borrow_mut().admit_initialized(kind, bytes)
+            }
+            _ => Err(Error::ReservationDenied { requested: 0 }),
+        };
+        scratch_result(self.refusal, result).map_err(|_| filament_canonical::ReservationDenied)
+    }
+}
+
+struct ScratchBytes<'a, 'w, 's, S: Sink + ?Sized> {
+    bytes: Vec<u8>,
+    writer: &'a RefCell<&'w mut Writer<'s, S>>,
+    refusal: &'a RefCell<Option<Error>>,
+}
+
+impl<S: Sink + ?Sized> Sink for ScratchBytes<'_, '_, '_, S> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let result = (|| {
+            let mut writer = self.writer.borrow_mut();
+            writer.admit_work(WorkKind::DocumentVisit, bytes.len())?;
+            writer.reserve_list(&mut self.bytes, bytes.len())?;
+            writer.admit_initialized(InitializedKind::WriterBuffer, bytes.len())?;
+            self.bytes.extend_from_slice(bytes);
+            Ok(())
+        })();
+        scratch_result(self.refusal, result)
+    }
+}
 
 /// One step of [`Canonicalizer`]'s work list.
 enum Task<'a> {
@@ -686,14 +1120,17 @@ impl Canonicalizer {
     /// [`Self::written`], noting in `orders` the order of each map it
     /// finished ordering, so a caller that writes the value itself does not
     /// find that order again.
-    fn written_recording(
+    fn written_recording_with_scratch<S: Sink + ?Sized>(
         &self,
         value: &Enc,
         limits: Limits,
         orders: &mut Orders,
+        scratch: &mut Scratch<'_, '_, S>,
     ) -> Option<Vec<u8>> {
         let mut out = Out::new(limits.max_bytes());
-        self.run(vec![Task::Value(value)], &mut out, Some(orders))?;
+        let mut tasks = Vec::new();
+        scratch.push(&mut tasks, Task::Value(value))?;
+        self.run(tasks, &mut out, Some(orders), scratch)?;
         out.finish()
     }
 
@@ -722,23 +1159,29 @@ impl Canonicalizer {
         tasks.push(Task::MemberEnd(name));
         tasks.push(Task::ObjectEnd);
         tasks.reverse();
-        self.run(tasks, &mut out, None)?;
+        self.run(tasks, &mut out, None, &mut Scratch::<Vec<u8>>::unreserved())?;
         out.finish()
     }
 
     fn write(&self, value: &Enc, out: &mut Out) -> Option<()> {
-        self.run(vec![Task::Value(value)], out, None)
+        self.run(
+            vec![Task::Value(value)],
+            out,
+            None,
+            &mut Scratch::<Vec<u8>>::unreserved(),
+        )
     }
 
     /// Runs `tasks` (the last is next), writing into `out`. A work list
     /// stands in for the recursion over the nesting of values, so the depth
     /// of a tree, of the maps nested through map keys included, costs heap
     /// and never thread stack.
-    fn run<'a>(
+    fn run<'a, S: Sink + ?Sized>(
         &self,
         mut tasks: Vec<Task<'a>>,
         out: &mut Out,
         mut orders: Option<&mut Orders>,
+        scratch: &mut Scratch<'_, '_, S>,
     ) -> Option<()> {
         let bound = out.bound;
         // The buffers of the keys being written, above `out`.
@@ -747,6 +1190,7 @@ impl Canonicalizer {
         // The bytes of the keys written for the maps being written.
         let mut keys: Vec<Vec<u8>> = Vec::new();
         while let Some(task) = tasks.pop() {
+            scratch.work(1)?;
             let current = match buffers.last_mut() {
                 Some(buffer) => buffer,
                 None => &mut *out,
@@ -754,171 +1198,229 @@ impl Canonicalizer {
             // The tasks of one value in writing order; pushed reversed.
             let mut ordered: Vec<Task<'a>> = Vec::new();
             match task {
-                Task::Lit(bytes) => current.push(bytes)?,
-                Task::Bytes(bytes) => current.push(bytes)?,
-                Task::Owned(bytes) => current.push(&bytes)?,
+                Task::Lit(bytes) => current.push(bytes, scratch)?,
+                Task::Bytes(bytes) => current.push(bytes, scratch)?,
+                Task::Owned(bytes) => current.push(&bytes, scratch)?,
                 Task::ObjectStart => {
-                    current.push(b"{")?;
-                    frames.push(ObjectFrame {
-                        start: current.bytes.len(),
-                        from: 0,
-                        spans: Vec::new(),
-                    });
+                    current.push(b"{", scratch)?;
+                    scratch.push(
+                        &mut frames,
+                        ObjectFrame {
+                            start: current.bytes.len(),
+                            from: 0,
+                            spans: Vec::new(),
+                        },
+                    )?;
                 }
                 Task::Member(name, after_member) => {
                     if after_member {
-                        current.push(b",")?;
+                        current.push(b",", scratch)?;
                     }
                     frames.last_mut()?.from = current.bytes.len();
-                    Self::string(name, current)?;
-                    current.push(b":")?;
+                    Self::string(name, current, scratch)?;
+                    current.push(b":", scratch)?;
                 }
                 Task::MemberEnd(name) => {
                     let frame = frames.last_mut()?;
-                    frame.spans.push((name, frame.from, current.bytes.len()));
+                    scratch.push(&mut frame.spans, (name, frame.from, current.bytes.len()))?;
                 }
                 Task::ObjectEnd => {
                     let ObjectFrame {
                         start, mut spans, ..
                     } = frames.pop()?;
-                    if !spans.windows(2).all(
-                        |pair| matches!(pair, [left, right] if cmp_names(left.0, right.0).is_lt()),
-                    ) {
-                        spans.sort_by(|left, right| cmp_names(left.0, right.0));
-                        // Two members with one name have no encoding.
-                        if spans
-                            .windows(2)
-                            .any(|pair| matches!(pair, [left, right] if left.0 == right.0))
-                        {
+                    let mut sorted = true;
+                    for pair in spans.windows(2) {
+                        let [left, right] = pair else {
                             return None;
+                        };
+                        scratch
+                            .work(left.0.len().saturating_add(right.0.len()).saturating_add(1))?;
+                        if !cmp_names(left.0, right.0).is_lt() {
+                            sorted = false;
+                            break;
                         }
-                        let written = current.bytes.split_off(start);
+                    }
+                    if !sorted {
+                        scratch.sorted(
+                            &mut spans,
+                            |left, right| {
+                                left.0.len().saturating_add(right.0.len()).saturating_add(1)
+                            },
+                            |left, right| cmp_names(left.0, right.0),
+                        )?;
+                        // Two members with one name have no encoding.
+                        for pair in spans.windows(2) {
+                            let [left, right] = pair else {
+                                return None;
+                            };
+                            scratch.work(left.0.len().min(right.0.len()).saturating_add(1))?;
+                            if left.0 == right.0 {
+                                return None;
+                            }
+                        }
+                        let mut written = Vec::new();
+                        scratch
+                            .extend(&mut written, current.bytes.get(start..)?.iter().copied())?;
+                        current.bytes.truncate(start);
                         for (index, (_, from, to)) in spans.iter().enumerate() {
                             if index > 0 {
-                                current.push(b",")?;
+                                current.push(b",", scratch)?;
                             }
-                            current.push(written.get(from - start..to - start)?)?;
+                            current.push(written.get(from - start..to - start)?, scratch)?;
                         }
                     }
-                    current.push(b"}")?;
+                    current.push(b"}", scratch)?;
                 }
-                Task::KeyBegin => buffers.push(Out::new(bound)),
-                Task::KeyEnd => keys.push(buffers.pop()?.bytes),
+                Task::KeyBegin => scratch.push(&mut buffers, Out::new(bound))?,
+                Task::KeyEnd => scratch.push(&mut keys, buffers.pop()?.bytes)?,
                 Task::MapEnd(entries) => {
                     let from = keys.len().checked_sub(entries.len())?;
-                    let mut keyed: Vec<(Vec<u8>, usize)> =
-                        keys.split_off(from).into_iter().zip(0..).collect();
-                    keyed.sort_by(|left, right| left.0.cmp(&right.0));
+                    let mut keyed: Vec<(Vec<u8>, usize)> = Vec::new();
+                    for (index, bytes) in keys.drain(from..).enumerate() {
+                        scratch.push(&mut keyed, (bytes, index))?;
+                    }
+                    scratch.sorted(
+                        &mut keyed,
+                        |left, right| left.0.len().min(right.0.len()).saturating_add(1),
+                        |left, right| left.0.cmp(&right.0),
+                    )?;
                     if let Some(orders) = orders.as_deref_mut() {
                         let id: *const [(Enc, Enc)] = entries;
-                        orders.insert(id, keyed.iter().map(|(_, index)| *index).collect());
+                        let mut retained = Vec::new();
+                        scratch.extend(&mut retained, keyed.iter().map(|(_, index)| *index))?;
+                        orders.insert(id, retained, scratch)?;
                     }
-                    ordered.push(Task::Lit(b"{\"entries\":["));
+                    scratch.push(&mut ordered, Task::Lit(b"{\"entries\":["))?;
                     for (position, (key, index)) in keyed.into_iter().enumerate() {
-                        ordered.push(Task::Lit(if position > 0 {
-                            b",{\"key\":"
-                        } else {
-                            b"{\"key\":"
-                        }));
-                        ordered.push(Task::Owned(key));
-                        ordered.push(Task::Lit(b",\"value\":"));
-                        ordered.push(Task::Value(&entries.get(index)?.1));
-                        ordered.push(Task::Lit(b"}"));
+                        scratch.push(
+                            &mut ordered,
+                            Task::Lit(if position > 0 {
+                                b",{\"key\":"
+                            } else {
+                                b"{\"key\":"
+                            }),
+                        )?;
+                        scratch.push(&mut ordered, Task::Owned(key))?;
+                        scratch.push(&mut ordered, Task::Lit(b",\"value\":"))?;
+                        scratch.push(&mut ordered, Task::Value(&entries.get(index)?.1))?;
+                        scratch.push(&mut ordered, Task::Lit(b"}"))?;
                     }
-                    ordered.push(Task::Lit(b"],\"type\":\"map\"}"));
+                    scratch.push(&mut ordered, Task::Lit(b"],\"type\":\"map\"}"))?;
                 }
                 Task::Value(value) => match value {
-                    Enc::Null => current.push(b"null")?,
-                    Enc::Bool(true) => current.push(b"true")?,
-                    Enc::Bool(false) => current.push(b"false")?,
-                    Enc::Str(text) => Self::string(text, current)?,
+                    Enc::Null => current.push(b"null", scratch)?,
+                    Enc::Bool(true) => current.push(b"true", scratch)?,
+                    Enc::Bool(false) => current.push(b"false", scratch)?,
+                    Enc::Str(text) => Self::string(text, current, scratch)?,
                     Enc::Array(items) => {
-                        ordered.push(Task::Lit(b"["));
+                        scratch.push(&mut ordered, Task::Lit(b"["))?;
                         for (index, item) in items.iter().enumerate() {
                             if index > 0 {
-                                ordered.push(Task::Lit(b","));
+                                scratch.push(&mut ordered, Task::Lit(b","))?;
                             }
-                            ordered.push(Task::Value(item));
+                            scratch.push(&mut ordered, Task::Value(item))?;
                         }
-                        ordered.push(Task::Lit(b"]"));
+                        scratch.push(&mut ordered, Task::Lit(b"]"))?;
                     }
                     Enc::Node(key) => {
-                        Self::identity(&self.nodes, key, &BorrowedIdentity::Node(key), current)?;
+                        Self::identity(
+                            &self.nodes,
+                            key,
+                            &BorrowedIdentity::Node(key),
+                            current,
+                            scratch,
+                        )?;
                     }
                     Enc::Effective(id) => Self::identity(
                         &self.effective,
                         id,
                         &BorrowedIdentity::Effective(id),
                         current,
+                        scratch,
                     )?,
                     Enc::Declaration(key) => Self::identity(
                         &self.declarations,
                         key,
                         &BorrowedIdentity::Declaration(key),
                         current,
+                        scratch,
                     )?,
                     Enc::Shared(shared) => match &shared.bytes {
-                        Some(bytes) => current.push(bytes)?,
-                        None => ordered.push(Task::Value(&shared.value)),
+                        Some(bytes) => current.push(bytes, scratch)?,
+                        None => scratch.push(&mut ordered, Task::Value(&shared.value))?,
                     },
                     Enc::Object(members) => {
-                        ordered.push(Task::ObjectStart);
+                        scratch.push(&mut ordered, Task::ObjectStart)?;
                         for (index, (name, item)) in members.iter().enumerate() {
-                            ordered.push(Task::Member(name, index > 0));
-                            ordered.push(Task::Value(item));
-                            ordered.push(Task::MemberEnd(name));
+                            scratch.push(&mut ordered, Task::Member(name, index > 0))?;
+                            scratch.push(&mut ordered, Task::Value(item))?;
+                            scratch.push(&mut ordered, Task::MemberEnd(name))?;
                         }
-                        ordered.push(Task::ObjectEnd);
+                        scratch.push(&mut ordered, Task::ObjectEnd)?;
                     }
                     Enc::Map(entries) => match entries.as_slice() {
-                        [] => ordered.push(Task::Lit(b"{\"entries\":[],\"type\":\"map\"}")),
+                        [] => scratch.push(
+                            &mut ordered,
+                            Task::Lit(b"{\"entries\":[],\"type\":\"map\"}"),
+                        )?,
                         // One entry needs no order, so its key is written in
                         // place and its bytes are not kept.
                         [(key, item)] => {
-                            ordered.push(Task::Lit(b"{\"entries\":[{\"key\":"));
-                            ordered.push(Task::Value(key));
-                            ordered.push(Task::Lit(b",\"value\":"));
-                            ordered.push(Task::Value(item));
-                            ordered.push(Task::Lit(b"}],\"type\":\"map\"}"));
+                            scratch.push(&mut ordered, Task::Lit(b"{\"entries\":[{\"key\":"))?;
+                            scratch.push(&mut ordered, Task::Value(key))?;
+                            scratch.push(&mut ordered, Task::Lit(b",\"value\":"))?;
+                            scratch.push(&mut ordered, Task::Value(item))?;
+                            scratch.push(&mut ordered, Task::Lit(b"}],\"type\":\"map\"}"))?;
                         }
                         _ => {
                             for (key, _) in entries {
-                                ordered.push(Task::KeyBegin);
-                                ordered.push(Task::Value(key));
-                                ordered.push(Task::KeyEnd);
+                                scratch.push(&mut ordered, Task::KeyBegin)?;
+                                scratch.push(&mut ordered, Task::Value(key))?;
+                                scratch.push(&mut ordered, Task::KeyEnd)?;
                             }
-                            ordered.push(Task::MapEnd(entries));
+                            scratch.push(&mut ordered, Task::MapEnd(entries))?;
                         }
                     },
                     Enc::Unencodable(_) => return None,
                     Enc::Json(_) => return None,
                 },
             }
-            tasks.extend(ordered.into_iter().rev());
+            scratch.extend(&mut tasks, ordered.into_iter().rev())?;
         }
         Some(())
     }
 
-    fn string(text: &str, out: &mut Out) -> Option<()> {
+    fn string<S: Sink + ?Sized>(
+        text: &str,
+        out: &mut Out,
+        scratch: &mut Scratch<'_, '_, S>,
+    ) -> Option<()> {
+        scratch.work(text.len())?;
         if text
             .bytes()
             .all(|byte| byte != b'"' && byte != b'\\' && byte >= 0x20)
         {
-            out.push(b"\"")?;
-            out.push(text.as_bytes())?;
-            out.push(b"\"")
+            out.push(b"\"", scratch)?;
+            out.push(text.as_bytes(), scratch)?;
+            out.push(b"\"", scratch)
         } else {
-            out.push(&filament_canonical::to_vec(&Text(text), Limits::new(out.bound)).ok()?)
+            let bytes = scratch.bytes(&Text(text), Limits::new(out.bound))?;
+            out.push(&bytes, scratch)
         }
     }
 
     /// An identity's bytes, encoded on first use and reused after.
-    fn identity<K: Clone + Eq + std::hash::Hash, E: Encode>(
+    fn identity<K: Clone + Eq + std::hash::Hash, E: Encode, S: Sink + ?Sized>(
         memo: &RwLock<HashMap<K, Arc<[u8]>>>,
         key: &K,
         leaf: &E,
         out: &mut Out,
+        scratch: &mut Scratch<'_, '_, S>,
     ) -> Option<()> {
+        if scratch.writer.is_some() {
+            let bytes = scratch.bytes(leaf, Limits::new(out.bound))?;
+            return out.push(&bytes, scratch);
+        }
         let known = memo
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -936,7 +1438,7 @@ impl Canonicalizer {
                 bytes
             }
         };
-        out.push(&bytes)
+        out.push(&bytes, scratch)
     }
 }
 
@@ -1035,13 +1537,68 @@ enum BorrowedIdentity<'a> {
 impl Encode for BorrowedIdentity<'_> {
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         match self {
-            Self::Node(key) => fsl_foundation::node_wire::encode_node_key(key, writer),
+            Self::Node(key) => {
+                fsl_foundation::node_wire::project_node_key(key, &mut AdmittedNode(writer))
+            }
             Self::Effective(id) => write_effective(writer, id),
-            Self::Declaration(key) => match declaration_text(key, Limits::new(u64::MAX)) {
-                Ok(text) => writer.string(&text),
-                Err(_) => Err(unencodable(UNENCODABLE_DECLARATION)),
-            },
+            Self::Declaration(key) => {
+                let mut scratch = Scratch::admitted(writer);
+                let bytes = scratch.bytes(&DeclarationRecord::of_key(key), Limits::new(u64::MAX));
+                let refusal = scratch.refusal.take();
+                drop(scratch);
+                if let Some(error) = refusal {
+                    return Err(error);
+                }
+                let bytes = bytes.ok_or_else(|| unencodable(UNENCODABLE_DECLARATION))?;
+                writer.admit_work(WorkKind::DocumentVisit, bytes.len())?;
+                let text =
+                    String::from_utf8(bytes).map_err(|_| unencodable(UNENCODABLE_DECLARATION))?;
+                writer.string(&text)
+            }
         }
+    }
+}
+
+struct AdmittedNode<'w, 's, S: Sink + ?Sized>(&'w mut Writer<'s, S>);
+
+impl<S: Sink + ?Sized> fsl_foundation::node_wire::NodeIdentitySink for AdmittedNode<'_, '_, S> {
+    type Error = Error;
+    fn visit(&mut self) -> Result<(), Error> {
+        self.0.admit_work(WorkKind::DocumentVisit, 1)
+    }
+    fn begin_object(&mut self) -> Result<(), Error> {
+        self.0.begin_object()
+    }
+    fn name(&mut self, name: &'static str) -> Result<(), Error> {
+        self.0.name(name)
+    }
+    fn ordinal(&mut self, ordinal: u64) -> Result<(), Error> {
+        self.0.integer(i128::from(ordinal))
+    }
+    fn text(&mut self, text: &str) -> Result<(), Error> {
+        self.0.string(text)
+    }
+    fn begin_array(&mut self) -> Result<(), Error> {
+        self.0.begin_array()
+    }
+    fn end_array(&mut self) -> Result<(), Error> {
+        self.0.end_array()
+    }
+    fn end_object(&mut self) -> Result<(), Error> {
+        self.0.end_object()
+    }
+    fn push_path<'a>(
+        &mut self,
+        stack: &mut Vec<filament_exact::NodePathIter<'a>>,
+        path: filament_exact::NodePathIter<'a>,
+    ) -> Result<(), Error> {
+        self.0.reserve_list(stack, 1)?;
+        self.0.admit_initialized(
+            InitializedKind::EncodeTask,
+            size_of::<filament_exact::NodePathIter<'a>>(),
+        )?;
+        stack.push(path);
+        Ok(())
     }
 }
 
@@ -1972,6 +2529,191 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    struct TreeAdmission {
+        work: usize,
+        work_limit: usize,
+        deny_capacity: bool,
+        first_unpaid: Option<filament_canonical::ReservationRequest>,
+        after_denial: usize,
+        tasks: usize,
+    }
+
+    impl TreeAdmission {
+        fn funded() -> Self {
+            Self {
+                work: 0,
+                work_limit: usize::MAX,
+                deny_capacity: false,
+                first_unpaid: None,
+                after_denial: 0,
+                tasks: 0,
+            }
+        }
+    }
+
+    impl filament_canonical::Reservation for TreeAdmission {
+        fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+            self.request(filament_canonical::ReservationRequest::Capacity { bytes })
+        }
+
+        fn request(
+            &mut self,
+            request: filament_canonical::ReservationRequest,
+        ) -> Result<(), filament_canonical::ReservationDenied> {
+            if self.first_unpaid.is_some() {
+                self.after_denial += 1;
+                return Err(filament_canonical::ReservationDenied);
+            }
+            let denied = match request {
+                filament_canonical::ReservationRequest::Capacity { .. } => self.deny_capacity,
+                filament_canonical::ReservationRequest::Work { units, .. } => {
+                    match self.work.checked_add(units) {
+                        Some(next) if next <= self.work_limit => {
+                            self.work = next;
+                            false
+                        }
+                        _ => true,
+                    }
+                }
+                filament_canonical::ReservationRequest::Initialized {
+                    kind: InitializedKind::EncodeTask,
+                    bytes,
+                } => {
+                    self.tasks += bytes;
+                    false
+                }
+                _ => false,
+            };
+            if denied {
+                self.first_unpaid = Some(request);
+                Err(filament_canonical::ReservationDenied)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn held_ordering_value() -> Enc {
+        Enc::Map(vec![
+            (Enc::text("b"), Enc::Bool(false)),
+            (Enc::text("a"), Enc::Array(vec![Enc::text("x\n")])),
+        ])
+    }
+
+    #[test]
+    #[trace("FR-120-AC-42")]
+    fn enc_working_stack_is_admitted_before_output_or_traversal() {
+        let value = held_ordering_value();
+        let mut output = Vec::new();
+        let mut admission = TreeAdmission {
+            deny_capacity: true,
+            ..TreeAdmission::funded()
+        };
+        let error = filament_canonical::encode_with_reservation(
+            &mut output,
+            &value,
+            Limits::new(100_000),
+            &mut admission,
+        )
+        .expect_err("the tree's first working stack is unfunded");
+        assert!(matches!(error, Error::ReservationDenied { .. }));
+        assert!(output.is_empty());
+        assert_eq!(admission.work, 0);
+        assert!(
+            matches!(admission.first_unpaid, Some(filament_canonical::ReservationRequest::Capacity { bytes }) if bytes >= size_of::<Step<'_>>())
+        );
+        assert_eq!(admission.after_denial, 0);
+    }
+
+    #[test]
+    #[trace("FR-120-AC-42")]
+    fn enc_funded_ordering_keeps_the_independent_original_bytes() {
+        let value = held_ordering_value();
+        let mut output = Vec::new();
+        let mut admission = TreeAdmission::funded();
+        filament_canonical::encode_with_reservation(
+            &mut output,
+            &value,
+            Limits::new(100_000),
+            &mut admission,
+        )
+        .expect("all retained tree work and storage are funded");
+        assert_eq!(
+            output,
+            br#"{"entries":[{"key":"a","value":["x\n"]},{"key":"b","value":false}],"type":"map"}"#
+        );
+        assert!(admission.tasks > 0);
+        assert!(admission.work > 0);
+        assert_eq!(admission.first_unpaid, None);
+    }
+
+    #[test]
+    #[trace("FR-120-AC-42")]
+    fn enc_ordering_retains_duplicates_with_a_logarithmic_comparison_bound() {
+        let count = 256;
+        let mut values: Vec<_> = (0..count).map(|at| (count - at / 2, at)).collect();
+        let comparisons = std::cell::Cell::new(0);
+        let mut admission = TreeAdmission::funded();
+        let mut output = Vec::new();
+        {
+            let mut writer =
+                Writer::with_reservation(&mut output, Limits::new(100_000), &mut admission);
+            Scratch::admitted(&mut writer)
+                .sorted(
+                    &mut values,
+                    |_, _| 1,
+                    |left, right| {
+                        comparisons.set(comparisons.get() + 1);
+                        left.0.cmp(&right.0)
+                    },
+                )
+                .expect("the existing ordering owner admits its full sort");
+        }
+        assert!(comparisons.get() <= 4 * count * 8);
+        for (position, value) in values.iter().enumerate() {
+            let original = count - 2 - position / 2 * 2 + position % 2;
+            assert_eq!(*value, (count - original / 2, original));
+        }
+        assert_eq!(admission.first_unpaid, None);
+    }
+
+    #[test]
+    #[trace("FR-120-AC-42")]
+    fn enc_ordering_denial_keeps_its_first_reservation_without_fallback() {
+        let value = Enc::Map(vec![
+            (held_ordering_value(), Enc::Bool(false)),
+            (Enc::text("z"), Enc::Bool(true)),
+        ]);
+        let mut funded = TreeAdmission::funded();
+        filament_canonical::encode_with_reservation(
+            &mut Vec::new(),
+            &value,
+            Limits::new(100_000),
+            &mut funded,
+        )
+        .expect("the same native input has a complete funded encoding");
+        let mut admission = TreeAdmission {
+            work_limit: funded.work / 2,
+            ..TreeAdmission::funded()
+        };
+        let error = filament_canonical::encode_with_reservation(
+            &mut Vec::new(),
+            &value,
+            Limits::new(100_000),
+            &mut admission,
+        )
+        .expect_err("the original working-order allowance is exhausted");
+        assert!(matches!(error, Error::ReservationDenied { .. }));
+        assert!(matches!(
+            admission.first_unpaid,
+            Some(filament_canonical::ReservationRequest::Work { .. })
+        ));
+        assert_eq!(
+            admission.after_denial, 0,
+            "a denied key must not retry the legacy unreserved encoder"
+        );
+    }
 
     #[trace("FR-120-AC-4")]
     #[test]
