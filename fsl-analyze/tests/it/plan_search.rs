@@ -4470,7 +4470,7 @@ fn a_goal_past_an_undefined_guard_is_not_infeasible() {
 #[trace("FR-1012-AC-9")]
 fn a_native_candidate_event_names_the_clause_with_no_value() {
     use fsl_eval::simulation::model::{
-        ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
+        NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
     let world = undefined_guard_world();
     let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation).expect("admits");
@@ -4505,8 +4505,9 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
                     undefined.push((
                         clause.to_owned(),
                         matches!(
-                            &*outcome,
-                            ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_)
+                            outcome,
+                            fsl_eval::simulation::model::SharedClauseOutcome::KernelUndefined(_)
+                                | fsl_eval::simulation::model::SharedClauseOutcome::FamilyUndefined(_)
                         ),
                     ));
                 }
