@@ -415,6 +415,7 @@ enum RefusalKind {
 impl RecordingRefusal {
     /// Move the funded raw output with a later preparation failure.
     /// This grants neither native coverage nor a factory invocation.
+    #[implements("FR-895-AC-58")]
     pub(crate) fn with_safe_output(
         mut self,
         output: Arc<fsl_replay::ProtocolConformanceOutput>,
@@ -423,6 +424,7 @@ impl RecordingRefusal {
         self
     }
 
+    #[implements("FR-895-AC-58")]
     fn take_safe_output(&mut self) -> Option<Arc<fsl_replay::ProtocolConformanceOutput>> {
         self.safe_output.take()
     }

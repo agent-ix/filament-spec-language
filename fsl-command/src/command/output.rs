@@ -246,6 +246,7 @@ impl NativeResult {
     }
 
     /// Bind the immutable output only inside its original private computation.
+    #[implements("FR-621-AC-42")]
     pub(in crate::command) fn analyze_document_bound(
         document: std::rc::Rc<OriginalAnalyzeDocument>,
         session: std::rc::Rc<()>,
@@ -253,6 +254,7 @@ impl NativeResult {
         Self(NativeResultDocument::Original(document), Some(session))
     }
 
+    #[implements("FR-621-AC-42")]
     pub(in crate::command) fn is_original_analyze_result(&self, session: &std::rc::Rc<()>) -> bool {
         self.1
             .as_ref()

@@ -1627,6 +1627,7 @@ pub(crate) fn identity_cause(error: fsl_analyze::analyze::document::HeldIdentity
     }
 }
 
+#[implements("FR-621-AC-42")]
 fn recording_read_native_prefix(
     error: &AnalyzeReadError,
 ) -> Option<&fsl_replay::NativeProtocolPrefixRefusal> {
@@ -2025,6 +2026,7 @@ fn recording_canonical_limit_details(
     ])
 }
 
+#[implements("FR-621-AC-42")]
 fn finish_recording_acquisition_headers(
     error: &AnalyzeReadError,
     affected_original: Option<fsl_foundation::RequestIndex>,

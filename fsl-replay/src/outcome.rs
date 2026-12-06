@@ -543,6 +543,7 @@ impl Serialize for RecordingHeaderScalar {
     }
 }
 impl Serialize for RecordingHeaderDetail {
+    #[implements("FR-621-AC-42")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.used.count_ones() as usize))?;
@@ -1413,6 +1414,7 @@ pub struct RecordingDocumentDiagnosticStorage {
     cell: std::sync::Arc<std::sync::OnceLock<Vec<OutcomeDiagnostic>>>,
 }
 impl RecordingDocumentDiagnosticStorage {
+    #[implements("FR-895-AC-58", "FR-990-AC-20")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1510,6 +1512,7 @@ impl RecordingDocumentDiagnosticStorage {
             cell: std::sync::Arc::new(std::sync::OnceLock::new()),
         })
     }
+    #[implements("FR-990-AC-20")]
     pub fn finish(
         mut self,
         diagnostic: RecordingDiagnostic,
@@ -1766,6 +1769,7 @@ impl RecordingHeaderStorage {
 
     /// Attribute an already-owned selection-relative pointer to its original
     /// invocation entry without formatting into a new allocation.
+    #[implements("FR-990-AC-20", "FR-895-AC-58")]
     pub fn set_selection_member(&mut self, index: RequestIndex, relative: &str) -> bool {
         use std::fmt::Write;
         let Some(at) = Self::FIELDS.iter().position(|field| *field == "member") else {
@@ -1798,6 +1802,7 @@ impl RecordingHeaderStorage {
         true
     }
 
+    #[implements("FR-621-AC-42")]
     pub fn set_str(&mut self, field: &str, value: &str) -> bool {
         let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
             return false;
@@ -1820,6 +1825,7 @@ impl RecordingHeaderStorage {
         self.set_primitive(field, RecordingHeaderScalar::Static(value))
     }
 
+    #[implements("FR-621-AC-42")]
     pub fn set_u128(&mut self, field: &str, value: u128) -> bool {
         use std::fmt::Write;
         let Some(position) = Self::FIELDS.iter().position(|name| *name == field) else {
@@ -1842,6 +1848,7 @@ impl RecordingHeaderStorage {
 
     /// Move the original closed native family's cause and diagnostic metadata
     /// from its pre-funded header. This establishes no terminal or eligibility.
+    #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-895-AC-58")]
     fn into_terminal_metadata(
         mut self,
         record: &TerminalRecord,
@@ -1944,6 +1951,7 @@ impl RecordingHeaderStorage {
     }
 
     /// Fill an original non-proof terminal from pre-reserved header storage.
+    #[implements("FR-621-AC-42")]
     fn into_original_partial(
         self,
         record: &TerminalRecord,
@@ -1994,6 +2002,7 @@ impl RecordingHeaderStorage {
         Some(item)
     }
 
+    #[implements("FR-621-AC-42")]
     pub fn set_numeric(&mut self, field: &str, value: u128) -> bool {
         self.set_primitive(field, RecordingHeaderScalar::Unsigned(value))
     }
@@ -2034,6 +2043,7 @@ impl RecordingHeaderStorage {
 impl RecordingFailureStorage {
     /// Reserve real storage on the existing original native admission owner.
     /// Actual original indices reserve storage; no output or terminal is guessed.
+    #[implements("FR-621-AC-42")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -2055,6 +2065,7 @@ impl RecordingFailureStorage {
 
     /// Fund acquisition storage through the original session's resource owner,
     /// retaining actual result-backend text before any later read can deny.
+    #[implements("FR-621-AC-42")]
     pub fn prepare_read<'a>(
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
@@ -2076,6 +2087,7 @@ impl RecordingFailureStorage {
     /// Prepare at most one attributed-entry buffer set using the actual
     /// candidate extent before the read can deny. Baseline safe rows/headers
     /// already exist even if this extension is itself refused.
+    #[implements("FR-621-AC-42", "FR-895-AC-58")]
     pub fn prepare_entry_detail(
         &mut self,
         original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -2274,6 +2286,7 @@ impl RecordingFailureStorage {
 
     /// Move the pre-funded candidate-sized pointer/locus/value buffers onto the actual
     /// original affected entry. No row/text copy or allocation occurs here.
+    #[implements("FR-621-AC-42")]
     pub fn attribute_entry(&mut self, index: RequestIndex) -> bool {
         let Some((_, _, header)) = self
             .pending
@@ -2305,11 +2318,13 @@ impl RecordingFailureStorage {
 
     /// Keep only the actual independently admitted original recording owners.
     /// Missing original rows are never manufactured for a raw-admission refusal.
+    #[implements("FR-621-AC-42")]
     pub fn retain_admitted(&mut self, mut admitted: impl FnMut(RequestIndex) -> bool) {
         self.pending.retain(|(index, _, _)| admitted(*index));
     }
 
     /// Attach the original domain's already-funded safe output; this performs no copy.
+    #[implements("FR-621-AC-42")]
     pub fn attach_original_rows(
         &mut self,
         index: RequestIndex,
@@ -2332,6 +2347,7 @@ impl RecordingFailureStorage {
         true
     }
 
+    #[implements("FR-621-AC-42")]
     pub fn headers_mut(
         &mut self,
     ) -> impl Iterator<Item = (RequestIndex, &mut RecordingHeaderStorage)> {
@@ -2341,6 +2357,7 @@ impl RecordingFailureStorage {
     }
 
     /// Finalize only after the actual typed read failure exists. No allocation or row copy.
+    #[implements("FR-621-AC-42")]
     pub fn finish_acquisition(
         mut self,
         diagnostic: filament_semantic_value::catalog::CatalogCode,
@@ -2366,6 +2383,7 @@ impl RecordingFailureStorage {
         Some(self.items)
     }
 
+    #[implements("FR-621-AC-42")]
     pub fn retain_original_partial_record(
         &mut self,
         record: &TerminalRecord,
@@ -2400,6 +2418,7 @@ impl RecordingFailureStorage {
 
     /// Preserve an original incomplete/evidence-refused item before acquisition.
     /// This consumes the actual funded terminal/accounting projection, never a candidate.
+    #[implements("FR-621-AC-42")]
     pub fn retain_original_partial(&mut self, index: RequestIndex, mut item: OutcomeItem) -> bool {
         if item.request_index != index.get()
             || matches!(
@@ -2491,6 +2510,7 @@ pub struct RecordingDiagnosticStorage {
     cell: std::sync::Arc<std::sync::OnceLock<ItemDiagnostic>>,
 }
 impl RecordingDiagnosticStorage {
+    #[implements("FR-895-AC-58", "FR-990-AC-20")]
     pub fn prepare<M: fsl_eval::simulation::protocol::MemoryModel>(
         system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
         original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -2536,6 +2556,7 @@ impl RecordingDiagnosticStorage {
             &mut self.header.backend,
         )))
     }
+    #[implements("FR-990-AC-20")]
     pub fn finish(
         self,
         catalog: filament_semantic_value::catalog::CatalogCode,
@@ -2555,6 +2576,7 @@ impl RecordingDiagnosticStorage {
 impl RecordingDiagnosticStorage {
     /// Move prepared metadata into the existing prefix representation. The
     /// actual producer retains all native applicability and funding decisions.
+    #[implements("FR-990-AC-19", "FR-895-AC-58")]
     pub fn finish_prefix(
         self,
         observations: usize,
@@ -2653,6 +2675,7 @@ impl SharedRecordingOutput {
     }
     /// The actual immutable published prefix label under this publication's
     /// existing proof-withholding policy. This is representation, not authority.
+    #[implements("FR-990-AC-19", "FR-1052-AC-9")]
     pub fn published_prefix_label(&self, index: usize) -> Option<ItemLabel> {
         self.prefixes()?.get(index)?.label.map(|label| {
             if self.withheld && label == ItemLabel::Proved {
@@ -2945,6 +2968,7 @@ impl SharedConformancePrefixOutput {
     /// # Errors
     /// Preserves original admission/resource/cancellation errors. Missing raw
     /// rows or metadata outside the prepared native family are owner invariants.
+    #[implements("FR-990-AC-19", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         &self,
         mut raw_payload: serde_json::Value,
@@ -3066,6 +3090,7 @@ impl SharedConformancePrefixOutput {
     }
 }
 
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
     object: &mut serde_json::Map<String, serde_json::Value>,
     name: &str,
@@ -3108,6 +3133,7 @@ fn shared_prefix_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
     Ok(())
 }
 
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     cause: &ItemCause,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -3253,6 +3279,7 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     Ok(serde_json::Value::Object(output))
 }
 
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_diagnostic_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     diagnostic: &ItemDiagnostic,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -3287,6 +3314,7 @@ fn shared_prefix_diagnostic_payload<M: fsl_eval::simulation::protocol::MemoryMod
     Ok(serde_json::Value::Object(output))
 }
 
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_detail_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     mut detail: &ItemDiagnosticDetail,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -3399,6 +3427,7 @@ fn cancel_source_text(source: CancelCause) -> &'static str {
 
 /// Admit the public primitive Number constructor's actual decimal buffer before
 /// its bounded formatter and owned text copy. No numeric text is parsed here.
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_integer_buffer(
     mut magnitude: u128,
     negative: bool,
@@ -3424,6 +3453,7 @@ fn shared_prefix_integer_buffer(
     crate::admit_native_protocol_charge(system, original, cancel, K::Work, bytes * 2 + 1, locus)?;
     crate::admit_native_protocol_charge(system, original, cancel, K::Storage, bytes, locus)
 }
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_unsigned_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: u128,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -3437,6 +3467,7 @@ fn shared_prefix_unsigned_payload<M: fsl_eval::simulation::protocol::MemoryModel
     // clone's allocator limitation; no parser or hidden TOKEN is involved.
     Ok(serde_json::Value::Number(serde_json::Number::from(value)))
 }
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn shared_prefix_signed_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: i128,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -4019,6 +4050,7 @@ impl OutcomeItem {
         Ok(item)
     }
 
+    #[implements("FR-621-AC-42")]
     fn recording_acquisition_item(
         index: RequestIndex,
         diagnostic: filament_semantic_value::catalog::CatalogCode,
@@ -4085,6 +4117,7 @@ impl OutcomeItem {
 
     /// Share the protected original accounting without a second copy or allocation.
     #[must_use]
+    #[implements("FR-621-AC-42")]
     pub fn with_recording_accounting_owner(
         mut self,
         original: accounting::RecordedRecordingAccounting,
@@ -4095,6 +4128,7 @@ impl OutcomeItem {
 
     /// Preserve original recording accounting, including its actual refusal.
     #[must_use]
+    #[implements("FR-621-AC-42")]
     pub fn with_recording_accounting(
         mut self,
         original: Result<accounting::ItemAccounting, accounting::AccountingError>,
@@ -5173,6 +5207,7 @@ impl OutcomeDiagnostic {
     /// Existing typed Document diagnostic with pre-funded shared native detail.
     /// `locus` and message are moved from the original producer's preparation;
     /// this constructor neither infers provenance nor allocates a detail map.
+    #[implements("FR-990-AC-20")]
     pub fn from_recording_diagnostic(
         recording: RecordingDiagnostic,
         locus: OutcomeLocus,
@@ -6585,6 +6620,7 @@ impl OutcomeDocument {
 
     /// Share already funded recording failure items without copying their rows.
     #[must_use]
+    #[implements("FR-621-AC-42")]
     pub fn with_retained_recording_items(
         mut self,
         items: std::sync::Arc<Vec<OutcomeItem>>,

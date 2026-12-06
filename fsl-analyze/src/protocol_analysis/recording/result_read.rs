@@ -4,6 +4,7 @@
 use super::RecordingAssessment;
 use fsl_replay::outcome::{ConformanceObligationOutput, SharedRecordingOutput};
 use fsl_replay::{OutcomeReadError, RecordingResultCause};
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 fn invalid(pointer: impl Into<String>) -> OutcomeReadError {
@@ -54,6 +55,7 @@ fn strings(value: Option<&Value>, expected: &[String], at: &str) -> Result<(), O
 /// This is reference comparison after the shared shape reader, not another row
 /// grammar or an evaluator. Expected identities/witnesses/outcomes are the actual
 /// original domain projection; no result pair supplies its expected counterpart.
+#[implements("FR-621-AC-34", "FR-990-AC-17", "FR-990-AC-18")]
 fn row(
     value: &Value,
     expected: &ConformanceObligationOutput,
@@ -158,6 +160,7 @@ fn workflow_key(
     Ok(())
 }
 
+#[implements("FR-621-AC-34", "FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
 pub(crate) fn read_original_entry(
     assessment: &RecordingAssessment,
     publication: &SharedRecordingOutput,

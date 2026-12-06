@@ -5118,12 +5118,15 @@ impl RecordingPreparationFailure {
             .and_then(super::RecordingSettlement::preparation_source)
     }
 
+    #[implements("FR-621-AC-42")]
     pub fn request_index(&self) -> RequestIndex {
         self.request_index
     }
+    #[implements("FR-621-AC-42")]
     pub fn records(&self) -> &[TerminalRecord] {
         &self.records
     }
+    #[implements("FR-621-AC-42")]
     pub fn recording_settlements(&self) -> &[super::RecordingSettlement] {
         &self.recording_settlements
     }

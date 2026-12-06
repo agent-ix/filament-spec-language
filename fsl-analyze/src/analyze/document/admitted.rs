@@ -296,6 +296,7 @@ pub struct AnalyzeSelection<'a> {
 impl<'a> AnalyzeSelection<'a> {
     /// Admit recording read resources on the original privately retained controls.
     /// This grants no native evidence or result provenance.
+    #[implements("FR-621-AC-42", "FR-895-AC-57")]
     pub fn admit_recording_read(
         &self,
         kind: filament_contract_model::NativeJoinChargeKind,
@@ -315,6 +316,7 @@ impl<'a> AnalyzeSelection<'a> {
 
     /// Materialize an already-owned immutable result view under the SAME controls.
     /// Result provenance remains with the private command completion, not JSON.
+    #[implements("FR-621-AC-42", "FR-895-AC-58")]
     pub fn clone_recording_read_json(
         &self,
         value: &serde_json::Value,
@@ -333,6 +335,7 @@ impl<'a> AnalyzeSelection<'a> {
 
     /// Materialize candidate bytes once using only this original resource owner.
     /// The supplied original JSON is privately bound by command, never evidence.
+    #[implements("FR-621-AC-34", "FR-621-AC-35")]
     pub fn materialize_recording_read_json(
         &self,
         bytes: &[u8],
@@ -367,6 +370,7 @@ impl<'a> AnalyzeSelection<'a> {
     /// Reserve failure representation through this session's privately retained
     /// original controls. The request indices and backends are actual selections;
     /// this helper grants no evidence or result authority.
+    #[implements("FR-621-AC-42")]
     pub fn prepare_recording_failure_storage(
         &self,
         indices: &[RequestIndex],
@@ -398,6 +402,7 @@ impl<'a> AnalyzeSelection<'a> {
     }
 
     /// Extend the original pre-funded failure owner before candidate admission.
+    #[implements("FR-621-AC-42")]
     pub fn prepare_recording_failure_detail(
         &self,
         storage: &mut fsl_replay::outcome::RecordingFailureStorage,
@@ -416,6 +421,7 @@ impl<'a> AnalyzeSelection<'a> {
     }
 
     /// Copy only the existing native terminal's funded observation form.
+    #[implements("FR-621-AC-36", "FR-621-AC-42")]
     pub fn clone_recording_terminal_observation(
         &self,
         record: &fsl_replay::TerminalRecord,
@@ -425,6 +431,7 @@ impl<'a> AnalyzeSelection<'a> {
     }
 
     /// Prepare the selected native terminal's actual observation storage before execution.
+    #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
     pub fn prepare_recording_terminal_observation(
         &self,
         index: RequestIndex,

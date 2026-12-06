@@ -3314,6 +3314,7 @@ pub(crate) struct RecordingReportOwner {
 
 impl RecordingReportOwner {
     /// Move pre-funded alternate metadata; raw rows and summaries have one owner.
+    #[implements("FR-1052-AC-9", "FR-895-AC-58")]
     fn withhold_proofs(&mut self) {
         self.publication.withhold_proofs();
         let Some(payload) = self.payload.as_mut() else {
@@ -3360,6 +3361,7 @@ pub struct RecordingSettlement {
     assessment: std::sync::Arc<crate::protocol_analysis::recording::RecordingAssessment>,
 }
 impl RecordingSettlement {
+    #[implements("FR-621-AC-42")]
     pub(crate) fn take_preparation_refusal(
         &mut self,
     ) -> Option<crate::protocol_analysis::recording::RecordingRefusal> {
@@ -3375,13 +3377,16 @@ impl RecordingSettlement {
     }
 
     /// Move the original pre-prefix-funded payload into its single public item.
+    #[implements("FR-621-AC-42")]
     pub(crate) fn take_payload(&mut self) -> Option<serde_json::Value> {
         self.payload.take()
     }
 
+    #[implements("FR-621-AC-42")]
     pub fn request_index(&self) -> RequestIndex {
         self.request_index
     }
+    #[implements("FR-621-AC-42")]
     pub fn accounting(
         &self,
     ) -> &Result<
@@ -3390,19 +3395,23 @@ impl RecordingSettlement {
     > {
         self.accounting.original()
     }
+    #[implements("FR-621-AC-42")]
     pub fn assessment(&self) -> &crate::protocol_analysis::recording::RecordingAssessment {
         &self.assessment
     }
     /// The original pre-prefix raw publication, sharing its funded rows.
+    #[implements("FR-621-AC-42")]
     pub fn safe_output(&self) -> Option<&std::sync::Arc<fsl_replay::ProtocolConformanceOutput>> {
         self.assessment.safe_output()
     }
 
     /// Share the original typed accounting handle without copying counters.
+    #[implements("FR-621-AC-42")]
     pub fn accounting_owner(&self) -> fsl_replay::outcome::accounting::RecordedRecordingAccounting {
         self.accounting.clone()
     }
     /// Compare an admitted result entry with the original protected domain owner.
+    #[implements("FR-621-AC-34", "FR-990-AC-17", "FR-990-AC-18")]
     pub fn validate_result_entry(
         &self,
         value: &serde_json::Value,
@@ -4159,6 +4168,7 @@ pub(crate) fn split_records_over(
     (records, counterexamples)
 }
 
+#[implements("FR-621-AC-42")]
 pub(crate) fn split_records_retaining(
     records: Vec<AnalyzeRecord>,
     package: &CheckedPackage,
@@ -4170,6 +4180,7 @@ pub(crate) fn split_records_retaining(
     split_records_over_retaining(records, Some(package))
 }
 
+#[implements("FR-621-AC-42")]
 pub(crate) fn split_records_over_retaining(
     records: Vec<AnalyzeRecord>,
     package: Option<&CheckedPackage>,
@@ -4236,6 +4247,7 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
     terminal_from_settlement(record.request_index, record.settlement)
 }
 
+#[implements("FR-621-AC-42")]
 fn into_terminal_with_recording(
     record: AnalyzeRecord,
 ) -> (TerminalRecord, Option<RecordingSettlement>) {

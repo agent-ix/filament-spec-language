@@ -585,6 +585,7 @@ struct BorrowedRecordingPrefix<'a> {
     kept: &'a [usize],
 }
 impl serde::Serialize for BorrowedRecordingPrefix<'_> {
+    #[implements("FR-895-AC-57", "FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(None)?;
@@ -620,6 +621,7 @@ impl serde::Serialize for BorrowedRecordingPrefix<'_> {
 }
 struct BorrowedRecordingIdentity<'a>(&'a fsl_semantics::model::observation::DocumentRef);
 impl serde::Serialize for BorrowedRecordingIdentity<'_> {
+    #[implements("FR-895-AC-57")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(2))?;
@@ -650,6 +652,7 @@ impl serde::Serialize for BorrowedPrefixObservations<'_> {
 }
 struct BorrowedPrefixObservation<'a>(&'a Observation, &'a [usize], usize);
 impl serde::Serialize for BorrowedPrefixObservation<'_> {
+    #[implements("FR-895-AC-57", "FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(None)?;
@@ -673,6 +676,7 @@ impl serde::Serialize for BorrowedPrefixObservation<'_> {
 }
 struct BorrowedPrefixOccurrence<'a>(&'a super::EffectOccurrenceDocument);
 impl serde::Serialize for BorrowedPrefixOccurrence<'_> {
+    #[implements("FR-895-AC-57")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(2))?;
@@ -1154,6 +1158,7 @@ macro_rules! owned_prefix_dispatch {
 
 /// Materialize the same semantic prefix as the borrowed byte writer, before
 /// native work can stop. This owned value supplies no lifecycle authority.
+#[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
 pub(crate) fn recording_counterexample_payload_funded<
     M: fsl_eval::simulation::protocol::MemoryModel,
 >(
@@ -1187,6 +1192,7 @@ pub(crate) fn recording_counterexample_payload_funded<
     Ok(serde_json::Value::Object(object))
 }
 
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 fn prefix_owned_text(
     text: &str,
     charge: &mut impl FnMut(
@@ -1197,6 +1203,7 @@ fn prefix_owned_text(
     prefix_owned_string(text, charge).map(serde_json::Value::String)
 }
 
+#[implements("FR-895-AC-58")]
 fn prefix_owned_string(
     text: &str,
     charge: &mut impl FnMut(
@@ -1214,6 +1221,7 @@ fn prefix_owned_string(
     output.push_str(text);
     Ok(output)
 }
+#[implements("FR-895-AC-58")]
 fn prefix_allocation(requested: usize) -> RecordingRefusal {
     RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Key(
         fsl_eval::simulation::model::ModelKeyError::Encoding(
@@ -1221,6 +1229,7 @@ fn prefix_allocation(requested: usize) -> RecordingRefusal {
         ),
     ))
 }
+#[implements("FR-895-AC-58")]
 fn prefix_owned_member(
     object: &mut serde_json::Map<String, serde_json::Value>,
     name: &str,
@@ -1243,6 +1252,7 @@ fn prefix_owned_member(
     object.insert(key, value);
     Ok(())
 }
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_check_kept(
     admitted: &AdmittedRecording,
     kept: &[usize],
@@ -1268,6 +1278,7 @@ fn prefix_check_kept(
     Ok(())
 }
 
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 fn prefix_owned_identity<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &fsl_semantics::model::observation::DocumentRef,
     _system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1289,6 +1300,7 @@ fn prefix_owned_identity<M: fsl_eval::simulation::protocol::MemoryModel>(
     identity_fields!(value, emit);
     Ok(serde_json::Value::Object(object))
 }
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 fn prefix_owned_occurrence<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &super::EffectOccurrenceDocument,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1311,6 +1323,7 @@ fn prefix_owned_occurrence<M: fsl_eval::simulation::protocol::MemoryModel>(
     occurrence_fields!(value, emit);
     Ok(serde_json::Value::Object(object))
 }
+#[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_closure<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &BorrowedRecordingPrefix<'_>,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1333,6 +1346,7 @@ fn prefix_owned_closure<M: fsl_eval::simulation::protocol::MemoryModel>(
     closure_fields!(value, emit);
     Ok(serde_json::Value::Object(object))
 }
+#[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_observations<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &BorrowedRecordingPrefix<'_>,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1370,6 +1384,7 @@ fn prefix_owned_observations<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     Ok(serde_json::Value::Array(output))
 }
+#[implements("FR-895-AC-57", "FR-895-AC-58")]
 fn prefix_owned_json_map<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &std::collections::BTreeMap<String, serde_json::Value>,
     _system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1394,6 +1409,7 @@ fn prefix_owned_json_map<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     Ok(serde_json::Value::Object(output))
 }
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_orders<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &BorrowedRecordingPrefix<'_>,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1433,6 +1449,7 @@ fn prefix_owned_orders<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     Ok(serde_json::Value::Object(output))
 }
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_correlations<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &BorrowedRecordingPrefix<'_>,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -1478,6 +1495,7 @@ enum PrefixLifecycleMember {
     Horizon,
     Other,
 }
+#[implements("FR-895-AC-61")]
 fn prefix_lifecycle_member(name: &str) -> PrefixLifecycleMember {
     match name {
         "bindings" => PrefixLifecycleMember::Bindings,
@@ -1491,6 +1509,7 @@ enum PrefixBinding {
     Compact(usize),
     Omit,
 }
+#[implements("FR-895-AC-61")]
 fn prefix_binding(value: &serde_json::Value, kept: &[usize], count: usize) -> PrefixBinding {
     match value
         .get("observation")
@@ -1504,9 +1523,11 @@ fn prefix_binding(value: &serde_json::Value, kept: &[usize], count: usize) -> Pr
         _ => PrefixBinding::Keep,
     }
 }
+#[implements("FR-895-AC-61")]
 fn prefix_horizon_replaced(field: &str, value: &serde_json::Value, count: usize) -> bool {
     field == "observations" && value.as_u64() == u64::try_from(count).ok()
 }
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
     prefix: &BorrowedRecordingPrefix<'_>,
     value: &serde_json::Value,
@@ -1548,6 +1569,7 @@ fn prefix_owned_lifecycle<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     Ok(serde_json::Value::Object(output))
 }
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
     prefix: &BorrowedRecordingPrefix<'_>,
     value: &serde_json::Value,
@@ -1592,6 +1614,7 @@ fn prefix_owned_bindings<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     Ok(serde_json::Value::Array(output))
 }
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &serde_json::Value,
     compact: usize,
@@ -1628,6 +1651,7 @@ fn prefix_owned_binding<M: fsl_eval::simulation::protocol::MemoryModel>(
     }
     Ok(serde_json::Value::Object(output))
 }
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
     prefix: &BorrowedRecordingPrefix<'_>,
     value: &serde_json::Value,
@@ -1674,6 +1698,7 @@ fn prefix_owned_horizon<M: fsl_eval::simulation::protocol::MemoryModel>(
 
 /// Select one actual causal subset and prepare its byte and owned-value forms
 /// while the original admission is live. Move the same map to original scope last.
+#[implements("FR-895-AC-57", "FR-895-AC-58", "FR-895-AC-61")]
 pub(crate) fn recording_counterexample_retained_funded<
     M: fsl_eval::simulation::protocol::MemoryModel,
 >(
@@ -1707,6 +1732,7 @@ pub(crate) fn recording_counterexample_retained_funded<
     Ok((bytes, payload, kept, position))
 }
 
+#[implements("FR-895-AC-61")]
 fn prefix_trigger_compact(
     field: &str,
     value: &serde_json::Value,
@@ -1723,6 +1749,7 @@ fn prefix_trigger_compact(
 }
 struct BorrowedPrefixEvidence<'a>(&'a serde_json::Value, &'a [usize], usize);
 impl serde::Serialize for BorrowedPrefixEvidence<'_> {
+    #[implements("FR-895-AC-61")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let Some(fields) = self.0.as_object() else {
@@ -1739,6 +1766,7 @@ impl serde::Serialize for BorrowedPrefixEvidence<'_> {
         map.end()
     }
 }
+#[implements("FR-895-AC-58", "FR-895-AC-61")]
 #[allow(
     clippy::too_many_arguments,
     reason = "Original scope and admitted reference map stay explicit; no replacement context owner."
@@ -1781,6 +1809,7 @@ fn prefix_owned_evidence<M: fsl_eval::simulation::protocol::MemoryModel>(
     Ok(serde_json::Value::Object(output))
 }
 
+#[implements("FR-895-AC-61")]
 fn prefix_binding_observation(field: &str) -> bool {
     field == "observation"
 }

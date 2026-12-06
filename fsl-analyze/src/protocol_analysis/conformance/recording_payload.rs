@@ -6,8 +6,10 @@ use crate::protocol_analysis::recording::RecordingRefusal;
 use fsl_replay::{
     ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput, ProtocolConformanceOutput,
 };
+use ix_trace_rs::implements;
 /// Materialize the existing raw output field table BEFORE native prefix work.
 /// Nested owned JSON uses the same admitted cloning walker as contextual reads.
+#[implements("FR-621-AC-42", "FR-895-AC-57", "FR-895-AC-58")]
 pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     output: &ProtocolConformanceOutput,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -257,6 +259,7 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
     Ok(Value::Object(root))
 }
 
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn recording_payload_object<M: fsl_eval::simulation::protocol::MemoryModel>(
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -279,6 +282,7 @@ fn recording_payload_object<M: fsl_eval::simulation::protocol::MemoryModel>(
     clippy::too_many_arguments,
     reason = "The existing output field owner receives original controls directly."
 )]
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn recording_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
     object: &mut serde_json::Map<String, serde_json::Value>,
     name: &'static str,
@@ -295,6 +299,7 @@ fn recording_payload_member<M: fsl_eval::simulation::protocol::MemoryModel>(
 
 /// Original global field table under the existing certification policy. Only
 /// metadata is owned; no rows or native coverage are reconstructed here.
+#[implements("FR-990-AC-19", "FR-1052-AC-9", "FR-895-AC-58")]
 pub(super) fn global_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     global: &ConformanceGlobalOutput,
     withhold: bool,
@@ -371,6 +376,7 @@ pub(super) fn global_payload_funded<M: fsl_eval::simulation::protocol::MemoryMod
 
 /// Prepare both Complete supplements before modifying the owned raw payload.
 /// The original consumer establishes Complete authority; these bytes do not.
+#[implements("FR-990-AC-19", "FR-895-AC-57", "FR-895-AC-58")]
 #[allow(
     clippy::too_many_arguments,
     reason = "Original controls and output owners remain explicit."
@@ -452,6 +458,7 @@ pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryM
     Ok(())
 }
 
+#[implements("FR-621-AC-42", "FR-895-AC-58")]
 fn recording_payload_key<M: fsl_eval::simulation::protocol::MemoryModel>(
     name: &'static str,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,

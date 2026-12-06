@@ -4376,6 +4376,7 @@ pub(crate) fn materialize_recording_document_with_budget(
 /// Use the original ordinary scalar owner only at privately selected ordinary
 /// item positions. Canonical admission and the common JSON walker remain shared;
 /// the selector grants neither native provenance nor new serde reservation hooks.
+#[implements("FR-621-AC-33", "FR-621-AC-35")]
 pub(crate) fn materialize_recording_document_with_ordinary_items(
     document: &filament_canonical::Document,
     original: &Value,
