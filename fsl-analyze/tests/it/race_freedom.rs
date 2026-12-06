@@ -337,7 +337,7 @@ fn a_relaxed_flag_refutes_race_freedom_under_ra_and_the_race_replays() {
         .counterexample
         .expect("the original race witness is retained");
     let replayed = case
-        .replay_race(&ra(), counterexample.clone())
+        .replay_race(&ra(), (*counterexample).clone())
         .expect("the race replays");
     assert!(
         matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
@@ -1069,7 +1069,7 @@ fn a_relaxed_flag_refutes_race_freedom_under_tso_and_the_race_replays() {
         .counterexample
         .expect("the original race witness is retained");
     let replayed = case
-        .replay_race(&tso(), counterexample.clone())
+        .replay_race(&tso(), (*counterexample).clone())
         .expect("the race replays");
     assert!(
         matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
