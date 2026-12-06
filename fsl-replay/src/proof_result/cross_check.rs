@@ -264,20 +264,18 @@ impl TerminalRecord {
     /// refused cross-check never costs the settlement.
     #[implements("FR-290-AC-16")]
     pub fn with_cross_check(self, run: CrossCheckRun) -> Result<Self, Box<CrossCheckRefused>> {
-        self.clone().settle_beside(run).map_err(|refusal| {
-            Box::new(CrossCheckRefused {
-                refusal,
-                record: self,
-            })
-        })
+        self.settle_beside(run)
     }
 
     #[implements("FR-290-AC-16", "FR-226-AC-6")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
-    fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, CrossCheckRefusal> {
+    fn settle_beside(mut self, run: CrossCheckRun) -> Result<Self, Box<CrossCheckRefused>> {
         let (CrossCheckRun::Ran(CrossCheck { tool, .. }) | CrossCheckRun::Absent { tool }) = &run;
         if tool.is_empty() {
-            return Err(CrossCheckRefusal::EmptyTool);
+            return Err(Box::new(CrossCheckRefused {
+                refusal: CrossCheckRefusal::EmptyTool,
+                record: self,
+            }));
         }
         let check = match run {
             CrossCheckRun::Ran(check) => check,
@@ -300,7 +298,12 @@ impl TerminalRecord {
                 basis: ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. },
                 certification: Certification::Certified | Certification::Uncertified,
             } => CrossCheckVerdict::Proved,
-            TerminalValue::Proved { .. } => return Err(CrossCheckRefusal::NotAnSmtProof),
+            TerminalValue::Proved { .. } => {
+                return Err(Box::new(CrossCheckRefused {
+                    refusal: CrossCheckRefusal::NotAnSmtProof,
+                    record: self,
+                }));
+            }
             TerminalValue::Refuted => CrossCheckVerdict::Refuted,
             // FSpec FR-349-AC-8: any other cvc5 result keeps its settlement
             // beside each Z3 verdict, with no `cross_check` and no refusal; a
@@ -316,7 +319,10 @@ impl TerminalRecord {
             | TerminalValue::ToolFailed(_) => return Ok(self),
             TerminalValue::Inconclusive(_) => CrossCheckVerdict::Inconclusive,
             TerminalValue::Tested | TerminalValue::Measured(_) => {
-                return Err(CrossCheckRefusal::NoTableRow)
+                return Err(Box::new(CrossCheckRefused {
+                    refusal: CrossCheckRefusal::NoTableRow,
+                    record: self,
+                }));
             }
         };
         let certified = matches!(
