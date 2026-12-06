@@ -745,11 +745,10 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    record
-        .terminal()
-        .expect("a terminal record")
-        .value()
-        .clone()
+    match record.settlement {
+        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
+        other => panic!("a terminal record: {other:?}"),
+    }
 }
 
 /// The typed outcome of a refuting-chain search that the work limit stopped.

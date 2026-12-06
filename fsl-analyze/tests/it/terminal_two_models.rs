@@ -449,11 +449,13 @@ fn package_state_graph_value(
     }
     let state_graph_record = record
         .state_graph
-        .as_ref()
         .expect("the package analysis retains its state-graph record")
-        .record
-        .clone();
-    (terminal.value().clone(), package_run, state_graph_record)
+        .record;
+    let value = match record.settlement {
+        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
+        other => panic!("the package claim has a terminal outcome: {other:?}"),
+    };
+    (value, package_run, state_graph_record)
 }
 
 fn reset_start(world: &mut Two, vault_l: i64, other_l: i64) {

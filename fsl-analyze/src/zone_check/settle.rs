@@ -9,6 +9,7 @@
 //! and `replay` the replay.
 
 use filament_exact::Cancel;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::{
     CertificateRejection, CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit,
     ModelTraceReplayResult, ModelTraceSettlement, NonZeno, ProofBasis, ReachedLimit,
@@ -44,7 +45,7 @@ pub enum ZoneItem<'o, S> {
 }
 
 /// One EN-6 item's terminal record (FR-235 Outputs).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub struct ZoneCheckRecord {
     /// The terminal value.
@@ -109,6 +110,7 @@ impl ZoneCheckRecord {
             IncompleteCause::TimedOut
             | IncompleteCause::Cancelled { .. }
             | IncompleteCause::FamilySemanticIncomplete(_)
+            | IncompleteCause::RetainedFamilySemanticIncomplete(_)
             | IncompleteCause::ResourceExhausted
             | IncompleteCause::UnresolvedDynamics
             | IncompleteCause::CertificateUnchecked
@@ -167,6 +169,7 @@ impl ZoneCheckRecord {
 ///   and `SymmetryBroken` is `Inconclusive`.
 pub fn settle_zone_check<S>(
     item: ZoneItem<'_, S>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
@@ -187,7 +190,7 @@ pub fn settle_zone_check<S>(
     };
     Ok(match outcome {
         ZoneCheckOutcome::Holds { certificate, .. } => {
-            certified(check(certificate), certificate.non_zeno)?
+            certified(check(certificate), certificate.non_zeno, output_owner)?
         }
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
         // checker reads. FR-235's map has no reduced row (spec gap
@@ -345,6 +348,7 @@ pub(crate) fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteC
 fn certified<O>(
     checked: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>>,
     non_zeno: Option<NonZeno>,
+    output_owner: &mut OutputAdmission,
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let mut record = match checked {
         Ok(ZoneCertificateVerdict::Accepted) => ZoneCheckRecord::row(
@@ -358,6 +362,15 @@ fn certified<O>(
             Truth::Satisfied,
         ),
         Ok(ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })) => {
+            let at = match fsl_replay::SharedCertificateLocus::try_new(at, output_owner) {
+                Ok(at) => at,
+                Err((at, failure)) => {
+                    return Err(ZoneCheckRefusal::CertificateRetention {
+                        rejection: CertificateRejection { rule, at },
+                        failure,
+                    });
+                }
+            };
             ZoneCheckRecord::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
         }
         Ok(ZoneCertificateVerdict::Stopped(cause)) => ZoneCheckRecord::incomplete(cause),
@@ -418,6 +431,7 @@ fn certified<O>(
 /// otherwise it takes the safety half's rows.
 pub fn settle_timed_refinement<S>(
     outcome: &TimedRefinementOutcome<S>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
@@ -426,13 +440,13 @@ pub fn settle_timed_refinement<S>(
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
-            let safety = certified(check(certificate), None)?;
+            let safety = certified(check(certificate), None, output_owner)?;
             if !matches!(safety.value, TerminalValue::Proved { .. }) {
                 return Ok(safety);
             }
             liveness
         }
-        (safety, _) => return timed_safety(safety, cancel, check, replay),
+        (safety, _) => return timed_safety(safety, output_owner, cancel, check, replay),
     };
     Ok(match liveness {
         // No core checker covers the liveness half (ADR-020 CT-4).
@@ -468,6 +482,7 @@ pub fn settle_timed_refinement<S>(
 /// The safety half's record, by FR-144's rows over EN-6's causes.
 fn timed_safety<S>(
     outcome: &TimedSafetyOutcome<S>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     check: impl FnOnce(
         &ZoneCertificate<ItemObligation<S>>,
@@ -476,7 +491,7 @@ fn timed_safety<S>(
 ) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     Ok(match outcome {
         TimedSafetyOutcome::Holds { certificate, .. } => {
-            return certified(check(certificate), None)
+            return certified(check(certificate), None, output_owner)
         }
         TimedSafetyOutcome::Violated { counterexample, .. } => {
             return violated(counterexample, replay)

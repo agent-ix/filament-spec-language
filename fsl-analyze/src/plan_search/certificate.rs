@@ -533,7 +533,7 @@ pub(crate) fn check<R: PlanRules>(
                     },
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match outcome {
+                    } => match &*outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                             // No disabled invocation (ADR-018 UE-6).
                             denied = Some(PlanStopCause::ContractUndefined {
@@ -551,12 +551,14 @@ pub(crate) fn check<R: PlanRules>(
                             Control::Stop
                         }
                         ClauseOutcome::FamilyIncomplete(_) => {
-                            denied = super::family_incomplete_stop(&outcome);
+                            denied = Some(super::retained_family_incomplete_stop(outcome).expect(
+                                "the original event was classified as semantic incomplete",
+                            ));
                             Control::Stop
                         }
-                        original @ ClauseOutcome::Allocation { .. } => {
+                        ClauseOutcome::Allocation { .. } => {
                             denied = Some(PlanStopCause::NativeFailure(
-                                super::PlanSearchError::NativeEvaluation(original),
+                                super::PlanSearchError::RetainedNativeEvaluation(outcome),
                             ));
                             Control::Stop
                         }
@@ -848,6 +850,14 @@ fn check_probabilistic_successors<R: PlanRules>(
                 super::PlanSearchError::NativeEvaluation(original),
             ));
         }
+        Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
+            return Err(PlanStopCause::NativeFailure(
+                super::PlanSearchError::RetainedNativeEvaluation(original),
+            ));
+        }
+        Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
+            return Err(PlanStopCause::RetainedFamilySemanticIncomplete(source));
+        }
         Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
             return Err(PlanStopCause::from_family_incomplete(cause));
         }
@@ -898,6 +908,14 @@ fn check_probabilistic_successors<R: PlanRules>(
                 return Err(PlanStopCause::NativeFailure(
                     super::PlanSearchError::NativeEvaluation(original),
                 ));
+            }
+            Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
+                return Err(PlanStopCause::NativeFailure(
+                    super::PlanSearchError::RetainedNativeEvaluation(original),
+                ));
+            }
+            Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
+                return Err(PlanStopCause::RetainedFamilySemanticIncomplete(source));
             }
             Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
                 return Err(PlanStopCause::from_family_incomplete(cause));

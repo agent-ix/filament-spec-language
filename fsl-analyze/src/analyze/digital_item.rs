@@ -66,34 +66,34 @@ pub(super) fn digital_clause_item<'a>(
     );
     let output_claim = key.clone();
     Some(
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             CLAUSE_FAMILY,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel| {
+            move |cancel, _engine, _claim, _diagnostic, owner| {
                 if form.abstract_subject.is_some()
                     || form.stutter_closure.is_some()
                     || form.fairness != node.clause().fairness()
                 {
-                    return EngineReport::Refused(Refusal::Unsupported(NOT_YET));
+                    return Ok(EngineReport::Refused(Refusal::Unsupported(NOT_YET)));
                 }
                 let simulation = || certificate_simulation(&input, &binding, limits, &form);
                 let system = match ModelSystem::new(simulation()) {
                     Ok(system) => system,
-                    Err(failure) => return EngineReport::Refused(admission(&failure)),
+                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
                 let timed = match TimedSystem::with_max_clocks(&system, &model, max_clocks) {
                     Ok(timed) => timed,
-                    Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
+                    Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
                 let Ok(letters) = system.clause_letters(node) else {
-                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let Ok(name) = clause_name(node) else {
-                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let request = DigitalRequest {
                     subject: &timed,
@@ -109,7 +109,7 @@ pub(super) fn digital_clause_item<'a>(
                 };
                 let outcome = match check_digital(&request, cancel) {
                     Ok(outcome) => outcome,
-                    Err(refusal) => return EngineReport::Refused(digital_refusal(&refusal)),
+                    Err(refusal) => return Ok(EngineReport::Refused(digital_refusal(&refusal))),
                 };
                 let inputs = ReplayInputs {
                     cancel,
@@ -134,7 +134,7 @@ pub(super) fn digital_clause_item<'a>(
                 let Some(subject) =
                     super::checked_subject(&simulation(), form.proof_bounds.clone())
                 else {
-                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let claim = fsl_replay::node_occurrence(node);
                 let certificate = CertificateRequest {
@@ -147,6 +147,7 @@ pub(super) fn digital_clause_item<'a>(
                     outcome.outcome,
                     &form.limits,
                     &certificate,
+                    owner,
                     cancel,
                     |payload| {
                         replay_over(
@@ -168,7 +169,9 @@ pub(super) fn digital_clause_item<'a>(
                 let record = match record {
                     Ok(record) => record,
                     Err(stop) => {
-                        return EngineReport::Refused(super::items::native_construction(stop))
+                        return Ok(EngineReport::Refused(
+                            super::items::model_settlement_refusal(stop)?,
+                        ))
                     }
                 };
                 let over = record
@@ -176,14 +179,14 @@ pub(super) fn digital_clause_item<'a>(
                     .as_ref()
                     .and_then(|found| found.over_binding.as_ref())
                     .and_then(|instance| letters.instance_reference(instance));
-                super::reference_output::clause(
+                Ok(super::reference_output::clause(
                     &system,
                     Box::new(record),
                     over,
                     outcome.non_zeno,
                     Some(&output_claim),
                     cancel,
-                )
+                ))
             },
         )
         .claimed(key.clone()),

@@ -5,7 +5,7 @@ use filament_exact::Rational;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity,
+    Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
 use ix_trace_rs::implements;
@@ -22,7 +22,9 @@ pub(crate) enum DistributionKeyError {
 pub(crate) enum AdvanceError {
     Expansion(ExpansionStop),
     NativeEvaluation(ClauseOutcome),
+    RetainedNativeEvaluation(SharedClauseOutcome),
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    RetainedFamilyIncomplete(super::RetainedPlanSemanticIncomplete),
     Undecided {
         state: Vec<u8>,
         clause: Option<String>,
@@ -158,7 +160,7 @@ pub(crate) fn actions_at(
                 transition,
                 clause,
                 outcome,
-            } => match outcome {
+            } => match &*outcome {
                 ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                     let state_key = system.state_key(
                         state,
@@ -179,13 +181,15 @@ pub(crate) fn actions_at(
                     });
                     Control::Stop
                 }
-                original @ ClauseOutcome::Allocation { .. } => {
-                    native_failure = Some(original);
+                ClauseOutcome::Allocation { .. } => {
+                    native_failure = Some(outcome);
                     Control::Stop
                 }
-                ClauseOutcome::FamilyIncomplete(cause) => {
-                    family_incomplete =
-                        family_incomplete_error(ClauseOutcome::FamilyIncomplete(cause));
+                ClauseOutcome::FamilyIncomplete(_) => {
+                    family_incomplete = Some(AdvanceError::RetainedFamilyIncomplete(
+                        super::RetainedPlanSemanticIncomplete::new(outcome)
+                            .expect("the original event was classified as semantic incomplete"),
+                    ));
                     Control::Stop
                 }
                 ClauseOutcome::KernelRefused(_)
@@ -206,7 +210,7 @@ pub(crate) fn actions_at(
         })
         .map_err(AdvanceError::Expansion)?;
     if let Some(original) = native_failure {
-        return Err(AdvanceError::NativeEvaluation(original));
+        return Err(AdvanceError::RetainedNativeEvaluation(original));
     }
     if let Some(error) = family_incomplete {
         return Err(error);
@@ -537,6 +541,50 @@ mod tests {
             Some(AdvanceError::FamilyIncomplete(actual))
                 if actual.code == "unavailable_observation" && actual.occurrence_index == Some(7)
         ));
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn retained_plan_and_rule_stops_keep_the_original_conjunction_cause() {
+        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
+        use std::sync::Arc;
+
+        let original = Arc::new(ClauseOutcome::FamilyIncomplete(
+            fsl_eval::semantic_incomplete::snapshot(Box::new(
+                filament_semantic_value::incomplete::UnavailableObservation::new(7),
+            )),
+        ));
+        let expected_source = Arc::as_ptr(&original);
+        let ClauseOutcome::FamilyIncomplete(cause) = original.as_ref() else {
+            panic!("the fixture is a semantic-incomplete source");
+        };
+        let expected_cause = cause as *const _;
+        let search_source =
+            SharedClauseOutcome::from_shared("guard".to_owned(), Arc::clone(&original));
+        let rule_source = search_source.clone();
+        drop(original);
+
+        let stopped = super::super::retained_family_incomplete_stop(search_source)
+            .expect("the producer's original family source is classified");
+        let replayed = super::super::stop_cause(super::super::RuleStop::RetainedFamilyIncomplete(
+            super::super::RetainedPlanSemanticIncomplete::new(rule_source)
+                .expect("the original rule source is semantic incomplete"),
+        ));
+        for stop in [&stopped, &replayed] {
+            let super::super::PlanStopCause::RetainedFamilySemanticIncomplete(source) = stop else {
+                panic!("the retained source survives both stop routes: {stop:?}");
+            };
+            assert!(std::ptr::eq(&**source.source(), expected_source));
+            let cause = source.cause();
+            assert!(std::ptr::eq(cause, expected_cause));
+            assert_eq!(cause.occurrence_index, Some(7));
+        }
+        let other = Arc::new(ClauseOutcome::NotBoolean);
+        let expected_other = Arc::as_ptr(&other);
+        let other = SharedClauseOutcome::from_shared("other".to_owned(), other);
+        let returned = super::super::retained_family_incomplete_stop(other)
+            .expect_err("a different native variant returns its original source");
+        assert!(std::ptr::eq(&*returned, expected_other));
     }
 
     fn fraction(numerator: i64, denominator: i64) -> Rational {

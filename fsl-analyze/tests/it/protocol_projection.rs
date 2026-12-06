@@ -1717,7 +1717,7 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         let record: serde_json::Value =
             serde_json::from_slice(&artifact.record().unwrap().to_bytes().unwrap()).unwrap();
         assert!(record.get("counterexample").is_none());
-        let (terminals, found) = split_records(records, &checked);
+        let (mut terminals, found) = split_records(records, &checked);
         assert_eq!(found.len(), 1);
         let Counterexample::ProtocolAnalysis(typed) = &found[0].counterexample else {
             panic!("typed protocol counterexample");
@@ -1808,7 +1808,7 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
                 assert_eq!(decision["maximum"], "18446744073709551615");
             }
         }
-        let document = analyze_document(&terminals, &found).unwrap();
+        let document = analyze_document(&mut terminals, &found, &mut output_admission).unwrap();
         let wire: serde_json::Value =
             serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
         assert_eq!(wire["items"][0]["result"], "refuted");

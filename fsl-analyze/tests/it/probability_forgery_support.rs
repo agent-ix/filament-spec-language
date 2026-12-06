@@ -37,11 +37,10 @@ pub(crate) fn settled(world: &World, name: &str) -> TerminalValue {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    record
-        .terminal()
-        .unwrap_or_else(|| panic!("{name} settles: {:?}", record.settlement))
-        .value()
-        .clone()
+    match record.settlement {
+        fsl_analyze::analyze::Settlement::Terminal(terminal) => terminal.into_value(),
+        other => panic!("{name} settles: {other:?}"),
+    }
 }
 
 /// The proof document of claim `name` of `world`, as JSON.

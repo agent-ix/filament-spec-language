@@ -23,6 +23,7 @@ use fsl_eval::simulation::model::{
     claim_start, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
     PendingClauseForm, TimedState, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
@@ -47,8 +48,8 @@ use super::instance_records::{decisive, undecided};
 use super::items::{model_refusal, INVALID_VALUE};
 use super::timed_item::subject_refusal;
 use super::{
-    AnalyzeItem, AnalyzeLimits, EngineReport, GraphReport, Refusal, SourceProvision,
-    SubjectBinding, TemporalItem,
+    AnalyzeItem, AnalyzeLimits, AnalyzeRefusal, EngineReport, GraphReport, Refusal,
+    SourceProvision, SubjectBinding, TemporalItem,
 };
 use crate::model_check::digitisable::{digitisation_decline, DigitalItem};
 use crate::model_check::manifest as en1;
@@ -124,13 +125,13 @@ pub(super) fn state_graph_item<'a>(
     let digital = super::document::timed(package)
         && method == Some(crate::model_check::manifest::METHOD_DIGITAL_CLOCKS);
     Some(
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             family,
             fsl_route::Mode::Bounded,
             backend,
-            move |cancel| {
+            move |cancel, _engine, _claim, _diagnostic, owner| {
                 run(
                     &Run {
                         index,
@@ -145,6 +146,7 @@ pub(super) fn state_graph_item<'a>(
                         #[cfg(feature = "test-support")]
                         alter: None,
                     },
+                    owner,
                     cancel,
                 )
             },
@@ -195,32 +197,37 @@ impl<'a> Run<'_, 'a> {
 }
 
 #[implements("FR-621-AC-25", "FR-621-AC-37")]
-fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
+fn run(
+    read: &Run<'_, '_>,
+    owner: &mut OutputAdmission,
+    cancel: &Cancel,
+) -> Result<EngineReport, AnalyzeRefusal> {
     let mut accounting = ItemAccounting::new(read.index, AccountingSettlement::Result);
-    let report = run_with_accounting(read, cancel, &mut accounting);
+    let report = run_with_accounting(read, owner, cancel, &mut accounting)?;
     if let EngineReport::Refused(Refusal::Incomplete(cause)) = &report {
         accounting::update(&mut accounting, |record| {
-            accounting::value_stop(record, &TerminalValue::Incomplete(cause.clone()))
+            accounting::incomplete_stop(record, cause)
         });
     }
-    report.with_accounting(accounting)
+    Ok(report.with_accounting(accounting))
 }
 
 #[implements("FR-621-AC-37")]
 fn run_with_accounting(
     read: &Run<'_, '_>,
+    owner: &mut OutputAdmission,
     cancel: &Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
-) -> EngineReport {
+) -> Result<EngineReport, AnalyzeRefusal> {
     if read.digital {
-        return run_digital(read, cancel, accounting);
+        return Ok(run_digital(read, cancel, accounting));
     }
     if read.timed {
-        return run_timed(read, cancel, accounting);
+        return Ok(run_timed(read, cancel, accounting));
     }
     let Run { claim, form, .. } = *read;
     let Ok(system) = ModelSystem::new(read.simulation()) else {
-        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     let mut model_limits = form.limits;
     if let Some(samples) = form.witness_samples {
@@ -263,27 +270,33 @@ fn run_with_accounting(
         }
         replay_instance(read, evidence, None, false).map_err(|refusal| *refusal)
     };
-    let settled =
-        match check_and_settle_state_graph_with_accounting(request, cancel, replay, accounting) {
-            Ok(settled) => settled,
-            Err(StateGraphPipelineRefusal::Engine(refusal)) => {
-                return EngineReport::Refused(model_refusal(refusal));
-            }
-            Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
-                return EngineReport::Refused(Refusal::Declined(
-                    fsl_replay::ProofRefusalCause::InvalidInput,
-                    fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-                    INVALID_VALUE,
-                ));
-            }
-        };
+    let settled = match check_and_settle_state_graph_with_accounting(
+        request, owner, cancel, replay, accounting,
+    ) {
+        Ok(settled) => settled,
+        Err(StateGraphPipelineRefusal::Engine(refusal)) => {
+            return Ok(EngineReport::Refused(model_refusal(refusal)));
+        }
+        Err(StateGraphPipelineRefusal::Settlement(error)) => {
+            return Ok(EngineReport::Refused(
+                super::items::model_settlement_refusal(error)?,
+            ));
+        }
+        Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
+            return Ok(EngineReport::Refused(Refusal::Declined(
+                fsl_replay::ProofRefusalCause::InvalidInput,
+                fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+                INVALID_VALUE,
+            )));
+        }
+    };
     let (Some(records), Some(instances)) = (settled.records.first(), settled.run.items.first())
     else {
-        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     let chosen = decisive(records);
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
-        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     accounting::update(accounting, |core| {
         core.set_method(
@@ -309,7 +322,7 @@ fn run_with_accounting(
         );
     let wire = spelled.and_then(Result::ok);
     if (refuted || witnessed) && wire.is_none() {
-        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     }
     let (counterexample, evidence) = if refuted {
         (wire, None)
@@ -324,13 +337,21 @@ fn run_with_accounting(
         ..fsl_replay::RunStats::default()
     };
     let Ok(named) = item_instance(record, claim, instance.over.as_ref()) else {
-        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
+    };
+    let Some(record) = settled
+        .records
+        .into_iter()
+        .next()
+        .and_then(|records| records.into_iter().nth(chosen))
+    else {
+        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };
     let report = EngineReport::StateGraph(Box::new(GraphReport {
         backend_instance: None,
         backend_counterexample: None,
         backend_evidence: None,
-        record: record.clone(),
+        record,
         instance: named,
         exploration,
         counterexample,
@@ -338,7 +359,7 @@ fn run_with_accounting(
         certificate_document: None,
         checker: None,
     }));
-    super::reference_output::graph(&system, report, cancel)
+    Ok(super::reference_output::graph(&system, report, cancel))
 }
 
 #[implements(
@@ -620,7 +641,7 @@ fn run_digital(
         };
         if let Some(evidence) = evidence.as_ref() {
             match replay_instance(read, evidence.clone(), None, true) {
-                Ok(replay) if replay.settlement == GraphReplaySettlement::Reproduced => {}
+                Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
@@ -1462,9 +1483,12 @@ fn run_timed(
             checker_limits,
             cancel,
         );
-        if let Ok((ZoneCertificateVerdict::Stopped(cause), _)) = &check {
-            return EngineReport::Refused(Refusal::Incomplete(cause.clone()));
-        }
+        let check = match check {
+            Ok((ZoneCertificateVerdict::Stopped(cause), _)) => {
+                return EngineReport::Refused(Refusal::Incomplete(cause));
+            }
+            original => original,
+        };
         // ADR-018 UE-6: an undefined model-side expression at a reachable
         // state refutes the item as an undefined claim. The zone certificate
         // for that state is accepted, not rejected, so an `Undefined` decision
@@ -1485,7 +1509,7 @@ fn run_timed(
         };
         if let Some(evidence) = evidence.as_ref() {
             match replay_instance(read, evidence.clone(), Some(&certificate), false) {
-                Ok(replay) if replay.settlement == GraphReplaySettlement::Reproduced => {}
+                Ok(replay) if matches!(replay.settlement, GraphReplaySettlement::Reproduced) => {}
                 Err(refusal) => {
                     let allocation = super::document::effect_decision::ReplayAllocation::default();
                     let _: Result<(), _> = allocation.capture(Err(*refusal));
@@ -2124,7 +2148,7 @@ impl<'a> PackageStateGraphSubject<'a> {
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let key = self.occurrence.clone();
         let timed = !self.input.time_sources.is_empty();
-        AnalyzeItem::new(
+        AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             Some(DeclarationFamily::TemporalTrace),
@@ -2134,7 +2158,7 @@ impl<'a> PackageStateGraphSubject<'a> {
             } else {
                 en1::BACKEND_ID
             },
-            move |cancel| {
+            move |cancel, _engine, _claim, _diagnostic, owner| {
                 run(
                     &Run {
                         index,
@@ -2153,6 +2177,7 @@ impl<'a> PackageStateGraphSubject<'a> {
                         #[cfg(feature = "test-support")]
                         alter: self.alter,
                     },
+                    owner,
                     cancel,
                 )
             },

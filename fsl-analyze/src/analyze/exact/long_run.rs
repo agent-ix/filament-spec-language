@@ -253,7 +253,7 @@ pub(super) fn run_in_scope(
         .collect::<Vec<_>>();
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -293,7 +293,7 @@ pub(super) fn run_in_scope(
         Ok(solution) => solution,
         Err(UnboundedError::MaxRationalBits) => {
             return settled(
-                &ExactProbBuildIssue::Limit {
+                ExactProbBuildIssue::Limit {
                     limit: ModelCheckLimit::ExactProbMaxRationalBits,
                     value: limits.max_rational_bits,
                 },
@@ -302,7 +302,7 @@ pub(super) fn run_in_scope(
         }
         Err(UnboundedError::MaxPolicyIterations) => {
             return settled(
-                &ExactProbBuildIssue::Limit {
+                ExactProbBuildIssue::Limit {
                     limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
                     value: limits.max_policy_iterations,
                 },
@@ -311,7 +311,7 @@ pub(super) fn run_in_scope(
         }
         Err(UnboundedError::MaxWorkingBytes) => {
             return settled(
-                &ExactProbBuildIssue::Limit {
+                ExactProbBuildIssue::Limit {
                     limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                     value: limits.document.storage_bytes,
                 },
@@ -319,7 +319,7 @@ pub(super) fn run_in_scope(
             );
         }
         Err(UnboundedError::Cancelled(cause)) => {
-            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+            return settled(ExactProbBuildIssue::Cancelled(cause), subject);
         }
         Err(UnboundedError::ZeroWeightComponent) => {
             return EngineReport::Refused(Refusal::Unsupported(ZERO_WEIGHT_COMPONENT));
@@ -330,7 +330,7 @@ pub(super) fn run_in_scope(
         Err(_) => return broken(),
     };
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let starts = product
         .initial
@@ -656,7 +656,7 @@ fn every_scheduler(
         }
     };
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let initial_values = product
         .initial
@@ -1508,7 +1508,7 @@ mod charge_tests {
             let mut budget = CandidateBudget::new(limits, &work, &cancel);
             admit_weights(std::iter::repeat_n(&[][..], 3), &name, limits, &mut budget)
         };
-        assert_eq!(run(3), Ok(()));
+        run(3).expect("all three declared weights fit the exact work boundary");
         let short = run(2);
         assert!(
             matches!(short, Err(ProbabilityDocumentError::Accounting(_))),

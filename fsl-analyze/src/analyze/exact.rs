@@ -294,24 +294,27 @@ pub(crate) enum ExactReport {
 
 impl ExactReport {
     /// The terminal record and the evidence it carries.
+    ///
+    /// # Errors
+    /// Retains the checker's original rule and locus when the request owner
+    /// refuses the locus's shared storage.
     pub(crate) fn settle(
         self,
         index: RequestIndex,
         backend: BackendId,
-    ) -> (
-        TerminalRecord,
-        Option<Box<ExactProbabilityEvidence>>,
-        Option<SpelledWitness>,
-    ) {
-        let backend_basis = match &self {
-            Self::Proved { backend_basis, .. }
-            | Self::ProvedBounds { backend_basis, .. }
-            | Self::ProvedPartialBounds { backend_basis, .. } => backend_basis.clone(),
-            _ => None,
-        };
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        (
+            TerminalRecord,
+            Option<Box<ExactProbabilityEvidence>>,
+            Option<SpelledWitness>,
+        ),
+        super::AnalyzeRefusal,
+    > {
+        let mut backend_basis = None;
         let (record, evidence) = match self {
             Self::Refuted(reproduced, wire, output) => {
-                return (
+                return Ok((
                     TerminalRecord::refuted_by_probability_witness(
                         index,
                         backend,
@@ -321,7 +324,7 @@ impl ExactReport {
                     .expect("the token's own claim matches"),
                     None,
                     Some((reproduced, *wire, output)),
-                );
+                ));
             }
             Self::RefutedByChain(reproduced) => {
                 let record = TerminalRecord::refuted_by_timed_chain(
@@ -331,7 +334,7 @@ impl ExactReport {
                     &reproduced,
                 )
                 .unwrap_or_else(|| TerminalRecord::failed_with(index, backend, BROKEN));
-                return (record, None, None);
+                return Ok((record, None, None));
             }
             Self::NoInstance => (
                 TerminalRecord::inconclusive(index, backend, InconclusiveCause::NoInstance),
@@ -366,31 +369,44 @@ impl ExactReport {
                 ),
                 None,
             ),
-            Self::Rejected { rule, at } => (
-                TerminalRecord::inconclusive(
-                    index,
-                    backend,
-                    InconclusiveCause::CertificateRejected { rule, at },
-                ),
-                None,
-            ),
+            Self::Rejected { rule, at } => {
+                let at = fsl_replay::SharedCertificateLocus::try_new(at, output_owner).map_err(
+                    |(at, failure)| super::AnalyzeRefusal::CertificateRetention {
+                        rejection: fsl_replay::CertificateRejection { rule, at },
+                        failure,
+                    },
+                )?;
+                (
+                    TerminalRecord::inconclusive(
+                        index,
+                        backend,
+                        InconclusiveCause::CertificateRejected { rule, at },
+                    ),
+                    None,
+                )
+            }
             Self::Proved {
+                backend_basis: basis,
                 check,
                 extremum,
                 binding,
                 evidence,
                 ..
-            } => match TerminalRecord::proved_by_exact_certificate(
-                index,
-                backend.clone(),
-                &check,
-                extremum,
-                binding,
-            ) {
-                Some(record) => (record, evidence),
-                None => (TerminalRecord::failed_with(index, backend, BROKEN), None),
-            },
+            } => {
+                backend_basis = basis;
+                match TerminalRecord::proved_by_exact_certificate(
+                    index,
+                    backend.clone(),
+                    &check,
+                    extremum,
+                    binding,
+                ) {
+                    Some(record) => (record, evidence),
+                    None => (TerminalRecord::failed_with(index, backend, BROKEN), None),
+                }
+            }
             Self::ProvedBounds {
+                backend_basis: basis,
                 claim,
                 counterpart,
                 method,
@@ -398,19 +414,23 @@ impl ExactReport {
                 binding,
                 evidence,
                 ..
-            } => match TerminalRecord::proved_by_value_bounds(
-                index,
-                backend.clone(),
-                &claim,
-                counterpart.as_ref(),
-                method,
-                extremum,
-                binding,
-            ) {
-                Some(record) => (record, Some(evidence)),
-                None => (TerminalRecord::failed_with(index, backend, BROKEN), None),
-            },
+            } => {
+                backend_basis = basis;
+                match TerminalRecord::proved_by_value_bounds(
+                    index,
+                    backend.clone(),
+                    &claim,
+                    counterpart.as_ref(),
+                    method,
+                    extremum,
+                    binding,
+                ) {
+                    Some(record) => (record, Some(evidence)),
+                    None => (TerminalRecord::failed_with(index, backend, BROKEN), None),
+                }
+            }
             Self::ProvedPartialBounds {
+                backend_basis: basis,
                 claim,
                 upper,
                 method,
@@ -418,18 +438,21 @@ impl ExactReport {
                 binding,
                 evidence,
                 ..
-            } => match TerminalRecord::proved_by_partial_value_bounds(
-                index,
-                backend.clone(),
-                &claim,
-                upper,
-                method,
-                extremum,
-                binding,
-            ) {
-                Some(record) => (record, Some(evidence)),
-                None => (TerminalRecord::failed_with(index, backend, BROKEN), None),
-            },
+            } => {
+                backend_basis = basis;
+                match TerminalRecord::proved_by_partial_value_bounds(
+                    index,
+                    backend.clone(),
+                    &claim,
+                    upper,
+                    method,
+                    extremum,
+                    binding,
+                ) {
+                    Some(record) => (record, Some(evidence)),
+                    None => (TerminalRecord::failed_with(index, backend, BROKEN), None),
+                }
+            }
             Self::ResourceExhausted => (
                 TerminalRecord::incomplete(
                     index,
@@ -444,7 +467,7 @@ impl ExactReport {
             Some(basis) => record.with_backend_basis(basis),
             None => record,
         };
-        (record, evidence, None)
+        Ok((record, evidence, None))
     }
 }
 
@@ -455,23 +478,29 @@ pub fn exact_probabilistic_item<'a>(
     index: RequestIndex,
     request: ProductRequest<'a>,
 ) -> AnalyzeItem<'a> {
-    AnalyzeItem::new(
+    AnalyzeItem::new_with_output_admission(
         index,
         Capability::ProbabilisticSatisfaction,
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run_accounted(index, request, cancel, None, None, None),
+        move |cancel, _engine, _claim, _diagnostic, _output_owner| {
+            Ok(run_accounted(index, request, cancel, None, None, None))
+        },
     )
 }
 
 /// Settle one test-only exact engine report without constructing a package
 /// analyzer, so EN-5 refusal paths can be asserted directly.
+///
+/// # Errors
+/// Preserves the originating request's terminal-settlement refusal.
 #[cfg(feature = "test-support")]
 pub fn settle_exact_engine_report(
     request: ProductRequest<'_>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
-) -> super::AnalyzeRecord {
+) -> Result<super::AnalyzeRecord, super::AnalyzeRefusal> {
     let engines = super::Engines::fsl().expect("the linked engines are admitted");
     let backend = BackendId::new(en5::BACKEND_ID);
     let engine = engines.get(&backend).expect("EN-5 is linked");
@@ -480,6 +509,7 @@ pub fn settle_exact_engine_report(
         Capability::ProbabilisticSatisfaction,
         engine,
         run_accounted(RequestIndex::new(0), request, cancel, None, None, None),
+        output_owner,
     )
 }
 
@@ -492,13 +522,22 @@ pub fn exact_probabilistic_item_tampered<'a>(
     request: ProductRequest<'a>,
     tamper: impl Fn(&mut ExactProbabilityCertificate) + 'a,
 ) -> AnalyzeItem<'a> {
-    AnalyzeItem::new(
+    AnalyzeItem::new_with_output_admission(
         index,
         Capability::ProbabilisticSatisfaction,
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run_accounted(index, request, cancel, Some(&tamper), None, None),
+        move |cancel, _engine, _claim, _diagnostic, _output_owner| {
+            Ok(run_accounted(
+                index,
+                request,
+                cancel,
+                Some(&tamper),
+                None,
+                None,
+            ))
+        },
     )
 }
 
@@ -511,13 +550,22 @@ pub fn exact_probabilistic_item_chain_tampered<'a>(
     request: ProductRequest<'a>,
     tamper: impl Fn(&mut fsl_replay::TimedChain) + 'a,
 ) -> AnalyzeItem<'a> {
-    AnalyzeItem::new(
+    AnalyzeItem::new_with_output_admission(
         index,
         Capability::ProbabilisticSatisfaction,
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run_accounted(index, request, cancel, None, None, Some(&tamper)),
+        move |cancel, _engine, _claim, _diagnostic, _output_owner| {
+            Ok(run_accounted(
+                index,
+                request,
+                cancel,
+                None,
+                None,
+                Some(&tamper),
+            ))
+        },
     )
 }
 
@@ -748,7 +796,7 @@ fn try_early_bounded_always_refutation(
         if let Err(issue) =
             witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
         {
-            return Some(settled(issue, subject));
+            return Some(settled(*issue, subject));
         }
         if state.pending.is_some() || state.accumulator.is_some() {
             return None;
@@ -759,7 +807,7 @@ fn try_early_bounded_always_refutation(
         if let Err(issue) =
             witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
         {
-            return Some(settled(issue, subject));
+            return Some(settled(*issue, subject));
         }
         let Some(value) = terminal.get_mut(state.index()) else {
             return Some(broken());
@@ -847,7 +895,7 @@ fn try_early_bounded_always_refutation(
         if let Err(issue) =
             witness_charge(&mut budget.meter, &mut budget.retained, 0, limits, cancel)
         {
-            return Some(settled(issue, subject));
+            return Some(settled(*issue, subject));
         }
         let (Some(reject), Some(stop)) = (
             rejecting.get_mut(state.index()),
@@ -920,7 +968,7 @@ fn try_early_bounded_always_refutation(
             return Some(document_failure_at_claim(error, subject, claim));
         }
         if let Some(issue) = producer_issue.take() {
-            return Some(settled(issue, subject));
+            return Some(settled(*issue, subject));
         }
         let witness = match witness {
             Ok(Some(witness)) => witness,
@@ -6577,7 +6625,7 @@ fn replay_refutation(
                 limits,
                 cancel,
             ) {
-                return settled(issue, subject);
+                return settled(*issue, subject);
             }
             let mut terminal = Vec::new();
             let mut outcomes = Vec::new();
@@ -6601,7 +6649,7 @@ fn replay_refutation(
                     limits,
                     cancel,
                 ) {
-                    return settled(issue, subject);
+                    return settled(*issue, subject);
                 }
                 if !matches!(
                     edge.choice,
@@ -6624,7 +6672,7 @@ fn replay_refutation(
                     limits,
                     cancel,
                 ) {
-                    return settled(issue, subject);
+                    return settled(*issue, subject);
                 }
                 let Some(terminal) = terminal.get(index).copied() else {
                     return broken();
@@ -6785,7 +6833,7 @@ fn replay_refutation(
         }
     }
     if let Some(issue) = producer_issue {
-        return settled(issue, subject);
+        return settled(*issue, subject);
     }
     let produced = match produced {
         Ok(witness) => match require_witness(witness) {
@@ -6917,7 +6965,7 @@ fn replay_fair_refutation(
         }
     }
     if let Some(issue) = producer_issue {
-        return settled(issue, subject);
+        return settled(*issue, subject);
     }
     let produced = match produced {
         Ok(Some(witness)) => witness,
@@ -7138,7 +7186,7 @@ fn replay_produced_witness(
                     limits,
                     cancel,
                 ) {
-                    return settled(issue, subject);
+                    return settled(*issue, subject);
                 }
                 residual_used.insert(pending);
                 step.to = resolved.to;
@@ -7184,7 +7232,7 @@ fn replay_produced_witness(
                     limits,
                     cancel,
                 ) {
-                    return settled(issue, subject);
+                    return settled(*issue, subject);
                 }
                 let ProductAction::Identity(identity) = &step.action else {
                     if !matches!(
@@ -7251,7 +7299,7 @@ fn replay_produced_witness(
                                     limits,
                                     cancel,
                                 ) {
-                                    return settled(issue, subject);
+                                    return settled(*issue, subject);
                                 }
                                 if candidates.try_reserve(1).is_err() {
                                     return settled(
@@ -7302,7 +7350,7 @@ fn replay_produced_witness(
                         limits,
                         cancel,
                     ) {
-                        return settled(issue, subject);
+                        return settled(*issue, subject);
                     }
                     if next.try_reserve(1).is_err() {
                         return settled(
@@ -7625,13 +7673,22 @@ pub fn exact_probabilistic_item_witness_tampered<'a>(
     request: ProductRequest<'a>,
     tamper: impl Fn(&mut ProbabilisticCounterexample) + 'a,
 ) -> AnalyzeItem<'a> {
-    AnalyzeItem::new(
+    AnalyzeItem::new_with_output_admission(
         index,
         Capability::ProbabilisticSatisfaction,
         Some(DeclarationFamily::Probabilistic),
         Mode::Unbounded,
         en5::BACKEND_ID,
-        move |cancel| run_accounted(index, request, cancel, None, Some(&tamper), None),
+        move |cancel, _engine, _claim, _diagnostic, _output_owner| {
+            Ok(run_accounted(
+                index,
+                request,
+                cancel,
+                None,
+                Some(&tamper),
+                None,
+            ))
+        },
     )
 }
 
@@ -7720,7 +7777,7 @@ fn replay_timed_refutation(
         &mut control,
     );
     if let Some(issue) = producer_issue {
-        return settled(issue, subject);
+        return settled(*issue, subject);
     }
     let produced = match produced {
         Ok(produced) => produced,
@@ -8354,7 +8411,7 @@ fn timed_step_failure(
         }
         TimedStepFailure::Stopped(_) => settled(ExactProbBuildIssue::UndecidedSuccessor, subject),
         TimedStepFailure::Key(error) => document_failure(error, subject),
-        TimedStepFailure::Issue(issue) => settled(issue, subject),
+        TimedStepFailure::Issue(issue) => settled(*issue, subject),
         TimedStepFailure::Fault => broken(),
     }
 }
@@ -8425,6 +8482,15 @@ mod threshold_tests {
     #[trace("FSpec-FR-331-AC-46", "FR-338-AC-12", "FR-920-AC-7")]
     #[test]
     fn reset_metadata_rejections_retain_the_closed_native_member() {
+        let request_limits =
+            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request_limits.accounting.work_units,
+                output_bytes: request_limits.emit.output_bytes,
+            },
+        );
+
         let meter = fsl_replay::AccountingLimits::default().0;
         let subject = SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
@@ -8450,14 +8516,21 @@ mod threshold_tests {
             let EngineReport::Exact(report) = report else {
                 panic!("{name} must retain a typed certificate rejection");
             };
-            let (terminal, evidence, counterexample) =
-                (*report).settle(RequestIndex::new(0), BackendId::new("en-5"));
-            assert_eq!(
-                terminal.value(),
-                &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                    rule: CertificateRule::Malformed,
-                    at: CertificateLocus::CertificateMember(member),
-                }),
+            let (terminal, evidence, counterexample) = (*report)
+                .settle(
+                    RequestIndex::new(0),
+                    BackendId::new("en-5"),
+                    &mut output_owner,
+                )
+                .expect("the declared request owner admits the original terminal");
+            let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+                terminal.value()
+            else {
+                panic!("{name}: the actual rejection remains inconclusive");
+            };
+            assert_eq!(*rule, CertificateRule::Malformed, "{name}");
+            assert!(
+                matches!(at.as_locus(), CertificateLocus::CertificateMember(actual) if *actual == member),
                 "{name}"
             );
             assert!(terminal.exact_certificate_document().is_none());
@@ -8468,6 +8541,15 @@ mod threshold_tests {
     #[trace("TC-1197", "FR-201-AC-6", "FR-203-AC-3")]
     #[test]
     fn threshold_rejection_retains_its_rule_and_complete_product_key() {
+        let request_limits =
+            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request_limits.accounting.work_units,
+                output_bytes: request_limits.emit.output_bytes,
+            },
+        );
+
         let key = ProbabilityProductKey::for_model_state(
             None,
             include_bytes!(
@@ -8479,20 +8561,87 @@ mod threshold_tests {
             rule: CertificateRule::ThresholdMissed,
             at: CertificateLocus::ProbabilityProductState(key.clone()),
         }
-        .settle(RequestIndex::new(0), BackendId::new("en-5"));
-        assert_eq!(
-            terminal.value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                rule: CertificateRule::ThresholdMissed,
-                at: CertificateLocus::ProbabilityProductState(key),
-            })
-        );
+        .settle(
+            RequestIndex::new(0),
+            BackendId::new("en-5"),
+            &mut output_owner,
+        )
+        .expect("the declared request owner admits the original terminal");
+        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+            terminal.value()
+        else {
+            panic!("the original product-key rejection remains inconclusive");
+        };
+        assert_eq!(*rule, CertificateRule::ThresholdMissed);
+        let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
+            panic!("the rejection retains its complete original product state");
+        };
+        assert_eq!(actual.as_bytes(), key.as_bytes());
         assert!(evidence.is_none());
         assert!(counterexample.is_none());
     }
+    #[trace("FSpec-FR-331-AC-87")]
+    #[test]
+    fn exact_certificate_retention_denial_preserves_the_original_rejection() {
+        let mut request_limits =
+            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        request_limits.emit.output_bytes = 0;
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request_limits.accounting.work_units,
+                output_bytes: request_limits.emit.output_bytes,
+            },
+        );
+        let key = ProbabilityProductKey::for_model_state(
+            None,
+            include_bytes!(
+                "../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
+            ),
+        )
+        .expect("the original complete key encodes");
+        let original_bytes = key.as_bytes().as_ptr();
+        let original_length = key.as_bytes().len();
+        let result = ExactReport::Rejected {
+            rule: CertificateRule::ThresholdMissed,
+            at: CertificateLocus::ProbabilityProductState(key),
+        }
+        .settle(
+            RequestIndex::new(0),
+            BackendId::new("en-5"),
+            &mut output_owner,
+        );
+        let Err(super::super::AnalyzeRefusal::CertificateRetention { rejection, failure }) = result
+        else {
+            panic!("zero output allowance must retain the original rejected source");
+        };
+        assert_eq!(rejection.rule, CertificateRule::ThresholdMissed);
+        let CertificateLocus::ProbabilityProductState(returned) = rejection.at else {
+            panic!("the complete original product key remains the rejection locus");
+        };
+        assert_eq!(returned.as_bytes().as_ptr(), original_bytes);
+        assert_eq!(returned.as_bytes().len(), original_length);
+        assert!(matches!(
+            failure,
+            fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                limit: 0,
+                consumed: 0,
+                requested,
+            } if requested > 0
+        ));
+    }
+
     #[trace("FR-203-AC-11")]
     #[test]
     fn an_engine_proved_assertion_without_checker_acceptance_fails_invariant() {
+        let request_limits =
+            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request_limits.accounting.work_units,
+                output_bytes: request_limits.emit.output_bytes,
+            },
+        );
+
         let check = ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
             rule: ProbabilityCertificateRule::InequalityFails,
             at: ProbabilityCertificateLocus::Member("values"),
@@ -8504,9 +8653,16 @@ mod threshold_tests {
             binding: None,
             evidence: None,
         }
-        .settle(RequestIndex::new(0), BackendId::new("en-5"));
-        assert_eq!(terminal.value(), &TerminalValue::Failed);
-        assert_eq!(terminal.diagnostic(), Some(BROKEN));
+        .settle(
+            RequestIndex::new(0),
+            BackendId::new("en-5"),
+            &mut output_owner,
+        )
+        .expect("the declared request owner admits the original terminal");
+        assert!(matches!(terminal.value(), TerminalValue::Failed));
+        assert!(
+            matches!(terminal.diagnostic(), Some(actual) if actual.code() == BROKEN.code() && actual.cause() == BROKEN.cause())
+        );
         assert!(terminal.exact_certificate_document().is_none());
         assert!(evidence.is_none() && counterexample.is_none());
     }
@@ -8625,6 +8781,15 @@ mod threshold_tests {
     #[trace("FR-203-AC-11")]
     #[test]
     fn an_inequality_rejection_settles_inconclusive_at_the_same_complete_key() {
+        let request_limits =
+            super::super::AnalyzeLimits::published(super::super::DeadlineSupply::Unbounded);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request_limits.accounting.work_units,
+                output_bytes: request_limits.emit.output_bytes,
+            },
+        );
+
         let key = ProbabilityProductKey::for_model_state(
             None,
             include_bytes!(
@@ -8636,14 +8801,22 @@ mod threshold_tests {
             rule: CertificateRule::InequalityFails,
             at: CertificateLocus::ProbabilityProductState(key.clone()),
         }
-        .settle(RequestIndex::new(0), BackendId::new("en-5"));
-        assert_eq!(
-            terminal.value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                rule: CertificateRule::InequalityFails,
-                at: CertificateLocus::ProbabilityProductState(key),
-            })
-        );
+        .settle(
+            RequestIndex::new(0),
+            BackendId::new("en-5"),
+            &mut output_owner,
+        )
+        .expect("the declared request owner admits the original terminal");
+        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+            terminal.value()
+        else {
+            panic!("the original product-key rejection remains inconclusive");
+        };
+        assert_eq!(*rule, CertificateRule::InequalityFails);
+        let CertificateLocus::ProbabilityProductState(actual) = at.as_locus() else {
+            panic!("the rejection retains its complete original product state");
+        };
+        assert_eq!(actual.as_bytes(), key.as_bytes());
         assert!(terminal.exact_certificate_document().is_none());
         assert!(evidence.is_none() && counterexample.is_none());
     }

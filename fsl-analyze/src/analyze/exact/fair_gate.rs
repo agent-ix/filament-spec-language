@@ -34,9 +34,7 @@ pub(super) fn admit(
     let claim = request.claim;
     let premise = || {
         Box::new(settled(
-            &ExactProbBuildIssue::RegionNotBuilt(
-                fsl_eval::simulation::model::RegionCause::Fairness,
-            ),
+            ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness),
             subject,
         ))
     };

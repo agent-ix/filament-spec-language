@@ -5223,7 +5223,9 @@ where
                         }
                         Failure::FamilyIncomplete(cause) => {
                             return Err(Finish::Stopped(
-                                IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),
+                                IncompleteCause::SharedFamilySemanticIncomplete(
+                                    std::sync::Arc::clone(cause),
+                                ),
                                 None,
                             )
                             .into());

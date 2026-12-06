@@ -68,13 +68,15 @@ impl<'a> PackageHyperSubject<'a> {
 
     pub(super) fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let key = self.source.occurrence().cloned();
-        let item = AnalyzeItem::new(
+        let item = AnalyzeItem::new_with_output_admission(
             index,
             Capability::TemporalSatisfaction,
             Some(DeclarationFamily::TemporalTrace),
             Mode::Bounded,
             manifest::BACKEND_ID,
-            move |cancel| self.run(index, cancel),
+            move |cancel, _engine, _claim, _diagnostic, output_admission| {
+                self.run(index, cancel, output_admission)
+            },
         );
         match key {
             Some(key) => item.claimed(key),
@@ -84,7 +86,12 @@ impl<'a> PackageHyperSubject<'a> {
 
     #[implements("FR-940-AC-17", "FR-173-AC-6", "FR-621-AC-25")]
     #[implements("FR-621-AC-37")]
-    fn run(&self, index: RequestIndex, cancel: &Cancel) -> EngineReport {
+    fn run(
+        &self,
+        index: RequestIndex,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<EngineReport, super::AnalyzeRefusal> {
         let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
         let report = (|| {
             let form = &self.form;
@@ -113,13 +120,13 @@ impl<'a> PackageHyperSubject<'a> {
                 })
                 .collect();
             let Some(occurrence) = self.source.occurrence() else {
-                return EngineReport::Refused(Refusal::Failed(BROKEN));
+                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
             };
             let certificate = fsl_replay::PackageHyperClosureRequest {
                 subject: fsl_replay::CheckedProductSubject {
                     subjects: match super::hyper_route::checked_hyper_subjects(&subjects) {
                         Ok(subjects) => subjects,
-                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     },
                     claim: occurrence.clone(),
                     position_limit: crate::plan::MODEL_BASED_POSITIONS,
@@ -129,7 +136,7 @@ impl<'a> PackageHyperSubject<'a> {
             let source_clause = &self.source_clause;
             let evaluator_clause = self.evaluator_clause.clone();
             let Some(package_models) = self.source.subject_models() else {
-                return EngineReport::Refused(Refusal::Failed(BROKEN));
+                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
             };
             let mut owned = Vec::with_capacity(evaluator_clause.identity().aliases().len());
             for alias in evaluator_clause.identity().aliases() {
@@ -140,7 +147,7 @@ impl<'a> PackageHyperSubject<'a> {
                     package_models,
                 ) {
                     Ok(system) => owned.push(system),
-                    Err(failure) => return EngineReport::Refused(admission(&failure)),
+                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 }
             }
             let slot_of = |name: &str| {
@@ -159,7 +166,7 @@ impl<'a> PackageHyperSubject<'a> {
                 .collect::<Option<Vec<_>>>()
             {
                 Some(systems) => systems,
-                None => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             };
             if matches!(
                 evaluator_clause.form(),
@@ -175,6 +182,7 @@ impl<'a> PackageHyperSubject<'a> {
                     limits,
                     cancel,
                     &mut accounting,
+                    output_admission,
                 );
             }
             let letters = match CheckedHyperLetters::for_evaluator(
@@ -185,8 +193,8 @@ impl<'a> PackageHyperSubject<'a> {
                 Ok(letters) => letters,
                 Err(fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(
                     failure,
-                )) => return EngineReport::Refused(admission(&failure)),
-                Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                )) => return Ok(EngineReport::Refused(admission(&failure))),
+                Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             };
             let matcher = CheckedStepMatch::for_evaluator(self.input.evaluator, &evaluator_clause);
             let retained = limits.engines.item_budget(limits.accounting, cancel);
@@ -225,13 +233,14 @@ impl<'a> PackageHyperSubject<'a> {
                 &mut accounting,
             ) {
                 Ok(outcome) => outcome,
-                Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
+                Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
             };
             let settled = fsl_replay::settle_package_hyper_check(
                 outcome,
                 &form.limits,
                 &form.requested_limits,
                 &certificate,
+                output_admission,
                 cancel,
                 |payload| {
                     fsl_replay::replay_hyper_trace_tuple(
@@ -253,7 +262,7 @@ impl<'a> PackageHyperSubject<'a> {
                     )
                 },
             );
-            match settled {
+            Ok(match settled {
                 Ok(record) => {
                     super::accounting::update(&mut accounting, |core| {
                         super::accounting::hyper_parameters(
@@ -274,15 +283,21 @@ impl<'a> PackageHyperSubject<'a> {
                         Err(cause) => EngineReport::Refused(cause),
                     }
                 }
+                Err(fsl_replay::HyperSettleRefusal::CertificateRetention {
+                    rejection,
+                    failure,
+                }) => {
+                    return Err(super::AnalyzeRefusal::CertificateRetention { rejection, failure });
+                }
                 Err(refusal) => match refusal.allocation_requested() {
                     Some(requested) => EngineReport::Refused(super::items::native_construction(
                         fsl_eval::simulation::ExpansionStop::allocation(requested),
                     )),
                     None => EngineReport::Refused(Refusal::Failed(BROKEN)),
                 },
-            }
+            })
         })();
-        report.with_accounting(accounting)
+        report.map(|report| report.with_accounting(accounting))
     }
 
     #[implements("FR-940-AC-17", "FR-181-AC-10")]
@@ -299,14 +314,17 @@ impl<'a> PackageHyperSubject<'a> {
         limits: AnalyzeLimits,
         cancel: &Cancel,
         accounting: &mut AccountingCapture,
-    ) -> EngineReport {
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<EngineReport, super::AnalyzeRefusal> {
         use fsl_replay::{StateGraphMethod, StateGraphPropertyForm, TerminalValue};
 
         if !source_clause.parameters().is_empty() {
-            return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
+            return Ok(EngineReport::Refused(Refusal::Unsupported(
+                super::items::NOT_YET,
+            )));
         }
         let [system] = systems else {
-            return EngineReport::Refused(Refusal::Failed(BROKEN));
+            return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
         };
         let mut budgets = form.limits;
         if let Some(samples) = form.witness_samples {
@@ -322,7 +340,7 @@ impl<'a> PackageHyperSubject<'a> {
             vec![*system],
         ) {
             Ok(letters) => letters,
-            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
         };
         search_parameters(accounting, &simulation, None);
         let run = match crate::model_check::check_single_existential_capturing(
@@ -347,7 +365,7 @@ impl<'a> PackageHyperSubject<'a> {
             },
         ) {
             Ok(run) => run,
-            Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
+            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
         };
         let subjects = [ModelSubject {
             simulation,
@@ -355,7 +373,7 @@ impl<'a> PackageHyperSubject<'a> {
         }];
         let max_depth = match form.max_depth.map(u64::try_from).transpose() {
             Ok(depth) => depth,
-            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
         };
         let method = StateGraphMethod {
             limits: budgets,
@@ -369,16 +387,14 @@ impl<'a> PackageHyperSubject<'a> {
                 certificate,
                 instance,
                 &method,
+                output_owner,
                 cancel,
             ) {
                 Ok(settled) => settled,
                 Err(refusal) => {
-                    return EngineReport::Refused(match refusal.allocation_requested() {
-                        Some(requested) => super::items::native_construction(
-                            fsl_eval::simulation::ExpansionStop::allocation(requested),
-                        ),
-                        None => Refusal::Failed(BROKEN),
-                    })
+                    return Ok(EngineReport::Refused(
+                        super::items::model_settlement_refusal(refusal)?,
+                    ));
                 }
             };
             super::accounting::update(accounting, |core| {
@@ -392,11 +408,11 @@ impl<'a> PackageHyperSubject<'a> {
                     (Some(declared), Some(instance)) => {
                         match system.written_reference(declared.clone(), instance) {
                             Ok(reference) => Some(reference),
-                            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                            Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                         }
                     }
                     (None, None) => None,
-                    _ => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    _ => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                 };
                 match fsl_replay::graph_evidence_wire(
                     evidence,
@@ -409,7 +425,7 @@ impl<'a> PackageHyperSubject<'a> {
                     source_clause.assembled_occurrence(),
                 ) {
                     Ok(wire) => Some(wire),
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                 }
             } else {
                 None
@@ -438,12 +454,16 @@ impl<'a> PackageHyperSubject<'a> {
             } else {
                 fsl_replay::InconclusiveCause::NoInstance
             };
-            return super::instance_records::undecided(cause, &method, budgets.witness_samples);
+            return Ok(super::instance_records::undecided(
+                cause,
+                &method,
+                budgets.witness_samples,
+            ));
         }
-        super::reference_output::graph(
+        Ok(super::reference_output::graph(
             system,
             super::instance_records::single_existential_item(reports),
             cancel,
-        )
+        ))
     }
 }

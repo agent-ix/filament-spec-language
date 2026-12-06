@@ -77,13 +77,13 @@ pub(super) fn hybrid_item<'a>(
     let checked = graph.hybrid_claims().get(position)?;
     let model = graph.hybrid_models().get(checked.model.get())?;
     Some(
-        AnalyzeItem::new_with_engine_and_output_admission(
+        AnalyzeItem::new_with_output_admission(
             request_index,
             Capability::TemporalSatisfaction,
             Some(DeclarationFamily::TemporalTrace),
             Mode::Bounded,
             fsl_hybrid_reference::BACKEND,
-            move |cancel, engine, output_owner| {
+            move |cancel, engine, _claim, _diagnostic, output_admission| {
                 let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
                     request_index,
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -93,25 +93,25 @@ pub(super) fn hybrid_item<'a>(
                     // emit it, no locus can be spelled or read: an FSL fault, not
                     // the provider's.
                     let Some(emitted) = emitted_bytes(package, spelling) else {
-                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
-                        )));
+                        ))));
                     };
                     let Ok(wire) = WireGraph::of_package_bytes(&emitted) else {
-                        return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
-                        )));
+                        ))));
                     };
                     let answer = if let Some(provider) = engine.hybrid_provider() {
                         // FSpec FR-779: an option value outside its domain
                         // settles before any solver step.
                         if let Err(refusal) = provider.check_options(&form.options) {
-                            return EngineReport::Refused(Refusal::InvalidOptionValue {
+                            return Ok(EngineReport::Refused(Refusal::InvalidOptionValue {
                                 option: refusal.option,
                                 value: refusal.value,
-                            });
+                            }));
                         }
                         let bounds = engine.descriptor().solver_bounds();
                         let budget = form.limits.resolved_budget(
@@ -149,10 +149,10 @@ pub(super) fn hybrid_item<'a>(
                         let Some(dependencies) =
                             super::request::dependency_packages(package, spelling.emit)
                         else {
-                            return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                            return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                                 "runtime_invariant",
                                 "established-invariant-broken",
-                            )));
+                            ))));
                         };
                         let call = super::hybrid_process::ProcessCall {
                             exchange,
@@ -171,12 +171,11 @@ pub(super) fn hybrid_item<'a>(
                         };
                         match super::hybrid_process::answer(&call, cancel) {
                             Ok(answer) => answer,
-                            Err(report) => return report,
+                            Err(report) => return Ok(report),
                         }
                     } else {
-                        return EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
-                            "unsupported_projection",
-                            "tool-unavailable",
+                        return Ok(EngineReport::Refused(Refusal::Unsupported(
+                            CatalogCode::new("unsupported_projection", "tool-unavailable"),
                         )));
                     };
                     let trusted = engine.hybrid_exchange().is_some();
@@ -185,10 +184,10 @@ pub(super) fn hybrid_item<'a>(
                         Err(refusal) => {
                             let mut detail = Map::new();
                             detail.insert("pointer".to_owned(), refusal.pointer.into());
-                            return EngineReport::Refused(Refusal::failed_with_detail(
+                            return Ok(EngineReport::Refused(Refusal::failed_with_detail(
                                 CatalogCode::new("invalid_result", refusal.code.as_str()),
                                 detail,
-                            ));
+                            )));
                         }
                     };
                     let mut meter = HybridReplayMeter::new(work_units);
@@ -197,6 +196,7 @@ pub(super) fn hybrid_item<'a>(
                             graph,
                             checked,
                             certificate.as_ref(),
+                            output_admission,
                             &mut meter,
                             output_owner,
                         ),
@@ -211,9 +211,9 @@ pub(super) fn hybrid_item<'a>(
                             )
                         }
                         HybridVerdict::Unsupported(construct) => {
-                            return unsupported_construct(
+                            return Ok(unsupported_construct(
                                 graph, &wire, position, model, &construct,
-                            );
+                            ));
                         }
                     };
                     match settled {
@@ -239,7 +239,7 @@ pub(super) fn hybrid_item<'a>(
                                 }
                                 None => Ok(Value::Null),
                             };
-                            EngineReport::Hybrid(Box::new(HybridReport {
+                            Ok(EngineReport::Hybrid(Box::new(HybridReport {
                                 disagreement,
                                 value: if trusted {
                                     plugin_trust(settled.value)
@@ -249,12 +249,12 @@ pub(super) fn hybrid_item<'a>(
                                 counterexample: settled.counterexample.map(Box::new),
                                 certificate: settled.certificate,
                                 wire,
-                            }))
+                            })))
                         }
-                        Err(refusal) => fault_of(&refusal, work_units),
+                        Err(refusal) => fault_of(refusal, work_units),
                     }
                 })();
-                report.with_accounting(accounting)
+                report.map(|report| report.with_accounting(accounting))
             },
         )
         .hybrid(),
@@ -267,7 +267,10 @@ pub(super) fn hybrid_item<'a>(
 /// call whose function cannot be expanded and an ill-kinded term are checked
 /// package faults, `failed`, `runtime_invariant`/`established-invariant-broken`
 /// naming the invariant. An exhausted `work_units` meter is `incomplete`.
-fn fault_of(refusal: &HybridReplayRefusal, work_units: u64) -> EngineReport {
+fn fault_of(
+    refusal: HybridReplayRefusal,
+    work_units: u64,
+) -> Result<EngineReport, super::AnalyzeRefusal> {
     let invariant = |name: &str, extra: Vec<(&str, Value)>| {
         let mut detail = Map::new();
         detail.insert("invariant".to_owned(), name.into());
@@ -279,7 +282,10 @@ fn fault_of(refusal: &HybridReplayRefusal, work_units: u64) -> EngineReport {
             detail,
         ))
     };
-    match refusal {
+    Ok(match refusal {
+        HybridReplayRefusal::CertificateRetention { rejection, failure } => {
+            return Err(super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure });
+        }
         HybridReplayRefusal::Trace(trace) => {
             let mut detail = Map::new();
             detail.insert("pointer".to_owned(), trace.pointer.to_string().into());
@@ -313,38 +319,7 @@ fn fault_of(refusal: &HybridReplayRefusal, work_units: u64) -> EngineReport {
                 required: None,
             }))
         }
-        HybridReplayRefusal::CertificateRetention { rejection, failure } => {
-            let (code, cause) = fsl_replay::output_admission_catalog(&failure);
-            let mut detail = Map::new();
-            detail.insert("pointer".to_owned(), rejection.at.as_str().into());
-            match failure {
-                fsl_foundation::budget::OutputAdmissionFailure::Work {
-                    limit,
-                    consumed,
-                    requested,
-                } => {
-                    detail.insert("limit_kind".to_owned(), "work".into());
-                    detail.insert("limit".to_owned(), (*limit).into());
-                    detail.insert("consumed".to_owned(), (*consumed).into());
-                    detail.insert("requested".to_owned(), (*requested).into());
-                }
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                    limit,
-                    consumed,
-                    requested,
-                } => {
-                    detail.insert("limit_kind".to_owned(), "output_bytes".into());
-                    detail.insert("limit".to_owned(), (*limit).into());
-                    detail.insert("consumed".to_owned(), (*consumed).into());
-                    detail.insert("requested".to_owned(), (*requested).into());
-                }
-            }
-            EngineReport::Refused(Refusal::IncompleteWithDiagnostic {
-                catalog: CatalogCode::new(code.as_str(), cause),
-                detail: Box::new(detail),
-            })
-        }
-    }
+    })
 }
 
 /// The record of a provider's `Unsupported` verdict: the FSpec FR-272
@@ -465,6 +440,58 @@ mod tests {
         }
     }
 
+    #[trace("FR-750-AC-12", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn output_admission_denial_retains_the_original_hybrid_rejection() {
+        use fsl_foundation::budget::{
+            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
+        };
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 7,
+            output_bytes: 0,
+        });
+        let failure = owner
+            .admit_output_materialization(1)
+            .expect_err("the actual zero output allowance denies one initialized byte");
+        let rejection = fsl_replay::HybridCertificateRejection {
+            rule: fsl_replay::HybridCertificateRule::Coverage,
+            at: "/certificate/steps/3".to_owned(),
+        };
+        let pointer = rejection.at.as_ptr();
+        let refusal = fault_of(
+            HybridReplayRefusal::CertificateRetention { rejection, failure },
+            123,
+        )
+        .expect_err("output admission cannot become an engine fault or a VM work limit");
+        let super::super::AnalyzeRefusal::HybridCertificateRetention { rejection, failure } =
+            &refusal
+        else {
+            panic!(
+                "the original typed certificate retention refusal must reach the request boundary"
+            );
+        };
+        assert_eq!(rejection.rule, fsl_replay::HybridCertificateRule::Coverage);
+        assert_eq!(rejection.at, "/certificate/steps/3");
+        assert_eq!(
+            rejection.at.as_ptr(),
+            pointer,
+            "the original pointer storage moved without copying"
+        );
+        assert!(matches!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: 0,
+                consumed: 0,
+                requested: 1
+            }
+        ));
+        let document = refusal.document();
+        let diagnostic = &document.diagnostics()[0];
+        assert_eq!(diagnostic.code(), "stage_limit_exceeded");
+        assert_eq!(diagnostic.cause(), Some("output-bytes-exceeded"));
+        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
+    }
+
     /// FR-750-AC-12 (analyze path): a missing claim model, an unexpandable
     /// call and an ill-kinded term settle `failed`, `runtime_invariant`/
     /// `established-invariant-broken` naming `hybrid-claim-model`,
@@ -491,25 +518,32 @@ mod tests {
                 "hybrid-term-kind",
             ),
         ] {
-            let (code, detail) = failed(fault_of(&refusal, 10));
-            assert_eq!(code, broken, "{refusal:?}");
-            assert_eq!(detail["invariant"], invariant, "{refusal:?}");
+            let context = format!("{refusal:?}");
+            let (code, detail) = failed(
+                fault_of(refusal, 10).expect("the ordinary refusal keeps its original settlement"),
+            );
+            assert_eq!(code, broken, "{context}");
+            assert_eq!(detail["invariant"], invariant, "{context}");
         }
-        let (code, detail) = failed(fault_of(
-            &HybridReplayRefusal::Trace(TraceRefusal {
-                pointer: "/loop".parse().expect("a pointer"),
-                fault: TraceFault::LoopNotBeforeLast,
-            }),
-            10,
-        ));
+        let (code, detail) = failed(
+            fault_of(
+                HybridReplayRefusal::Trace(TraceRefusal {
+                    pointer: "/loop".parse().expect("a pointer"),
+                    fault: TraceFault::LoopNotBeforeLast,
+                }),
+                10,
+            )
+            .expect("the ordinary refusal keeps its original settlement"),
+        );
         assert_eq!(code, CatalogCode::new("invalid_result", "invalid-value"));
         assert_eq!(detail["pointer"], "/loop");
         let exhausted = fault_of(
-            &HybridReplayRefusal::ResourceExhausted {
+            HybridReplayRefusal::ResourceExhausted {
                 counter: LimitKind::WorkUnits,
             },
             10,
-        );
+        )
+        .expect("the ordinary refusal keeps its original settlement");
         assert!(
             matches!(
                 exhausted,
@@ -547,7 +581,10 @@ mod tests {
         else {
             panic!("expected a typed output-admission incomplete result");
         };
-        assert_eq!(catalog, CatalogCode::new("stage_limit_exceeded", "output-bytes-exceeded"));
+        assert_eq!(
+            catalog,
+            CatalogCode::new("stage_limit_exceeded", "output-bytes-exceeded")
+        );
         assert_eq!(detail["limit_kind"], "output_bytes");
         assert_eq!(detail["limit"], 50);
         assert_eq!(detail["consumed"], 48);

@@ -1738,7 +1738,6 @@ fn probabilistic_item(
 }
 
 /// One item as [`resolve_items`] resolved it.
-#[derive(Clone)]
 pub enum ResolvedItem {
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
@@ -5019,7 +5018,7 @@ pub fn analyze_document_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
-    evidence: &[TemporalSmtOutcomeEvidence],
+    evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
     settle_run_with_temporal_smt_outcomes(run, negotiate, cancel, evidence)
         .map(|settled| (settled.document, settled.exit_code))
@@ -5109,7 +5108,7 @@ impl SettledRun {
         bytes: &[u8],
     ) -> Result<fsl_replay::OutcomeDocumentRead, fsl_replay::OutcomeReadError> {
         match self.diagnostic_grant.as_ref() {
-            Some(grant) => fsl_replay::read_outcome_document_with_diagnostics(
+            Some(grant) => fsl_replay::outcome::read_outcome_document_with_diagnostics(
                 bytes,
                 self.replay,
                 &fsl_replay::DiagnosticReadContext {
@@ -5135,7 +5134,13 @@ pub fn settle_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Analyze)
+    settle_run_for_operation(
+        run,
+        negotiate,
+        cancel,
+        Vec::new(),
+        fsl_replay::Operation::Analyze,
+    )
 }
 
 /// [`settle_run`] with the `prove` operation identity and its shared
@@ -5146,7 +5151,13 @@ pub fn settle_prove_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Prove)
+    settle_run_for_operation(
+        run,
+        negotiate,
+        cancel,
+        Vec::new(),
+        fsl_replay::Operation::Prove,
+    )
 }
 
 /// [`settle_run`] with cvc5 temporal SMT outcomes supplied by request index.
@@ -5165,7 +5176,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
-    evidence: &[TemporalSmtOutcomeEvidence],
+    evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
@@ -5181,7 +5192,7 @@ fn settle_run_for_operation<'a>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
     cancel: &'a Cancel,
-    evidence: &'a [TemporalSmtOutcomeEvidence],
+    evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     with_settlement(
@@ -5219,7 +5230,7 @@ pub fn with_admitted_analyze<'a, R>(
         run,
         negotiate,
         cancel,
-        &[],
+        Vec::new(),
         fsl_replay::Operation::Analyze,
         |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
             visit(AdmittedAnalyze::new(
@@ -5250,7 +5261,7 @@ fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
     cancel: &'a Cancel,
-    evidence: &'a [TemporalSmtOutcomeEvidence],
+    evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(
         Vec<(RequestIndex, BackendId)>,
@@ -5469,7 +5480,8 @@ fn with_settlement<'a, R>(
                 let mut output_admission = outcome.output_admission.into_inner();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
                 // and prepare every replacement before changing any analyzer record.
-                let mut replacements = BTreeMap::new();
+                let mut records = std::mem::take(&mut outcome.records)
+                    .into_iter().map(Some).collect::<Vec<_>>();
                 let mut checker_updates = BTreeSet::new();
                 for (index, evidence) in indexed_evidence {
                     let matching_items: Vec<_> = negotiated
@@ -5534,14 +5546,10 @@ fn with_settlement<'a, R>(
                     if fsl_replay::SubjectIdentity::of(&subject) != *evidence.subject() {
                         return Err(AnalyzeDocumentError::Fault);
                     }
-                    let base_record = outcome
-                        .records
-                        .iter()
-                        .find(|record| record.request_index() == index)
+                    let base_position = records.iter()
+                        .position(|record| record.as_ref().is_some_and(|record| record.request_index() == index))
                         .ok_or(AnalyzeDocumentError::Fault)?;
-                    if outcome
-                        .records
-                        .iter()
+                    if records.iter().filter_map(Option::as_ref)
                         .filter(|record| record.request_index() == index)
                         .count()
                         != 1
@@ -5555,7 +5563,12 @@ fn with_settlement<'a, R>(
                         return Err(AnalyzeDocumentError::Fault);
                     }
 
-                    let mut record = if let Some(settlement) = evidence.settlement() {
+                    let base_record = records[base_position].take()
+                        .ok_or(AnalyzeDocumentError::Fault)?;
+                    let backend = evidence.backend().clone();
+                    let non_proof_status = evidence.non_proof_status();
+                    let (settlement, cross_check_runs) = evidence.into_settlement_and_runs();
+                    let mut record = if let Some(settlement) = settlement {
                         if settlement.cross_check().is_some() {
                             return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
                                 request_index: index,
@@ -5638,7 +5651,7 @@ fn with_settlement<'a, R>(
                         }
                         fsl_replay::TerminalRecord::from_smt_settlement(
                             index,
-                            evidence.backend().clone(),
+                            backend.clone(),
                             settlement,
                         )
                         .map_err(|refused| {
@@ -5648,11 +5661,11 @@ fn with_settlement<'a, R>(
                             }
                         })?
                     } else {
-                        match evidence.non_proof_status() {
+                        match non_proof_status {
                             Some(SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit) => {
                                 fsl_replay::TerminalRecord::inconclusive(
                                     index,
-                                    evidence.backend().clone(),
+                                    backend.clone(),
                                     InconclusiveCause::SolverInconclusive {
                                         trace: None,
                                         replay: None,
@@ -5663,9 +5676,9 @@ fn with_settlement<'a, R>(
                                 let has_reproduced_counterexample =
                                     outcome.counterexamples.iter().any(|counterexample| {
                                         counterexample.request_index == index
-                                            && counterexample.backend == *evidence.backend()
+                                            && counterexample.backend == backend
                                     });
-                                if base_record.value() != &TerminalValue::Refuted
+                                if !matches!(base_record.value(), TerminalValue::Refuted)
                                     || !has_reproduced_counterexample
                                 {
                                     return Err(
@@ -5676,7 +5689,7 @@ fn with_settlement<'a, R>(
                                         .into(),
                                     );
                                 }
-                                base_record.clone()
+                                base_record
                             }
                             Some(SolverStatus::Unsat) => {
                                 return Err(TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
@@ -5708,20 +5721,17 @@ fn with_settlement<'a, R>(
                                         .into(),
                                     );
                                 }
-                                base_record.clone()
+                                base_record
                             }
-                            None => base_record.clone(),
+                            None => base_record,
                         }
                     };
-                    let run = evidence
-                        .cross_check_runs()
-                        .first()
-                        .cloned()
+                    let run = cross_check_runs.into_iter().next()
                         .unwrap_or_else(|| CrossCheckRun::Absent {
                             tool: SmtCrossCheckTool::Z3.name().to_owned(),
                         });
                     record = record.with_cross_check(run).map_err(|refused| {
-                        if let Some(status) = evidence.non_proof_status() {
+                        if let Some(status) = non_proof_status {
                             TemporalSmtOutcomeRefusal::NonProofCrossCheckRefused {
                                 request_index: index,
                                 status,
@@ -5734,24 +5744,15 @@ fn with_settlement<'a, R>(
                             }
                         }
                     })?;
-                    replacements.insert(index, record);
+                    records[base_position] = Some(record);
                 }
-
-                for (index, replacement) in replacements {
-                    let record = outcome
-                        .records
-                        .iter_mut()
-                        .find(|record| record.request_index() == index)
-                        .ok_or_else(|| AnalyzeDocumentError::Fault)?;
-                    *record = replacement;
-                    if checker_updates.contains(&index) {
-                        let detail = outcome
-                            .details
-                            .iter_mut()
-                            .find(|detail| detail.request_index == index)
-                            .ok_or_else(|| AnalyzeDocumentError::Fault)?;
-                        detail.checker = Some(fsl_replay::CertificateChecker::SmtProof);
-                    }
+                outcome.records = records.into_iter().collect::<Option<Vec<_>>>()
+                    .ok_or(AnalyzeDocumentError::Fault)?;
+                for index in checker_updates {
+                    let detail = outcome.details.iter_mut()
+                        .find(|detail| detail.request_index == index)
+                        .ok_or(AnalyzeDocumentError::Fault)?;
+                    detail.checker = Some(fsl_replay::CertificateChecker::SmtProof);
                 }
                 gate_compositions(&mut outcome.records, &gates);
                 let (targets, routes) = negotiated_routes(negotiated, &unrouted_items, engines);

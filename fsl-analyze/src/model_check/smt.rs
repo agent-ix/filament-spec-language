@@ -16,7 +16,7 @@ use crate::analyze::ClaimItem;
 use crate::analyze::ItemForm;
 use fsl_route::request::ItemKind;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 enum TemporalSmtEvidenceValue {
     Proof(Box<SmtProofSettlement>),
     NonProof(SolverStatus),
@@ -131,7 +131,7 @@ pub(crate) fn certificate_model_subject<'a>(
 
 /// One cvc5 temporal SMT outcome, bound to its request and optional FR-314
 /// certificate settlement. The common writer applies its Z3 run exactly once.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct TemporalSmtOutcomeEvidence {
     request_index: RequestIndex,
     backend: BackendId,
@@ -190,6 +190,16 @@ impl TemporalSmtOutcomeEvidence {
     pub(crate) fn cross_check_runs(&self) -> &[CrossCheckRun] {
         &self.cross_check_runs
     }
+
+    pub(crate) fn into_settlement_and_runs(
+        self,
+    ) -> (Option<SmtProofSettlement>, Vec<CrossCheckRun>) {
+        let settlement = match self.value {
+            TemporalSmtEvidenceValue::Proof(settlement) => Some(*settlement),
+            TemporalSmtEvidenceValue::NonProof(_) => None,
+        };
+        (settlement, self.cross_check_runs)
+    }
 }
 
 /// Bind one cvc5 temporal SMT outcome to its negotiated request.
@@ -203,6 +213,11 @@ impl TemporalSmtOutcomeEvidence {
 /// FR-290-AC-16 once to the request's terminal record.
 ///
 /// A checker identity is present only when FSL verified a supplied certificate.
+/// `output_owner` is the originating request's cumulative output allowance.
+///
+/// # Errors
+/// Preserves the original settlement failure or certificate rejection together
+/// with the request-owned output admission refusal.
 #[must_use]
 #[implements("FR-290-AC-16")]
 pub fn temporal_smt_outcome_evidence(
@@ -210,8 +225,9 @@ pub fn temporal_smt_outcome_evidence(
     outcome: Result<&SmtProofOutcome, SolverStatus>,
     cross_check_runs: Vec<CrossCheckRun>,
     limits: &CertificateCheckLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
-) -> Result<TemporalSmtOutcomeEvidence, fsl_eval::simulation::ExpansionStop> {
+) -> Result<TemporalSmtOutcomeEvidence, fsl_replay::ModelCheckSettlementError> {
     let value = match outcome {
         Ok(outcome) => {
             TemporalSmtEvidenceValue::Proof(Box::new(fsl_replay::settle_smt_proof_with_evidence(
@@ -219,6 +235,7 @@ pub fn temporal_smt_outcome_evidence(
                 outcome,
                 None,
                 limits,
+                output_owner,
                 cancel,
             )?))
         }

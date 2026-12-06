@@ -57,7 +57,7 @@ fn clause(world: &World, name: &str) -> OccurrenceKey {
 }
 
 fn run(world: &World, claim: &OccurrenceKey, max_cases: Option<u64>) -> AnalyzeRecord {
-    run_over(world, claim, max_cases, &["a"])
+    run_over(world, claim, max_cases, &["a"]).0
 }
 
 /// [`run`] over the universe `keys`.
@@ -66,7 +66,7 @@ fn run_over(
     claim: &OccurrenceKey,
     max_cases: Option<u64>,
     keys: &[&str],
-) -> AnalyzeRecord {
+) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
         package: Some(&world.package),
         input: None,
@@ -80,7 +80,7 @@ fn run_over(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    analyze_items(
+    let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
             RequestIndex::new(0),
@@ -93,7 +93,8 @@ fn run_over(
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output")
-    .remove(0)
+    .remove(0);
+    (record, output_admission)
 }
 
 fn terminal(record: &AnalyzeRecord) -> &TerminalValue {
@@ -248,8 +249,9 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
     );
     let claim = clause(&world, "Low");
     let selected = select_contract(&world.package, &claim).expect("selects");
-    let (records, counterexamples) =
-        fsl_analyze::analyze::split_records(vec![run(&world, &claim, None)], &world.package);
+    let (record, mut output_admission) = run_over(&world, &claim, None, &["a"]);
+    let (mut records, counterexamples) =
+        fsl_analyze::analyze::split_records(vec![record], &world.package);
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -276,8 +278,12 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
     assert!(execution["result"].is_null() || execution["result"].is_object());
     assert!(execution["arguments"].is_array());
     // The document carries it, and the recorded execution replays.
-    let document = fsl_analyze::analyze::analyze_document(&records, &counterexamples)
-        .expect("a refuted item with its counterexample");
+    let document = fsl_analyze::analyze::analyze_document(
+        &mut records,
+        &counterexamples,
+        &mut output_admission,
+    )
+    .expect("a refuted item with its counterexample");
     let written = serde_json::to_value(&document).expect("serializes");
     assert_eq!(written["items"][0]["counterexample"], *wire);
     let fsl_analyze::analyze::Counterexample::Contract(counterexample) = &item.counterexample
@@ -324,7 +330,7 @@ fn written(world: &World, name: &str) -> serde_json::Value {
 
 /// [`written`] over the universe `keys`.
 fn written_over(world: &World, name: &str, keys: &[&str]) -> serde_json::Value {
-    let record = run_over(world, &clause(world, name), None, keys);
+    let (record, _output_admission) = run_over(world, &clause(world, name), None, keys);
     let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
     let [found] = counterexamples.as_slice() else {
         panic!("one refuted item");

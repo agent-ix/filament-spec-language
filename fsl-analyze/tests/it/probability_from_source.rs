@@ -1030,18 +1030,16 @@ fn kernel_on_each_undefined_document(name: &str, guard: &str, target: &str) -> V
         .as_ref()
         .expect("the witness has its exact document spelling")
         .clone();
-    serde_json::to_value(
-        fsl_replay::OutcomeItem::from_analyze(
-            terminal,
-            Some(wire),
-            Some((
-                "undefined-evaluation".to_owned(),
-                "division-by-zero".to_owned(),
-            )),
-        )
-        .expect("the exact outcome item is complete"),
+    fsl_replay::OutcomeItem::wire_from_analyze_using(
+        terminal,
+        Some(wire),
+        Some((
+            "undefined-evaluation".to_owned(),
+            "division-by-zero".to_owned(),
+        )),
+        &mut output_admission,
     )
-    .expect("the outcome item serializes")
+    .expect("the exact outcome item is complete and serializes")
 }
 
 /// FR-875-AC-1 (TC-2485): an `on each` claim over an empty population settles
@@ -3035,6 +3033,12 @@ fn an_item_keeps_censored_witnesses_with_their_declared_horizon() {
 #[trace("TC-3136", "FR-621-AC-15")]
 #[test]
 fn an_item_notes_each_witness_its_verdict_omits() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
@@ -3059,7 +3063,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         &Cancel::new(),
     )
     .expect("the original native producer samples the claim");
-    let write = |outcome: StatisticalOutcome| {
+    let mut write = |outcome: StatisticalOutcome| {
         let subject = world.subject();
         let settled = settle_statistical(
             outcome,
@@ -3072,8 +3076,9 @@ fn an_item_notes_each_witness_its_verdict_omits() {
         let category = settled.category();
         let terminal =
             settled.into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));
-        let wire = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&terminal))
-            .expect("the native measured item serializes");
+        let wire =
+            fsl_replay::OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
+                .expect("the native measured item serializes");
         (category, wire)
     };
     let original_outcome = match &outcome {

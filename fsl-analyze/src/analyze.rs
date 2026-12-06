@@ -95,6 +95,7 @@ use ix_trace_rs::implements;
 
 pub use crate::contract_check::contract_item;
 pub use crate::value_check::value_item;
+pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
     read_package, replay_protocol_over, request_and_envelope, ProtocolReplayInputs, ReplayShape,
     WireParts,
@@ -136,6 +137,7 @@ pub use exact::{
 pub(crate) use exact::{on_each_has_instance, OnEachInstances};
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 pub(crate) use items::admission;
+pub(crate) use items::model_settlement_refusal;
 #[cfg(feature = "test-support")]
 pub use items::settle_protocol_item_retaining_native;
 pub use items::{
@@ -1784,6 +1786,22 @@ pub enum AnalyzeRefusal {
         /// The original native accounting established before retention was requested.
         accounting: fsl_replay::outcome::accounting::ItemAccounting,
     },
+    /// The request owner refused retaining an original core certificate rejection.
+    #[error("certificate rejection retention refused: {failure:?}")]
+    CertificateRetention {
+        /// The original native rule and locus, moved from the shared provider refusal.
+        rejection: fsl_replay::CertificateRejection,
+        /// The real cumulative request-owner denial.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// The request owner refused retaining an original hybrid certificate rejection.
+    #[error("hybrid certificate rejection retention refused: {failure:?}")]
+    HybridCertificateRetention {
+        /// The original native rule and pointer, moved from the provider refusal.
+        rejection: fsl_replay::HybridCertificateRejection,
+        /// The real cumulative request-owner denial.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// The caller-supplied invocation reference has an empty label.
     #[error("the caller-selected invocation document reference is malformed")]
     InvocationInvalid,
@@ -2029,7 +2047,37 @@ impl AnalyzeRefusal {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
                     .with_diagnostics(native.diagnostics().to_vec())
             }
-            Self::TaskProofRetention { failure, .. } => {
+            Self::HybridCertificateRetention { rejection, failure } => {
+                let (code, cause) = fsl_replay::output_admission_catalog(failure);
+                let mut details = serde_json::Map::new();
+                details.insert("pointer".to_owned(), rejection.at.as_str().into());
+                let (kind, limit, consumed, requested) = match failure {
+                    fsl_foundation::budget::OutputAdmissionFailure::Work {
+                        limit,
+                        consumed,
+                        requested,
+                    } => ("work", limit, consumed, requested),
+                    fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                        limit,
+                        consumed,
+                        requested,
+                    } => ("output_bytes", limit, consumed, requested),
+                };
+                details.insert("limit_kind".to_owned(), kind.into());
+                details.insert("limit".to_owned(), (*limit).into());
+                details.insert("consumed".to_owned(), (*consumed).into());
+                details.insert("requested".to_owned(), (*requested).into());
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )
+                    .with_details(Some(details))])
+            }
+            Self::TaskProofRetention { failure, .. }
+            | Self::CertificateRetention { failure, .. } => {
                 let (code, cause) = fsl_replay::output_admission_catalog(failure);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -3238,49 +3286,14 @@ impl<'a> AnalyzeItem<'a> {
         backend: &str,
         work: impl FnOnce(&Cancel, &Engine) -> EngineReport + 'a,
     ) -> Self {
-        Self::new_with_engine_and_output_admission(
+        Self::new_with_output_admission(
             index,
             kind,
             family,
             mode,
             backend,
-            move |cancel, engine, _output_owner| work(cancel, engine),
+            move |cancel, engine, _claim, _diagnostic, _output_owner| Ok(work(cancel, engine)),
         )
-    }
-
-    /// Engine work borrowing the one actual request output owner.
-    #[implements("FSpec-FR-331-AC-87")]
-    pub(crate) fn new_with_engine_and_output_admission(
-        index: RequestIndex,
-        kind: Capability,
-        family: Option<DeclarationFamily>,
-        mode: Mode,
-        backend: &str,
-        work: impl FnOnce(
-                &Cancel,
-                &Engine,
-                &mut fsl_foundation::budget::OutputAdmission,
-            ) -> EngineReport
-            + 'a,
-    ) -> Self {
-        Self {
-            index,
-            kind,
-            family,
-            mode,
-            disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
-            diagnostic: None,
-            work: Some(ItemWork::Engine(Box::new(
-                move |cancel, engine, _claim, _diagnostic, output_owner| {
-                    Ok(work(cancel, engine, output_owner))
-                },
-            ))),
-            required: false,
-            claim: None,
-            hybrid: false,
-            operation_contract_finite_bound_available: None,
-            diagnostic_grant_required: false,
-        }
     }
 
     /// Engine work borrowing the one actual request diagnostic owner.
@@ -3325,8 +3338,11 @@ impl<'a> AnalyzeItem<'a> {
         family: Option<DeclarationFamily>,
         mode: Mode,
         backend: &str,
-        work: impl FnOnce(
+        work: impl for<'diagnostic> FnOnce(
                 &Cancel,
+                &Engine,
+                Option<&OccurrenceKey>,
+                Option<DiagnosticExecution<'diagnostic>>,
                 &mut fsl_foundation::budget::OutputAdmission,
             ) -> Result<EngineReport, AnalyzeRefusal>
             + 'a,
@@ -3339,7 +3355,9 @@ impl<'a> AnalyzeItem<'a> {
             disposition: Disposition::Supported(Candidate::new(BackendId::new(backend))),
             diagnostic: None,
             work: Some(ItemWork::Engine(Box::new(
-                move |cancel, _engine, _claim, _diagnostic, owner| work(cancel, owner),
+                move |cancel, engine, claim, diagnostic, owner| {
+                    work(cancel, engine, claim, diagnostic, owner)
+                },
             ))),
             required: false,
             claim: None,
@@ -4729,7 +4747,7 @@ fn run(
         }),
         (report, _, _) => report,
     };
-    Ok(settle_finished_report(
+    settle_finished_report(
         index,
         kind,
         engine,
@@ -4738,7 +4756,8 @@ fn run(
         claim,
         diagnostic_route,
         backend,
-    ))
+        output_admission,
+    )
 }
 
 /// The original final verdict/cancellation and shared main-record settlement.
@@ -4758,7 +4777,8 @@ fn settle_finished_report(
     claim: Option<OccurrenceKey>,
     diagnostic_route: bool,
     backend: BackendId,
-) -> AnalyzeRecord {
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     let record = |settlement| AnalyzeRecord::of(index, settlement);
     // Protocol settlement captures genuine request cancellation before its
     // diagnostic phase. Later diagnostic work cannot acquire authority over
@@ -4770,7 +4790,7 @@ fn settle_finished_report(
         // The engine ran: keep its accounting owner so the incomplete item
         // still reports its limits, warnings and tool (FR-621-AC-37).
         let (terminal_record, owner) = if matches!(report, EngineReport::Provider(_)) {
-            let ran = settle(index, kind, engine, report);
+            let ran = settle(index, kind, engine, report, output_admission)?;
             (
                 TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
                 Some(ran.accounting),
@@ -4790,15 +4810,15 @@ fn settle_finished_report(
             }
         }
         accounting::finish(&mut cancelled, engine);
-        return cancelled;
+        return Ok(cancelled);
     }
     let mut record = AnalyzeRecord {
         claim,
         diagnostic_route,
-        ..settle(index, kind, engine, report)
+        ..settle(index, kind, engine, report, output_admission)?
     };
     accounting::finish(&mut record, engine);
-    record
+    Ok(record)
 }
 
 /// The native verdict boundary, before independently owned diagnostics.
@@ -4990,7 +5010,8 @@ fn settle(
     kind: Capability,
     engine: &Engine,
     report: EngineReport,
-) -> AnalyzeRecord {
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     let backend = engine.id().clone();
     let record = |settlement, model_check| AnalyzeRecord {
         model_check,
@@ -5006,17 +5027,17 @@ fn settle(
             None,
         )
     };
-    match report {
+    Ok(match report {
         EngineReport::Accounted {
             original,
             accounting,
         } => {
-            let mut record = settle(index, kind, engine, *original);
+            let mut record = settle(index, kind, engine, *original, output_admission)?;
             record.accounting = *accounting;
             record
         }
         EngineReport::RecordingIdentity { original, identity } => {
-            let mut record = settle(index, kind, engine, *original);
+            let mut record = settle(index, kind, engine, *original, output_admission)?;
             if !matches!(&record.settlement, Settlement::Disposed(_)) {
                 record.recording_identity = Some(identity);
             }
@@ -5027,7 +5048,7 @@ fn settle(
             failure,
             claim,
         } => {
-            let mut original = settle(index, kind, engine, *original);
+            let mut original = settle(index, kind, engine, *original, output_admission)?;
             let refused = settle(
                 index,
                 kind,
@@ -5035,7 +5056,8 @@ fn settle(
                 EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
                     fsl_replay::ReferenceOutputError::UseSource(failure),
                 ))),
-            );
+                output_admission,
+            )?;
             original.settlement = refused.settlement;
             original.reference_output_error = refused.reference_output_error;
             original.backend_counterexample = None;
@@ -5062,14 +5084,26 @@ fn settle(
             Some(model),
         ),
         EngineReport::Clause(model, over, non_zeno, wire) => {
-            let mut settled = settle(index, kind, engine, EngineReport::Model(model));
+            let mut settled = settle(
+                index,
+                kind,
+                engine,
+                EngineReport::Model(model),
+                output_admission,
+            )?;
             settled.over_reference = over;
             settled.non_zeno = non_zeno;
             settled.backend_counterexample = wire;
             settled
         }
         EngineReport::Refinement(model, steps, wire, replay) => {
-            let mut settled = settle(index, kind, engine, EngineReport::Model(model));
+            let mut settled = settle(
+                index,
+                kind,
+                engine,
+                EngineReport::Model(model),
+                output_admission,
+            )?;
             settled.refinement_steps = steps;
             settled.refinement_replay = replay;
             settled.backend_counterexample = wire;
@@ -5269,7 +5303,8 @@ fn settle(
                 exact::ExactReport::Settled(stop) => stop.region_cause(),
                 _ => None,
             };
-            let (settled_record, evidence, counterexample) = exact.settle(index, backend);
+            let (settled_record, evidence, counterexample) =
+                exact.settle(index, backend, output_admission)?;
             let mut settled = record(terminal(settled_record), None);
             settled.region_cause = region_cause;
             settled.exact_probabilistic = evidence;
@@ -5531,13 +5566,9 @@ fn settle(
         ),
         EngineReport::Refused(Refusal::IncompleteWithDiagnostic { catalog, detail }) => record(
             terminal(
-                TerminalRecord::incomplete(
-                    index,
-                    backend,
-                    IncompleteCause::ResourceExhausted,
-                )
-                .with_diagnostic(Some(catalog))
-                .with_diagnostic_detail(*detail),
+                TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
+                    .with_diagnostic(Some(catalog))
+                    .with_diagnostic_detail(*detail),
             ),
             None,
         ),
@@ -5671,7 +5702,7 @@ fn settle(
             },
             backend,
         ),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -5768,7 +5799,9 @@ mod tests {
                     Capability::TemporalSatisfaction,
                     &engine,
                     EngineReport::Refused(refusal),
-                );
+                    &mut output_admission,
+                )
+                .expect("the original allocation source is only forwarded");
                 let terminal = match &mut record.settlement {
                     Settlement::Terminal(terminal) => terminal.as_mut(),
                     Settlement::Disposed(_) => panic!("allocation must settle its actual item"),

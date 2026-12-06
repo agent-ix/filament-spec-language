@@ -146,7 +146,7 @@ impl WindowStart for ClaimStart<'_, '_, '_> {
             return true;
         };
         self.reading(predicate, state)
-            .is_none_or(|reading| reading.at(state.clocks()) != PredicateReading::False)
+            .is_none_or(|reading| !matches!(reading.at(state.clocks()), PredicateReading::False))
     }
 
     fn can_start_on_idle_tail(&mut self, state: &TimedState) -> bool {

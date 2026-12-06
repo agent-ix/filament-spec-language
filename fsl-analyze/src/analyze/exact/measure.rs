@@ -44,7 +44,7 @@ pub(super) fn run(
     };
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let system = match admitted {
         Ok(system) => system,
@@ -175,7 +175,7 @@ pub(super) fn run(
     };
     let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
-        return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let checker = match checker {
         Some(Ok(checker)) => checker,
@@ -332,7 +332,7 @@ pub(super) fn run(
                 Ok(FhResult::Exact { values, policy }) => (values, policy),
                 Ok(FhResult::PrecisionBudget { .. }) => {
                     return settled(
-                        &ExactProbBuildIssue::Limit {
+                        ExactProbBuildIssue::Limit {
                             limit: ModelCheckLimit::ExactProbMaxPrecisionBits,
                             value: u64::from(limits.max_precision_bits),
                         },
@@ -831,7 +831,7 @@ fn finish_measure_interval(
             if rejection.rule == ProbabilityCertificateRule::ThresholdMissed
     ) {
         return settled(
-            &ExactProbBuildIssue::Limit {
+            ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
                 value: exact_limits.max_rational_bits,
             },
@@ -1030,12 +1030,12 @@ fn refute(
         _ => return not_yet(),
     };
     if let Some(issue) = issue {
-        return settled(&issue, subject);
+        return settled(*issue, subject);
     }
     let produced = match produced {
         Ok(produced) => produced,
         Err(WitnessError::Limit { limit, value }) => {
-            return settled(&ExactProbBuildIssue::Limit { limit, value }, subject);
+            return settled(ExactProbBuildIssue::Limit { limit, value }, subject);
         }
         Err(_) => return broken(),
     };

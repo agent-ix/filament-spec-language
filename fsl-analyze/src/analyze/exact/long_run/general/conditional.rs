@@ -982,7 +982,7 @@ pub(super) fn run_in_scope(
     };
     let unavailable = || {
         settled(
-            &ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
+            ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
             subject,
         )
     };

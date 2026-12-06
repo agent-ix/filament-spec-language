@@ -19,13 +19,13 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     certify_step_records, settle_step_records, CertificateCheckLimits, RefinementSmtCertificate,
     RefinementTraceSettlement, ReplayRefusal, StepCertificationError, StepRecordVerdict,
-    StepSimulationSettlement, TerminalRecord, TerminalValue,
+    StepSafety, StepSimulationSettlement, TerminalRecord, TerminalValue,
 };
 
 /// One per-step simulation record as the routing settled it: its request
 /// index and the FR-331 result its candidate backend returned, `None` when
 /// no candidate settled it (V-8).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StepRecordResult {
     /// The record's request index.
     pub request_index: RequestIndex,
@@ -65,14 +65,42 @@ pub struct StepSimulationRecords {
     /// One terminal record per per-step simulation record, in `records`
     /// order.
     pub records: Vec<TerminalRecord>,
-    /// The refinement's safety half (FSpec FR-468).
-    pub safety: StepSimulationSettlement,
+    /// The original safety half, either an indexed row or its distinct settlement.
+    safety: StepSafety,
+    /// The actual native basis of the selected safety settlement.
+    safety_basis: fsl_replay::SettlementBasis,
+    /// The actual native truth of the selected safety settlement.
+    safety_truth: fsl_replay::Truth,
     /// The one request owner used to fund shared incomplete causes and their
     /// later per-row wire projections.
     output_owner: OutputAdmission,
 }
 
+/// The safety half, borrowing its original terminal value from the settled rows.
+#[derive(Debug)]
+pub struct StepSimulationSafety<'a> {
+    /// The original native value of the selected safety settlement.
+    pub value: &'a TerminalValue,
+    /// Its original native settlement basis.
+    pub basis: fsl_replay::SettlementBasis,
+    /// Its original native truth.
+    pub truth: fsl_replay::Truth,
+}
+
 impl StepSimulationRecords {
+    /// Borrow the selected row's original safety value and native metadata.
+    pub fn safety(&self) -> StepSimulationSafety<'_> {
+        let value = match &self.safety {
+            StepSafety::Record(index) => self.records[*index].value(),
+            StepSafety::Settlement(settlement) => &settlement.value,
+        };
+        StepSimulationSafety {
+            value,
+            basis: self.safety_basis,
+            truth: self.safety_truth,
+        }
+    }
+
     /// Convert the settled terminal records into the existing FR-331 item
     /// wire values, charging each row to the same originating request owner.
     pub fn into_outcome_items(
@@ -86,12 +114,25 @@ impl StepSimulationRecords {
                 fsl_replay::OutcomeItem::wire_from_terminal_using(record, &mut self.output_owner)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok((items, self.safety))
+        let safety = match self.safety {
+            StepSafety::Settlement(settlement) => settlement,
+            StepSafety::Record(index) => StepSimulationSettlement {
+                value: self
+                    .records
+                    .into_iter()
+                    .nth(index)
+                    .expect("the provider selected an original retained row")
+                    .into_value(),
+                basis: self.safety_basis,
+                truth: self.safety_truth,
+            },
+        };
+        Ok((items, safety))
     }
 }
 
 /// Why the records could not be settled.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum StepSimulationRefusal {
     /// The original native certificate query construction failed physically.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
@@ -137,7 +178,7 @@ pub fn settle_step_simulations(
     let StepSimulationItem {
         request,
         backend,
-        records,
+        mut records,
         certificate,
         hypotheses,
         certificate_limits,
@@ -178,8 +219,8 @@ pub fn settle_step_simulations(
         output_bytes: request.concrete_limits.emit.output_bytes,
     });
     let verdicts = records
-        .iter()
-        .map(|record| match &record.result {
+        .iter_mut()
+        .map(|record| match record.result.take() {
             None => Ok(StepRecordVerdict::NoCandidate),
             Some(value) => {
                 StepRecordVerdict::of_backend(value).ok_or(StepSimulationRefusal::Result {
@@ -197,8 +238,10 @@ pub fn settle_step_simulations(
         output_owner,
     )
     .map_err(StepSimulationRefusal::Certification)?;
-    let settled = settle_step_records(&verdicts, certification, &hypotheses, replay_initial)
+    let settled = settle_step_records(verdicts, certification, &hypotheses, replay_initial)
         .map_err(StepSimulationRefusal::NativeConstruction)?;
+    let safety_basis = settled.safety().basis;
+    let safety_truth = settled.safety().truth;
     let fsl_replay::StepRecordsSettlement {
         records: settlements,
         safety,
@@ -213,6 +256,8 @@ pub fn settle_step_simulations(
             })
             .collect(),
         safety,
+        safety_basis,
+        safety_truth,
         output_owner,
     })
 }

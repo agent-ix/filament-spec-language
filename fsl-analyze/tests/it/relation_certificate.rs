@@ -401,6 +401,12 @@ fn hp1_unsorted_and_duplicate_states_fail_before_recomputation() {
 #[trace("FR-163-AC-13", "FR-184-AC-3", "FR-184-AC-4", "FR-182-AC-17")]
 #[test]
 fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+
     let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
     let limits = ModelCheckLimits {
         max_relation_tuples: 64,
@@ -489,11 +495,14 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     let terminal = fsl_replay::TerminalRecord::of_hyper(
         fsl_foundation::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-1"),
-        &record,
+        record,
     )
     .expect("terminal record");
-    let wire = serde_json::to_value(fsl_replay::outcome::OutcomeItem::from_terminal(&terminal))
-        .expect("settled cause wire");
+    let wire = fsl_replay::outcome::OutcomeItem::wire_from_terminal_using(
+        &terminal,
+        &mut output_admission,
+    )
+    .expect("settled cause wire");
     let text = wire.to_string();
     assert!(text.contains("model_check.max_relation_tuples"), "{text}");
     assert!(

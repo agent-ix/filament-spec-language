@@ -247,7 +247,7 @@ pub enum ZoneStop {
 }
 
 /// Why a completed run decided nothing.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum ZoneUndecided {
     /// The subject has no initial state.
     NoInitialState,
@@ -647,11 +647,19 @@ pub fn concretise_timed_state_graph_path(
 }
 
 /// Why EN-6 does not take the request.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum ZoneCheckRefusal {
     /// The original native constructor stopped before a value existed.
     #[error("native construction stopped: {0:?}")]
     NativeConstruction(ExpansionStop),
+    /// The request owner refused retaining the original rejected certificate locus.
+    #[error("zone certificate rejection retention refused: {failure:?}")]
+    CertificateRetention {
+        /// The original rule and typed locus, returned unchanged on admission denial.
+        rejection: fsl_replay::CertificateRejection,
+        /// The cumulative request owner's original denial.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// A state-graph-only exploration stopped before its graph was complete.
     #[error("the zone graph exploration stopped: {0:?}")]
     Stopped(ZoneStop),

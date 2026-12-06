@@ -103,7 +103,7 @@ pub fn admit_expected_reward_subject_with_identity(
     let _ = first;
     let predicate_failed = matches!(&second, ProbabilityDocumentError::UndefinedPredicate(_))
         || matches!(&second, ProbabilityDocumentError::Build(issue)
-            if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_)));
+            if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)));
     match subject.mdp(&mut scope, None) {
         // An inapplicable MDP profile must not erase a predicate failure the
         // stopped traversal already observed.
@@ -152,7 +152,7 @@ fn may_retry(error: &ProbabilityDocumentError) -> bool {
             | ProbabilityDocumentError::UndefinedPredicate(_)
             | ProbabilityDocumentError::Graph(ExactProbabilityGraphError::Cycle)
     ) || matches!(error, ProbabilityDocumentError::Build(issue)
-            if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_)))
+            if matches!(issue.as_ref(), ExactProbBuildIssue::Predicate(_) | ExactProbBuildIssue::PredicateShared(_)))
 }
 
 fn infinite_trace(claim: &CheckedProbabilisticClaim) -> bool {

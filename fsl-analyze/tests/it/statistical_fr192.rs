@@ -143,6 +143,11 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             sample: Sample::Event(true),
             calls: 0,
         };
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let outcome = check_sampled(
             request(
                 &claim,
@@ -198,26 +203,25 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             StatisticalLimit::MaxSamples.setting(),
             "statistical.max_samples"
         );
-        let terminal = record
-            .clone()
-            .into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
-        let wire = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&terminal))
-            .expect("terminal result serializes");
+        let fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+            limit: fsl_replay::ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
+            value: 1_000_000,
+            required: Some(settled_required),
+        }) = &record.value
+        else {
+            panic!("preflight settlement keeps limit, value and required count");
+        };
+        assert_eq!(*settled_required, Integer::from(expected_count));
+        let terminal = record.into_terminal(RequestIndex::new(0), BackendId::new("en-4"));
+        let wire =
+            fsl_replay::OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
+                .expect("terminal result serializes");
         assert_eq!(wire["result"], "incomplete");
         assert_eq!(wire["cause"]["kind"], "limit-reached");
         assert_eq!(wire["cause"]["limit"], "max_samples");
         assert_eq!(wire["cause"]["value"], 1_000_000);
         assert_eq!(wire["cause"]["setting"], "statistical.max_samples");
         assert_eq!(wire["cause"]["required"], expected_count.to_string());
-        let fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
-            value: 1_000_000,
-            required: Some(settled_required),
-        }) = record.value
-        else {
-            panic!("preflight settlement keeps limit, value and required count");
-        };
-        assert_eq!(settled_required, Integer::from(expected_count));
     }
 }
 

@@ -255,10 +255,17 @@ fn reset_ratios_bind_same_named_models_to_the_claims_own_package() {
         other.body = other.body[quantities.len()..].to_owned();
         for selected_first in [true, false] {
             let world = PairedWorld::alongside(&selected, &other, selected_first);
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_owner =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
             let record = fsl_analyze::analyze::settle_exact_engine_report(
                 world.request(name, fsl_replay::ModelCheckLimits::default()),
+                &mut output_owner,
                 &Cancel::new(),
-            );
+            )
+            .expect("the declared exact request admits terminal settlement");
             assert_eq!(proved_value(&record), expected);
             let bytes = serde_json::to_vec(&document(&record)).expect("certificate JSON");
             let identity = claim_identity(world.claim(name)).expect("checked identity");

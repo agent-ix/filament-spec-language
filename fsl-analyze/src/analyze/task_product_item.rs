@@ -296,7 +296,7 @@ pub(super) fn item<'a>(
         Some(DeclarationFamily::RealTime),
         Mode::Bounded,
         crate::zone_check::manifest::BACKEND_ID,
-        move |cancel, output_admission| {
+        move |cancel, _engine, _claim, _diagnostic, output_admission| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
                 let simulation = super::request::simulation(&analysis.model, binding, &limits);

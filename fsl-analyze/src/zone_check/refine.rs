@@ -102,7 +102,7 @@ pub struct TimedRefinementRequest<'a, S> {
 }
 
 /// Why the safety half decided nothing.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum TimedRefinementUndecided {
     /// The zone search decided nothing.
     Zone(ZoneUndecided),
@@ -121,7 +121,7 @@ pub enum TimedRefinementStop {
 }
 
 /// The safety half of a timed refinement (FSpec FR-430, FR-142 Outputs).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum TimedSafetyOutcome<S> {
     /// Every reachable product state was examined and every initial state
     /// and every discrete edge with a time-divergent pre-state passed.
@@ -166,7 +166,7 @@ pub enum TimedSafetyOutcome<S> {
 
 /// A timed refinement's outcome (FSpec FR-430; FR-142 and FR-143
 /// Outputs).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TimedRefinementOutcome<S> {
     /// The safety half.
     pub safety: TimedSafetyOutcome<S>,
@@ -176,7 +176,7 @@ pub struct TimedRefinementOutcome<S> {
 }
 
 /// The liveness half of a timed refinement (FR-143 Outputs, ADR-020 RE-1).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum TimedLivenessHalf {
     /// The second phase ran on the symbolic product.
     Checked(TimedLivenessOutcome),

@@ -962,6 +962,29 @@ fn undefined_where(counterexample: &TemporalCounterexample<ProtocolTransition>) 
     Some(at)
 }
 
+#[derive(Debug)]
+enum RefutationRefusal {
+    Replay(ReplayFault),
+    Settlement(fsl_replay::ModelCheckSettlementError),
+}
+
+impl From<ReplayFault> for RefutationRefusal {
+    fn from(fault: ReplayFault) -> Self {
+        Self::Replay(fault)
+    }
+}
+
+fn refutation_report(
+    refusal: RefutationRefusal,
+) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
+    match refusal {
+        RefutationRefusal::Replay(fault) => Ok(report_fault(fault)),
+        RefutationRefusal::Settlement(error) => Ok(EngineReport::Refused(
+            crate::analyze::model_settlement_refusal(error)?,
+        )),
+    }
+}
+
 /// Everything a finite-replay item needs once its trace has been read.
 struct Run<'a, 'b> {
     package: &'a CheckedPackage,
@@ -983,8 +1006,9 @@ impl Run<'_, '_> {
         over: ModelInstance,
         counterexample: TemporalCounterexample<ProtocolTransition>,
         clause: Option<&TemporalClauseNode>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
-    ) -> Result<RefutedClaim, ReplayFault> {
+    ) -> Result<RefutedClaim, RefutationRefusal> {
         let subject = self.subject.subject(over.clone())?;
         let roles: Vec<(String, String)> = subject
             .roles
@@ -1089,15 +1113,17 @@ impl Run<'_, '_> {
             outcome,
             &ModelCheckLimits::default(),
             &certificate,
+            output_owner,
             cancel,
             |payload| allocation.capture(replay_protocol_over(&inputs, shape, payload)),
         );
         if let Some(record) = allocation.take() {
-            return Err(ReplayFault::Admission(Box::new(
+            return Err((ReplayFault::Admission(Box::new(
                 fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
-            )));
+            )))
+            .into());
         }
-        let record = record.map_err(ReplayFault::Stopped)?;
+        let record = record.map_err(RefutationRefusal::Settlement)?;
         let on_each = self.protocol_activates_on_each();
         let wire = record.counterexample.as_ref().and_then(|_| {
             over_reference(self.subject.simulation(), &self.protocol.name, &over).map(|over| {
@@ -1235,21 +1261,21 @@ pub(crate) fn finite_replay_item<'a>(
     let input = input.clone();
     let diagnostics =
         trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name, &[]);
-    AnalyzeItem::new(
+    AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,
         Some(DeclarationFamily::Protocol),
         Mode::Bounded,
         BACKEND_ID,
-        move |cancel| {
+        move |cancel, _engine, _claim, _diagnostic, output_owner| {
             let trace = match trace {
                 Ok(trace) => trace,
                 Err(defect) => {
-                    return declined(
+                    return Ok(declined(
                         defect.cause(),
                         defect.position(),
                         Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
-                    );
+                    ));
                 }
             };
             let subject = ReplaySubject {
@@ -1268,7 +1294,7 @@ pub(crate) fn finite_replay_item<'a>(
                 subject: &subject,
                 invocation: invocation.as_ref(),
             };
-            match subject.replay(&trace) {
+            Ok(match subject.replay(&trace) {
                 Ok(ReplayVerdict::Replayed(steps)) => finite_report(FiniteReplayReport::Replayed(
                     u64::try_from(steps).unwrap_or(u64::MAX),
                 )),
@@ -1284,14 +1310,14 @@ pub(crate) fn finite_replay_item<'a>(
                         over,
                     } = *step;
                     let Some(at) = undefined_where(&counterexample) else {
-                        return fault();
+                        return Ok(fault());
                     };
-                    match run.refute(over, counterexample, None, cancel) {
+                    match run.refute(over, counterexample, None, output_owner, cancel) {
                         Ok(refuted) => finite_report(FiniteReplayReport::UndefinedStep {
                             refuted: Box::new(refuted),
                             at,
                         }),
-                        Err(error) => report_fault(error),
+                        Err(error) => refutation_report(error)?,
                     }
                 }
                 Ok(ReplayVerdict::Claimed(claimed)) => {
@@ -1306,12 +1332,12 @@ pub(crate) fn finite_replay_item<'a>(
                         Some(counterexample) => {
                             let required = match subject.required() {
                                 Ok(required) => required,
-                                Err(error) => return report_fault(error),
+                                Err(error) => return Ok(report_fault(error)),
                             };
                             let node = deciding.and_then(|index| required.get(index)).copied();
-                            match run.refute(over, counterexample, node, cancel) {
+                            match run.refute(over, counterexample, node, output_owner, cancel) {
                                 Ok(refuted) => Some(refuted),
-                                Err(error) => return report_fault(error),
+                                Err(error) => return Ok(refutation_report(error)?),
                             }
                         }
                         None => None,
@@ -1323,7 +1349,7 @@ pub(crate) fn finite_replay_item<'a>(
                     })))
                 }
                 Err(error) => report_fault(error),
-            }
+            })
         },
     )
     .with_diagnostic_grant_requirement(diagnostics)
@@ -1415,14 +1441,15 @@ impl<'a> PackageFiniteReplay<'a> {
         subject: ProtocolSubject<'a>,
         required: Option<&RequiredClause<'_>>,
         payload: TemporalCounterexample<ProtocolTransition>,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
-    ) -> Result<RefutedClaim, ReplayFault> {
+    ) -> Result<RefutedClaim, RefutationRefusal> {
         use crate::analyze::{read_package, request_and_envelope, WireParts};
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
         let clause = match required {
             Some(RequiredClause::Package { clause, .. }) => Some(clause),
-            Some(RequiredClause::Source(_)) => return Err(ReplayFault::Broken),
+            Some(RequiredClause::Source(_)) => return Err((ReplayFault::Broken).into()),
             None => None,
         };
         let clause_letters = match required {
@@ -1522,6 +1549,7 @@ impl<'a> PackageFiniteReplay<'a> {
             outcome,
             &ModelCheckLimits::default(),
             &certificate,
+            output_owner,
             cancel,
             |payload| {
                 allocation.capture((|| {
@@ -1554,14 +1582,15 @@ impl<'a> PackageFiniteReplay<'a> {
             .as_ref()
             .and_then(|letters| letters.take_use_failure())
         {
-            return Err(ReplayFault::PackageUse(Box::new(failure)));
+            return Err((ReplayFault::PackageUse(Box::new(failure))).into());
         }
         if let Some(record) = allocation.take() {
-            return Err(ReplayFault::Admission(Box::new(
+            return Err((ReplayFault::Admission(Box::new(
                 fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
-            )));
+            )))
+            .into());
         }
-        let record = record.map_err(ReplayFault::Stopped)?;
+        let record = record.map_err(RefutationRefusal::Settlement)?;
         let wire = record
             .counterexample
             .as_ref()
@@ -1592,39 +1621,39 @@ pub(crate) fn package_finite_replay_item<'a>(
     protocol: String,
     trace: Result<SuppliedTrace, TraceDefect>,
 ) -> AnalyzeItem<'a> {
-    AnalyzeItem::new(
+    AnalyzeItem::new_with_output_admission(
         index,
         Capability::FiniteReplay,
         Some(DeclarationFamily::Protocol),
         Mode::Bounded,
         BACKEND_ID,
-        move |cancel| {
+        move |cancel, _engine, _claim, _diagnostic, output_owner| {
             let input = run.package.input();
             let binding = &run.binding;
             let limits = &run.limits;
             let trace = match trace {
                 Ok(trace) => trace,
                 Err(defect) => {
-                    return declined(
+                    return Ok(declined(
                         defect.cause(),
                         defect.position(),
                         Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
-                    );
+                    ));
                 }
             };
             let Some(form) = input.evaluator.package_protocol(&protocol) else {
-                return fault();
+                return Ok(fault());
             };
             let capacities = match Capacities::admit_input(&input, &protocol, &[]) {
                 Ok(capacities) => capacities,
-                Err(_) => return report_fault(ReplayFault::Protocol),
+                Err(_) => return Ok(report_fault(ReplayFault::Protocol)),
             };
             if !capacities.unbound().is_empty() {
-                return report_fault(ReplayFault::UnboundCapacity);
+                return Ok(report_fault(ReplayFault::UnboundCapacity));
             }
             let memory = match ResolvedMemory::resolve_package(&form, &[]) {
                 Ok(memory) => memory,
-                Err(_) => return fault(),
+                Err(_) => return Ok(fault()),
             };
             let program = match fsl_eval::simulation::protocol::PackageProtocolProgram::with_memory(
                 &input,
@@ -1632,7 +1661,7 @@ pub(crate) fn package_finite_replay_item<'a>(
                 memory.clone(),
             ) {
                 Ok(program) => program,
-                Err(_) => return fault(),
+                Err(_) => return Ok(fault()),
             };
             let simulation = || ModelSimulationRequest {
                 input: input.clone(),
@@ -1648,18 +1677,22 @@ pub(crate) fn package_finite_replay_item<'a>(
             };
             let model = match ModelSystem::new(simulation()) {
                 Ok(model) => model,
-                Err(failure) => return report_fault(ReplayFault::Admission(Box::new(failure))),
+                Err(failure) => return Ok(report_fault(ReplayFault::Admission(Box::new(failure)))),
             };
             let instances = match model.claim_bindings(&program.over_type) {
                 Ok(instances) => instances.into_instances(),
-                Err(error) => return report_fault(ReplayFault::instancing(error)),
+                Err(error) => return Ok(report_fault(ReplayFault::instancing(error))),
             };
             if instances.is_empty() {
-                return declined("invalid-value", None, Some("/initial_state".to_owned()));
+                return Ok(declined(
+                    "invalid-value",
+                    None,
+                    Some("/initial_state".to_owned()),
+                ));
             }
             let required = match run.required(&program.form) {
                 Ok(required) => required,
-                Err(error) => return report_fault(error),
+                Err(error) => return Ok(report_fault(error)),
             };
             let selected = binding
                 .universes
@@ -1693,7 +1726,9 @@ pub(crate) fn package_finite_replay_item<'a>(
                 };
                 let model = match ModelSystem::new(simulation()) {
                     Ok(model) => model,
-                    Err(failure) => return report_fault(ReplayFault::Admission(Box::new(failure))),
+                    Err(failure) => {
+                        return Ok(report_fault(ReplayFault::Admission(Box::new(failure))))
+                    }
                 };
                 let formula = Formula {
                     required: &required,
@@ -1739,9 +1774,9 @@ pub(crate) fn package_finite_replay_item<'a>(
                 };
                 match verdict {
                     Ok(ReplayVerdict::Replayed(steps)) => {
-                        return finite_report(FiniteReplayReport::Replayed(
+                        return Ok(finite_report(FiniteReplayReport::Replayed(
                             u64::try_from(steps).unwrap_or(u64::MAX),
-                        ));
+                        )));
                     }
                     Ok(ReplayVerdict::StaleStep(position)) => {
                         furthest = Some(furthest.map_or(position, |held: usize| held.max(position)))
@@ -1749,15 +1784,23 @@ pub(crate) fn package_finite_replay_item<'a>(
                     Ok(ReplayVerdict::NoInitialState) => {}
                     Ok(ReplayVerdict::Undefined(step)) => {
                         let Some(at) = undefined_where(&step.counterexample) else {
-                            return fault();
+                            return Ok(fault());
                         };
-                        return match run.refute(subject, None, step.counterexample, cancel) {
-                            Ok(refuted) => finite_report(FiniteReplayReport::UndefinedStep {
-                                refuted: Box::new(refuted),
-                                at,
-                            }),
-                            Err(error) => report_fault(error),
-                        };
+                        return Ok(
+                            match run.refute(
+                                subject,
+                                None,
+                                step.counterexample,
+                                output_owner,
+                                cancel,
+                            ) {
+                                Ok(refuted) => finite_report(FiniteReplayReport::UndefinedStep {
+                                    refuted: Box::new(refuted),
+                                    at,
+                                }),
+                                Err(error) => refutation_report(error)?,
+                            },
+                        );
                     }
                     Ok(ReplayVerdict::Claimed(claimed)) => {
                         let refuted = match claimed.counterexample {
@@ -1765,26 +1808,29 @@ pub(crate) fn package_finite_replay_item<'a>(
                                 subject,
                                 claimed.deciding.and_then(|index| required.get(index)),
                                 payload,
+                                output_owner,
                                 cancel,
                             ) {
                                 Ok(refuted) => Some(refuted),
-                                Err(error) => return report_fault(error),
+                                Err(error) => return Ok(refutation_report(error)?),
                             },
                             None => None,
                         };
-                        return finite_report(FiniteReplayReport::Claim(Box::new(ClaimReport {
-                            steps: u64::try_from(claimed.steps).unwrap_or(u64::MAX),
-                            evaluation: claimed.evaluation,
-                            refuted,
-                        })));
+                        return Ok(finite_report(FiniteReplayReport::Claim(Box::new(
+                            ClaimReport {
+                                steps: u64::try_from(claimed.steps).unwrap_or(u64::MAX),
+                                evaluation: claimed.evaluation,
+                                refuted,
+                            },
+                        ))));
                     }
-                    Err(error) => return report_fault(error),
+                    Err(error) => return Ok(report_fault(error)),
                 }
             }
-            match furthest {
+            Ok(match furthest {
                 Some(position) => declined("invalid-value", Some(position), None),
                 None => declined("invalid-value", None, Some("/initial_state".to_owned())),
-            }
+            })
         },
     )
 }

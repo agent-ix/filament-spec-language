@@ -272,7 +272,7 @@ pub fn realizability_item<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |cancel, output_admission| {
+        move |cancel, _engine, _claim, _diagnostic, output_admission| {
             accounted(index, |capture| {
                 Ok(
                     match super::realize::realize_accounted(
@@ -331,7 +331,7 @@ pub(crate) fn realizability_item_owned<'a>(
         Some(DeclarationFamily::Protocol),
         Mode::Unbounded,
         BACKEND_ID,
-        move |cancel, output_admission| {
+        move |cancel, _engine, _claim, _diagnostic, output_admission| {
             accounted(index, |capture| {
                 Ok(
                     match super::realize::realize_accounted(

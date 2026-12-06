@@ -115,7 +115,8 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (terminals, counterexamples) = fsl_analyze::analyze::split_records(records, &world.package);
+    let (mut terminals, counterexamples) =
+        fsl_analyze::analyze::split_records(records, &world.package);
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -166,8 +167,12 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
             entry["choice"]["operation"].as_str(),
             Some("ix://test/link/Msg/send_a" | "ix://test/link/Msg/send_b")
         )));
-    let document = fsl_analyze::analyze::analyze_document(&terminals, &counterexamples)
-        .expect("the refuted item carries its counterexample");
+    let document = fsl_analyze::analyze::analyze_document(
+        &mut terminals,
+        &counterexamples,
+        &mut output_admission,
+    )
+    .expect("the refuted item carries its counterexample");
     let written = serde_json::to_value(&document).expect("serializes");
     assert_eq!(written["items"][0]["counterexample"], *wire);
     // Replay reproduces the spelled evidence's path set.

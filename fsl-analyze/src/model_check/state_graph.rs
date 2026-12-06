@@ -57,7 +57,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use super::check::{fault, BOUND_POSITIONS};
 use super::ModelCheckRefusal;
 use crate::analyze::EngineBounds;
-use fsl_foundation::budget::Budget;
+use fsl_foundation::budget::{Budget, OutputAdmission};
 
 #[implements("FR-621-AC-37")]
 pub(super) fn capture_accounting(
@@ -154,7 +154,7 @@ impl NodeIndex {
 }
 
 /// How one predicate of one item instance read at a node.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct PredicateLabel {
     /// The item's index in the request.
     pub item: usize,
@@ -167,7 +167,7 @@ pub struct PredicateLabel {
 }
 
 /// One explored node.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct GraphNode {
     /// The full canonical state key in exact mode. Fingerprint mode stores
     /// only `identity` and reconstructs a key when a violation path is read.
@@ -235,7 +235,7 @@ pub struct GraphStats {
 }
 
 /// FR-167 Outputs: the explored state graph.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ExploredStateGraph {
     /// The nodes, in FR-101 canonical discovery order.
     pub nodes: Vec<GraphNode>,
@@ -326,7 +326,7 @@ impl ExploredStateGraph {
 }
 
 /// What one state-graph run returns.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct StateGraphRun {
     /// The explored graph; empty when the run stopped before exploring or
     /// every requested claim had no instances and deadlock freedom was not
@@ -509,7 +509,7 @@ fn common_stabiliser(views: &[Vec<InstanceView<'_>>], declared: &SymmetryGroup) 
 
 /// A stop that ended a run before its frontier emptied: a named limit, a
 /// cancellation, or a stop no named limit caused.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Halt {
     pub(super) cause: IncompleteCause,
     pub(super) limit: Option<ReachedLimit>,
@@ -1068,6 +1068,9 @@ pub enum StateGraphPipelineRefusal {
     /// The engine refused before producing a run.
     #[error(transparent)]
     Engine(#[from] ModelCheckRefusal),
+    /// Settlement retains its original native stop or rejected certificate and owner denial.
+    #[error(transparent)]
+    Settlement(#[from] fsl_replay::ModelCheckSettlementError),
     /// The request horizon cannot be represented in FR-169's `u64` record.
     #[error("the state-graph search horizon is outside the terminal record range")]
     HorizonOutOfRange,
@@ -1081,10 +1084,11 @@ pub enum StateGraphPipelineRefusal {
 /// settlement path.
 pub fn check_and_settle_state_graph(
     request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
-    check_and_settle_state_graph_until(request, cancel, replay, None)
+    check_and_settle_state_graph_until(request, output_owner, cancel, replay, None)
 }
 
 /// Settle one native analyzer item while retaining actual producer metadata even on a later refusal.
@@ -1094,11 +1098,12 @@ pub fn check_and_settle_state_graph(
 #[implements("FR-621-AC-37")]
 pub fn check_and_settle_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal> {
-    check_and_settle_state_graph_until(request, cancel, replay, Some(accounting))
+    check_and_settle_state_graph_until(request, output_owner, cancel, replay, Some(accounting))
 }
 
 /// The native item's local resource stop ends settlement immediately after
@@ -1107,6 +1112,7 @@ pub fn check_and_settle_state_graph_with_accounting(
 #[implements("FR-262-AC-14")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
+    output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     mut replay: impl FnMut(&StateGraphInstanceOutcome) -> Result<GraphReplayResult, ReplayRefusal>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
@@ -1148,6 +1154,7 @@ fn check_and_settle_state_graph_until(
                 &subject,
                 claim,
                 &temporal_clock_selections,
+                output_owner,
                 cancel,
                 |instance| {
                     let result = replay(instance);
@@ -1171,18 +1178,7 @@ fn check_and_settle_state_graph_until(
                         ))
                         .into());
                     }
-                    return Err(match stop.allocation_record() {
-                        Some(record) => ModelCheckRefusal::Admission(Box::new(
-                            AdmissionFailure::Incomplete(Box::new(record)),
-                        )),
-                        None => ModelCheckRefusal::Fault(
-                            filament_semantic_value::catalog::InternalFault::new(
-                                "analyze",
-                                "state-graph-settlement-stop",
-                            ),
-                        ),
-                    }
-                    .into());
+                    return Err(StateGraphPipelineRefusal::Settlement(stop));
                 }
             };
             capture_accounting(accounting.as_deref_mut(), |core| {
