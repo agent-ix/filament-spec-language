@@ -175,7 +175,7 @@ impl RetainedRefinementReplayParity {
     /// not allocate or charge an owner. Other variants are returned unchanged
     /// rather than reclassified as replay parity.
     #[implements("FR-630-AC-14")]
-    pub fn new(
+    pub(crate) fn new(
         original: std::sync::Arc<RefinementTraceSettlement>,
     ) -> Result<Self, std::sync::Arc<RefinementTraceSettlement>> {
         if matches!(
