@@ -1959,6 +1959,7 @@ impl ParseCallCounter for CallerParseCounts<'_> {
 
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7")]
+#[implements("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1976,6 +1977,20 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     }
     if matches!(request.source(), ReplaySource::ModelTrace) {
         return Err(ReplayRefusal::WrongModelGraphEntry);
+    }
+    if request
+        .replay_target()
+        .is_some_and(|target| target.member() == TargetMember::Function)
+    {
+        // FR-197's Witness/Input arms do not select an observation identity.
+        // A caller-supplied observation cannot authenticate itself, so refuse
+        // before recompilation or function evaluation.
+        return Err(ReplayRefusal::Request(
+            ReplayRequestRefusal::ObservationIdentity {
+                pointer: "/replay/observation",
+                cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+            },
+        ));
     }
     let function = match request.source() {
         ReplaySource::ObservedTemporal(_) => None,

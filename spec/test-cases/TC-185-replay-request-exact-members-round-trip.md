@@ -47,17 +47,18 @@ Scope: FR-071-AC-1, FR-071-AC-14, FR-071-AC-15, FR-071-AC-33.
    occurrence key and one carrying an `expression` occurrence key at
    ordinal 1; read the same request with `occurrence_key` removed, then once
    more with a byte-provision entry removed.
-8. Round-trip a function `Witness` source and an `Input` source carrying the
-   same four-label `source.invocation` and product `invocation`. Mutate each
-   label to malformed shape, remove each reference in turn, and substitute a
-   well-shaped product reference from another revision. Round-trip a function
-   `ClaimFree` source with only the product `invocation`; confirm an added
-   source invocation member is forbidden. Give each function request an
-   independent two-label `observation` identity, vary it while holding the
-   invocation fixed and vice versa, and confirm only that identity roots the
-   FR-207 parameter path. Remove, null, malform and replace the observation
-   identity; each is refused before evaluation. Repeat the absent and
-   forbidden-reference cases for frame-operation and state-clause targets.
+8. Read a function `Witness` and `Input` source carrying the same four-label
+   `source.invocation` and product `invocation`. Mutate each label to malformed
+   shape, remove each reference in turn, and substitute a well-shaped product
+   reference from another revision. Read a function `ClaimFree` source with
+   only product `invocation`; confirm an added source invocation member is
+   forbidden. Supply a well-shaped observation identity and execute the
+   request; verify replay refuses at `/replay/observation` before recompilation
+   because FR-197's source arms expose no independently selected observation
+   metadata. Confirm the analyzer and benchmark builders do not copy
+   invocation labels into observation and refuse before evaluation. Repeat the
+   absent and forbidden-reference cases for frame-operation and state-clause
+   targets.
 
 ## Expected Results
 
@@ -76,16 +77,15 @@ Scope: FR-071-AC-1, FR-071-AC-14, FR-071-AC-15, FR-071-AC-33.
   `occurrence_key` refuses `invalid_runtime_input`/`missing-member` at
   `/replay/occurrence_key`, the same with the provision entry removed
   (FR-071-AC-15).
-- Step 8: function `Witness`/`Input` sources preserve both exact invocation
-  references and compare them before evaluation; missing and malformed values
-  refuse at their respective source or product pointer, and a well-shaped
-  mismatch refuses `invalid_runtime_input`/`invalid-value` at
-  `/replay/invocation`. Each function request carries a separate two-label
-  observation identity; changing it changes the FR-207 path root without
-  changing the invocation subject, while changing invocation revision changes
-  the subject without changing the root. Missing observation refuses as
-  `missing-member` and malformed observation as `invalid-value` at
-  `/replay/observation`. A function `ClaimFree` request carries the product
-  invocation plus observation and refuses a source invocation as
-  `unknown-member`. Non-function requests carry neither invocation reference
-  nor observation and refuse each as `unknown-member`.
+- Step 8: function `Witness`/`Input` sources compare both exact invocation
+  references before evaluation; missing and malformed values refuse at their
+  respective source or product pointer, and a well-shaped mismatch refuses
+  `invalid_runtime_input`/`invalid-value` at `/replay/invocation`. A
+  well-shaped observation is refused as `invalid_runtime_input`/`invalid-value`
+  at `/replay/observation` because the source arm supplies no independent
+  observation identity to compare. A function replay refuses at execution
+  before recompilation/evaluation even when a well-shaped observation is
+  present. Analyzer and benchmark builders leave observation absent rather
+  than copying invocation, so their request is refused at decode. A function `ClaimFree` request refuses its
+  source invocation as `unknown-member`. Non-function requests carry neither
+  invocation reference nor observation and refuse each as `unknown-member`.

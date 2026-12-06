@@ -1120,6 +1120,23 @@ fn tc_444_a_non_function_target_refuses_before_the_recompile() {
     }
 }
 
+#[trace("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
+#[test]
+fn function_replay_refuses_when_source_has_no_selected_observation() {
+    let refusal = replay(small(7), ReplayLimits::default())
+        .expect_err("the source arm does not select an observation identity");
+    assert!(matches!(
+        &refusal,
+        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+        })
+    ));
+    assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
+    assert_eq!(refusal.cause(), Some("invalid-value"));
+    assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+}
+
 /// FR-278-AC-3 (TC-759 step 3): the source provision of the `EmittedUnit`
 /// names every source the package was compiled from, and `replay`,
 /// given that provision as its byte provision, recompiles the package to the

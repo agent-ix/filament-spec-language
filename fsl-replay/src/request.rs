@@ -878,10 +878,11 @@ pub enum ReplayRequestRefusal {
         /// The request member refusal category.
         cause: InvocationIdentityCause,
     },
-    /// A function request must carry an independent, non-empty observation identity;
-    /// other target kinds cannot carry one (FSpec FR-207).
+    /// A function request must carry an observation identity selected by its
+    /// source metadata; this wire source currently exposes no such metadata.
+    /// Other target kinds cannot carry one (FSpec FR-207).
     #[error(
-        "invalid_runtime_input/{cause_name} at {pointer}: invalid function observation identity",
+        "invalid_runtime_input/{cause_name} at {pointer}: function observation cannot be bound to source metadata",
         cause_name = .cause.as_str()
     )]
     ObservationIdentity {
@@ -895,7 +896,7 @@ pub enum ReplayRequestRefusal {
     BoundExceeded(#[from] BoundExceeded),
 }
 
-/// Why a function invocation identity member is refused.
+/// Why a function invocation or observation identity member is refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InvocationIdentityCause {
     /// A required invocation reference is absent.
@@ -904,6 +905,8 @@ pub enum InvocationIdentityCause {
     Invalid,
     /// A non-function target carries an invocation reference.
     Unknown,
+    /// The source does not expose an independently selected observation.
+    SourceUnavailable,
 }
 
 impl InvocationIdentityCause {
@@ -913,6 +916,7 @@ impl InvocationIdentityCause {
             Self::Missing => "missing-member",
             Self::Invalid => "invalid-value",
             Self::Unknown => "unknown-member",
+            Self::SourceUnavailable => "invalid-value",
         }
     }
 }
@@ -1151,6 +1155,10 @@ fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
         add(reference.identity.len());
         add(reference.revision_namespace.len());
         add(reference.revision.len());
+    }
+    if let Some(observation) = &wire.observation {
+        add(observation.authority.len());
+        add(observation.identity.len());
     }
     add(wire.source.measured_bytes());
     if let Some(environment) = &wire.object_environment {
@@ -1686,6 +1694,28 @@ mod tests {
             byte_provision: vec![("registry".to_owned(), "pkg-a".to_owned(), source_bytes)],
             documents: vec![],
         }
+    }
+
+    #[trace("FR-071-AC-7")]
+    #[test]
+    fn measured_request_size_counts_both_observation_labels() {
+        let mut without_observation = wire(1);
+        without_observation.observation = None;
+        let base = measured_encoded_bytes(&without_observation);
+
+        let authority = "observation-authority".to_owned();
+        let identity = "observation-identity".to_owned();
+        let mut with_observation = without_observation;
+        with_observation.observation = Some(ObservationIdentity {
+            authority: authority.clone(),
+            identity: identity.clone(),
+        });
+
+        assert_eq!(
+            measured_encoded_bytes(&with_observation),
+            base.saturating_add(authority.len())
+                .saturating_add(identity.len())
+        );
     }
 
     #[trace("FR-071-AC-33", "FSpec-FR-323-AC-50")]
