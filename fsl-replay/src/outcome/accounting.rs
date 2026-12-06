@@ -497,6 +497,51 @@ impl<W> AccountingRecord<W> {
         self.fingerprint.as_ref()
     }
 
+    /// The original method, without projecting or copying accounting.
+    pub fn method(&self) -> Option<AccountingMethod> {
+        self.method
+    }
+
+    /// The original configured exploration depth.
+    pub fn max_depth(&self) -> Option<u64> {
+        self.max_depth.map(AccountingCount::get)
+    }
+
+    /// The original sampling seed.
+    pub fn seed(&self) -> Option<&AccountingSeed> {
+        self.seed.as_ref()
+    }
+
+    /// The original spill-memory ceiling.
+    pub fn spill_memory_ceiling_bytes(&self) -> Option<u64> {
+        self.spill_memory_ceiling_bytes.map(AccountingCount::get)
+    }
+
+    /// The original retained witness count.
+    pub fn witness_samples(&self) -> Option<u64> {
+        self.witness_samples.map(AccountingCount::get)
+    }
+
+    /// All original configured limits, preserving absence.
+    pub fn limits(&self) -> Option<&BTreeMap<String, AccountingCount>> {
+        self.limits.as_ref()
+    }
+
+    /// All original reached limits, preserving absence.
+    pub fn reached(&self) -> Option<&[String]> {
+        self.reached.as_deref()
+    }
+
+    /// The original constraint identity.
+    pub fn constraint(&self) -> Option<&CheckedNodeId> {
+        self.constraint.as_ref()
+    }
+
+    /// The original warning owners, without copying their payloads.
+    pub fn warnings(&self) -> Option<&[W]> {
+        self.warnings.as_deref()
+    }
+
     fn result_only(&self) -> Result<(), AccountingError> {
         if self.settled_by == AccountingSettlement::Disposition {
             return Err(AccountingError::DispositionExtras);
@@ -1038,6 +1083,10 @@ impl Serialize for OutcomeAccounting {
 }
 
 impl OutcomeAccounting {
+    /// Borrow the already-built accounting core and its original error.
+    pub(super) fn core(&self) -> Result<Option<&ItemAccounting>, &AccountingError> {
+        self.core.as_ref().map(Option::as_ref)
+    }
     pub(super) fn is_empty(&self) -> bool {
         matches!(&self.core, Ok(None))
     }
