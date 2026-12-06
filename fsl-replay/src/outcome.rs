@@ -1675,6 +1675,12 @@ pub struct ConformanceObligationOutput {
     /// The witness index or recording observations supporting a result.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub witness: Option<serde_json::Value>,
+    /// FR-059 compensation ordering and retry violations, when any.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub violations: Vec<String>,
+    /// FR-059 inputs still expected on an open compensation entry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub awaiting: Vec<String>,
 }
 
 /// The independent FR-990 closure record.
@@ -7510,6 +7516,8 @@ mod tests {
                     cause: None,
                     basis: "explored".to_owned(),
                     witness: None,
+                    violations: Vec::new(),
+                    awaiting: Vec::new(),
                 }],
                 closure: ConformanceClosureOutput {
                     state: "closed".to_owned(),
@@ -7535,10 +7543,44 @@ mod tests {
         let wire = serde_json::to_value(item).expect("serializes");
         assert_eq!(wire["result"], "tested");
         assert_eq!(wire["obligations"][0]["verdict"], "satisfied");
+        assert!(wire["obligations"][0].get("violations").is_none());
+        assert!(wire["obligations"][0].get("awaiting").is_none());
         assert_eq!(wire["closure"]["state"], "closed");
         assert_eq!(wire["global"]["complete"], true);
         assert_eq!(wire["projections"][0]["role"], "Buyer");
         assert_eq!(wire["replay"]["reproduced"], true);
+    }
+
+    #[trace("FR-990-AC-15")]
+    #[test]
+    fn conformance_compensation_members_preserve_order_and_omit_empty_sets() {
+        let mut obligation = ConformanceObligationOutput {
+            obligation: json!({"kind": "compensation"}),
+            verdict: "violated".to_owned(),
+            cause: None,
+            basis: "observed".to_owned(),
+            witness: Some(json!([2, 4])),
+            violations: vec![
+                "compensation-before-forward-effect".to_owned(),
+                "retry-bound-exceeded".to_owned(),
+            ],
+            awaiting: Vec::new(),
+        };
+        let wire = serde_json::to_value(&obligation).expect("serializes");
+        assert_eq!(
+            wire["violations"],
+            json!(["compensation-before-forward-effect", "retry-bound-exceeded"])
+        );
+        assert!(wire.get("awaiting").is_none());
+        assert_eq!(wire["witness"], json!([2, 4]));
+
+        obligation.verdict = "pending".to_owned();
+        obligation.violations.clear();
+        obligation.awaiting = vec!["registration".to_owned(), "forward-effect".to_owned()];
+        let wire = serde_json::to_value(&obligation).expect("serializes");
+        assert_eq!(wire["awaiting"], json!(["registration", "forward-effect"]));
+        assert!(wire.get("violations").is_none());
+        assert_eq!(wire["witness"], json!([2, 4]));
     }
 
     /// FR-286-AC-1: `check` over the spine fixture is one whole document, at
