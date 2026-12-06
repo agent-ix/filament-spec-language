@@ -4775,6 +4775,31 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
     }
 }
 
+/// Assert every retained support row without copying the evaluator's report.
+fn assert_window_support(window: &fsl_replay::spine::FiniteWindowReportView, labels: &[&str]) {
+    use fsl_replay::spine::FiniteWindowReportView;
+    match window {
+        FiniteWindowReportView::Owned(report) => {
+            assert_eq!(report.support.len(), labels.len());
+            for (row, label) in report.support.iter().zip(labels) {
+                assert_eq!(row.position, 1);
+                assert_eq!(row.atom, *label);
+            }
+        }
+        FiniteWindowReportView::Shared(report) => {
+            assert_eq!(report.evaluation.support.len(), labels.len());
+            for (row, label) in report.evaluation.support.iter().zip(labels) {
+                assert_eq!(row.position.index(), 1);
+                let atom = fsl_semantics::check::FormulaNodeId::from_arena_index(row.atom.index());
+                assert_eq!(
+                    report.atom_names.get(&atom).map(String::as_str),
+                    Some(*label)
+                );
+            }
+        }
+    }
+}
+
 /// The byte-only adapter retains actual loci and obeys caller source and
 /// finite progress/work boundaries, independently of command file intake.
 fn package_window_adapter_controls(
@@ -5033,9 +5058,10 @@ fn package_window_adapter_controls(
     );
     let legacy_window = legacy.finite_window.as_ref().unwrap();
     let full_window = full.finite_window.as_ref().unwrap();
-    assert_eq!(legacy_window.support, full_window.support);
-    assert_eq!(legacy_window.atom_regions, expected_regions);
-    assert_eq!(legacy_window.atom_regions, full_window.atom_regions);
+    assert_window_support(legacy_window, labels);
+    assert_window_support(full_window, labels);
+    assert_eq!(legacy_window.atom_regions(), &expected_regions);
+    assert_eq!(legacy_window.atom_regions(), full_window.atom_regions());
     // FR-267 "Run identity wire": both library producers over the admitted
     // package bind it, and the claim they drove.
     let bound = full.binding.as_deref().expect("the sampled run binds");
@@ -5077,17 +5103,8 @@ fn package_window_adapter_controls(
         );
     }
     let window = full.finite_window.as_ref().unwrap();
-    assert_eq!(
-        window.support,
-        labels
-            .iter()
-            .map(|label| replay::FiniteWindowSupport {
-                position: 1,
-                atom: (*label).to_owned(),
-            })
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(window.atom_regions, expected_regions);
+    assert_window_support(window, labels);
+    assert_eq!(window.atom_regions(), &expected_regions);
     let checked = crate::support::front_end::checked(
         source_identity.clone(),
         "unit.native",
@@ -5118,10 +5135,7 @@ fn package_window_adapter_controls(
     )
     .expect("the carried ledger accepts the same facts");
     assert_eq!(repeated.ledger, full.ledger);
-    assert_eq!(
-        repeated.finite_window.as_ref().unwrap().support,
-        window.support
-    );
+    assert_window_support(repeated.finite_window.as_ref().unwrap(), labels);
     let bounded = run(&sources, None, 2, accounting).unwrap();
     assert!(matches!(
         bounded.disposition,
