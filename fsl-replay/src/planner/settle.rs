@@ -834,6 +834,22 @@ impl PlannerCause {
                 );
                 ("cause", Value::Object(cause))
             }
+            Self::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) => {
+                // Keep the retained source as the owner of the canonical
+                // basis; projecting it only borrows the original admitted
+                // proof and does not clone its payload.
+                let mut cause = Map::new();
+                cause.insert("type".to_owned(), json!("proof-not-certified"));
+                cause.insert(
+                    "basis".to_owned(),
+                    serde_json::to_value(proof.basis()).unwrap_or(Value::Null),
+                );
+                cause.insert(
+                    "certification".to_owned(),
+                    serde_json::to_value(proof.certification()).unwrap_or(Value::Null),
+                );
+                ("cause", Value::Object(cause))
+            }
             Self::Inconclusive(_) => return Err(KeyWireError),
             Self::Unsupported {
                 diagnostic: Some(diagnostic),
