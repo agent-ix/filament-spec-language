@@ -96,10 +96,9 @@ fn refusal_region_text(functions: &str) -> (CheckCause, String) {
     let region = regions
         .refusal_region(&refusal[0])
         .expect("the refusal maps to its source locus");
-    (
-        *refusal[0].cause.clone(),
-        text[region.start() as usize..region.end() as usize].to_owned(),
-    )
+    let locus = text[region.start() as usize..region.end() as usize].to_owned();
+    let refusal = refusal.into_iter().next().expect("exactly one refusal");
+    (*refusal.cause, locus)
 }
 
 fn fraction(numerator: i64, denominator: i64) -> Rational {
@@ -230,9 +229,9 @@ fn equivalent_period_units_convert_and_evaluate_exactly() {
     .expect_err("a Time quantity cannot convert to Length");
     assert!(matches!(
         cross_class.as_slice(),
-        [refusal] if refusal.cause.as_ref() == &fsl_semantics::check::CheckCause::IllTyped(
+        [refusal] if matches!(refusal.cause.as_ref(), fsl_semantics::check::CheckCause::IllTyped(
             filament_exact::IllTypedCause::TypeMismatch
-        )
+        ))
     ));
     let no_equivalence = package_with(&format!(
         "{}function c1 using v(d: Quantity<s>): Boolean pure {{ convert<Quantity<sec>>(d) = 3 sec }}",
@@ -241,9 +240,9 @@ fn equivalent_period_units_convert_and_evaluate_exactly() {
     .expect_err("the conversion is not admitted without a class equivalence");
     assert!(matches!(
         no_equivalence.as_slice(),
-        [refusal] if refusal.cause.as_ref() == &fsl_semantics::check::CheckCause::IllTyped(
+        [refusal] if matches!(refusal.cause.as_ref(), fsl_semantics::check::CheckCause::IllTyped(
             filament_exact::IllTypedCause::TypeMismatch
-        )
+        ))
     ));
 }
 
@@ -282,9 +281,9 @@ fn period_unit_mismatches_refuse_and_explicit_conversions_work() {
         assert!(
             matches!(
                 refused.as_slice(),
-                [refusal] if refusal.cause.as_ref() == &fsl_semantics::check::CheckCause::IllTyped(
+                [refusal] if matches!(refusal.cause.as_ref(), fsl_semantics::check::CheckCause::IllTyped(
                     filament_exact::IllTypedCause::TypeMismatch
-                )
+                ))
             ),
             "{function}: {refused:?}"
         );
@@ -690,9 +689,8 @@ fn only_directly_negated_nonzero_quantity_literals_prove_divisors() {
         };
         let (cause, locus) =
             refusal_region_text(&format!("{VELOCITY_UNITS}{declarations}{function}"));
-        assert_eq!(
-            cause,
-            CheckCause::Unproved(Obligation::Nonzero),
+        assert!(
+            matches!(cause, CheckCause::Unproved(Obligation::Nonzero)),
             "{function}: refusal is the specified undefined-expression obligation"
         );
         if function.contains("z4") {
@@ -806,7 +804,7 @@ fn arithmetic_and_comparison_across_a_class_require_conversion() {
             assert!(
                 matches!(
                     refusals.as_slice(),
-                    [refusal] if refusal.cause.as_ref() == &CheckCause::IllTyped(IllTypedCause::TypeMismatch)
+                    [refusal] if matches!(refusal.cause.as_ref(), CheckCause::IllTyped(IllTypedCause::TypeMismatch))
                 ),
                 "{expression} under {equivalence}: {refusals:?}"
             );
