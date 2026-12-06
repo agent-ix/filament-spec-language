@@ -369,7 +369,7 @@ pub fn encode_scalar_smt_query(
                     &mut locals,
                     0,
                 )?;
-                locals.push((slot, value));
+                locals.push((*slot, value));
             }
         }
     }
