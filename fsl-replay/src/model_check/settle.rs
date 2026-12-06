@@ -527,6 +527,12 @@ pub struct SmtProofSettlement {
 }
 
 impl SmtProofSettlement {
+    /// Consume the settlement into its terminal result and optional SMT cross-check run.
+    #[must_use]
+    pub(crate) fn into_parts(self) -> (TerminalValue, Option<crate::CrossCheckRun>) {
+        (self.value, self.cross_check)
+    }
+
     /// The cross-check run CG handed beside the outcome, for FR-290's table.
     #[must_use]
     pub fn cross_check(&self) -> Option<&crate::CrossCheckRun> {
