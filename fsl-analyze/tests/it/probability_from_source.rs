@@ -1004,9 +1004,8 @@ fn kernel_on_each_undefined_document(name: &str, guard: &str, target: &str) -> V
     .expect("the explicit analysis request admits its output")
     .remove(0);
     let terminal = record.terminal().expect("the claim settles");
-    assert_eq!(
-        terminal.value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(&(terminal.value()), TerminalValue::Refuted),
         "{name}: {terminal:?}"
     );
     let reproduced = record
@@ -1743,13 +1742,13 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
         })
         .expect("the multi-path search produces a candidate");
     assert!(search_completed.consumed > search_started.consumed);
-    assert_eq!(
-        many_record
+    assert!(matches!(
+        &(many_record
             .terminal()
             .expect("the refutation settles")
-            .value(),
-        &TerminalValue::Refuted
-    );
+            .value()),
+        TerminalValue::Refuted
+    ));
     let witness = many_record
         .probabilistic_counterexample
         .as_ref()
@@ -2468,12 +2467,12 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
         .expect("the explicit analysis request admits its output");
         assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
         let terminal = records[0].terminal().expect("native cancellation settles");
-        assert_eq!(
-            terminal.value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        assert!(matches!(
+            &(terminal.value()),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested
             })
-        );
+        ));
         let wire = fsl_replay::outcome::OutcomeItem::wire_from_terminal_using(
             terminal,
             &mut output_admission,
@@ -3107,7 +3106,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
     ));
     let missing = ModelSystem::new(other.subject().simulation).expect("the other model");
     let missing_spelling = fsl_replay::SampledSpelling::new(&missing);
-    let StatisticalOutcome::Completed(verdict) = outcome else {
+    let StatisticalOutcome::Completed(mut verdict) = outcome else {
         panic!("the original native run completed: {outcome:?}");
     };
     assert_eq!(verdict.witnesses.len(), 2);
@@ -3963,12 +3962,12 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
     )
     .expect("the explicit analysis request admits its output");
     let terminal = records[0].terminal().expect("cancellation settles");
-    assert_eq!(
-        terminal.value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+    assert!(matches!(
+        &(terminal.value()),
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })
-    );
+    ));
 }
 
 /// FR-875-AC-5: a statistical on-each item over a nonempty instance set
