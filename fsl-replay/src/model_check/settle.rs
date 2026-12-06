@@ -569,7 +569,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         let terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
         let terminal = match retained_warnings {
             Some(source) => terminal.with_retained_warnings(source),
-            None => warnings.attach_to_terminal(terminal),
+            None => terminal,
         };
         if let Some(snapshot) = &verdict_cancellation {
             terminal = terminal.with_verdict_cancellation(*snapshot);
