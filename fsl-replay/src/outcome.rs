@@ -1748,6 +1748,16 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 }
 
 impl OutcomeItem {
+    /// The FR-331 cause member of a terminal record, without copying its
+    /// native cause or consuming the record's diagnostic fields.
+    pub(crate) fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
+        let item = Self::terminal_item(record);
+        let ItemCauseMember::Present { cause: Some(cause) } = item.cause else {
+            return None;
+        };
+        serde_json::to_value(cause).ok()
+    }
+
     /// Whether the item's cause is a `certificate-rejected` whose rule FSpec
     /// FR-331 does not list at its locus.
     fn has_unlisted_rejection_pair(&self) -> bool {

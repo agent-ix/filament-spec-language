@@ -436,8 +436,9 @@ pub struct CanonicalAssignment {
 /// carries the FR-331 counterexample for a `state_clause` target.
 /// `ClaimFree` explicitly marks a plain call whose completed value supplies
 /// the verdict used for settlement; an empty `Input` remains a counterexample.
-// Protocol analysis evidence retains native witness identity and is neither
-// cloned nor compared without its originating output owner.
+// Protocol analysis evidence retains native witness identity. The source
+// keeps a shared handle so requests can retain it without cloning the evidence.
+#[derive(Clone)]
 pub enum ReplaySource {
     /// Replay derives its input from a backend transcript.
     Witness(Witness),
@@ -463,7 +464,7 @@ pub enum ReplaySource {
     ModelTrace,
     /// A protocol analysis counterexample, re-walked against the checked
     /// graph (ADR-036 PA-20). It has no generic replay target.
-    ProtocolAnalysis(Box<crate::protocol_analysis::ProtocolAnalysisEvidence>),
+    ProtocolAnalysis(std::sync::Arc<crate::protocol_analysis::ProtocolAnalysisEvidence>),
 }
 
 impl ReplaySource {

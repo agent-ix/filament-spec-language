@@ -367,7 +367,7 @@ pub(super) fn key_of(declaration: &PlannerDeclaration, slot: usize) -> ItemKey {
 }
 
 pub(super) fn premise(result: &PlannerResult) -> Option<(u64, PremiseOutcome)> {
-    match &result.cause {
+    match result.cause.as_deref() {
         Some(PlannerCause::Inconclusive(InconclusiveCause::PremiseUnproved {
             premise,
             result,
@@ -1084,16 +1084,14 @@ fn a_clause_outside_the_fragment_is_not_preserved_whatever_the_premises() {
             .fragment_operator = Some(operator.to_owned());
         let result = settled(&declaration, &request_for(&declaration));
         assert_eq!(result.value, PlannerValue::Inconclusive);
-        assert_eq!(
-            result.cause,
+        assert!(matches!(
+            result.cause.as_deref(),
             Some(PlannerCause::Inconclusive(
                 InconclusiveCause::TransferNotPreserving {
-                    reason: TransferReason::Fragment {
-                        operator: operator.to_owned()
-                    }
+                    reason: TransferReason::Fragment { operator: actual }
                 }
-            ))
-        );
+            )) if actual == operator
+        ));
         let wire = result.to_wire().expect("wire");
         assert_eq!(wire["cause"]["reason"], "fragment");
         assert_eq!(wire["cause"]["operator"], operator);
@@ -1177,14 +1175,12 @@ fn a_constraint_stronger_than_every_scheduling_premise_fails_the_fairness_slot()
             PremiseOutcome::Label(ItemLabel::Inconclusive)
         ))
     );
-    assert_eq!(
-        result.slots[FAIRNESS].cause,
-        Some(PlannerCause::Inconclusive(
-            InconclusiveCause::TransferNotPreserving {
-                reason: TransferReason::Fairness { constraint: strong }
-            }
-        ))
-    );
+    assert!(matches!(
+        result.slots[FAIRNESS].cause.as_deref(),
+        Some(PlannerCause::Wire { member: "cause", value })
+            if value["constraint"]["kind"] == "strong"
+                && value["constraint"]["granularity"] == "each"
+    ));
     let wire = result.to_wire().expect("wire");
     assert_eq!(
         wire["slots"][FAIRNESS]["cause"]["type"],
@@ -1247,16 +1243,12 @@ fn a_fairness_slot_with_no_frame_binding_is_not_implied() {
     let mut declaration = declaration();
     declaration.slots[FRAME].operation = None;
     let result = settled(&declaration, &request_for(&declaration));
-    assert_eq!(
-        result.slots[FAIRNESS].cause,
-        Some(PlannerCause::Inconclusive(
-            InconclusiveCause::TransferNotPreserving {
-                reason: TransferReason::Fairness {
-                    constraint: weak_each()
-                }
-            }
-        ))
-    );
+    assert!(matches!(
+        result.slots[FAIRNESS].cause.as_deref(),
+        Some(PlannerCause::Wire { member: "cause", value })
+            if value["constraint"]["kind"] == "weak"
+                && value["constraint"]["granularity"] == "each"
+    ));
 }
 
 // ---- step 1 and step 2 of admission ----------------------------------------

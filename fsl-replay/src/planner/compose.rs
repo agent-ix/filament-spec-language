@@ -316,7 +316,7 @@ pub(super) fn settle_composition(
         return Ok(PlannerResult {
             item,
             value: PlannerValue::Incomplete,
-            cause: Some(PlannerCause::WorkLimit { value: max_work }),
+            cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
             certification: None,
             slots,
             conclusion: None,
@@ -374,7 +374,7 @@ fn settle_fixed_point(
         return Ok(PlannerResult {
             item,
             value: PlannerValue::Incomplete,
-            cause: Some(PlannerCause::WorkLimit { value: max_work }),
+            cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
             certification: None,
             slots: Vec::new(),
             conclusion: None,
@@ -399,7 +399,7 @@ fn settle_fixed_point(
                 return Ok(PlannerResult {
                     item,
                     value: PlannerValue::Incomplete,
-                    cause: Some(PlannerCause::WorkLimit { value: max_work }),
+                    cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
                     certification: None,
                     slots,
                     conclusion: None,
@@ -435,12 +435,12 @@ fn settle_fixed_point(
     }
 
     let mut iteration_records = Vec::new();
-    let mut terminal_outcome: Option<(PlannerValue, Option<PlannerCause>)> = None;
+    let mut terminal_outcome: Option<(PlannerValue, Option<std::sync::Arc<PlannerCause>>)> = None;
     for group in groups {
         if meter.exhausted_n(1)? {
             terminal_outcome = Some((
                 PlannerValue::Incomplete,
-                Some(PlannerCause::WorkLimit { value: max_work }),
+                Some(PlannerCause::WorkLimit { value: max_work }.into()),
             ));
             break;
         }
@@ -458,7 +458,7 @@ fn settle_fixed_point(
             if meter.exhausted_n(1)? {
                 terminal_outcome = Some((
                     PlannerValue::Incomplete,
-                    Some(PlannerCause::WorkLimit { value: max_work }),
+                    Some(PlannerCause::WorkLimit { value: max_work }.into()),
                 ));
                 group_terminal = true;
                 break;
@@ -473,7 +473,7 @@ fn settle_fixed_point(
                 if meter.exhausted_n(1)? {
                     terminal_outcome = Some((
                         PlannerValue::Incomplete,
-                        Some(PlannerCause::WorkLimit { value: max_work }),
+                        Some(PlannerCause::WorkLimit { value: max_work }.into()),
                     ));
                     group_terminal = true;
                     break;
@@ -573,15 +573,18 @@ fn settle_fixed_point(
                 };
                 terminal_outcome = Some((
                     PlannerValue::Inconclusive,
-                    Some(PlannerCause::Inconclusive(
-                        crate::proof_result::InconclusiveCause::PremiseUnproved {
-                            premise: u64::try_from(
-                                round.results.first().ok_or(SettleRefusal::Mismatch)?.slot,
-                            )
-                            .unwrap_or(u64::MAX),
-                            result,
-                        },
-                    )),
+                    Some(
+                        PlannerCause::Inconclusive(
+                            crate::proof_result::InconclusiveCause::PremiseUnproved {
+                                premise: u64::try_from(
+                                    round.results.first().ok_or(SettleRefusal::Mismatch)?.slot,
+                                )
+                                .unwrap_or(u64::MAX),
+                                result,
+                            },
+                        )
+                        .into(),
+                    ),
                 ));
                 group_terminal = true;
                 break;
@@ -629,10 +632,13 @@ fn settle_fixed_point(
                     });
                     terminal_outcome = Some((
                         PlannerValue::Unsupported,
-                        Some(PlannerCause::Unsupported {
-                            cause: crate::proof_result::UnavailabilityCause::Disposition,
-                            diagnostic: Some(diagnostic),
-                        }),
+                        Some(
+                            PlannerCause::Unsupported {
+                                cause: crate::proof_result::UnavailabilityCause::Disposition,
+                                diagnostic: Some(diagnostic),
+                            }
+                            .into(),
+                        ),
                     ));
                     group_terminal = true;
                 }

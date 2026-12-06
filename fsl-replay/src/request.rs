@@ -469,7 +469,7 @@ pub struct DependencyEntryWire {
 
 /// FR-071/ADR-013 O-26: the typed replay request. Every
 /// recompilation input is reachable only through [`ByteProvision::get`].
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ReplayRequest {
     encoded_input_bytes: usize,
     package: ReplayPackage,

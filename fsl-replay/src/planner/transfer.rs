@@ -218,7 +218,8 @@ pub fn settle_transfer(
         (PlannerValue::Proved, None, Some(certification))
     };
 
-    let (value, cause, certification) = under_policy(policy, value, cause, certification);
+    let (value, cause, certification) =
+        under_policy(policy, value, cause.map(std::sync::Arc::new), certification);
     let mut result = json!({
         "format": WireFormat::PlannerResult.as_str(),
         "item": {"role": "transfer", "node": node_key_to_json(&request.refinement)?},

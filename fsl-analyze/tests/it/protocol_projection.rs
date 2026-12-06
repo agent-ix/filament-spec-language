@@ -856,7 +856,7 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
         replay_projection_counterexample(&structure, &found, 64),
         Ok(())
     );
-    let source = ReplaySource::ProtocolAnalysis(Box::new(ProtocolAnalysisEvidence {
+    let source = ReplaySource::ProtocolAnalysis(std::sync::Arc::new(ProtocolAnalysisEvidence {
         counterexample: found.clone(),
     }));
     let replayed =
@@ -885,7 +885,7 @@ fn the_replay_arm_reproduces_a_counterexample_and_refuses_an_edited_one() {
         replay_projection_counterexample(&structure, &early, 64),
         Err(WalkDisagreement::ActionMismatch)
     );
-    let source = ReplaySource::ProtocolAnalysis(Box::new(ProtocolAnalysisEvidence {
+    let source = ReplaySource::ProtocolAnalysis(std::sync::Arc::new(ProtocolAnalysisEvidence {
         counterexample: early,
     }));
     let replayed =
