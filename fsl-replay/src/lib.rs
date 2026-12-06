@@ -482,6 +482,10 @@ pub use model_check::replay::{
     ModelTraceSubject, ModelTraceValue, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
     StrongFairnessHint, TimedReplay,
 };
+#[cfg(feature = "test-support")]
+pub use model_check::settle::{
+    settle_model_check_with_source, ModelCheckOutcomeView, SettledModelCheck,
+};
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
     settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
