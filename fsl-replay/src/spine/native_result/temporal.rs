@@ -298,6 +298,9 @@ pub(crate) fn replay_outcome_wire(
         TemporalOutcome::FamilyIncomplete(cause) => {
             retained_family_wire(cause, owner.as_deref_mut())?
         }
+        TemporalOutcome::FamilyIncompleteShared(cause) => {
+            retained_family_wire(cause, owner.as_deref_mut())?
+        }
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -2611,5 +2614,64 @@ mod shared_family_projection_tests {
                 IncompleteProjectionState::Unavailable
             ))
         ));
+    }
+
+    #[test]
+    #[trace(
+        "FR-941-AC-8",
+        "FR-090-AC-27",
+        "FSpec-FR-331-AC-87",
+        "FSpec-FR-145-AC-15"
+    )]
+    fn owned_temporal_disposition_moves_the_shared_source_and_preserves_denial() {
+        let owned = source(&Arc::new(AtomicUsize::new(0)), true);
+        let owned = crate::spine::temporal_disposition_json(
+            Ok(TemporalOutcome::FamilyIncomplete(owned)),
+            None,
+            &mut owner(1_000_000),
+        )
+        .expect("the existing owned entry emits the original family row");
+        let visits = Arc::new(AtomicUsize::new(0));
+        let original = Arc::new(source(&visits, true));
+        let pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
+        let actual = crate::spine::temporal_disposition_json(
+            Ok(TemporalOutcome::FamilyIncompleteShared(Arc::clone(
+                &original,
+            ))),
+            None,
+            &mut owner(1_000_000),
+        )
+        .expect("the same owned entry accepts a retained original cause");
+        assert_eq!(actual, owned);
+        assert_eq!(visits.load(Ordering::SeqCst), 1);
+        assert_eq!(Arc::strong_count(&original), 1);
+        assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        assert!(std::ptr::eq(pointer, original.source.as_deref().unwrap()));
+        let replay = replay_outcome_wire(
+            &TemporalOutcome::FamilyIncompleteShared(Arc::clone(&original)),
+            Some(&mut owner(1_000_000)),
+        )
+        .unwrap();
+        assert_eq!(replay, actual["temporal"]);
+        let mut denied = owner(2);
+        assert!(matches!(
+            crate::spine::temporal_disposition_json(
+                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::clone(
+                    &original
+                ))),
+                None,
+                &mut denied,
+            ),
+            Err(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::Work {
+                    limit: 2,
+                    consumed: 2,
+                    ..
+                })
+            ))
+        ));
+        assert_eq!(denied.work_units(), 2);
+        assert!(matches!(original.fields, IncompleteFields::Unprojected));
+        assert_eq!(Arc::strong_count(&original), 1);
     }
 }
