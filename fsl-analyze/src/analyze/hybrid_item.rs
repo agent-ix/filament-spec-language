@@ -77,13 +77,13 @@ pub(super) fn hybrid_item<'a>(
     let checked = graph.hybrid_claims().get(position)?;
     let model = graph.hybrid_models().get(checked.model.get())?;
     Some(
-        AnalyzeItem::new_with_engine(
+        AnalyzeItem::new_with_engine_and_output_admission(
             request_index,
             Capability::TemporalSatisfaction,
             Some(DeclarationFamily::TemporalTrace),
             Mode::Bounded,
             fsl_hybrid_reference::BACKEND,
-            move |cancel, engine| {
+            move |cancel, engine, output_owner| {
                 let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
                     request_index,
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -197,6 +197,7 @@ pub(super) fn hybrid_item<'a>(
                             graph,
                             checked,
                             certificate.as_ref(),
+                            output_owner,
                             &mut meter,
                         ),
                         HybridVerdict::Refuted(claimed) => {
@@ -310,6 +311,37 @@ fn fault_of(refusal: &HybridReplayRefusal, work_units: u64) -> EngineReport {
                 value: work_units,
                 required: None,
             }))
+        }
+        HybridReplayRefusal::CertificateRetention { rejection, failure } => {
+            let (code, cause) = fsl_replay::output_admission_catalog(&failure);
+            let mut detail = Map::new();
+            detail.insert("pointer".to_owned(), rejection.at.as_str().into());
+            match failure {
+                fsl_foundation::budget::OutputAdmissionFailure::Work {
+                    limit,
+                    consumed,
+                    requested,
+                } => {
+                    detail.insert("limit_kind".to_owned(), "work".into());
+                    detail.insert("limit".to_owned(), (*limit).into());
+                    detail.insert("consumed".to_owned(), (*consumed).into());
+                    detail.insert("requested".to_owned(), (*requested).into());
+                }
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                    limit,
+                    consumed,
+                    requested,
+                } => {
+                    detail.insert("limit_kind".to_owned(), "output_bytes".into());
+                    detail.insert("limit".to_owned(), (*limit).into());
+                    detail.insert("consumed".to_owned(), (*consumed).into());
+                    detail.insert("requested".to_owned(), (*requested).into());
+                }
+            }
+            EngineReport::Refused(Refusal::IncompleteWithDiagnostic {
+                catalog: CatalogCode::new(code.as_str(), cause),
+                detail: Box::new(detail),
+            })
         }
     }
 }
@@ -490,5 +522,34 @@ mod tests {
             ),
             "work_units is the limit"
         );
+    }
+
+    /// FR-146-AC-8: certificate retention admission keeps the original output limit and counters.
+    #[trace("FR-146-AC-8", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn certificate_retention_refusal_keeps_its_output_admission_diagnostic() {
+        let report = fault_of(
+            &HybridReplayRefusal::CertificateRetention {
+                rejection: fsl_replay::hybrid_replay::Rejection {
+                    rule: fsl_replay::hybrid_replay::HybridCertificateRule::BoxShape,
+                    at: "/certificate/steps/0".to_owned(),
+                },
+                failure: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                    limit: 50,
+                    consumed: 48,
+                    requested: 8,
+                },
+            },
+            9,
+        );
+        let EngineReport::Refused(Refusal::IncompleteWithDiagnostic { catalog, detail }) = report
+        else {
+            panic!("expected a typed output-admission incomplete result");
+        };
+        assert_eq!(catalog, CatalogCode::new("stage_limit_exceeded", "output-bytes-exceeded"));
+        assert_eq!(detail["limit_kind"], "output_bytes");
+        assert_eq!(detail["limit"], 50);
+        assert_eq!(detail["consumed"], 48);
+        assert_eq!(detail["requested"], 8);
     }
 }
