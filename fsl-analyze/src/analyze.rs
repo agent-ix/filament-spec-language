@@ -7146,6 +7146,8 @@ mod tests {
         );
         assert!(contexts[0].applicable && !contexts[1].applicable);
         assert!(contexts.iter().all(|context| !context.disposition_settled));
+    }
+
     #[test]
     #[trace("FR-621-AC-42", "FR-990-AC-16", "FR-990-AC-17")]
     fn shared_recording_output_moves_through_report_record_and_document_without_row_clone() {
