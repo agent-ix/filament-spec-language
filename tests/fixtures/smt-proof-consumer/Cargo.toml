@@ -6,4 +6,5 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [dependencies]
+fsl-foundation = { path = "../../../fsl-foundation" }
 fsl-replay = { path = "../../../fsl-replay" }
