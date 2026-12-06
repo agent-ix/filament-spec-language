@@ -1682,10 +1682,10 @@ mod tests {
         ));
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
-        assert_eq!(
+        assert!(matches!(
             ProbabilityProductKey::for_model_state_with_limits(None, model, exact, &cancel),
             Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-        );
+        ));
     }
 
     /// FR-920: a key whose claim-clock slot is `["window",H,w]` admits the
@@ -1731,33 +1731,40 @@ mod tests {
         let fraction = json!(["weighted-fraction", reward, null, ["3", "1"], ["4", "1"]]);
         let measure = |phase: &str| json!(["measure", null, phase]);
         let collecting = json!(["fraction", null, "collecting"]);
-        assert_eq!(key(true, measure("active"), steps.clone()), Ok(()));
+        assert_eq!((key(true, measure("active"), steps.clone())).unwrap(), ());
         assert_eq!(
-            key(
+            (key(
                 true,
                 measure("unactivated"),
                 json!(["steps", false, ["above-bound"]])
-            ),
-            Ok(())
+            ))
+            .unwrap(),
+            ()
         );
-        assert_eq!(key(true, measure("censored"), accumulate.clone()), Ok(()));
-        assert_eq!(key(true, collecting.clone(), fraction.clone()), Ok(()));
         assert_eq!(
+            (key(true, measure("censored"), accumulate.clone())).unwrap(),
+            ()
+        );
+        assert_eq!(
+            (key(true, collecting.clone(), fraction.clone())).unwrap(),
+            ()
+        );
+        assert!(matches!(
             key(false, measure("active"), steps),
             Err(ProbabilityDocumentError::Unsupported)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             key(false, collecting, fraction.clone()),
             Err(ProbabilityDocumentError::Malformed)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             key(true, measure("active"), json!(["steps", true])),
             Err(ProbabilityDocumentError::Malformed)
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             key(true, measure("pending"), fraction),
             Err(ProbabilityDocumentError::Malformed)
-        );
+        ));
     }
 
     #[trace("FR-920-AC-15", "FSpec-FR-725-AC-25")]
@@ -1792,7 +1799,7 @@ mod tests {
             admit_parts(&parts.collect::<Vec<_>>(), false)
         };
         let honest = json!(["weighted-fraction", "delay", unit, ["3", "1"], ["5", "1"]]);
-        assert_eq!(admit(honest.clone()), Ok(()));
+        assert_eq!((admit(honest.clone())).unwrap(), ());
         for (member, value) in [
             (1, json!("elapsed")),
             (1, json!(7)),
@@ -1803,14 +1810,23 @@ mod tests {
         ] {
             let mut changed = honest.clone();
             changed[member] = value;
-            assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
+            assert!(matches!(
+                admit(changed),
+                Err(ProbabilityDocumentError::Malformed)
+            ));
         }
         let mut changed = honest.clone();
         changed.as_array_mut().unwrap().pop();
-        assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
+        assert!(matches!(
+            admit(changed),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
         let mut changed = honest;
         changed.as_array_mut().unwrap().push(Value::Null);
-        assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
+        assert!(matches!(
+            admit(changed),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
     }
     fn pending_funded<T>(
         bound: u64,
