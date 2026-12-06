@@ -23,6 +23,7 @@ fn grant() -> DiagnosticGrant {
             value_occurrences: u64::MAX,
             work_units: u64::MAX,
             result_units: u64::MAX,
+            projection_bytes: u64::MAX,
         },
         max_candidates: u64::MAX,
     }
@@ -124,13 +125,15 @@ fn accounting_projection_preserves_original_denial_and_actual_configured_cap() {
     );
     let read: RecordedDiagnosticCause = serde_json::from_value(written.clone()).unwrap();
     assert_eq!(serde_json::to_value(read).unwrap(), written);
-    assert_eq!(
-        cause.native_stop(),
-        Some(&DiagnosticStop::KernelAccounting {
-            record: original,
-            configured_limit: u64::MAX
-        })
-    );
+    let Some(DiagnosticStop::KernelAccounting {
+        record,
+        configured_limit,
+    }) = cause.native_stop()
+    else {
+        panic!("the original accounting stop remains native");
+    };
+    assert_eq!(record, &original);
+    assert_eq!(*configured_limit, u64::MAX);
 }
 
 #[trace("FSpec-FR-331-AC-80", "FR-226-AC-16")]
@@ -167,12 +170,58 @@ fn native_admission_path_and_fault_payloads_survive_the_same_cause_reader() {
     ];
     for native in native {
         let cause: RecordedDiagnosticCause =
-            DiagnosticCause::from_native(native.clone(), None, &grant()).unwrap();
+            DiagnosticCause::from_native(native, None, &grant()).unwrap();
         let written = serde_json::to_value(&cause).unwrap();
         let read: RecordedDiagnosticCause =
             serde_json::from_value(written.clone()).expect("same cause reader");
         assert_eq!(serde_json::to_value(read).unwrap(), written);
-        assert_eq!(cause.native_stop(), Some(&native));
+        let native = cause
+            .native_stop()
+            .expect("the producer retains its original native stop");
+        match native {
+            DiagnosticStop::AdmissionIncomplete(record) => {
+                assert_eq!(
+                    record.catalog,
+                    CatalogCode::new("incomplete_population", "incomplete-scope")
+                );
+                assert_eq!(
+                    record.fields,
+                    BTreeMap::from([("population", "orders".into())])
+                );
+                assert_eq!(
+                    record.path,
+                    [
+                        PathStep::Field("0".into()),
+                        PathStep::OptionValue,
+                        PathStep::Index(0)
+                    ]
+                );
+                assert!(matches!(
+                    record.kernel,
+                    Some(filament_exact::ConstructionCause::WrongArity {
+                        declared: 3,
+                        supplied: 2
+                    })
+                ));
+            }
+            DiagnosticStop::Fault(fault) => {
+                assert_eq!(fault.stage(), "evaluate");
+                assert_eq!(fault.invariant(), "checked-value");
+                assert_eq!(
+                    fault.named(),
+                    &[("value".to_owned(), "original".to_owned())]
+                );
+                assert!(matches!(
+                    fault.kernel(),
+                    Some(
+                        filament_exact::CheckedInvariantCause::ScheduledComparisonRefused {
+                            cause: filament_exact::IllTypedCause::DistinctUnits
+                        }
+                    )
+                ));
+            }
+            other => panic!("unexpected native stop: {other:?}"),
+        }
         if written["outcome"] == "incomplete" {
             assert_eq!(
                 written["diagnostic"]["detail"]["path"],
@@ -216,7 +265,7 @@ fn live_occurrence_stop_uses_the_native_session_policy_without_a_new_grant_count
 
 #[trace("FR-226-AC-13", "FSpec-FR-331-AC-81")]
 #[test]
-fn zero_retention_fixed_stop_moves_inline_and_clones_without_a_shared_envelope() {
+fn zero_retention_fixed_stop_moves_inline_and_borrows_without_a_shared_envelope() {
     let cause: RecordedDiagnosticCause = DiagnosticCause::from_native(
         DiagnosticStop::Budget(fsl_foundation::budget::BudgetStop::Cancelled(
             filament_exact::CancelCause::Requested,
@@ -235,7 +284,7 @@ fn zero_retention_fixed_stop_moves_inline_and_clones_without_a_shared_envelope()
     })
     .unwrap();
     assert_eq!(
-        serde_json::to_value(stream.clone()).unwrap(),
+        serde_json::to_value(&stream).unwrap(),
         empty_stream(Some(json!({"type":"cancelled","source":"requested"})))
     );
 }
@@ -273,12 +322,14 @@ fn undefined_projection_round_trips_a_supplied_point_and_original_family_fields(
     use filament_semantic_value::provenance::OccurrenceKey;
     use std::collections::BTreeMap;
     let grant = grant();
-    let native = DiagnosticStop::FamilyUndefined(UndefinedRecord {
-        reason: UndefinedReason::AbsentKey,
-        fields: BTreeMap::from([("binding", "orders".into()), ("key", "missing".into())]),
-    });
+    let native = || {
+        DiagnosticStop::FamilyUndefined(UndefinedRecord {
+            reason: UndefinedReason::AbsentKey,
+            fields: BTreeMap::from([("binding", "orders".into()), ("key", "missing".into())]),
+        })
+    };
     assert!(matches!(
-        DiagnosticCause::<fsl_replay::DiagnosticWhere>::from_native(native.clone(), None, &grant),
+        DiagnosticCause::<fsl_replay::DiagnosticWhere>::from_native(native(), None, &grant),
         Err(fsl_foundation::budget::DiagnosticWireError::UndefinedLocusUnavailable)
     ));
     let owner = grant.budget(&filament_exact::Cancel::new());
@@ -293,7 +344,7 @@ fn undefined_projection_round_trips_a_supplied_point_and_original_family_fields(
     );
     let point = fsl_replay::DiagnosticWhere::from_occurrence(&occurrence, &owner).unwrap();
     let cause: RecordedDiagnosticCause =
-        DiagnosticCause::from_native(native.clone(), Some(point), &grant).unwrap();
+        DiagnosticCause::from_native(native(), Some(point), &grant).unwrap();
     let written = serde_json::to_value(&cause).unwrap();
     assert_eq!(
         written["where"],
@@ -303,7 +354,14 @@ fn undefined_projection_round_trips_a_supplied_point_and_original_family_fields(
         written["detail"],
         json!({"binding":"orders","key":"missing"})
     );
-    assert_eq!(cause.native_stop(), Some(&native));
+    let Some(DiagnosticStop::FamilyUndefined(original)) = cause.native_stop() else {
+        panic!("the original family undefined stop remains native");
+    };
+    assert_eq!(original.reason, UndefinedReason::AbsentKey);
+    assert_eq!(
+        original.fields,
+        BTreeMap::from([("binding", "orders".into()), ("key", "missing".into())])
+    );
     let mut wrong_field = written;
     wrong_field["detail"]["not_a_catalog_field"] = json!("lost");
     assert!(serde_json::from_value::<RecordedDiagnosticCause>(wrong_field).is_err());
