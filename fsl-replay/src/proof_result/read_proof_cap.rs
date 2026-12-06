@@ -63,6 +63,16 @@ impl TerminalValue {
         }
     }
 
+    /// The original admitted proof source used by the canonical basis writer.
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    pub(crate) fn proof_source(&self) -> Option<&Arc<TerminalValue>> {
+        match self {
+            Self::Shared(source) if self.proof_view().is_some() => Some(source),
+            Self::ProofView(view) => Some(view.source()),
+            _ => None,
+        }
+    }
+
     /// Cap a certified proof read from bytes without copying its native basis.
     /// An existing admitted source handle moves unchanged. An owned proof's
     /// original source is retained only after this actual owner admits it.
