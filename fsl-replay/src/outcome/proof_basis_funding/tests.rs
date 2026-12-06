@@ -25,7 +25,7 @@ fn number() -> ExactRational {
             "12345678901234567890123456789012345678901"
                 .parse::<Integer>()
                 .unwrap(),
-            Integer::from(7),
+            Integer::from(7_i64),
         )
         .unwrap(),
     )
@@ -189,7 +189,7 @@ fn basis_projection_canonical_frame_preserves_every_variant_and_bounded_dimensio
             ProofBasis::BoundedSolver {
                 method: crate::SolverMethod::DeltaComplete,
                 horizon: crate::SolverHorizon::new(
-                    Rational::new(Integer::from(13), Integer::from(17)).unwrap(),
+                    Rational::new(Integer::from(13_i64), Integer::from(17_i64)).unwrap(),
                 )
                 .unwrap(),
                 jumps: 19,
