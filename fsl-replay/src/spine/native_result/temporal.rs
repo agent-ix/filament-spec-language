@@ -2673,5 +2673,30 @@ mod shared_family_projection_tests {
         assert_eq!(denied.work_units(), 2);
         assert!(matches!(original.fields, IncompleteFields::Unprojected));
         assert_eq!(Arc::strong_count(&original), 1);
+        let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);
+        pending.source = None;
+        assert!(matches!(
+            crate::spine::temporal_disposition_json(
+                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(pending))),
+                None,
+                &mut owner(1_000_000),
+            ),
+            Err(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjection(IncompleteProjectionState::Pending)
+            ))
+        ));
+        let unavailable = source(&Arc::new(AtomicUsize::new(0)), false);
+        assert!(matches!(
+            crate::spine::temporal_disposition_json(
+                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(
+                    unavailable
+                ))),
+                None,
+                &mut owner(1_000_000),
+            ),
+            Err(NativeRunResultError::Witness(
+                CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)
+            ))
+        ));
     }
 }
