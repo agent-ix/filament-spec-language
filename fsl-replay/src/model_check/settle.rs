@@ -2490,9 +2490,13 @@ mod diagnostic_handoff_tests {
         );
         assert_eq!(
             terminal.warnings().count(),
-            0,
+            1,
             "stream pairs are not duplicated into legacy warnings"
         );
+        assert!(matches!(
+            terminal.warnings().next(),
+            Some(crate::RecordedWarningView::LoadBufferingShape { .. })
+        ));
         let stream = terminal
             .load_buffering_diagnostics()
             .expect("original stream");
@@ -2723,7 +2727,7 @@ mod shared_stop_outcome_tests {
 #[cfg(test)]
 mod retained_terminal_tests {
     use super::*;
-    use filament_exact::CancelCause;
+    use filament_exact::{CancelCause, ExactRational, Integer, Rational};
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
@@ -2744,12 +2748,21 @@ mod retained_terminal_tests {
         record
     }
 
+    fn dynamically_retained_cause() -> IncompleteCause {
+        IncompleteCause::PrecisionBudget {
+            lower: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
+                0_i64,
+            )))),
+            upper: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
+                1_i64,
+            )))),
+        }
+    }
+
     #[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     #[test]
     fn model_terminal_retention_splits_value_and_returns_original_on_denial() {
-        let cause = IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        };
+        let cause = dynamically_retained_cause();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: u64::MAX,
@@ -2776,25 +2789,32 @@ mod retained_terminal_tests {
             work_units: 0,
             output_bytes: 0,
         });
-        let error = record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        }))
-        .into_terminal_retaining(
-            RequestIndex::new(3),
-            BackendId::new("en-1"),
-            &mut denied_owner,
-            |_| None::<()>,
-        )
-        .expect_err("the owner refuses an unfunded source");
+        let denied_cause = dynamically_retained_cause();
+        let denied_lower = match &denied_cause {
+            IncompleteCause::PrecisionBudget { lower, .. } => lower.as_ref() as *const _,
+            _ => unreachable!("the dynamic retention fixture has a precision source"),
+        };
+        let error = record_with(TerminalValue::Incomplete(denied_cause))
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut denied_owner,
+                |_| None::<()>,
+            )
+            .expect_err("the owner refuses an unfunded source");
         let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
             panic!("the owner denial retains the source record")
         };
         assert!(matches!(
-            original.value,
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            &original.value,
+            TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { .. })
         ));
+        let TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, .. }) =
+            &original.value
+        else {
+            unreachable!("the denied source remains the original precision cause")
+        };
+        assert!(std::ptr::eq(denied_lower, lower.as_ref()));
         assert!(matches!(
             failure,
             OutputAdmissionFailure::OutputBytes { limit: 0, .. }
