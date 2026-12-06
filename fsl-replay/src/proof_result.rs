@@ -2343,7 +2343,7 @@ impl TerminalRecord {
     pub fn proved_by_smt_proof(
         request_index: RequestIndex,
         backend: BackendId,
-        settlement: &crate::SmtProofSettlement,
+        settlement: crate::SmtProofSettlement,
     ) -> Option<Self> {
         if settlement.checker() != Some(crate::CertificateChecker::SmtProof)
             || !matches!(
@@ -2358,8 +2358,9 @@ impl TerminalRecord {
         }
         // A cross-check the table refuses yields no record: the caller faults
         // rather than settling a proof whose cross-check was lost.
-        Self::with_backend(request_index, backend, settlement.value().clone())
-            .settled_beside_handed_cross_check(settlement)
+        let (value, _, _, cross_check) = settlement.into_parts();
+        Self::with_backend(request_index, backend, value)
+            .settled_beside_handed_cross_check(cross_check)
             .ok()
     }
 
