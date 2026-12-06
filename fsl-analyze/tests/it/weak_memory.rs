@@ -325,7 +325,7 @@ fn unset_bounds_default_to_four_and_stay_out_of_the_obligation() {
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
-    let stated = |model| {
+    let mut stated = |model| {
         let selection = [select("SB::Both", model)];
         let outcome = case.claim(&selection, None);
         case.settle(&selection, outcome, false, None, &mut output_owner)
@@ -1959,7 +1959,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
     assert!(sc.replay(&[], under_sc.as_ref().clone()).is_ok());
     let record = case.settle(
         &tso,
-        &ModelCheckOutcome::Violated {
+        ModelCheckOutcome::Violated {
             counterexample: counterexample.clone(),
             stats: Default::default(),
         },
