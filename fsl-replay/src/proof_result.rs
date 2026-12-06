@@ -1935,6 +1935,7 @@ impl ReportedInconclusiveCause<'_> {
 
 impl TerminalValue {
     /// Borrow the original verdict through any storage-only shared handles.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn native_value(&self) -> &Self {
         let mut value = self;
         while let Self::Shared(original) = value {
@@ -1971,6 +1972,7 @@ impl TerminalValue {
     /// arm; a further `TerminalValue` variant fails this match to compile
     /// rather than silently falling into an existing row (FR-069's
     /// Behavior: "one exhaustive function with no `_` fallback arm").
+    #[implements("FR-069-AC-1")]
     pub fn category(&self) -> Category {
         match self {
             Self::Shared(original) => original.category(),
@@ -2054,6 +2056,7 @@ impl TerminalValue {
 
     /// Borrow the incomplete cause regardless of whether this terminal row
     /// owns it or shares a request-funded cause with sibling rows.
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn incomplete_cause(&self) -> Option<&IncompleteCause> {
         match self.native_value() {
             Self::Incomplete(cause) => Some(cause),
@@ -2108,6 +2111,7 @@ impl TerminalValue {
     }
 
     /// Bytes this value adds to an encoded record beyond its fixed size.
+    #[implements("FR-069-AC-4")]
     fn measured_bytes(&self) -> usize {
         match self {
             Self::Shared(original) => original.measured_bytes(),
@@ -3415,6 +3419,7 @@ impl TerminalRecord {
     }
 
     /// The FR-331 result value this record carries.
+    #[implements("FR-069-AC-1", "FSpec-FR-331-AC-87")]
     pub fn value(&self) -> &TerminalValue {
         self.value.native_value()
     }

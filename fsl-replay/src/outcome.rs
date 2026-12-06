@@ -234,6 +234,7 @@ pub enum ItemLabel {
 impl ItemLabel {
     /// The result label `value` settles. A vacuous proof is `inconclusive`,
     /// never `proved`.
+    #[implements("FR-069-AC-1")]
     pub fn of(value: &TerminalValue) -> Self {
         match value {
             TerminalValue::Shared(original) => Self::of(original.native_value()),

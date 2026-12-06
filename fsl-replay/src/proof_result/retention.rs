@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use ix_trace_rs::implements;
 
 use super::{IncompleteCause, InconclusiveCause, ProofBasis, TerminalValue, UnavailabilityCause};
 
@@ -16,6 +17,7 @@ impl TerminalValue {
         clippy::result_large_err,
         reason = "Return original native value on denial"
     )]
+    #[implements("FSpec-FR-331-AC-87")]
     pub fn try_split_for_retention(
         self,
         owner: &mut OutputAdmission,
@@ -32,6 +34,7 @@ impl TerminalValue {
 
     /// Initialized retained storage under the existing header/payload policy;
     /// this is not a promise about an allocator's private reservation size.
+    #[implements("FSpec-FR-331-AC-87")]
     fn retention_bytes() -> usize {
         std::alloc::Layout::new::<(
             std::sync::atomic::AtomicUsize,
@@ -45,6 +48,7 @@ impl TerminalValue {
     }
 
     /// Duplicate only fixed scalars or previously admitted source handles.
+    #[implements("FSpec-FR-331-AC-87")]
     fn retention_handle_or_scalar(&self) -> Option<Self> {
         Some(match self {
             Self::Shared(original) => Self::Shared(Arc::clone(original)),
