@@ -153,6 +153,7 @@ pub(super) fn settle(
                     };
                     match read {
                         LetterRead::NoValue => return Ok((no_value(), Vec::new())),
+                        LetterRead::Settled(settlement) => return Ok((settlement, Vec::new())),
                         LetterRead::Read(first) => ItemReads::Authored(first),
                     }
                 }
@@ -696,6 +697,12 @@ fn timed_formula(
                 trace_position: payload.trace_position(),
             },
             Ok(TemporalOutcome::Holds) => disagrees(Category::Success),
+            Ok(TemporalOutcome::FamilyIncomplete(cause)) => {
+                ModelTraceSettlement::FamilyIncomplete(cause)
+            }
+            Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
+                ModelTraceSettlement::FamilyIncompleteShared(cause)
+            }
             Ok(_) => no_value(),
             Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
                 return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
@@ -756,12 +763,15 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
             return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
-        Ok(
-            TemporalOutcome::Incomplete(_)
-            | TemporalOutcome::FamilyIncomplete(_)
-            | TemporalOutcome::WindowLimitReached(_),
-        )
-        | Err(_) => Ok(LetterRead::NoValue),
+        Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
+            ModelTraceSettlement::FamilyIncomplete(cause),
+        )),
+        Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
+            ModelTraceSettlement::FamilyIncompleteShared(cause),
+        )),
+        Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
+            Ok(LetterRead::NoValue)
+        }
         Ok(_) => Ok(LetterRead::Read(None)),
     }
 }
