@@ -5,13 +5,46 @@ use super::*;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 
-fn record(case: &Case) -> fsl_replay::ModelCheckRecord {
+fn record(case: Case, output: &mut OutputAdmission) -> fsl_replay::ModelCheckRecord {
+    let original = subject(
+        &case.checked,
+        &case.documents,
+        case.initial.clone(),
+        &["c"],
+        UNLIMITED,
+    );
+    let certificate = fsl_replay::CertificateRequest {
+        temporal_clock_selections: &[],
+        subject: fsl_analyze::analyze::checked_model_subject(&original)
+            .expect("the subject names its package"),
+        item: fsl_replay::CheckItem::DeadlockFreedom,
+        smt_encoding: fsl_replay::SmtEncodingLimits::default(),
+    };
+    let replay_subject = trace_subject(&case);
+    let wire = request(
+        &case.checked,
+        &[],
+        &case.documents.document,
+        case.documents.snapshot_bytes(),
+        &case.unit,
+    );
+    let (node, occurrence) = deadlock_freedom_clause();
     settle_model_check(
-        &case.outcome,
+        case.outcome,
         &ModelCheckLimits::default(),
-        &case.request(),
+        &certificate,
+        output,
         &Cancel::new(),
-        |witness| replay(case, witness.clone(), &filament_exact::Cancel::new()),
+        |witness, _owner| {
+            crate::model_intake_support::replay_model_trace(
+                wire,
+                &replay_subject,
+                &envelope_at(witness, node, occurrence),
+                None,
+                ReplayLimits::default(),
+                &filament_exact::Cancel::new(),
+            )
+        },
     )
     .expect("the fixture native construction succeeds")
 }
@@ -19,6 +52,8 @@ fn record(case: &Case) -> fsl_replay::ModelCheckRecord {
 #[trace("FR-124-AC-3", "FR-127-AC-1", "FR-128-AC-2")]
 #[test]
 fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     for (terminal, intended) in [
         ("", false),
         (
@@ -32,20 +67,17 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
         ("terminal Done using v on M any;\n", true),
     ] {
         let case = case(&with_terminal(terminal), &[2]);
-        let settled = record(&case);
         if intended {
-            assert_eq!(
-                settled.value,
-                TerminalValue::Proved {
-                    basis: fsl_replay::ProofBasis::Exhaustive,
-                    certification: fsl_replay::Certification::Certified,
-                }
-            );
-            assert_eq!(settled.counterexample, None);
+            let settled = record(case, &mut output);
+            assert!(matches!(
+                settled.value.proof_view(),
+                Some((
+                    fsl_replay::ProofBasis::Exhaustive,
+                    fsl_replay::Certification::Certified
+                ))
+            ));
+            assert!(settled.counterexample.is_none());
         } else {
-            assert_eq!(settled.value, TerminalValue::Refuted);
-            assert_eq!(settled.basis, SettlementBasis::DecisiveCounterexample);
-            assert_eq!(settled.truth, Truth::Violated);
             let witness = counterexample(&case);
             assert_eq!(witness.kind, CounterexampleKind::Deadlock);
             assert_eq!(witness.prefix.len(), 1);
@@ -74,9 +106,8 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
                         .0
                 )
             );
-            assert_eq!(settled.counterexample.as_ref(), Some(&witness));
             assert!(matches!(
-                replay(&case, witness, &filament_exact::Cancel::new())
+                replay(&case, &witness, &filament_exact::Cancel::new())
                     .expect("the returned witness admits")
                     .settlement,
                 ModelTraceSettlement::Reproduced {
@@ -84,6 +115,14 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
                     ..
                 }
             ));
+            let settled = record(case, &mut output);
+            assert!(matches!(
+                settled.value.native_value(),
+                TerminalValue::Refuted
+            ));
+            assert_eq!(settled.basis, SettlementBasis::DecisiveCounterexample);
+            assert_eq!(settled.truth, Truth::Violated);
+            assert_eq!(settled.counterexample.as_deref(), Some(&witness));
         }
     }
 }
@@ -143,9 +182,23 @@ fn a_returned_counterexample_rejects_a_different_real_post_state_as_content_mism
 #[trace("FR-127-AC-1", "FR-128-AC-6")]
 #[test]
 fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcomes() {
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let undefined = kernel_case(&with_terminal(TERMINAL_WHEN), DIVIDE, &[2]);
-    let settled = record(&undefined);
-    assert_eq!(settled.value, TerminalValue::Refuted);
+    let replay_subject = trace_subject(&undefined);
+    let wire = request(
+        &undefined.checked,
+        &[],
+        &undefined.documents.document,
+        undefined.documents.snapshot_bytes(),
+        &undefined.unit,
+    );
+    let (node, occurrence) = deadlock_freedom_clause();
+    let settled = record(undefined, &mut output);
+    assert!(matches!(
+        settled.value.native_value(),
+        TerminalValue::Refuted
+    ));
     assert_eq!(settled.basis, SettlementBasis::DecisiveCounterexample);
     let witness = settled
         .counterexample
@@ -159,9 +212,16 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
     assert!(matches!(
-        replay(&undefined, witness, &filament_exact::Cancel::new())
-            .expect("the recorded mode is preserved")
-            .settlement,
+        crate::model_intake_support::replay_model_trace(
+            wire,
+            &replay_subject,
+            &envelope_at(witness.as_ref(), node, occurrence),
+            None,
+            ReplayLimits::default(),
+            &filament_exact::Cancel::new()
+        )
+        .expect("the recorded mode is preserved")
+        .settlement,
         ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Undefined(_),
             trace_position: Some(1)
@@ -173,22 +233,27 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     item.request.limits.limits.max_states = 1;
     let limits = item.request.limits;
     let outcome = check_model(item.request, &Cancel::new()).expect("the request admits");
-    let settled = settle_model_check(&outcome, &limits, &plain.request(), &Cancel::new(), |_| {
-        panic!("a limit carries no counterexample to replay")
-    })
+    let settled = settle_model_check(
+        outcome,
+        &limits,
+        &plain.request(),
+        &mut output,
+        &Cancel::new(),
+        |_, _| panic!("a limit carries no counterexample to replay"),
+    )
     .expect("the fixture native construction succeeds");
-    assert_eq!(
-        settled.value,
+    assert!(matches!(
+        settled.value.native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
     assert_eq!(settled.label, ResultLabel::Failed);
     assert_eq!(settled.execution, Execution::ResourceIncomplete);
     assert_eq!(settled.truth, Truth::Unavailable);
-    assert_eq!(settled.counterexample, None);
+    assert!(settled.counterexample.is_none());
 }
 
 /// `inc` may add one or two, so its one transition identity has two
