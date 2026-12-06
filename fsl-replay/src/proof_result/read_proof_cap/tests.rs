@@ -32,6 +32,34 @@ fn basis_buffer(value: &TerminalValue) -> *const AppliedReduction {
     reductions.as_ptr()
 }
 
+fn with_stream(record: TerminalRecord) -> TerminalRecord {
+    use fsl_foundation::budget::{DiagnosticGrant, DiagnosticWarningStream};
+    let grant = DiagnosticGrant {
+        retained_bytes: 4096,
+        scalar_limits: filament_exact::ScalarLimits {
+            integer_bits: 1024,
+            decimal_digits: 1024,
+            scale_expansion: 1024,
+            text_input_bytes: 1024,
+            text_scalars: 1024,
+            normalized_scalars: 1024,
+            unit_edges: 1024,
+            value_occurrences: 1024,
+            work_units: 1024,
+            result_units: 1024,
+            projection_bytes: 1024,
+        },
+        max_candidates: 8,
+    };
+    let cancel = filament_exact::Cancel::new();
+    let diagnostics = grant.budget(&cancel);
+    let reservation = crate::DiagnosticStreamReservation::new(&diagnostics).unwrap();
+    record.with_load_buffering_diagnostics(reservation.finish(DiagnosticWarningStream::Complete {
+        warnings: vec![],
+        usage: diagnostics.usage(),
+    }))
+}
+
 #[test]
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FR-621-AC-25", "FR-622-AC-3")]
 fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
@@ -51,9 +79,22 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
         tool: "z3".to_owned(),
         verdict: crate::CrossCheckVerdict::Proved,
     }));
-    let capped = record
-        .try_cap_certification_from_bytes(&mut output)
-        .unwrap();
+    let record = with_stream(record);
+    let stream = std::ptr::from_ref(record.load_buffering_diagnostics().unwrap().native());
+    let _ = allocation_counter::measure(|| {});
+    let mut capped = None;
+    let measured = allocation_counter::measure(|| {
+        capped = Some(record.try_cap_certification_from_bytes(&mut output));
+    });
+    assert_eq!(
+        measured.count_total, 0,
+        "existing custody needs no allocation"
+    );
+    let capped = capped.unwrap().unwrap();
+    assert!(std::ptr::eq(
+        capped.load_buffering_diagnostics().unwrap().native(),
+        stream
+    ));
     assert_eq!((output.work_units(), output.output_bytes()), before);
     assert_eq!(capped.value().category(), sibling.category());
     assert_eq!(
@@ -123,23 +164,34 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8")]
 fn read_proof_cap_denial_returns_original_record_and_metadata() {
     use crate::proof_result::warning_retention::TerminalWarnings;
-    let original = TerminalRecord::with_backend(
-        RequestIndex::new(11),
-        BackendId::new("cap-fixture"),
-        proof(Certification::Certified),
-    )
-    .with_warnings(vec![crate::RecordedWarning::CrossCheckAbsent {
-        tool: "z3".to_owned(),
-    }]);
+    let original = with_stream(
+        TerminalRecord::with_backend(
+            RequestIndex::new(11),
+            BackendId::new("cap-fixture"),
+            proof(Certification::Certified),
+        )
+        .with_warnings(vec![crate::RecordedWarning::CrossCheckAbsent {
+            tool: "z3".to_owned(),
+        }]),
+    );
+    let stream = std::ptr::from_ref(original.load_buffering_diagnostics().unwrap().native());
     let original_basis = basis_buffer(original.value());
     let TerminalWarnings::Owned(warnings) = &original.warnings else {
         panic!("original owned warning vector");
     };
     let warning_buffer = warnings.as_ptr();
     let mut output = owner(0);
-    let (returned, failure) = original
-        .try_cap_certification_from_bytes(&mut output)
-        .unwrap_err();
+    let _ = allocation_counter::measure(|| {});
+    let mut result = None;
+    let measured = allocation_counter::measure(|| {
+        result = Some(original.try_cap_certification_from_bytes(&mut output));
+    });
+    assert_eq!(measured.count_total, 0, "denial precedes source allocation");
+    let (returned, failure) = result.unwrap().unwrap_err();
+    assert!(std::ptr::eq(
+        returned.load_buffering_diagnostics().unwrap().native(),
+        stream
+    ));
     assert!(
         matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
     );
