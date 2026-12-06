@@ -474,6 +474,7 @@ fn hybrid_replay_request_for(
         ),
         source: fsl_replay::ReplaySource::Hybrid(Box::new(counterexample)),
         invocation: None,
+        observation: None,
         source_invocation: None,
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "hybrid-fixture".to_owned(),
