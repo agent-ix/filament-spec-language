@@ -33,7 +33,10 @@ use super::super::model_trace::{
 };
 use super::super::trace_refusal::{PackageClauseSite, TraceSite};
 use super::super::{ClauseDisposition, ClauseRunReport, ClauseRunUsage, TemporalVerdict};
-use super::{refused, resolve_over_in, with_counterexample, OverObject, TraceInput};
+use super::{
+    complete_population_over_failure_from_resolution, refused, resolve_over_in,
+    with_counterexample, OverObject, TraceInput,
+};
 use crate::model_check::replay::{ModelTraceEnd, ModelTraceRun};
 use crate::model_check::trace_engine::evaluate_model_trace;
 
@@ -249,7 +252,8 @@ fn evaluate_snapshots(
     let named = named_populations(&context, clause)?;
     let mut admitted = AdmissionUsage::default();
     let mut environments = Vec::new();
-    for document in trace.documents() {
+    let mut admitted_over = None;
+    for (position, document) in trace.documents().enumerate() {
         match admit_trace_snapshot(
             ModelSelections::new(input.model_selections, input.source_packages),
             input.types,
@@ -265,27 +269,64 @@ fn evaluate_snapshots(
                     admitted.document_bytes.saturating_add(usage.document_bytes);
                 admitted.objects = admitted.objects.saturating_add(usage.objects);
                 admitted.values = admitted.values.saturating_add(usage.values);
+                if position == 0 {
+                    admitted_over = Some(resolve_over_in(
+                        ModelSelections::new(input.model_selections, input.source_packages),
+                        packages,
+                        model_limits,
+                        type_identity,
+                        over,
+                        Some(&environment),
+                    ));
+                } else if matches!(admitted_over.as_ref(), Some(Ok(_))) {
+                    if let Some(failure) = complete_population_over_failure_from_resolution(
+                        resolve_over_in(
+                            ModelSelections::new(input.model_selections, input.source_packages),
+                            packages,
+                            model_limits,
+                            type_identity,
+                            over,
+                            Some(&environment),
+                        ),
+                        over,
+                        &environment,
+                    ) {
+                        let mut result = report(
+                            ClauseDisposition::Admit(failure),
+                            ClauseRunUsage {
+                                admission_consumed: admitted,
+                                ..ClauseRunUsage::default()
+                            },
+                        );
+                        result.refused_at = Some(u64::try_from(position).unwrap_or(u64::MAX));
+                        return Ok(result);
+                    }
+                }
                 environments.push(environment);
             }
             Err(failure) => {
-                return Ok(report(
+                let mut result = report(
                     ClauseDisposition::Admit(failure),
                     ClauseRunUsage {
                         admission_consumed: admitted,
                         ..ClauseRunUsage::default()
                     },
-                ));
+                );
+                result.refused_at = Some(u64::try_from(position).unwrap_or(u64::MAX));
+                return Ok(result);
             }
         }
     }
-    let resolved = match resolve_over_in(
-        ModelSelections::new(input.model_selections, input.source_packages),
-        packages,
-        model_limits,
-        type_identity,
-        over,
-        environments.first(),
-    ) {
+    let resolved = match admitted_over.unwrap_or_else(|| {
+        resolve_over_in(
+            ModelSelections::new(input.model_selections, input.source_packages),
+            packages,
+            model_limits,
+            type_identity,
+            over,
+            environments.first(),
+        )
+    }) {
         Ok(reference) => reference,
         Err(miss) => {
             return Ok(report(

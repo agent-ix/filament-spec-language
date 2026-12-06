@@ -3810,6 +3810,9 @@ fn a_model_alias_type_argument_carries_the_model_key_and_a_model_scalar_none() {
 enum SelectionObjects {
     Present,
     MissingSecond,
+    MissingSecondThenBadThird,
+    MissingFirstThenBadSecond,
+    IncompleteSecond,
     UniverseOnly,
 }
 
@@ -3839,7 +3842,22 @@ fn package_clause_selection_outcomes(
     second["populations"][0]["objects"][0]["fields"]["versionNumber"] = json!({"integer": "1"});
     match objects {
         SelectionObjects::Present => {}
-        SelectionObjects::MissingSecond => second["populations"][0]["objects"] = json!([]),
+        SelectionObjects::MissingSecond | SelectionObjects::MissingSecondThenBadThird => {
+            second["populations"][0]["objects"] = json!([]);
+        }
+        SelectionObjects::IncompleteSecond => {
+            second["populations"][0]["objects"] = json!([]);
+            second["populations"][0]["complete"] = json!(false);
+        }
+        SelectionObjects::MissingFirstThenBadSecond => {
+            let first = snapshot_of(directory.path(), &[], true);
+            std::fs::write(
+                directory.path().join("s.json"),
+                serde_json::to_vec(&first).unwrap(),
+            )
+            .unwrap();
+            second["observation"] = json!("pre");
+        }
         SelectionObjects::UniverseOnly => {
             second["populations"][0]["objects"][0]["key"] = json!("b")
         }
@@ -3848,6 +3866,14 @@ fn package_clause_selection_outcomes(
     std::fs::write(
         directory.path().join("second.json"),
         serde_json::to_vec(&second).unwrap(),
+    )
+    .unwrap();
+    let mut third = snapshot_of(directory.path(), &["a"], true);
+    third["identity"]["identity"] = json!("selection-third");
+    third["observation"] = json!("pre");
+    std::fs::write(
+        directory.path().join("third.json"),
+        serde_json::to_vec(&third).unwrap(),
     )
     .unwrap();
     let first = snapshot_of(directory.path(), &["a"], true);
@@ -3859,14 +3885,19 @@ fn package_clause_selection_outcomes(
         .map(|(trace, expected)| {
             let clause = json!({"selection": {"temporal": {"name": "Low", "trace": trace,
             "over": {"reference": {"population": population, "key": "a"}}}},
-            "observations": {"s0": "s.json", "s1": "second.json"}});
+            "observations": {"s0": "s.json", "s1": "second.json", "s2": "third.json"}});
             let result = execute(
                 directory.path(),
                 &json!({"format": "native-run/1", "request": {
             "models": models, "program": {"source": source("unit.native")}, "clause": clause}}),
             );
             assert_eq!(result.0, *expected, "source {trace}: {}", result.1);
-            if matches!(objects, SelectionObjects::MissingSecond) {
+            if matches!(
+                objects,
+                SelectionObjects::MissingSecond
+                    | SelectionObjects::MissingSecondThenBadThird
+                    | SelectionObjects::MissingFirstThenBadSecond
+            ) {
                 let request = fsl_command::command::read_clause_run_request(
                     &directory.path().join("request.json"),
                 )
@@ -3880,9 +3911,14 @@ fn package_clause_selection_outcomes(
                 else {
                     panic!("{:?}", report.disposition);
                 };
-                assert_eq!(refusal.catalog.code(), "invalid_runtime_input");
-                assert_eq!(refusal.catalog.cause(), "wrong-role-mapping");
-                assert_eq!(refusal.fields.get("object").map(String::as_str), Some("a"));
+                if matches!(objects, SelectionObjects::MissingFirstThenBadSecond) {
+                    assert_eq!(refusal.catalog.code(), "wrong_snapshot");
+                    assert_eq!(refusal.catalog.cause(), "wrong-observation");
+                } else {
+                    assert_eq!(refusal.catalog.code(), "invalid_runtime_input");
+                    assert_eq!(refusal.catalog.cause(), "wrong-role-mapping");
+                    assert_eq!(refusal.fields.get("object").map(String::as_str), Some("a"));
+                }
             }
             (clause, result)
         })
@@ -3948,6 +3984,33 @@ fn package_clause_selection_outcomes(
                 .is_err());
             }
         }
+    }
+}
+
+/// The package route preserves whole-trace admission order and does not treat
+/// an incomplete population's absent object as a complete-population refusal.
+#[test]
+#[trace("FR-330-AC-3", "FR-350-AC-35", "FR-267-AC-42")]
+fn package_snapshot_admission_preserves_order_and_incomplete_population_semantics() {
+    let unit = bump_low().replace(LOW_BODY, "always[0,1] holds(c.versionNumber <= 2)");
+    for (objects, trace, expected) in [
+        (
+            SelectionObjects::MissingSecondThenBadThird,
+            json!({"finite": ["s0", "s1", "s2"]}),
+            20,
+        ),
+        (
+            SelectionObjects::MissingFirstThenBadSecond,
+            json!({"finite": ["s0", "s1"]}),
+            20,
+        ),
+        (
+            SelectionObjects::IncompleteSecond,
+            json!({"finite": ["s0", "s1"]}),
+            10,
+        ),
+    ] {
+        package_clause_selection_outcomes(&unit, &[(trace, expected)], false, objects);
     }
 }
 
