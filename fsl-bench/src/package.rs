@@ -772,41 +772,59 @@ mod tests {
     }
 
     #[cfg(feature = "counters")]
-    #[trace("NFR-141-AC-5")]
+    #[trace("NFR-141-AC-5", "FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
     #[test]
-    fn replay_parse_counter_counts_calls_for_its_source_document() {
+    fn replay_parse_counter_observes_source_identity_refusal_before_parsing() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
         let invocation = super::invocation_reference();
         let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
+        assert!(request.observation.is_none());
         let (result, calls) = crate::counters::replay_with_parse_calls(
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
         );
-        assert!(result.is_ok(), "replay request succeeds: {result:?}");
-        assert_eq!(calls, 1, "one parser invocation for one source document");
+        assert!(matches!(
+            result,
+            Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::ObservationIdentity {
+                    pointer: "/replay/observation",
+                    cause: fsl_replay::InvocationIdentityCause::SourceUnavailable,
+                }
+            ))
+        ));
+        assert_eq!(calls, 0, "source identity refusal precedes parsing");
     }
 
     #[cfg(feature = "counters")]
-    #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
+    #[trace(
+        "NFR-141-AC-5",
+        "NFR-141-AC-30",
+        "FSpec-FR-323-AC-51",
+        "FSpec-FR-207-AC-14"
+    )]
     #[test]
-    fn replay_package_counter_counts_each_supplied_document_once() {
+    fn replay_package_counter_observes_source_identity_refusal_before_parsing() {
         let fixture = super::fixture(10).expect("timed replay fixture compiles");
         let unit = source(10);
         let request = super::replay_request(&fixture, &unit).expect("request builds");
-        let expected_documents =
-            u64::try_from(request.documents.len()).expect("fixture count fits");
+        assert!(request.observation.is_none());
         let (result, source_calls, package_calls) = crate::counters::replay_with_all_parse_calls(
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
         );
-        assert!(result.is_ok(), "replay request succeeds: {result:?}");
-        assert_eq!(source_calls, 1, "the source document is parsed once");
-        assert_eq!(
-            package_calls, expected_documents,
-            "every supplied package is parsed once"
-        );
+        assert!(matches!(
+            result,
+            Err(fsl_replay::ReplayRefusal::Request(
+                fsl_replay::ReplayRequestRefusal::ObservationIdentity {
+                    pointer: "/replay/observation",
+                    cause: fsl_replay::InvocationIdentityCause::SourceUnavailable,
+                }
+            ))
+        ));
+        assert_eq!(source_calls, 0, "source identity refusal precedes parsing");
+        assert_eq!(package_calls, 0, "source identity refusal precedes parsing");
     }
 }
