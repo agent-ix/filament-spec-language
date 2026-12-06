@@ -107,6 +107,7 @@ mod recording_payload_tests {
 /// out: a bound it keeps (`stage_limit_exceeded`, the bound named in `fact`)
 /// or an evaluator fault (`runtime_invariant`), never a defect of the
 /// recording. `detail` names the join.
+#[implements("FR-531-AC-30")]
 fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyze::Refusal {
     if refusal.is_unavailable() {
         return crate::analyze::Refusal::unsupported_with_detail(
@@ -244,6 +245,7 @@ mod native_refusal_tests {
 /// The refusal of a whole incremental item when one of its prefixes is
 /// refused (FR-895 "Incremental assessment"): `invalid_runtime_input`, the
 /// recording refusal's own cause, and its detail and `prefix` index.
+#[implements("FR-531-AC-30")]
 fn prefix_refusal(refused: super::recording::PrefixRefusal) -> crate::analyze::Refusal {
     if refused.refusal.is_unavailable()
         || refused.refusal.native_join().is_some()
@@ -1861,6 +1863,7 @@ impl ConformanceReplayRefusal {
         }
     }
 
+    #[implements("FR-531-AC-30")]
     fn recording(refusal: super::recording::RecordingRefusal) -> Self {
         let native = refusal.native_join();
         let code = native
@@ -1883,6 +1886,7 @@ impl ConformanceReplayRefusal {
     }
 
     /// The unchanged native denial, including its first unpaid charge and locus.
+    #[implements("FR-531-AC-30")]
     pub fn native_join(&self) -> Option<&fsl_package::NativeJoinFailure> {
         self.recording
             .as_ref()
@@ -1906,10 +1910,12 @@ impl ConformanceReplayRefusal {
 }
 
 impl CatalogCoded for ConformanceReplayRefusal {
+    #[implements("FR-531-AC-30")]
     fn catalog_code(&self) -> CatalogCode {
         self.code
     }
 
+    #[implements("FR-531-AC-30")]
     fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         self.native_join()
             .and_then(|failure| failure.limit())

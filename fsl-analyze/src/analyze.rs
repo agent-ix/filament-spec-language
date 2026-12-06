@@ -1674,7 +1674,7 @@ pub struct FiniteReplayDetail {
 }
 
 impl ItemDetail {
-    #[implements("FR-621-AC-37")]
+    #[implements("FR-621-AC-37", "FR-531-AC-30")]
     fn of(record: &AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
         let protocol = record.protocol_check.as_deref();
@@ -4307,6 +4307,7 @@ fn claim_terminal(
 #[implements("FR-286-AC-43")]
 #[implements("FR-281-AC-27")]
 #[implements("FR-941-AC-8")]
+#[implements("FR-531-AC-30")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
