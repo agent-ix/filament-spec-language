@@ -1383,34 +1383,27 @@ impl OutcomeItemRecord {
 }
 
 /// The extra FSpec FR-059 result members of a `global-conformance` item.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProtocolConformanceOutput {
     /// One result per protocol obligation.
     pub obligations: Vec<ConformanceObligationOutput>,
     /// The complete-global-conformance closure record.
     pub closure: ConformanceClosureOutput,
     /// The result joined from the obligations and closure.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub global: Option<ConformanceGlobalOutput>,
     /// Final native lifecycle summaries, absent when authority is unavailable.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub instance_recovery: Option<Vec<ConformanceInstanceRecoveryOutput>>,
     /// The protocol's per-channel `max_messages` bound and whether a send
     /// reached it, when the run has a channel (FR-225, FR-636).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_messages: Option<ConformanceMessageBoundOutput>,
     /// Per-role projection results, absent in recording mode.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub projections: Option<Vec<ConformanceProjectionOutput>>,
     /// The provisioned FR-737 recording identity, present in recording mode.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub recording: Option<ConformanceRecordingIdentity>,
     /// Whether the global counterexample replay reproduced its violation.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub replay: Option<ConformanceReplayOutput>,
     /// One assessment per observation prefix of an `incremental` recording
     /// assessment (FR-896).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub prefixes: Option<Vec<ConformancePrefixOutput>>,
 }
 
@@ -1442,10 +1435,16 @@ impl ProtocolConformanceOutput {
     }
 }
 
-/// A shared existing raw output, with proof-bearing members unavailable.
-/// This handle establishes no native lifecycle, identity or assessment authority.
+/// A handle over the original funded recording rows and optional native-owned
+/// publication supplements. This representation grants no assessment authority.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SharedRecordingOutput(std::sync::Arc<ProtocolConformanceOutput>);
+pub struct SharedRecordingOutput {
+    raw: std::sync::Arc<ProtocolConformanceOutput>,
+    global: Option<std::sync::Arc<ConformanceGlobalOutput>>,
+    summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
+    prefixes: Option<std::sync::Arc<Vec<SharedConformancePrefixOutput>>>,
+    withheld: bool,
+}
 impl SharedRecordingOutput {
     #[implements("FR-621-AC-42")]
     pub fn try_new(output: std::sync::Arc<ProtocolConformanceOutput>) -> Option<Self> {
@@ -1458,17 +1457,299 @@ impl SharedRecordingOutput {
         {
             return None;
         }
-        Some(Self(output))
+        Some(Self {
+            raw: output,
+            global: None,
+            summaries: None,
+            prefixes: None,
+            withheld: false,
+        })
     }
+    /// The unchanged raw rows, suitable for an acquisition-failure view.
     #[implements("FR-621-AC-42")]
     pub fn output(&self) -> &ProtocolConformanceOutput {
-        &self.0
+        &self.raw
+    }
+    pub fn raw_handle(&self) -> &std::sync::Arc<ProtocolConformanceOutput> {
+        &self.raw
+    }
+    /// Caller establishes opaque Complete authority separately. Both supplemental
+    /// owners were funded before transfer; this moves handles without copying rows.
+    pub fn with_complete_metadata(
+        mut self,
+        global: std::sync::Arc<ConformanceGlobalOutput>,
+        summaries: std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>,
+    ) -> Self {
+        self.global = Some(global);
+        self.summaries = Some(summaries);
+        self
+    }
+    /// Move already-funded prefix views into the original publication handle.
+    pub fn with_prefixes(
+        mut self,
+        prefixes: std::sync::Arc<Vec<SharedConformancePrefixOutput>>,
+    ) -> Self {
+        self.prefixes = Some(prefixes);
+        self
+    }
+    /// The original prefix views, without copying their rows or metadata.
+    pub fn prefixes(&self) -> Option<&[SharedConformancePrefixOutput]> {
+        self.prefixes.as_deref().map(Vec::as_slice)
+    }
+    pub fn raw_only(&self) -> Self {
+        Self {
+            raw: self.raw.clone(),
+            global: None,
+            summaries: None,
+            prefixes: None,
+            withheld: false,
+        }
+    }
+    pub fn withhold_proofs(&mut self) {
+        self.withheld = true;
+    }
+    pub fn global(&self) -> Option<&ConformanceGlobalOutput> {
+        self.global.as_deref()
+    }
+    pub fn summaries(&self) -> Option<&[ConformanceInstanceRecoveryOutput]> {
+        self.summaries.as_deref().map(Vec::as_slice)
+    }
+    pub fn proofs_withheld(&self) -> bool {
+        self.withheld
+    }
+    pub fn global_label(&self) -> Option<&str> {
+        self.global.as_deref().map(|global| {
+            if self.withheld && global.label == "proved" {
+                "inconclusive"
+            } else {
+                &global.label
+            }
+        })
+    }
+    pub fn global_basis(&self) -> Option<&str> {
+        self.global.as_deref().map(|global| {
+            if self.withheld && global.label == "proved" {
+                "unsettled"
+            } else {
+                &global.basis
+            }
+        })
+    }
+    pub fn global_complete(&self) -> Option<bool> {
+        self.global
+            .as_deref()
+            .map(|global| global.complete && !(self.withheld && global.label == "proved"))
+    }
+    pub fn global_cause(&self) -> Option<&str> {
+        self.global.as_deref().and_then(|global| {
+            if self.withheld && global.label == "proved" {
+                Some(PROOF_NOT_CERTIFIED_KIND)
+            } else {
+                global.cause.as_deref()
+            }
+        })
     }
 }
 impl serde::Serialize for SharedRecordingOutput {
     #[implements("FR-621-AC-42")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.as_ref().serialize(serializer)
+        self.raw.serialize_publication(
+            serializer,
+            self.global.as_deref(),
+            self.summaries.as_deref().map(Vec::as_slice),
+            self.prefixes.as_deref().map(Vec::as_slice),
+            self.withheld,
+        )
+    }
+}
+
+impl serde::Serialize for ProtocolConformanceOutput {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.serialize_publication(
+            serializer,
+            self.global.as_ref(),
+            self.instance_recovery.as_deref(),
+            None,
+            false,
+        )
+    }
+}
+impl ProtocolConformanceOutput {
+    fn serialize_publication<S: serde::Serializer>(
+        &self,
+        serializer: S,
+        global: Option<&ConformanceGlobalOutput>,
+        summaries: Option<&[ConformanceInstanceRecoveryOutput]>,
+        prefixes: Option<&[SharedConformancePrefixOutput]>,
+        withheld: bool,
+    ) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut output = serializer.serialize_map(None)?;
+        output.serialize_entry("obligations", &self.obligations)?;
+        output.serialize_entry("closure", &self.closure)?;
+        if let Some(global) = global {
+            output.serialize_entry("global", &ConformanceGlobalPublication(global, withheld))?;
+        }
+        if let Some(summaries) = summaries {
+            output.serialize_entry("instance_recovery", summaries)?;
+        }
+        if let Some(value) = &self.max_messages {
+            output.serialize_entry("max_messages", value)?;
+        }
+        if let Some(value) = &self.projections {
+            output.serialize_entry("projections", value)?;
+        }
+        if let Some(value) = &self.recording {
+            output.serialize_entry("recording", value)?;
+        }
+        if let Some(value) = &self.replay {
+            output.serialize_entry("replay", value)?;
+        }
+        if let Some(prefixes) = prefixes {
+            output.serialize_entry("prefixes", &SharedPrefixPublications(prefixes, withheld))?;
+        } else if let Some(value) = &self.prefixes {
+            output.serialize_entry("prefixes", value)?;
+        }
+        output.end()
+    }
+}
+// The original global type's field writer applies the existing certification
+// policy using static labels; no post-denial String replacement is required.
+struct ConformanceGlobalPublication<'a>(&'a ConformanceGlobalOutput, bool);
+impl serde::Serialize for ConformanceGlobalPublication<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let withheld = self.1 && self.0.label == "proved";
+        let mut output = serializer.serialize_map(None)?;
+        output.serialize_entry(
+            "label",
+            if withheld {
+                "inconclusive"
+            } else {
+                &self.0.label
+            },
+        )?;
+        output.serialize_entry("basis", if withheld { "unsettled" } else { &self.0.basis })?;
+        output.serialize_entry("complete", &(self.0.complete && !withheld))?;
+        if withheld {
+            output.serialize_entry("cause", PROOF_NOT_CERTIFIED_KIND)?;
+        } else if let Some(cause) = &self.0.cause {
+            output.serialize_entry("cause", cause)?;
+        }
+        output.end()
+    }
+}
+
+/// A prefix view over its original funded rows and moved publication metadata.
+/// This representation establishes no native coverage or summary eligibility.
+#[derive(Debug, Eq, PartialEq)]
+pub struct SharedConformancePrefixOutput {
+    observations: usize,
+    raw: std::sync::Arc<ProtocolConformanceOutput>,
+    label: Option<ItemLabel>,
+    cause: Option<Box<ItemCause>>,
+    diagnostic: Option<ItemDiagnostic>,
+    summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
+}
+
+impl SharedConformancePrefixOutput {
+    /// Move pre-funded owners into a prefix representation without copying rows.
+    /// The producer independently establishes applicability of native summaries.
+    /// Returns `None` for summaries contradicting an actual invalid-request
+    /// disposition or an incomplete-input terminal.
+    pub fn from_terminal(
+        observations: usize,
+        raw: std::sync::Arc<ProtocolConformanceOutput>,
+        terminal: &TerminalRecord,
+        cause: Option<Box<ItemCause>>,
+        diagnostic: Option<ItemDiagnostic>,
+        summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
+    ) -> Option<Self> {
+        let invalid_request = matches!(terminal.value(), TerminalValue::Declined { .. })
+            && (terminal.disposition_detail().is_some()
+                || (terminal.settled_by_disposition()
+                    && terminal.diagnostic().zip(diagnostic.as_ref()).is_some_and(
+                        |(original, supplied)| {
+                            original.code() == supplied.code && original.cause() == supplied.cause
+                        },
+                    )));
+        let incomplete_input = matches!(
+            terminal.value(),
+            TerminalValue::Declined {
+                cause: crate::proof_result::ProofRefusalCause::IncompleteInput,
+                ..
+            }
+        );
+        if (invalid_request || incomplete_input) && summaries.is_some() {
+            return None;
+        }
+        Some(Self {
+            observations,
+            raw,
+            label: (!invalid_request).then(|| ItemLabel::of(terminal.value())),
+            cause: if invalid_request { None } else { cause },
+            diagnostic,
+            summaries,
+        })
+    }
+
+    /// Borrow this prefix's original raw owner.
+    pub fn output(&self) -> &ProtocolConformanceOutput {
+        &self.raw
+    }
+
+    fn serialize_publication<S: serde::Serializer>(
+        &self,
+        serializer: S,
+        withheld: bool,
+    ) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut output = serializer.serialize_map(None)?;
+        if let Some(cause) = &self.cause {
+            output.serialize_entry("cause", cause)?;
+        }
+        if let Some(diagnostic) = &self.diagnostic {
+            output.serialize_entry("diagnostic", diagnostic)?;
+        }
+        if let Some(summaries) = &self.summaries {
+            output.serialize_entry("instance_recovery", summaries.as_slice())?;
+        }
+        output.serialize_entry("observations", &self.observations)?;
+        if let Some(label) = self.label {
+            let label = if withheld && label == ItemLabel::Proved {
+                ItemLabel::Inconclusive
+            } else {
+                label
+            };
+            output.serialize_entry("label", &label)?;
+        }
+        output.serialize_entry("obligations", &self.raw.obligations)?;
+        output.end()
+    }
+}
+
+impl serde::Serialize for SharedConformancePrefixOutput {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.serialize_publication(serializer, false)
+    }
+}
+
+struct SharedPrefixPublication<'a>(&'a SharedConformancePrefixOutput, bool);
+impl serde::Serialize for SharedPrefixPublication<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize_publication(serializer, self.1)
+    }
+}
+
+struct SharedPrefixPublications<'a>(&'a [SharedConformancePrefixOutput], bool);
+impl serde::Serialize for SharedPrefixPublications<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut output = serializer.serialize_seq(Some(self.0.len()))?;
+        for prefix in self.0 {
+            output.serialize_element(&SharedPrefixPublication(prefix, self.1))?;
+        }
+        output.end()
     }
 }
 
@@ -3948,7 +4229,13 @@ pub enum OutcomeReadError {
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-38")]
 #[implements("FR-630-AC-14")]
-#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FR-990-AC-19", "FR-990-AC-20")]
+#[implements(
+    "FR-990-AC-16",
+    "FR-990-AC-17",
+    "FR-990-AC-18",
+    "FR-990-AC-19",
+    "FR-990-AC-20"
+)]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let _canonical = filament_canonical::read(bytes, u64::MAX)?;
     let wire: serde_json::Value =
@@ -8840,4 +9127,231 @@ pub fn native_allocation_details(
         );
     }
     details
+}
+
+#[cfg(test)]
+mod shared_recording_publication_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    // These are existing wire-owner values for representation checks. They
+    // establish no native coverage, provenance or summary eligibility.
+    fn raw() -> Arc<ProtocolConformanceOutput> {
+        Arc::new(ProtocolConformanceOutput {
+            obligations: vec![ConformanceObligationOutput {
+                obligation: json!({"kind":"compensation","node":"Pay::Refund"}),
+                verdict: "satisfied".into(),
+                cause: None,
+                basis: "observed".into(),
+                witness: Some(json!([1, 4, 5])),
+                attempt_outcomes: Some(vec![ConformanceAttemptOutcomeOutput {
+                    observation: 4,
+                    outcome: "successful".into(),
+                }]),
+                violations: vec![],
+                awaiting: vec![],
+            }],
+            closure: ConformanceClosureOutput {
+                state: "open".into(),
+                premises: vec![],
+                producer: "recording".into(),
+            },
+            global: None,
+            instance_recovery: None,
+            max_messages: None,
+            projections: None,
+            recording: Some(ConformanceRecordingIdentity {
+                authority: "test".into(),
+                identity: "recording".into(),
+            }),
+            replay: None,
+            prefixes: None,
+        })
+    }
+
+    fn summaries() -> Arc<Vec<ConformanceInstanceRecoveryOutput>> {
+        Arc::new(vec![ConformanceInstanceRecoveryOutput {
+            instance: fsl_foundation::WorkflowInstanceKey::try_new(
+                "test/runtime".into(),
+                vec![0, 255, 128],
+            )
+            .unwrap(),
+            outcome: ConformanceRecoveryOutcome::Recovered,
+        }])
+    }
+
+    #[test]
+    #[trace("FR-990-AC-19", "FR-1052-AC-9")]
+    fn shared_prefix_publication_borrows_original_rows_and_matches_ordinary_proof_policy() {
+        let raw = raw();
+        let summaries = summaries();
+        let terminal = TerminalRecord::proved(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("test"),
+            1,
+        );
+        let prefix = SharedConformancePrefixOutput::from_terminal(
+            6,
+            Arc::clone(&raw),
+            &terminal,
+            None,
+            None,
+            Some(Arc::clone(&summaries)),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(&prefix.raw, &raw));
+        assert!(Arc::ptr_eq(prefix.summaries.as_ref().unwrap(), &summaries));
+        let ordinary_prefix = ConformancePrefixOutput {
+            observations: 6,
+            label: "proved".into(),
+            obligations: raw.obligations.clone(),
+            cause: None,
+            diagnostic: None,
+            instance_recovery: Some(summaries.as_ref().clone()),
+        };
+        assert_eq!(
+            serde_json::to_value(&prefix).unwrap(),
+            serde_json::to_value(&ordinary_prefix).unwrap()
+        );
+        let global = ConformanceGlobalOutput {
+            label: "proved".into(),
+            basis: "closed-scope".into(),
+            complete: true,
+            cause: None,
+        };
+        let mut shared = SharedRecordingOutput::try_new(Arc::clone(&raw))
+            .unwrap()
+            .with_complete_metadata(Arc::new(global.clone()), Arc::clone(&summaries))
+            .with_prefixes(Arc::new(vec![prefix]));
+        assert!(std::ptr::eq(
+            shared.prefixes().unwrap()[0].output(),
+            raw.as_ref()
+        ));
+        let mut ordinary = raw.as_ref().clone();
+        ordinary.global = Some(global);
+        ordinary.instance_recovery = Some(summaries.as_ref().clone());
+        ordinary.prefixes = Some(vec![ordinary_prefix]);
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::to_value(&ordinary).unwrap()
+        );
+        shared.withhold_proofs();
+        ordinary.withhold_proofs();
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::to_value(&ordinary).unwrap()
+        );
+        assert_eq!(shared.global_label(), Some("inconclusive"));
+        assert_eq!(shared.global_basis(), Some("unsettled"));
+        assert_eq!(shared.global_complete(), Some(false));
+        assert_eq!(shared.global_cause(), Some(PROOF_NOT_CERTIFIED_KIND));
+        assert_eq!(
+            serde_json::to_value(shared.raw_only()).unwrap(),
+            serde_json::to_value(raw.as_ref()).unwrap()
+        );
+    }
+
+    #[test]
+    #[trace("FR-990-AC-19")]
+    fn shared_prefix_uses_original_disposition_and_rejects_contradictory_summary_metadata() {
+        let raw = raw();
+        let catalog = filament_semantic_value::catalog::CatalogCode::new(
+            "invalid_runtime_input",
+            "invalid-value",
+        );
+        let detail = json!({"member":"recording.lifecycle"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let terminal = TerminalRecord::disposition_invalid_request(
+            RequestIndex::new(0),
+            catalog,
+            detail.clone(),
+        );
+        let diagnostic = ItemDiagnostic {
+            code: catalog.code(),
+            cause: catalog.cause(),
+            detail,
+        };
+        let prefix = SharedConformancePrefixOutput::from_terminal(
+            3,
+            Arc::clone(&raw),
+            &terminal,
+            Some(Box::new(ItemCause::kind(
+                crate::proof_result::ProofRefusalCause::InvalidInput.as_str(),
+            ))),
+            Some(diagnostic.clone()),
+            None,
+        )
+        .unwrap();
+        let wire = serde_json::to_value(&prefix).unwrap();
+        assert!(wire.get("label").is_none());
+        assert!(wire.get("cause").is_none());
+        assert!(wire.get("instance_recovery").is_none());
+        assert_eq!(
+            wire["diagnostic"],
+            serde_json::to_value(&diagnostic).unwrap()
+        );
+        assert_eq!(
+            wire["obligations"],
+            serde_json::to_value(&raw.obligations).unwrap()
+        );
+        assert!(SharedConformancePrefixOutput::from_terminal(
+            3,
+            raw,
+            &terminal,
+            None,
+            Some(diagnostic),
+            Some(summaries())
+        )
+        .is_none());
+
+        let catalog = filament_semantic_value::catalog::CatalogCode::new(
+            "invalid_runtime_input",
+            "missing-member",
+        );
+        let terminal = TerminalRecord::declined_with(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("test"),
+            crate::proof_result::ProofRefusalCause::IncompleteInput,
+            crate::proof_result::DeclineCode::Fsl(Code::InvalidRuntimeInput),
+            catalog,
+        );
+        let cause = Box::new(ItemCause {
+            code: Some(Code::InvalidRuntimeInput.as_str().to_owned()),
+            ..ItemCause::kind(crate::proof_result::ProofRefusalCause::IncompleteInput.as_str())
+        });
+        let diagnostic = ItemDiagnostic {
+            code: catalog.code(),
+            cause: catalog.cause(),
+            detail: serde_json::Map::new(),
+        };
+        let expected_cause = serde_json::to_value(&cause).unwrap();
+        let expected_diagnostic = serde_json::to_value(&diagnostic).unwrap();
+        let prefix = SharedConformancePrefixOutput::from_terminal(
+            2,
+            self::raw(),
+            &terminal,
+            Some(cause),
+            Some(diagnostic),
+            None,
+        )
+        .unwrap();
+        let wire = serde_json::to_value(prefix).unwrap();
+        assert_eq!(wire["label"], "declined");
+        assert_eq!(wire["cause"], expected_cause);
+        assert_eq!(wire["diagnostic"], expected_diagnostic);
+        assert!(wire.get("instance_recovery").is_none());
+        assert!(SharedConformancePrefixOutput::from_terminal(
+            2,
+            self::raw(),
+            &terminal,
+            None,
+            None,
+            Some(summaries()),
+        )
+        .is_none());
+    }
 }
