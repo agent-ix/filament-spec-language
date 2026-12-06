@@ -7,9 +7,9 @@
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::ZoneCheckLimits;
 use fsl_replay::{
-    CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRule,
-    ComponentReason, Components, DivergenceWitness, DivergentTarget,
-    FairnessMember, NonZeno, ZoneCertificateVerdict,
+    CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRule, ComponentReason,
+    Components, DivergenceWitness, DivergentTarget, FairnessMember, NonZeno,
+    ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::ObligationKind;
 use ix_trace_rs::trace;
@@ -35,12 +35,20 @@ fn assert_rejection(
     assert_eq!(actual.rule, expected_rule);
     let locus_matches = match (&actual.at, &expected_locus) {
         (
-            CertificateLocus::ZoneEdge { edge: actual, verdict: None },
-            CertificateLocus::ZoneEdge { edge: expected, verdict: None },
+            CertificateLocus::ZoneEdge {
+                edge: actual,
+                verdict: None,
+            },
+            CertificateLocus::ZoneEdge {
+                edge: expected,
+                verdict: None,
+            },
         ) => actual == expected,
         (
             CertificateLocus::ZoneComponent { component: actual },
-            CertificateLocus::ZoneComponent { component: expected },
+            CertificateLocus::ZoneComponent {
+                component: expected,
+            },
         ) => actual == expected,
         (
             CertificateLocus::ZoneNode { node: actual },
@@ -117,7 +125,10 @@ fn a_liveness_proof_carries_components_with_reasons() {
     assert!(numbered(&certificate));
     assert!(certificate.nodes.iter().all(|node| node.product.is_some()));
     assert_eq!(certificate, proved(decide(&rpc)));
-    assert!(matches!(verdict(&rpc, &certificate), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&rpc, &certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
 
     let fair = serve(">= 1 ms", "fair weak M::Call::serve;");
     let certificate = proved(decide(&fair));
@@ -134,7 +145,10 @@ fn a_liveness_proof_carries_components_with_reasons() {
         "{:?}",
         components(&certificate).reasons
     );
-    assert!(matches!(verdict(&fair, &certificate), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&fair, &certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
 }
 
 /// FR-244-AC-3 and FR-245-AC-1: the time-lock-freedom item over the
@@ -160,7 +174,10 @@ fn a_time_lock_proof_carries_a_divergence_part() {
         );
     }
     assert_eq!(certificate, proved(time_lock_item(&world)));
-    assert!(matches!(verdict(&world, &certificate), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&world, &certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
 }
 
 /// FR-282-AC-3: a zone certificate produced by ADR-026 zone search for the
@@ -180,7 +197,10 @@ fn a_dense_zone_certificate_is_rejected_when_a_zone_is_removed() {
         ZoneCheckLimits::default(),
         &Cancel::new(),
     ));
-    assert!(matches!(verdict(&dense_rpc, &certificate), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&dense_rpc, &certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
 
     let mut one_zone_removed = certificate.clone();
     one_zone_removed
@@ -237,7 +257,10 @@ fn a_tampered_component_part_is_rejected() {
         "fair weak M::Call::serve; fair weak M::Call::idle;",
     );
     let certificate = proved(decide(&fair));
-    assert!(matches!(verdict(&fair, &certificate), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&fair, &certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
     let weak_serve = ComponentReason::Weak(FairnessMember {
         constraint: 0,
         transition: None,
@@ -388,7 +411,10 @@ fn a_divergence_part_must_cover_every_valuation() {
 fn a_strong_nesting_deeper_than_its_nodes_is_malformed() {
     let fair = serve(">= 1 ms", "fair strong M::Call::serve;");
     let certificate = proved(decide(&fair));
-    assert!(matches!(verdict(&fair, &certificate), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&fair, &certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
     let (index, constraints, nested) = components(&certificate)
         .reasons
         .iter()
@@ -448,12 +474,18 @@ fn padding_edges_are_charged_against_the_edge_limit() {
     for _ in 0..64 {
         padded.edges.push(junk.clone());
     }
-    assert!(matches!(verdict(&rpc, &padded), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&rpc, &padded),
+        ZoneCertificateVerdict::Accepted
+    ));
     let limits = CertificateCheckLimits {
         max_certificate_edges: own,
         ..CertificateCheckLimits::default()
     };
-    assert!(matches!(check(&rpc, &certificate, limits), Ok(ZoneCertificateVerdict::Accepted)));
+    assert!(matches!(
+        check(&rpc, &certificate, limits),
+        Ok(ZoneCertificateVerdict::Accepted)
+    ));
     assert!(matches!(
         check(&rpc, &padded, limits),
         Ok(ZoneCertificateVerdict::Stopped(
@@ -516,7 +548,10 @@ fn the_non_zeno_premise_is_recomputed_over_the_zones_a_fair_proof_reads() {
         "fair weak M::Call::serve; fair weak M::Call::idle;",
     );
     let certificate = proved(decide(&fair));
-    assert!(matches!(verdict(&fair, &certificate), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&fair, &certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
     let stated = certificate.non_zeno.expect("a stated premise");
     for flipped in [NonZeno::NotRequired, NonZeno::Assumed, NonZeno::Refuted] {
         if flipped == stated {
@@ -555,7 +590,10 @@ fn r29_a_strong_fairness_certificate_retargeted_to_the_weakly_fair_claim_is_reje
     let strong = crate::zone_dense::blink("fair strong M::Call::fire;");
     let weak = crate::zone_dense::blink("fair weak M::Call::fire;");
     let certificate = proved(decide(&strong));
-    assert!(matches!(verdict(&strong, &certificate), ZoneCertificateVerdict::Accepted));
+    assert!(matches!(
+        verdict(&strong, &certificate),
+        ZoneCertificateVerdict::Accepted
+    ));
     assert!(
         matches!(
             components(&certificate).reasons.first(),
