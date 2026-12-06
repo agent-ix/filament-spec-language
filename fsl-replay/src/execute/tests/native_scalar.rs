@@ -258,7 +258,7 @@ fn tc_1028_string_equality_runs_through_replay() {
                     InputSettlement::ReproducedWithoutWitness,
                     "{id} {function}"
                 );
-                assert_eq!(result.disagreement(), None, "{id} {function}");
+                assert!(result.disagreement().is_none(), "{id} {function}");
             }
         }
     }
@@ -466,7 +466,7 @@ fn tc_1052_a_string_literal_comparison_runs_through_replay() {
                     InputSettlement::ReproducedWithoutWitness,
                     "{text:?} {function}"
                 );
-                assert_eq!(result.disagreement(), None, "{text:?} {function}");
+                assert!(result.disagreement().is_none(), "{text:?} {function}");
             }
         }
     }
