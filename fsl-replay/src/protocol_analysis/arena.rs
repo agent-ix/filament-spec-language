@@ -346,7 +346,7 @@ impl Seen {
     }
 
     /// Whether this role's observation class matches another under the
-    /// request's funded work budget, without copying either class.
+    /// request's funded work and native-storage budget, without copying either class.
     #[implements("FR-571-AC-4")]
     pub(crate) fn same_observations(
         &self,
@@ -380,15 +380,86 @@ impl Seen {
         else {
             return Ok(false);
         };
-        for (left, right) in left_steps.iter().zip(right_steps) {
+        for (position, (left, right)) in left_steps.iter().zip(right_steps).enumerate() {
             let work = observation_work(left).saturating_add(observation_work(right));
             owner.admit_work(work)?;
-            if left != right {
+            let equal = match (left, right) {
+                (
+                    Observed::ActingInstance { object: left },
+                    Observed::ActingInstance { object: right },
+                ) => left
+                    .compare_with_funding(right, &mut |request| owner.admit_value_funding(request))
+                    .map_err(crate::CauseCodecError::IdentityComparison)?
+                    .is_eq(),
+                (
+                    Observed::Captures {
+                        instance: left,
+                        payload: left_payload,
+                    },
+                    Observed::Captures {
+                        instance: right,
+                        payload: right_payload,
+                    },
+                ) => left == right && left_payload == right_payload,
+                (
+                    Observed::Sent {
+                        node: left,
+                        payload: left_payload,
+                    },
+                    Observed::Sent {
+                        node: right,
+                        payload: right_payload,
+                    },
+                )
+                | (
+                    Observed::Received {
+                        node: left,
+                        payload: left_payload,
+                    },
+                    Observed::Received {
+                        node: right,
+                        payload: right_payload,
+                    },
+                ) => {
+                    observation_nodes_equal(left, right, position, owner)?
+                        && left_payload == right_payload
+                }
+                _ => false,
+            };
+            if !equal {
                 return Ok(false);
             }
         }
         Ok(true)
     }
+}
+
+fn observation_nodes_equal(
+    left: &CheckedNodeId,
+    right: &CheckedNodeId,
+    position: usize,
+    owner: &mut OutputAdmission,
+) -> Result<bool, crate::CauseCodecError> {
+    use filament_contract_model::CheckedNodeComparisonError;
+    let locus = filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(position),
+        form: "protocol_observation_node",
+    };
+    filament_contract_model::compare_checked_node_ids(
+        left,
+        right,
+        &mut crate::id_text::funded::IdentityAdmission::new(owner),
+        locus,
+    )
+    .map(|order| order.is_eq())
+    .map_err(|error| match error {
+        CheckedNodeComparisonError::Budget(error) => error,
+        CheckedNodeComparisonError::Allocation { requested, source } => {
+            crate::CauseCodecError::NodeComparisonAllocation(
+                CheckedNodeComparisonError::Allocation { requested, source },
+            )
+        }
+    })
 }
 
 fn observation_capacity(requested: usize) -> ArenaError {
@@ -637,6 +708,304 @@ mod retained_prefix_tests {
             payload: vec![6, 7],
         });
         seen
+    }
+
+    /// Comparison component control; independent large identities cannot use fixed-size equality.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn actor_comparison_funds_large_equal_identities_and_cumulative_denial() {
+        let actor = || {
+            filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("a".repeat(8192)).expect("the original actor id"),
+            )
+        };
+        let left_actor = actor();
+        let right_actor = actor();
+        assert_ne!(
+            left_actor.object().as_str().as_ptr(),
+            right_actor.object().as_str().as_ptr()
+        );
+        let mut oracle = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_048_576,
+        });
+        assert!(left_actor
+            .compare_with_funding(&right_actor, &mut |event| oracle.admit_value_funding(event))
+            .expect("the explicit finite observation oracle admits the native leaf")
+            .is_eq());
+        let base = 2 * u64::try_from(std::mem::size_of::<Observed>()).unwrap();
+        let exact = base + oracle.work_units();
+        assert!(exact > base + 8192);
+        let mut left = Seen::new(1);
+        left.steps[0].push(Observed::ActingInstance { object: left_actor });
+        let mut right = Seen::new(1);
+        right.steps[0].push(Observed::ActingInstance {
+            object: right_actor,
+        });
+        for limit in [0, base, exact - 1, exact] {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: limit,
+                output_bytes: 1_048_576,
+            });
+            let result = left.same_observations(&right, 0, &mut owner);
+            if limit == exact {
+                assert!(matches!(result, Ok(true)));
+                assert_eq!(owner.work_units(), exact);
+                assert_eq!(owner.output_bytes(), oracle.output_bytes());
+            } else {
+                let failure = match &result {
+                    Err(ArenaError::Admission(failure)) => failure,
+                    Err(ArenaError::WitnessCodec(crate::CauseCodecError::IdentityComparison(
+                        filament_exact::ValueFundingError::Policy(failure),
+                    ))) => failure,
+                    _ => panic!("comparison must preserve its actual structural or native denial"),
+                };
+                let OutputAdmissionFailure::Work {
+                    limit: actual,
+                    consumed,
+                    requested,
+                } = failure
+                else {
+                    panic!("only work is restricted in this observation request");
+                };
+                assert_eq!(*actual, limit);
+                assert_eq!(*consumed, owner.work_units());
+                assert!(*consumed + *requested > limit);
+                if limit == base {
+                    assert_eq!(*consumed, base);
+                }
+            }
+        }
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 2 * exact - 1,
+            output_bytes: 1_048_576,
+        });
+        assert!(left.same_observations(&right, 0, &mut owner).unwrap());
+        assert_eq!(owner.work_units(), exact);
+        let Err(ArenaError::WitnessCodec(crate::CauseCodecError::IdentityComparison(
+            filament_exact::ValueFundingError::Policy(OutputAdmissionFailure::Work {
+                limit,
+                consumed,
+                requested,
+            }),
+        ))) = left.same_observations(&right, 0, &mut owner)
+        else {
+            panic!("the second comparison retains the kernel's cumulative owner denial");
+        };
+        assert_eq!(limit, 2 * exact - 1);
+        assert_eq!(consumed, owner.work_units());
+        assert!(consumed >= exact && consumed + requested > limit);
+        assert!(
+            matches!(&left.steps[0][0], Observed::ActingInstance { object } if object.object().as_str() == "a".repeat(8192))
+        );
+        assert!(
+            matches!(&right.steps[0][0], Observed::ActingInstance { object } if object.object().as_str() == "a".repeat(8192))
+        );
+    }
+
+    /// Native checked-node traversal owns both variable path work and continuation storage.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn node_comparison_funds_long_paths_at_exact_and_one_short() {
+        let long_node = || {
+            let mut id = node(&"n".repeat(4096));
+            for _ in 0..64 {
+                id.path
+                    .push(CheckedNodePathSegment::Name("p".repeat(128).into()));
+            }
+            id.path
+                .push(CheckedNodePathSegment::Node(Arc::new(node("nested"))));
+            id
+        };
+        let mut left = Seen::new(1);
+        left.steps[0].push(Observed::Sent {
+            node: long_node(),
+            payload: vec![1, 2, 3],
+        });
+        let mut right = Seen::new(1);
+        right.steps[0].push(Observed::Sent {
+            node: long_node(),
+            payload: vec![1, 2, 3],
+        });
+        let (
+            Observed::Sent {
+                node: left_node, ..
+            },
+            Observed::Sent {
+                node: right_node, ..
+            },
+        ) = (&left.steps[0][0], &right.steps[0][0])
+        else {
+            panic!("authentic sent fixtures");
+        };
+        assert_ne!(left_node.path.as_ptr(), right_node.path.as_ptr());
+        let mut oracle = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_048_576,
+        });
+        assert!(observation_nodes_equal(left_node, right_node, 0, &mut oracle).unwrap());
+        let base = 2 * u64::try_from(std::mem::size_of::<Observed>() + 3).unwrap();
+        let exact = base + oracle.work_units();
+        assert!(exact > base + 4096);
+        for limit in [0, base, exact - 1, exact] {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: limit,
+                output_bytes: 1_048_576,
+            });
+            let result = left.same_observations(&right, 0, &mut owner);
+            if limit == exact {
+                assert!(matches!(result, Ok(true)));
+                assert_eq!(owner.work_units(), exact);
+                assert_eq!(owner.output_bytes(), oracle.output_bytes());
+            } else {
+                let failure = match &result {
+                    Err(ArenaError::Admission(failure)) => failure,
+                    Err(ArenaError::WitnessCodec(crate::CauseCodecError::OutputAdmission(
+                        failure,
+                    ))) => failure,
+                    _ => panic!(
+                        "comparison must retain the actual structural or checked-node denial"
+                    ),
+                };
+                let OutputAdmissionFailure::Work {
+                    limit: actual,
+                    consumed,
+                    requested,
+                } = failure
+                else {
+                    panic!("only work is restricted");
+                };
+                assert_eq!(*actual, limit);
+                assert_eq!(*consumed, owner.work_units());
+                assert!(*consumed + *requested > limit);
+            }
+        }
+        assert!(
+            oracle.output_bytes() > 0,
+            "the nested node needs an admitted continuation"
+        );
+        for byte_limit in [0, oracle.output_bytes() - 1] {
+            let mut byte_owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 1_000_000,
+                output_bytes: byte_limit,
+            });
+            let Err(ArenaError::WitnessCodec(crate::CauseCodecError::OutputAdmission(
+                OutputAdmissionFailure::OutputBytes {
+                    limit,
+                    consumed,
+                    requested,
+                },
+            ))) = left.same_observations(&right, 0, &mut byte_owner)
+            else {
+                panic!("native continuation admission must retain its original byte denial");
+            };
+            assert_eq!(limit, byte_limit);
+            assert_eq!(consumed, byte_owner.output_bytes());
+            assert!(consumed + requested > limit);
+        }
+        let mut exact_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: exact,
+            output_bytes: oracle.output_bytes(),
+        });
+        assert!(left.same_observations(&right, 0, &mut exact_owner).unwrap());
+        assert_eq!(exact_owner.work_units(), exact);
+        assert_eq!(exact_owner.output_bytes(), oracle.output_bytes());
+        let mut cumulative = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 2 * exact,
+            output_bytes: 2 * oracle.output_bytes() - 1,
+        });
+        assert!(left.same_observations(&right, 0, &mut cumulative).unwrap());
+        assert_eq!(cumulative.output_bytes(), oracle.output_bytes());
+        let Err(ArenaError::WitnessCodec(crate::CauseCodecError::OutputAdmission(
+            OutputAdmissionFailure::OutputBytes {
+                limit,
+                consumed,
+                requested,
+            },
+        ))) = left.same_observations(&right, 0, &mut cumulative)
+        else {
+            panic!("the second native comparison must retain its cumulative storage denial");
+        };
+        assert_eq!(limit, 2 * oracle.output_bytes() - 1);
+        assert_eq!(consumed, cumulative.output_bytes());
+        assert!(consumed >= oracle.output_bytes() && consumed + requested > limit);
+        assert_eq!(left_node.path.len(), 66);
+        assert_eq!(right_node.path.len(), 66);
+    }
+
+    /// Every native variant, payload and scalar still participates in its role's ordered class.
+    #[test]
+    #[trace("FR-571-AC-4")]
+    fn observation_comparison_keeps_role_variant_capture_and_node_distinctions() {
+        let left = history();
+        let mut right = history();
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_048_576,
+        });
+        assert!(left.same_observations(&right, 0, &mut owner).unwrap());
+        assert!(left.same_observations(&right, 1, &mut owner).unwrap());
+        assert!(!left.same_observations(&right, 2, &mut owner).unwrap());
+        right.captures[0].0 = 1;
+        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        right.captures[0].0 = 2;
+        right.captures[0].1[0] = 0;
+        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        right.captures[0].1[0] = 2;
+        let Observed::Sent { node: id, .. } = &mut right.steps[0][0] else {
+            panic!("sent fixture");
+        };
+        id.ordinal += 1;
+        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        let Observed::Sent { node: id, payload } = &mut right.steps[0][0] else {
+            panic!("sent fixture");
+        };
+        id.ordinal -= 1;
+        payload[0] = 0;
+        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        right.steps[0][0] = Observed::Received {
+            node: node("sent"),
+            payload: vec![3, 4, 5],
+        };
+        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        assert!(left.same_observations(&right, 1, &mut owner).unwrap());
+        right.steps[0][0] = Observed::Sent {
+            node: node("different"),
+            payload: vec![3, 4, 5],
+        };
+        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        right.steps[0][0] = Observed::Sent {
+            node: node("sent"),
+            payload: vec![3, 4, 5],
+        };
+        right.steps[0].push(Observed::Sent {
+            node: node("extra"),
+            payload: vec![],
+        });
+        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        let mut actor_left = Seen::new(1);
+        actor_left.steps[0].push(Observed::ActingInstance {
+            object: filament_exact::ObjectReference::new(
+                crate::fixture_universe(1),
+                crate::fixture_effective(2),
+                filament_exact::ObjectId::new("actor").unwrap(),
+            ),
+        });
+        for (universe, effective, object) in [(3, 2, "actor"), (1, 4, "actor"), (1, 2, "other")] {
+            let mut actor_right = Seen::new(1);
+            actor_right.steps[0].push(Observed::ActingInstance {
+                object: filament_exact::ObjectReference::new(
+                    crate::fixture_universe(universe),
+                    crate::fixture_effective(effective),
+                    filament_exact::ObjectId::new(object).unwrap(),
+                ),
+            });
+            assert!(!actor_left
+                .same_observations(&actor_right, 0, &mut owner)
+                .unwrap());
+        }
     }
 
     /// Observation-preservation component control; this does not run the strategy game.
