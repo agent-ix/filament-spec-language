@@ -15,7 +15,7 @@ fn long_run(name: &str, predicate: &str, bound: &str) -> String {
     )
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum ObservedOutcome {
     Proved,
     Incomplete,
