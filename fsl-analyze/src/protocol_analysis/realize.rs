@@ -83,7 +83,7 @@ pub struct RealizabilityRequest<'a> {
 pub enum RealizabilityRefusal {
     /// The original typed refusal of a request-funded record comparison.
     #[error(transparent)]
-    Comparison(ArenaError),
+    Comparison(fsl_replay::ReplayRefusal),
     /// A key member or the assessed-subject root is absent.
     #[error(transparent)]
     Missing(#[from] MissingMember),
@@ -129,6 +129,7 @@ impl From<ExpansionStop> for RealizabilityRefusal {
 impl From<ArenaError> for RealizabilityRefusal {
     fn from(error: ArenaError) -> Self {
         match error {
+            ArenaError::WitnessComparison(refusal) => Self::Comparison(refusal),
             ArenaError::Protocol(refusal) => Self::Protocol(refusal),
             ArenaError::View(refusal) => Self::View(refusal),
             ArenaError::Stopped(stop) => Self::Stopped(stop),

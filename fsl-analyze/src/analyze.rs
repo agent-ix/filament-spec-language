@@ -1773,7 +1773,7 @@ impl ItemDetail {
 pub enum AnalyzeRefusal {
     /// The original typed refusal of a request-funded protocol witness comparison.
     #[error(transparent)]
-    ProtocolComparison(fsl_replay::protocol_analysis::arena::ArenaError),
+    ProtocolComparison(fsl_replay::ReplayRefusal),
     /// The caller-supplied invocation reference has an empty label.
     #[error("the caller-selected invocation document reference is malformed")]
     InvocationInvalid,
@@ -5651,6 +5651,9 @@ mod tests {
     fn native_item_allocation_keeps_the_original_expression_location_through_outcome() {
         use fsl_eval::simulation::model::ClauseOutcome;
 
+        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(output_limits);
+
         let checked = crate::native_allocation_location_fixture::checked(
             "function marker using v(): Boolean pure { true }",
         );
@@ -5679,15 +5682,16 @@ mod tests {
                 } else {
                     items::native_evaluation(original)
                 };
-                let record = settle(
+                let mut record = settle(
                     RequestIndex::new(0),
                     Capability::TemporalSatisfaction,
                     &engine,
                     EngineReport::Refused(refusal),
                 );
-                let terminal = record
-                    .terminal()
-                    .expect("allocation settles its actual item");
+                let terminal = match &mut record.settlement {
+                    Settlement::Terminal(terminal) => terminal.as_mut(),
+                    Settlement::Disposed(_) => panic!("allocation must settle its actual item"),
+                };
                 assert!(matches!(
                     terminal.value(),
                     fsl_replay::TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
@@ -5697,7 +5701,11 @@ mod tests {
                     None,
                     Category::Incomplete,
                 )
-                .with_items(vec![fsl_replay::OutcomeItem::from_terminal(terminal)]);
+                .with_items(vec![fsl_replay::OutcomeItem::from_terminal_using(
+                    terminal,
+                    &mut output_admission,
+                )
+                .expect("the declared owner admits the original native point")]);
                 let wire: serde_json::Value = serde_json::from_slice(
                     &document
                         .to_bytes()
@@ -7276,7 +7284,7 @@ mod tests {
         )
         .expect("the declared fixture request admits");
         let terminal = records[0].terminal().expect("a terminal record");
-        assert_eq!(terminal.value(), &TerminalValue::Failed);
+        assert!(matches!(terminal.value(), TerminalValue::Failed));
         assert_eq!(terminal.diagnostic(), Some(wrong));
         assert_eq!(terminal.backend(), Some(&BackendId::new("test-a")));
     }
@@ -7360,13 +7368,29 @@ mod tests {
         .expect("the declared fixture request admits");
         canceller.join().expect("the canceller finished");
 
-        let cancelled = Some(&TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        }));
         assert_eq!(records.len(), 3);
-        assert_eq!(records[0].terminal(), uncancelled[0].terminal());
-        assert_eq!(records[1].terminal().map(TerminalRecord::value), cancelled);
-        assert_eq!(records[2].terminal().map(TerminalRecord::value), cancelled);
+        assert_eq!(
+            OutcomeItem::wire_from_terminal_using(
+                records[0].terminal().expect("the actual item is terminal"),
+                &mut output_admission,
+            )
+            .expect("the actual full terminal wire is admitted"),
+            OutcomeItem::wire_from_terminal_using(
+                uncancelled[0]
+                    .terminal()
+                    .expect("the control item is terminal"),
+                &mut output_admission,
+            )
+            .expect("the control full terminal wire is admitted"),
+        );
+        for record in &records[1..] {
+            assert!(matches!(
+                record.terminal().map(TerminalRecord::value),
+                Some(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                    source: CancelCause::Requested,
+                }))
+            ));
+        }
         assert!(!third_ran.get());
     }
     /// FR-621-AC-37: an engine refusal that settles as a disposition, followed
@@ -7402,12 +7426,12 @@ mod tests {
         )
         .expect("the declared fixture request admits");
 
-        assert_eq!(
+        assert!(matches!(
             records[0].terminal().map(TerminalRecord::value),
-            Some(&TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested,
             }))
-        );
+        ));
         let accounting = records[0].accounting.as_ref().expect("valid accounting");
         assert_eq!(
             accounting.settled_by(),
@@ -7458,12 +7482,12 @@ mod tests {
         )
         .expect("the declared fixture request admits");
 
-        assert_eq!(
+        assert!(matches!(
             records[0].terminal().map(TerminalRecord::value),
-            Some(&TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested,
             }))
-        );
+        ));
         let accounting = records[0].accounting.as_ref().expect("accounting");
         assert_eq!(accounting.configured_limit("max_states"), Some(7));
         assert!(accounting.tool().is_some());
@@ -7647,7 +7671,20 @@ mod tests {
             &mut output_admission,
         )
         .expect("the declared fixture request admits");
-        assert_eq!(records[0].terminal(), expected[0].terminal());
+        assert_eq!(
+            OutcomeItem::wire_from_terminal_using(
+                records[0].terminal().expect("the actual item is terminal"),
+                &mut output_admission,
+            )
+            .expect("the actual full terminal wire is admitted"),
+            OutcomeItem::wire_from_terminal_using(
+                expected[0]
+                    .terminal()
+                    .expect("the control item is terminal"),
+                &mut output_admission,
+            )
+            .expect("the control full terminal wire is admitted"),
+        );
     }
 }
 
