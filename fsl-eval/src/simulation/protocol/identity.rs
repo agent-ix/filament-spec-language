@@ -2060,6 +2060,7 @@ impl ProtocolTransition {
 
     /// The actual retained record encoding. An unread recovery record stays
     /// absent; this does not reconstruct a semantic Value or establish origin.
+    #[implements("FSpec-FR-737-AC-7")]
     pub fn record_encoding(&self) -> Option<&(impl Encode + ProtocolWireEncode)> {
         match &self.members {
             Members::Record { record, .. }

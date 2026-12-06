@@ -94,6 +94,7 @@ impl EncodeAdmission<'_> {
     }
 }
 impl Encode for Enc {
+    #[implements("FR-120-AC-42")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.encode_admitted(writer, &mut EncodeAdmission::Legacy)
     }
