@@ -643,12 +643,16 @@ pub fn settle_model_check(
     certificate: &CertificateRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle(
         outcome,
         limits,
-        |proof| match proof {
+        output_owner,
+        |proof, output_owner| match proof {
             ProofCertificate::Closure(closure) => Row::of_check(
                 check_closure(certificate, closure, limits, cancel),
                 || {
@@ -844,12 +848,16 @@ pub fn settle_model_check_over_stutter_closure(
     certificate: &CertificateRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle(
         outcome,
         limits,
-        |proof| match proof {
+        output_owner,
+        |proof, output_owner| match proof {
             ProofCertificate::Closure(closure) => Row::of_check(
                 check_closure(certificate, closure, limits, cancel),
                 || {
@@ -901,6 +909,7 @@ pub fn settle_protocol_check(
     cancel: &Cancel,
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
@@ -929,6 +938,7 @@ pub fn settle_protocol_verdict_before_diagnostics(
     cancel: &Cancel,
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
@@ -951,6 +961,7 @@ fn settle_protocol_check_using(
     cancel: &Cancel,
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
+        &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
@@ -962,7 +973,8 @@ fn settle_protocol_check_using(
     let mut record = settle(
         outcome,
         limits,
-        |proof| match proof {
+        output_owner,
+        |proof, output_owner| match proof {
             ProofCertificate::Closure(closure) => Row::of_check(
                 check_protocol_closure(certificate, closure, limits, cancel),
                 || {
@@ -1166,8 +1178,15 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
 fn settle<T: SubjectTransition>(
     outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
-    check: impl FnOnce(&ProofCertificate) -> Result<Row, ModelCheckSettlementError>,
-    replay: impl FnOnce(&TemporalCounterexample<T>) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+    output_owner: &mut OutputAdmission,
+    check: impl FnOnce(
+        &ProofCertificate,
+        &mut OutputAdmission,
+    ) -> Result<Row, ModelCheckSettlementError>,
+    replay: impl FnOnce(
+        &TemporalCounterexample<T>,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<T>, ModelCheckSettlementError> {
     let stats = outcome.stats();
     let has_exploration = !matches!(
@@ -1198,7 +1217,7 @@ fn settle<T: SubjectTransition>(
     let mut hints = Vec::new();
     let mut depth = None;
     let row = match &outcome {
-        ModelCheckOutcome::Holds { certificate, .. } => check(certificate)?,
+        ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner)?,
         // ADR-021 RV-1: a reduced proof is its own technique, and a
         // constraint-only proof explored the subject without a certificate.
         ModelCheckOutcome::HoldsReduced { reductions, .. } => Row::proof(
@@ -1306,7 +1325,7 @@ fn settle<T: SubjectTransition>(
         ModelCheckOutcome::Violated {
             counterexample: payload,
             ..
-        } => match replay(payload) {
+        } => match replay(payload, output_owner) {
             Ok(ModelTraceReplayResult {
                 settlement: ModelTraceSettlement::Reproduced { .. },
                 hints: replayed_hints,
@@ -1785,6 +1804,14 @@ pub fn checked_subject<'a>(
 }
 
 #[cfg(test)]
+fn unlimited_test_output_owner() -> OutputAdmission {
+    OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: u64::MAX,
+        output_bytes: u64::MAX,
+    })
+}
+
+#[cfg(test)]
 mod family_incomplete_settlement_tests {
     use super::{ClosureRefusal, Execution, Row, SharedCertificateLocus};
     use crate::certificate::CertificateRejection;
@@ -1931,12 +1958,15 @@ mod diagnostic_handoff_tests {
             depth: 0,
             stats: RunStats::default(),
         };
+        let mut request_owner = unlimited_test_output_owner();
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
-            |_| panic!("a bound-reached verdict has no certificate to check"),
-            |_| panic!("a bound-reached verdict has no counterexample to replay"),
-        );
+            &mut request_owner,
+            |_, _| panic!("a bound-reached verdict has no certificate to check"),
+            |_, _| panic!("a bound-reached verdict has no counterexample to replay"),
+        )
+        .expect("bound-reached outcome settles");
         let caller = Cancel::new();
         let _counting = caller.count_charges();
         let snapshot = VerdictCancellation::capture(&caller);
@@ -2083,12 +2113,15 @@ mod diagnostic_handoff_tests {
             limit: None,
             stats: RunStats::default(),
         };
+        let mut request_owner = unlimited_test_output_owner();
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
-            |_| panic!("cancelled work has no proof"),
-            |_| panic!("cancelled work has no counterexample"),
-        );
+            &mut request_owner,
+            |_, _| panic!("cancelled work has no proof"),
+            |_, _| panic!("cancelled work has no counterexample"),
+        )
+        .expect("cancelled outcome settles");
         record.verdict_cancellation = Some(snapshot);
         let diagnostic_stop = owner
             .retain(1)
@@ -2164,12 +2197,15 @@ mod diagnostic_handoff_tests {
             limit: None,
             stats: RunStats::default(),
         };
+        let mut request_owner = unlimited_test_output_owner();
         let mut record = settle(
-            &outcome,
+            outcome,
             &ModelCheckLimits::default(),
-            |_| panic!("cancelled work produced no proof"),
-            |_| panic!("cancelled work produced no counterexample"),
-        );
+            &mut request_owner,
+            |_, _| panic!("cancelled work produced no proof"),
+            |_, _| panic!("cancelled work produced no counterexample"),
+        )
+        .expect("cancelled outcome settles");
         let snapshot = VerdictCancellation::capture(&caller);
         record.verdict_cancellation = Some(snapshot);
         let terminal = record
@@ -2220,11 +2256,13 @@ mod shared_stop_outcome_tests {
         .with_stats(stats);
         assert_eq!(outcome.stats(), stats);
 
+        let mut request_owner = unlimited_test_output_owner();
         let record = settle(
             outcome,
             &ModelCheckLimits::default(),
-            |_| panic!("a stopped run has no certificate to check"),
-            |_| panic!("a stopped run has no counterexample to replay"),
+            &mut request_owner,
+            |_, _| panic!("a stopped run has no certificate to check"),
+            |_, _| panic!("a stopped run has no counterexample to replay"),
         )
         .expect("sharing an already admitted stop cannot fail settlement");
         assert_eq!(record.exploration, Some(stats));
@@ -2243,14 +2281,16 @@ mod retained_terminal_tests {
     use ix_trace_rs::trace;
 
     fn record_with(value: TerminalValue) -> ModelCheckRecord {
+        let mut request_owner = unlimited_test_output_owner();
         let mut record = settle(
             ModelCheckOutcome::<ModelTransition>::BoundReached {
                 depth: 1,
                 stats: RunStats::default(),
             },
             &ModelCheckLimits::default(),
-            |_| panic!("a bound-reached run has no certificate"),
-            |_| panic!("a bound-reached run has no counterexample"),
+            &mut request_owner,
+            |_, _| panic!("a bound-reached run has no certificate"),
+            |_, _| panic!("a bound-reached run has no counterexample"),
         )
         .expect("bound-reached settlement");
         record.value = value;
