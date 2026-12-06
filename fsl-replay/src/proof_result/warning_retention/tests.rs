@@ -38,7 +38,7 @@ fn terminal(source: RetainedWarningSource) -> TerminalRecord {
 }
 
 #[test]
-#[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+#[trace("FR-226-AC-6")]
 fn warning_retaining_atomic_denial_returns_both_original_sources() {
     let original = warnings();
     let vector = original.as_ptr();
@@ -72,7 +72,7 @@ fn warning_retaining_atomic_denial_returns_both_original_sources() {
 }
 
 #[test]
-#[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+#[trace("FR-226-AC-6")]
 fn warning_retaining_one_source_survives_native_drop_and_reuses_owner() {
     let original = warnings();
     let vector = original.as_ptr();
@@ -101,7 +101,7 @@ fn warning_retaining_one_source_survives_native_drop_and_reuses_owner() {
 }
 
 #[test]
-#[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+#[trace("FR-226-AC-6")]
 fn warning_retaining_canonical_wire_matches_owned_and_strict_read() {
     let mut output = owner(65536, 65536);
     let (_, _, _, source) = warnings()
@@ -145,7 +145,7 @@ fn warning_retaining_canonical_wire_matches_owned_and_strict_read() {
 }
 
 #[test]
-#[trace("FR-226-AC-6", "FR-621-AC-37", "FSpec-FR-331-AC-87")]
+#[trace("FR-226-AC-6", "FR-621-AC-37")]
 fn warning_retaining_deduplicates_decoded_identity_and_keeps_distinct_pairs() {
     let mut output = owner(65536, 65536);
     let (_, _, _, source) = warnings()
@@ -174,7 +174,7 @@ fn warning_retaining_deduplicates_decoded_identity_and_keeps_distinct_pairs() {
 }
 
 #[test]
-#[trace("FR-226-AC-6", "FR-621-AC-37", "FSpec-FR-331-AC-87")]
+#[trace("FR-226-AC-6", "FR-621-AC-37")]
 fn warning_retaining_comparison_denial_keeps_existing_accounting() {
     let mut output = owner(0, 65536);
     let (_, _, _, source) = warnings()
@@ -203,7 +203,7 @@ fn warning_retaining_comparison_denial_keeps_existing_accounting() {
 }
 
 #[test]
-#[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+#[trace("FR-226-AC-6")]
 fn warning_retaining_wire_denial_does_not_drain_original_source() {
     let bytes = u64::try_from(super::super::retention::shared_storage_bytes::<
         Vec<crate::RecordWarning>,
@@ -231,7 +231,7 @@ fn warning_retaining_wire_denial_does_not_drain_original_source() {
 }
 
 #[test]
-#[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+#[trace("FR-226-AC-6")]
 fn warning_retaining_comparator_observes_receiver_and_ordered_arguments() {
     fn with_fields(receiver: Option<&str>, arguments: &[&str]) -> ModelTransition {
         ModelTransition::new(
