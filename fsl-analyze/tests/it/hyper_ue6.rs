@@ -255,11 +255,14 @@ fn hyper(
         &ModelCheckLimits::default(),
         &[],
         Some(&certificate),
+        &mut output_owner,
         &Cancel::new(),
-        |counterexample| world.replay(counterexample),
+        |counterexample, _owner| world.replay(counterexample),
     )
     .expect("settled");
-    Ok((outcome, format!("{:?}", record.label)))
+    let label = format!("{:?}", settled.record().label);
+    let outcome = settled.into_source().expect("source is retained");
+    Ok((outcome, label))
 }
 
 fn universal(profile: &str, matched: &str, body: &str) -> String {
