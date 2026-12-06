@@ -172,7 +172,7 @@ pub struct ModelCheckRecord<
     /// The limit the run reached, when one stopped it.
     pub limit_reached: Option<ReachedLimit>,
     /// The counterexample a `refuted` record carries.
-    pub counterexample: Option<TemporalCounterexample<T>>,
+    pub counterexample: Option<Box<TemporalCounterexample<T>>>,
     /// The strong constraints that would exclude a `refuted` liveness
     /// lasso (FR-133), each a warning diagnostic beside the counterexample.
     /// They are outside it, its replay identity and the obligation
@@ -202,6 +202,131 @@ pub struct ModelCheckRecord<
     /// (FR-282), present exactly on a `proved` record whose certificate a
     /// core checker accepted.
     pub checker: Option<CertificateChecker>,
+}
+
+/// A borrowed view of the original model-check outcome retained by a
+/// [`SettledModelCheck`].
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub enum ModelCheckOutcomeView<'a, T: SubjectTransition = ModelTransition> {
+    /// The original proof certificate and run counts.
+    Holds {
+        /// The certificate checked during settlement.
+        certificate: &'a ProofCertificate,
+        /// The original run counts.
+        stats: &'a RunStats,
+    },
+    /// The original violated witness and run counts.
+    Violated {
+        /// The original counterexample.
+        counterexample: &'a TemporalCounterexample<T>,
+        /// The original run counts.
+        stats: &'a RunStats,
+    },
+}
+
+/// The record and source custody for a retained model-check settlement.
+///
+/// The source stays in one owner: a reproduced counterexample is held by the
+/// record, while a non-reproduced counterexample and a proof certificate stay
+/// in the source slot. [`into_source`](Self::into_source) restores the original
+/// outcome by moving its native fields without cloning or allocating. Outcomes
+/// other than `Holds` and `Violated` do not have a retained source.
+#[cfg(feature = "test-support")]
+#[must_use = "the holder retains the original model-check source"]
+#[derive(Debug)]
+pub struct SettledModelCheck<
+    T: SubjectTransition = ModelTransition,
+    D = crate::RecordedDiagnosticStream,
+> {
+    inner: SettlementProduct<T, D>,
+}
+
+#[cfg(feature = "test-support")]
+impl<T: SubjectTransition, D> SettledModelCheck<T, D> {
+    /// Borrow the settled record.
+    pub fn record(&self) -> &ModelCheckRecord<T, D> {
+        &self.inner.record
+    }
+
+    /// Borrow the complete original source fields from their current owner.
+    pub fn original_view(&self) -> Option<ModelCheckOutcomeView<'_, T>> {
+        match &self.inner.source {
+            RetainedModelCheckSource::Holds { certificate, stats } => {
+                Some(ModelCheckOutcomeView::Holds { certificate, stats })
+            }
+            RetainedModelCheckSource::ViolatedInRecord { stats } => self
+                .inner
+                .record
+                .counterexample
+                .as_deref()
+                .map(|counterexample| ModelCheckOutcomeView::Violated {
+                    counterexample,
+                    stats,
+                }),
+            RetainedModelCheckSource::ViolatedInSource {
+                counterexample,
+                stats,
+            } => Some(ModelCheckOutcomeView::Violated {
+                counterexample,
+                stats,
+            }),
+            RetainedModelCheckSource::Unavailable => None,
+        }
+    }
+
+    /// Consume the holder and restore the original Holds or Violated outcome.
+    pub fn into_source(self) -> Option<ModelCheckOutcome<T>> {
+        let SettlementProduct { mut record, source } = self.inner;
+        match source {
+            RetainedModelCheckSource::Holds { certificate, stats } => {
+                Some(ModelCheckOutcome::Holds { certificate, stats })
+            }
+            RetainedModelCheckSource::ViolatedInRecord { stats } => record
+                .counterexample
+                .take()
+                .map(|counterexample| ModelCheckOutcome::Violated {
+                    counterexample,
+                    stats,
+                }),
+            RetainedModelCheckSource::ViolatedInSource {
+                counterexample,
+                stats,
+            } => Some(ModelCheckOutcome::Violated {
+                counterexample,
+                stats,
+            }),
+            RetainedModelCheckSource::Unavailable => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct SettlementProduct<T: SubjectTransition, D = crate::RecordedDiagnosticStream> {
+    record: ModelCheckRecord<T, D>,
+    source: RetainedModelCheckSource<T>,
+}
+
+#[derive(Debug)]
+enum RetainedModelCheckSource<T: SubjectTransition> {
+    Holds {
+        certificate: ProofCertificate,
+        stats: RunStats,
+    },
+    ViolatedInRecord {
+        stats: RunStats,
+    },
+    ViolatedInSource {
+        counterexample: Box<TemporalCounterexample<T>>,
+        stats: RunStats,
+    },
+    Unavailable,
+}
+
+impl<T: SubjectTransition, D> SettlementProduct<T, D> {
+    fn into_record(self) -> ModelCheckRecord<T, D> {
+        self.record
+    }
 }
 
 /// A model-check settlement failure that preserves either the native stop or
@@ -633,7 +758,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             request_index,
             backend,
             value,
-            counterexample.as_ref(),
+            counterexample.as_deref(),
         )?;
         let terminal = warnings.attach_to_terminal(terminal);
         let terminal = match verdict_cancellation {
@@ -707,7 +832,51 @@ pub fn settle_model_check(
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
-    settle(
+    settle_model_check_product(outcome, limits, certificate, output_owner, cancel, replay)
+        .map_err(|(_, error)| error)
+        .map(SettlementProduct::into_record)
+}
+
+/// Settle a model outcome while retaining its original Holds or Violated
+/// source for inspection and a later settlement.
+///
+/// This uses the same checker and row machine as [`settle_model_check`]. The
+/// holder returns the original proof certificate or witness after the caller
+/// inspects the record. On failure, the error pair contains the untouched
+/// outcome and the original typed settlement error.
+///
+/// # Errors
+///
+/// Returns the original outcome with the typed settlement error when checking,
+/// replay, or request-owned output admission fails.
+#[cfg(feature = "test-support")]
+pub fn settle_model_check_with_source(
+    outcome: ModelCheckOutcome,
+    limits: &ModelCheckLimits,
+    certificate: &CertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<SettledModelCheck, (ModelCheckOutcome, ModelCheckSettlementError)> {
+    settle_model_check_product(outcome, limits, certificate, output_owner, cancel, replay)
+        .map(|inner| SettledModelCheck { inner })
+}
+
+fn settle_model_check_product(
+    outcome: ModelCheckOutcome,
+    limits: &ModelCheckLimits,
+    certificate: &CertificateRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    replay: impl FnOnce(
+        &TemporalCounterexample,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<SettlementProduct<ModelTransition>, (ModelCheckOutcome, ModelCheckSettlementError)> {
+    settle_with_source(
         outcome,
         limits,
         output_owner,
@@ -1247,6 +1416,27 @@ fn settle<T: SubjectTransition>(
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<T>, ModelCheckSettlementError> {
+    settle_with_source(outcome, limits, output_owner, check, replay)
+        .map_err(|(_, error)| error)
+        .map(SettlementProduct::into_record)
+}
+
+fn settle_with_source<T: SubjectTransition>(
+    outcome: ModelCheckOutcome<T>,
+    limits: &ModelCheckLimits,
+    output_owner: &mut OutputAdmission,
+    check: impl FnOnce(
+        &ProofCertificate,
+        &mut OutputAdmission,
+    ) -> Result<Row, ModelCheckSettlementError>,
+    replay: impl FnOnce(
+        &TemporalCounterexample<T>,
+        &mut OutputAdmission,
+    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<
+    SettlementProduct<T, crate::RecordedDiagnosticStream>,
+    (ModelCheckOutcome<T>, ModelCheckSettlementError),
+> {
     let stats = outcome.stats();
     let has_exploration = !matches!(
         &outcome,
@@ -1257,174 +1447,188 @@ fn settle<T: SubjectTransition>(
     );
     let outcome = match outcome {
         ModelCheckOutcome::Stopped { cause, limit, .. } => {
-            return Ok(stopped_record(
-                Row::stopped_run(cause, limit),
-                limits,
-                has_exploration.then_some(stats),
-            ));
+            return Ok(SettlementProduct {
+                record: stopped_record(
+                    Row::stopped_run(cause, limit),
+                    limits,
+                    has_exploration.then_some(stats),
+                ),
+                source: RetainedModelCheckSource::Unavailable,
+            });
         }
         ModelCheckOutcome::StoppedShared { cause, limit, .. } => {
-            return Ok(stopped_record(
-                Row::stopped_shared_run(&cause, limit),
-                limits,
-                has_exploration.then_some(stats),
-            ));
+            return Ok(SettlementProduct {
+                record: stopped_record(
+                    Row::stopped_shared_run(&cause, limit),
+                    limits,
+                    has_exploration.then_some(stats),
+                ),
+                source: RetainedModelCheckSource::Unavailable,
+            });
         }
         outcome => outcome,
     };
-    let mut counterexample = None;
+    let mut counterexample_reproduced = false;
     let mut hints = Vec::new();
     let mut depth = None;
-    let row = match &outcome {
-        ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner)?,
-        // ADR-021 RV-1: a reduced proof is its own technique, and a
-        // constraint-only proof explored the subject without a certificate.
-        ModelCheckOutcome::HoldsReduced { reductions, .. } => Row::proof(
-            if reductions.is_empty() {
-                ProofBasis::Exhaustive
-            } else {
-                ProofBasis::Reduced {
-                    reductions: reductions.clone(),
+    let row_result = (|| -> Result<Row, ModelCheckSettlementError> {
+        Ok(match &outcome {
+            ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner)?,
+            // ADR-021 RV-1: a reduced proof is its own technique, and a
+            // constraint-only proof explored the subject without a certificate.
+            ModelCheckOutcome::HoldsReduced { reductions, .. } => Row::proof(
+                if reductions.is_empty() {
+                    ProofBasis::Exhaustive
+                } else {
+                    ProofBasis::Reduced {
+                        reductions: reductions.clone(),
+                    }
+                },
+                Certification::Uncertified,
+                SettlementBasis::ClosedScope,
+            ),
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+                ..
+            } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: *fingerprint_bits,
+                fingerprint_seed: *fingerprint_seed,
+                fingerprint_key_inputs: *fingerprint_key_inputs,
+            }),
+            ModelCheckOutcome::Reduction { cause, .. } => match cause {
+                ReductionCause::Unsupported { reduction } => {
+                    Row::unsupported(UnavailabilityCause::UnsupportedReduction {
+                        reduction: *reduction,
+                    })
+                }
+                ReductionCause::NotPreserving { reduction, form } => {
+                    Row::inconclusive(InconclusiveCause::ReductionNotPreserving {
+                        reduction: *reduction,
+                        form: *form,
+                    })
+                }
+                ReductionCause::SymmetryBroken { population, cause } => {
+                    Row::inconclusive(InconclusiveCause::SymmetryBroken {
+                        population: population.clone(),
+                        cause: cause.clone(),
+                    })
+                }
+                ReductionCause::ConstraintReached { boundary_states } => {
+                    Row::inconclusive(InconclusiveCause::ConstraintReached {
+                        boundary_states: *boundary_states,
+                    })
+                }
+                ReductionCause::Horizon { max_depth } => {
+                    Row::inconclusive(InconclusiveCause::ReductionHorizon {
+                        max_depth: *max_depth,
+                    })
                 }
             },
-            Certification::Uncertified,
-            SettlementBasis::ClosedScope,
-        ),
-        ModelCheckOutcome::FingerprintComplete {
-            fingerprint_bits,
-            fingerprint_seed,
-            fingerprint_key_inputs,
-            ..
-        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
-            fingerprint_bits: *fingerprint_bits,
-            fingerprint_seed: *fingerprint_seed,
-            fingerprint_key_inputs: *fingerprint_key_inputs,
-        }),
-        ModelCheckOutcome::Reduction { cause, .. } => match cause {
-            ReductionCause::Unsupported { reduction } => {
-                Row::unsupported(UnavailabilityCause::UnsupportedReduction {
-                    reduction: *reduction,
-                })
-            }
-            ReductionCause::NotPreserving { reduction, form } => {
-                Row::inconclusive(InconclusiveCause::ReductionNotPreserving {
-                    reduction: *reduction,
-                    form: *form,
-                })
-            }
-            ReductionCause::SymmetryBroken { population, cause } => {
-                Row::inconclusive(InconclusiveCause::SymmetryBroken {
-                    population: population.clone(),
-                    cause: cause.clone(),
-                })
-            }
-            ReductionCause::ConstraintReached { boundary_states } => {
-                Row::inconclusive(InconclusiveCause::ConstraintReached {
-                    boundary_states: *boundary_states,
-                })
-            }
-            ReductionCause::Horizon { max_depth } => {
-                Row::inconclusive(InconclusiveCause::ReductionHorizon {
-                    max_depth: *max_depth,
-                })
-            }
-        },
-        ModelCheckOutcome::Memory { cause, .. } => match cause {
-            // A transition or shape with no canonical text is a broken
-            // invariant: the item fails rather than settle a degraded cause.
-            MemoryCause::WeakAccessShape(shape) => match weak_access_shape(shape) {
-                Some(cause) => Row {
-                    value: TerminalValue::Unsupported(cause),
-                    label: ResultLabel::Unsupported,
-                    basis: SettlementBasis::Unavailable,
-                    execution: Execution::Completed,
-                    truth: Truth::Unavailable,
-                    limit_reached: None,
-                    canonical_refusal: None,
-                },
-                None => Row::failed(),
-            },
-            MemoryCause::BoundReached { bound, states } => {
-                Row::inconclusive(InconclusiveCause::MemoryBoundReached {
-                    bound: *bound,
-                    states: *states,
-                })
-            }
-            MemoryCause::ChannelBoundReached { bound, .. } => {
-                let limit = ModelCheckLimit::ProtocolMaxMessages;
-                Row::incomplete(
-                    IncompleteCause::LimitReached {
-                        limit,
-                        value: bound.value,
-                        required: None,
+            ModelCheckOutcome::Memory { cause, .. } => match cause {
+                // A transition or shape with no canonical text is a broken
+                // invariant: the item fails rather than settle a degraded cause.
+                MemoryCause::WeakAccessShape(shape) => match weak_access_shape(shape) {
+                    Some(cause) => Row {
+                        value: TerminalValue::Unsupported(cause),
+                        label: ResultLabel::Unsupported,
+                        basis: SettlementBasis::Unavailable,
+                        execution: Execution::Completed,
+                        truth: Truth::Unavailable,
+                        limit_reached: None,
+                        canonical_refusal: None,
                     },
-                    Some(ReachedLimit {
-                        limit,
-                        value: bound.value,
-                    }),
-                )
+                    None => Row::failed(),
+                },
+                MemoryCause::BoundReached { bound, states } => {
+                    Row::inconclusive(InconclusiveCause::MemoryBoundReached {
+                        bound: *bound,
+                        states: *states,
+                    })
+                }
+                MemoryCause::ChannelBoundReached { bound, .. } => {
+                    let limit = ModelCheckLimit::ProtocolMaxMessages;
+                    Row::incomplete(
+                        IncompleteCause::LimitReached {
+                            limit,
+                            value: bound.value,
+                            required: None,
+                        },
+                        Some(ReachedLimit {
+                            limit,
+                            value: bound.value,
+                        }),
+                    )
+                }
+            },
+            ModelCheckOutcome::RecoveryView { predicate, .. } => {
+                Row::unsupported(UnavailabilityCause::RecoveryView {
+                    predicate: predicate.clone(),
+                })
             }
-        },
-        ModelCheckOutcome::RecoveryView { predicate, .. } => {
-            Row::unsupported(UnavailabilityCause::RecoveryView {
-                predicate: predicate.clone(),
-            })
-        }
-        ModelCheckOutcome::BoundReached { depth: reached, .. } => {
-            depth = Some(*reached);
-            Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
-        }
-        ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(cause.inconclusive()),
-        ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
-            Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
-        }
-        ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
-            unreachable!("stopped outcomes are moved above")
-        }
-        ModelCheckOutcome::Violated {
-            counterexample: payload,
-            ..
-        } => match replay(payload, output_owner) {
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::Reproduced { .. },
-                hints: replayed_hints,
-                ..
-            }) => {
-                hints = replayed_hints;
-                counterexample = Some(payload.as_ref().clone());
-                Row::refuted(SettlementBasis::DecisiveCounterexample)
+            ModelCheckOutcome::BoundReached { depth: reached, .. } => {
+                depth = Some(*reached);
+                Row::inconclusive(InconclusiveCause::BoundReached { depth: *reached })
             }
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::Inconclusive(cause),
-                ..
-            }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::FamilyIncomplete(cause),
-                ..
-            }) => Row::stopped_run(
-                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
-                None,
-            ),
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
-                ..
-            }) => Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None),
-            Ok(ModelTraceReplayResult {
-                settlement: ModelTraceSettlement::Stopped { reached, .. },
-                ..
-            }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
-            // EN-1 builds only fair lassos (ADR-019 FS-7), so replay's refusal
-            // of one as unfair is a disagreement between the two (SV-4).
-            Err(ReplayRefusal::UnfairLasso { .. }) => {
-                Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+            ModelCheckOutcome::Undecided { cause, .. } => Row::inconclusive(cause.inconclusive()),
+            ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
+                Row::inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
             }
-            Err(ReplayRefusal::ModelTrace(refusal))
-                if matches!(*refusal, ModelTraceRefusal::UnfairProtocolLasso { .. }) =>
-            {
-                Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+            ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. } => {
+                unreachable!("stopped outcomes are moved above")
             }
-            Err(refusal) => Row::refused(refusal)?,
-        },
+            ModelCheckOutcome::Violated {
+                counterexample: payload,
+                ..
+            } => match replay(payload, output_owner) {
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::Reproduced { .. },
+                    hints: replayed_hints,
+                    ..
+                }) => {
+                    hints = replayed_hints;
+                    counterexample_reproduced = true;
+                    Row::refuted(SettlementBasis::DecisiveCounterexample)
+                }
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::Inconclusive(cause),
+                    ..
+                }) => Row::inconclusive(InconclusiveCause::ReplayParity(cause)),
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::FamilyIncomplete(cause),
+                    ..
+                }) => Row::stopped_run(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    None,
+                ),
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
+                    ..
+                }) => {
+                    Row::stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
+                }
+                Ok(ModelTraceReplayResult {
+                    settlement: ModelTraceSettlement::Stopped { reached, .. },
+                    ..
+                }) => Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
+                // EN-1 builds only fair lassos (ADR-019 FS-7), so replay's refusal
+                // of one as unfair is a disagreement between the two (SV-4).
+                Err(ReplayRefusal::UnfairLasso { .. }) => {
+                    Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+                }
+                Err(ReplayRefusal::ModelTrace(refusal))
+                    if matches!(*refusal, ModelTraceRefusal::UnfairProtocolLasso { .. }) =>
+                {
+                    Row::inconclusive(InconclusiveCause::ReplayParity(no_value_cause()))
+                }
+                Err(refusal) => Row::refused(refusal)?,
+            },
+        })
+    })();
+    let row = match row_result {
+        Ok(row) => row,
+        Err(error) => return Err((outcome, error)),
     };
     let checker = match (&outcome, &row.value) {
         (
@@ -1439,7 +1643,7 @@ fn settle<T: SubjectTransition>(
         },
         _ => None,
     };
-    Ok(ModelCheckRecord {
+    let mut record = ModelCheckRecord {
         canonical_refusal: row.canonical_refusal,
         value: row.value,
         label: row.label,
@@ -1450,7 +1654,7 @@ fn settle<T: SubjectTransition>(
         depth,
         limits: limits.used(),
         limit_reached: row.limit_reached,
-        counterexample,
+        counterexample: None,
         hints,
         warnings: Vec::new().into(),
         load_buffering_diagnostics: None,
@@ -1459,7 +1663,28 @@ fn settle<T: SubjectTransition>(
         instance_bound: None,
         exploration: has_exploration.then_some(stats),
         checker,
-    })
+    };
+    let source = match outcome {
+        ModelCheckOutcome::Holds { certificate, stats } => {
+            RetainedModelCheckSource::Holds { certificate, stats }
+        }
+        ModelCheckOutcome::Violated {
+            counterexample,
+            stats,
+        } if counterexample_reproduced => {
+            record.counterexample = Some(counterexample);
+            RetainedModelCheckSource::ViolatedInRecord { stats }
+        }
+        ModelCheckOutcome::Violated {
+            counterexample,
+            stats,
+        } => RetainedModelCheckSource::ViolatedInSource {
+            counterexample,
+            stats,
+        },
+        _ => RetainedModelCheckSource::Unavailable,
+    };
+    Ok(SettlementProduct { record, source })
 }
 
 fn stopped_record<T: SubjectTransition>(
