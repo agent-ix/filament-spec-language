@@ -18,6 +18,7 @@ mod rational;
 mod state;
 mod transition;
 
+use ix_trace_rs::implements;
 use serde::de::{Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::{Map, Value};
 
@@ -121,6 +122,7 @@ pub(crate) fn join_pointer(parts: &[&str], token: Option<&str>) -> String {
 
 /// The shared pointer spelling with admission before actual token scans,
 /// output capacity and copies. Allocation ownership stays with the caller.
+#[implements("FR-217-AC-11", "FR-895-AC-57")]
 pub(crate) fn join_pointer_with<E>(
     parts: &[&str],
     token: Option<&str>,
@@ -161,6 +163,7 @@ pub(crate) fn join_pointer_with<E>(
 
 /// One closed-object validator; strict callers admit each lookup/scan and
 /// construct their original diagnostic through their admitted pointer owner.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub(crate) fn closed_object_with<'v, E>(
     value: &'v Value,
     required: &[&str],

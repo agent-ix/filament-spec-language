@@ -4160,6 +4160,7 @@ enum OwnershipTask<'a> {
 ///
 /// # Errors
 /// Original typed work/storage/cancellation or scratch-allocation refusal.
+#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
 pub fn admit_json_payload_ownership(
     value: &Json,
     budget: &mut dyn super::ModelKeyBudget,
@@ -4169,6 +4170,7 @@ pub fn admit_json_payload_ownership(
     admit_owned_payload(OwnershipTask::Json(value), &scope)
 }
 
+#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-58")]
 fn admit_owned_payload(
     seed: OwnershipTask<'_>,
     scope: &super::OwnershipScope<'_>,

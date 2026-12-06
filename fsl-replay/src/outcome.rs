@@ -1995,6 +1995,7 @@ impl ProtocolConformanceOutput {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SharedRecordingOutput(std::sync::Arc<ProtocolConformanceOutput>);
 impl SharedRecordingOutput {
+    #[implements("FR-621-AC-42")]
     pub fn try_new(output: std::sync::Arc<ProtocolConformanceOutput>) -> Option<Self> {
         if output.recording.is_none()
             || output.global.is_some()
@@ -2007,11 +2008,13 @@ impl SharedRecordingOutput {
         }
         Some(Self(output))
     }
+    #[implements("FR-621-AC-42")]
     pub fn output(&self) -> &ProtocolConformanceOutput {
         &self.0
     }
 }
 impl serde::Serialize for SharedRecordingOutput {
+    #[implements("FR-621-AC-42")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.0.as_ref().serialize(serializer)
     }
@@ -2824,6 +2827,7 @@ impl OutcomeItem {
 
     /// Attach the same already funded raw recording output without copying rows.
     #[must_use]
+    #[implements("FR-621-AC-42")]
     pub fn with_shared_recording_output(mut self, output: SharedRecordingOutput) -> Self {
         self.protocol_conformance = None;
         self.shared_recording_output = Some(output);

@@ -6513,6 +6513,7 @@ struct SettledParts {
 )]
 #[implements("FR-621-AC-36")]
 #[implements("FR-621-AC-18")]
+#[implements("FR-621-AC-42")]
 fn write_run(
     outcome: SettledParts,
     settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,

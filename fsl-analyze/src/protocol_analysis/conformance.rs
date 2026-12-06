@@ -2352,6 +2352,7 @@ fn recording_output_native(
 }
 
 /// Fund the existing raw recording publication before native prefix work can deny.
+#[implements("FR-621-AC-42", "FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
 pub(crate) fn recording_output_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     assessment: &super::recording::RecordingAssessment,
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
@@ -2397,6 +2398,7 @@ pub(crate) fn recording_output_funded<M: fsl_eval::simulation::protocol::MemoryM
     clippy::too_many_arguments,
     reason = "The original publication owner receives four exact closed encoders and original storage admission directly."
 )]
+#[implements("FR-621-AC-42")]
 fn project_recording_output(
     assessment: &super::recording::RecordingAssessment,
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
@@ -2446,6 +2448,7 @@ fn project_recording_output(
     clippy::too_many_arguments,
     reason = "The existing row writer receives four closed typed encoders and original allocation admission directly."
 )]
+#[implements("FR-621-AC-42", "FR-990-AC-16", "FR-990-AC-17")]
 fn project_recording_obligations(
     obligations: &[super::recording::RecordingObligation],
     mut identity: impl FnMut(
@@ -2543,6 +2546,7 @@ fn project_recording_obligations(
     Ok(rows)
 }
 
+#[implements("FR-621-AC-42")]
 fn recording_output_text(
     value: &str,
     admit: &mut impl FnMut(
@@ -2566,6 +2570,7 @@ fn recording_output_text(
     Ok(output)
 }
 
+#[implements("FR-621-AC-42")]
 fn recording_output_vec<T>(
     count: usize,
     admit: &mut impl FnMut(

@@ -1484,6 +1484,7 @@ pub(crate) fn protocol_step_members<'a>(
 
 /// The same protocol wrapper validator with the original caller's admitted
 /// work and diagnostic-pointer construction. No payload is cloned or decoded.
+#[implements("FR-217-AC-11", "FR-895-AC-57")]
 pub(crate) fn protocol_step_members_with<'a, E: From<TemporalCounterexampleReadRefusal>>(
     value: &'a Json,
     pointer: &str,

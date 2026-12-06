@@ -2618,6 +2618,7 @@ impl AnalyzeOutcome {
     ///
     /// [`OutcomeItemError`] for a `refuted` record without its counterexample
     /// or whose counterexample has no wire spelling.
+    #[implements("FR-621-AC-42")]
     pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         analyze_document_routed_with_conformance(
@@ -2695,6 +2696,7 @@ pub fn analyze_document_routed(
     )
 }
 
+#[implements("FR-621-AC-42")]
 fn analyze_document_routed_with_conformance(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
@@ -4598,6 +4600,7 @@ impl AnalyzeRecord {
     /// diagnostic. Consumes the parent so a protocol source link cannot outlive
     /// the terminal diagnostic storage moved into the item.
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87")]
+    #[implements("FR-621-AC-42")]
     pub fn outcome_item(
         mut self,
         package: &CheckedPackage,
@@ -5579,6 +5582,7 @@ fn claim_terminal(
 #[implements("FR-941-AC-8")]
 #[implements("FSpec-FR-331-AC-87")]
 #[implements("FR-531-AC-30")]
+#[implements("FR-621-AC-42")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
