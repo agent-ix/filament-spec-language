@@ -1015,6 +1015,35 @@ fn model_findings_equal_for_request(
     model_findings_equal_with_funding(actual, recorded, &mut owner)
 }
 
+fn model_traces_equal_for_request(
+    actual: &ModelTrace,
+    recorded: &ModelTrace,
+    output_admission: &std::sync::Mutex<OutputAdmission>,
+) -> Result<bool, ModelFindingCompareFailure> {
+    let mut owner = output_admission
+        .lock()
+        .map_err(|_| ModelFindingCompareFailure::OutputOwnerUnavailable)?;
+    if actual.effects != recorded.effects
+        || actual.attempted != recorded.attempted
+        || actual.boundary_partitions != recorded.boundary_partitions
+        || actual.trace.initial != recorded.trace.initial
+        || actual.trace.steps != recorded.trace.steps
+        || actual.trace.provenance != recorded.trace.provenance
+        || actual.trace.findings.len() != recorded.trace.findings.len()
+    {
+        return Ok(false);
+    }
+    for (actual, recorded) in actual.trace.findings.iter().zip(&recorded.trace.findings) {
+        if actual.state != recorded.state
+            || actual.depth != recorded.depth
+            || !model_findings_equal_with_funding(&actual.findings, &recorded.findings, &mut owner)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn clause_outcomes_equal(
     actual: &ClauseOutcome,
     recorded: &ClauseOutcome,
@@ -1624,6 +1653,34 @@ impl std::ops::DerefMut for EvaluationMeter<'_> {
     }
 }
 impl ModelSystem<'_> {
+    /// Compare ordered findings using this request's persistent output owner.
+    ///
+    /// # Errors
+    /// The owner is unavailable or exact typed cause comparison exceeds its
+    /// remaining allowance.
+    pub fn findings_equal(
+        &self,
+        actual: &[ModelFinding],
+        recorded: &[ModelFinding],
+    ) -> Result<bool, ModelFindingCompareFailure> {
+        model_findings_equal_for_request(actual, recorded, &self.output_admission)
+    }
+
+    /// Compare the recorded trace, effects, attempted invocation and boundary
+    /// partitions using this request's persistent output owner. Operational
+    /// initial context is excluded, as in the original payload equality.
+    ///
+    /// # Errors
+    /// The owner is unavailable or exact typed finding comparison exceeds its
+    /// remaining allowance.
+    pub fn traces_equal(
+        &self,
+        actual: &ModelTrace,
+        recorded: &ModelTrace,
+    ) -> Result<bool, ModelFindingCompareFailure> {
+        model_traces_equal_for_request(actual, recorded, &self.output_admission)
+    }
+
     /// Use this independently owned, already admitted system for diagnostics.
     ///
     /// Consumes the system; it cannot change a borrowed verdict evaluator.
@@ -7453,6 +7510,64 @@ mod tests {
         assert_eq!(owner.lock().expect("request owner").work_units(), 2);
         assert!(matches!(
             model_findings_equal_for_request(&actual, &recorded, &owner),
+            Err(ModelFindingCompareFailure::SemanticIncomplete(
+                fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
+                    filament_exact::ValueFundingError::Policy(
+                        fsl_foundation::budget::OutputAdmissionFailure::Work {
+                            limit: 3,
+                            consumed: 3,
+                            requested: 1,
+                        },
+                    ),
+                ),
+            ))
+        ));
+        assert_eq!(owner.lock().expect("request owner").work_units(), 3);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn trace_and_finding_comparisons_share_the_request_output_allowance() {
+        let owner = std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 3,
+            output_bytes: 1024,
+        }));
+        let trace = || {
+            let initial = crate::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
+            ModelTrace {
+                initial_context: TraceInitial::default(),
+                trace: Trace {
+                    findings: vec![StateFindings {
+                        state: initial.clone(),
+                        depth: 0,
+                        findings: vec![incomplete_finding()],
+                    }],
+                    initial,
+                    steps: Vec::new(),
+                    provenance: None,
+                },
+                effects: Vec::new(),
+                attempted: None,
+                boundary_partitions: Vec::new(),
+            }
+        };
+        let actual = trace();
+        let mut recorded = trace();
+        recorded.trace.findings[0].depth = 1;
+        assert!(!model_traces_equal_for_request(&actual, &recorded, &owner)
+            .expect("finding depth differs without projecting a cause"));
+        assert_eq!(owner.lock().expect("request owner").work_units(), 0);
+        recorded.trace.findings[0].depth = 0;
+        recorded.initial_context.max_states = Some(7);
+        assert!(model_traces_equal_for_request(&actual, &recorded, &owner)
+            .expect("the recorded payload matches regardless of operational context"));
+        assert_eq!(owner.lock().expect("request owner").work_units(), 2);
+        assert!(matches!(
+            model_findings_equal_for_request(
+                &actual.trace.findings[0].findings,
+                &recorded.trace.findings[0].findings,
+                &owner,
+            ),
             Err(ModelFindingCompareFailure::SemanticIncomplete(
                 fsl_foundation::runtime_value_path::SemanticIncompleteCompareFailure::ValueFunding(
                     filament_exact::ValueFundingError::Policy(
