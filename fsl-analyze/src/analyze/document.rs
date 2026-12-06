@@ -1487,7 +1487,7 @@ impl ItemSelection {
             })
     }
 
-    #[implements("FR-636-AC-12")]
+    #[implements("FR-636-AC-12", "FR-896-AC-12", "FSpec-FR-331-AC-52")]
     fn unrouted_members(&self, options_negotiated: bool) -> bool {
         let temporal = self.temporal.as_ref();
         let protocol_analysis = matches!(
@@ -2635,6 +2635,7 @@ fn resolve_one(
 #[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
 #[implements("FR-507-AC-1")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3698,6 +3699,7 @@ fn invalid_member(index: RequestIndex, name: &str, member: &str) -> ResolvedItem
 }
 
 /// Admit the caller's recording root once, before the item can execute.
+#[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 fn recording_assessed_root(
     index: RequestIndex,
     name: &str,
@@ -4679,7 +4681,13 @@ impl ClaimItem {
     ///
     /// When the claim's node key or a fairness constraint has no wire
     /// spelling.
-    #[implements("FR-621-AC-39", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+    #[implements(
+        "FR-621-AC-39",
+        "FSpec-FR-520-AC-22",
+        "FSpec-FR-520-AC-23",
+        "FR-896-AC-12",
+        "FSpec-FR-351-AC-8"
+    )]
     pub fn request_item_wire(
         &self,
         subject: &SubjectSelection,
