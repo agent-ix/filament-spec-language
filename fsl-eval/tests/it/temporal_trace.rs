@@ -2159,9 +2159,10 @@ fn a_refused_when_guard_is_a_refused_condition_at_its_position() {
         assert_eq!(*actual_at, TemporalPosition::new(1));
     };
     {
-        let actual = &((run(&[2, 0, 0]))
+        let result = run(&[2, 0, 0]);
+        let actual = result
             .as_ref()
-            .expect("the original temporal request succeeds"));
+            .expect("the original temporal request succeeds");
         let TemporalOutcome::Violated { at: actual_at } = actual else {
             panic!("expected violation, got {actual:?}");
         };
@@ -2194,9 +2195,10 @@ fn a_refused_capture_is_a_refused_condition_at_its_position() {
         assert_eq!(*actual_at, TemporalPosition::new(1));
     };
     {
-        let actual = &((run(&[2, 0, 0]))
+        let result = run(&[2, 0, 0]);
+        let actual = result
             .as_ref()
-            .expect("the original temporal request succeeds"));
+            .expect("the original temporal request succeeds");
         let TemporalOutcome::Violated { at: actual_at } = actual else {
             panic!("expected violation, got {actual:?}");
         };
