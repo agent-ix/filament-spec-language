@@ -834,6 +834,7 @@ fn search(
 /// # Errors
 ///
 /// [`RealizabilityRefusal`] as [`realize`] refuses.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn replay_strategy(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
