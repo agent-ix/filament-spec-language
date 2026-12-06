@@ -5865,6 +5865,7 @@ fn analysis_failure(
 }
 
 /// Observe a proof through its original basis while retaining the zero-check refusal.
+#[implements("FR-069-AC-1", "FSpec-FR-331-AC-65")]
 fn is_nonvacuous_proof(value: &TerminalValue) -> bool {
     value.proof_view().is_some() && value.vacuous_proof_cause().is_none()
 }
@@ -5882,6 +5883,7 @@ fn is_nonvacuous_proof(value: &TerminalValue) -> bool {
 /// has no premise to name, so the guard confirms nothing and the answer
 /// stands. A `proved` record that names no backend is a broken invariant and
 /// settles `failed`.
+#[implements("FSpec-FR-331-AC-65")]
 fn gate_compositions(
     records: &mut [TerminalRecord],
     gates: &BTreeMap<RequestIndex, Vec<composition_item::Guarantee>>,

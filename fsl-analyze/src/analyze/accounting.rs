@@ -204,6 +204,7 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     Ok(())
 }
 
+#[implements("FR-621-AC-37")]
 pub(crate) fn exploration_method(value: &TerminalValue) -> AccountingMethod {
     match value.proof_view() {
         Some((ProofBasis::Reduced { reductions }, _)) if !reductions.is_empty() => {
