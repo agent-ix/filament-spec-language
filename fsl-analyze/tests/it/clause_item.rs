@@ -26,6 +26,46 @@ use serde_json::json;
 use crate::counter::CONTRACT;
 use crate::model_world::{self, Clause, World, INFINITE};
 
+fn output_admission() -> fsl_foundation::budget::OutputAdmission {
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    crate::analyze_cli_support::output_admission_for_limits(&limits)
+}
+
+trait ReplayWithFixtureOutput {
+    fn replay_with_fixture_output(
+        &self,
+        payload: &fsl_replay::TemporalCounterexample,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>;
+}
+
+impl ReplayWithFixtureOutput for ClauseSubject<'_> {
+    fn replay_with_fixture_output(
+        &self,
+        payload: &fsl_replay::TemporalCounterexample,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+        let mut output = output_admission();
+        ClauseSubject::replay_counterexample(self, payload, cancel, &mut output)
+    }
+}
+
+impl ReplayWithFixtureOutput for fsl_analyze::analyze::PackageClauseSubject<'_> {
+    fn replay_with_fixture_output(
+        &self,
+        payload: &fsl_replay::TemporalCounterexample,
+        cancel: &Cancel,
+    ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+        let mut output = output_admission();
+        fsl_analyze::analyze::PackageClauseSubject::replay_counterexample(
+            self,
+            payload,
+            cancel,
+            &mut output,
+        )
+    }
+}
+
 /// The Counter world with `always holds(c.value <= 1)`: `inc` breaks it at
 /// value 2.
 pub(crate) fn world() -> World {
@@ -141,7 +181,7 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
     let world = world();
     let record = run(&world, ClauseLimits::default());
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(terminal.value(), &TerminalValue::Refuted);
+    assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(terminal.value().category(), Category::Violation);
     assert_eq!(terminal.backend().map(BackendId::as_str), Some("en-1"));
     let counterexample = record
@@ -180,11 +220,11 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
     assert_eq!(spelled["over_binding"]["type"], "reference");
     assert!(spelled["interval"].is_null());
     let replay = subject(&world, ClauseLimits::default())
-        .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
+        .replay_with_fixture_output(&counterexample, &filament_exact::Cancel::new())
         .expect("the counterexample replays");
     assert!(
         matches!(
-            replay.settlement,
+            &replay.settlement,
             ModelTraceSettlement::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
@@ -216,7 +256,7 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     );
     let record = run(&world, ClauseLimits::default());
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(terminal.value(), &TerminalValue::Refuted);
+    assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(terminal.value().category(), Category::Violation);
     let counterexample = record
         .model_check
@@ -228,7 +268,7 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     };
     assert_eq!(evaluation.site.position, 0);
     let replay = subject(&world, ClauseLimits::default())
-        .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
+        .replay_with_fixture_output(&counterexample, &filament_exact::Cancel::new())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -241,7 +281,7 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
         "{:?}",
         replay.settlement
     );
-    let (terminals, found) = {
+    let (mut terminals, found) = {
         let subject = subject(&world, ClauseLimits::default());
         let mut engines = Engines::default();
         engines
@@ -280,7 +320,13 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     assert_eq!(wire["trace_position"], 0);
     // The item the document writes keeps the cause beside the counterexample:
     // `refuted`, never `undefined`, and FR-285 maps it to exit 10.
-    let item = fsl_analyze::analyze::analyze_item(&terminals[0], &found).expect("an item");
+    let mut item_output = output_admission();
+    let item = fsl_analyze::analyze::analyze_item(
+        &mut terminals[0],
+        &found,
+        &mut item_output,
+    )
+    .expect("an item");
     assert_eq!(item.category(), Category::Violation);
     assert_eq!(item.category().exit_code(), 10);
     let written = serde_json::to_value(&item).expect("an item is JSON");
@@ -337,23 +383,26 @@ fn an_unspelled_counterexample_fails_its_item_and_not_the_document() {
     };
     // The real record, its counterexample not handed on.
     let records = item(&world);
-    let terminals = fsl_analyze::analyze::terminal_records(records);
-    assert_eq!(terminals[0].value(), &TerminalValue::Refuted);
-    assert_eq!(
-        fsl_analyze::analyze::analyze_item(&terminals[0], &[]).unwrap_err(),
-        fsl_replay::OutcomeItemError::MissingCounterexample
-    );
-    assert_eq!(
-        fsl_analyze::analyze::analyze_document(&terminals, &[]).unwrap_err(),
-        fsl_replay::OutcomeItemError::MissingCounterexample
-    );
+    let mut terminals = fsl_analyze::analyze::terminal_records(records);
+    assert!(matches!(terminals[0].value(), TerminalValue::Refuted));
+    let mut item_output = output_admission();
+    assert!(matches!(
+        fsl_analyze::analyze::analyze_item(&mut terminals[0], &[], &mut item_output),
+        Err(fsl_replay::OutcomeItemError::MissingCounterexample)
+    ));
+    let mut document_output = output_admission();
+    assert!(matches!(
+        fsl_analyze::analyze::analyze_document(&mut terminals, &[], &mut document_output),
+        Err(fsl_replay::OutcomeItemError::MissingCounterexample)
+    ));
     // The same record with no claim to locate its undefined evaluation.
     let mut records = item(&world);
     records[0].claim = None;
-    let (terminals, found) = fsl_analyze::analyze::split_records(records, &world.package);
+    let (mut terminals, found) = fsl_analyze::analyze::split_records(records, &world.package);
     assert!(found.is_empty());
-    assert_eq!(terminals[0].value(), &TerminalValue::Failed);
-    let document = fsl_analyze::analyze::analyze_document(&terminals, &found)
+    assert!(matches!(terminals[0].value(), TerminalValue::Failed));
+    let mut document_output = output_admission();
+    let document = fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut document_output)
         .expect("a failed item is an item");
     let written = serde_json::to_value(&document).expect("a document is JSON");
     assert_eq!(written["items"][0]["result"], "failed");
@@ -376,14 +425,14 @@ fn the_same_clause_under_one_state_settles_incomplete_naming_the_state_budget() 
         },
     );
     let terminal = record.terminal().expect("a terminal record");
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
 }
 
 fn refused(world: &World, key: &OccurrenceKey) -> ClauseItemRefusal {
@@ -413,7 +462,6 @@ fn a_key_with_another_claim_occurrence_is_an_unknown_clause() {
 /// from two source units; no single-unit restriction discards the extra unit.
 #[test]
 fn a_package_of_two_source_units_replays_from_its_complete_provision() {
-    use fsl_model_intake::package_input;
     use fsl_replay::spine::{
         admit_parsed_unit_list, check_units, parse, select_units, DependencyInput, ParseRequest,
         SpineLimits,
@@ -524,7 +572,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         panic!("the same counterexample exists")
     };
     subject
-        .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
+        .replay_with_fixture_output(&counterexample, &filament_exact::Cancel::new())
         .expect("the operation-built multi-unit request replays the native candidate");
     let records = {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -542,17 +590,17 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         .expect("the declared analysis output allowance admits this request")
     };
     assert_eq!(records.len(), 1);
-    assert_eq!(
+    assert!(matches!(
         records[0].terminal().expect("terminal record").value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     let counterexample = records[0]
         .model_check
         .as_ref()
         .and_then(|model| model.counterexample.as_ref())
         .expect("a real counterexample");
     let replayed = subject
-        .replay_counterexample(counterexample, &filament_exact::Cancel::new())
+        .replay_with_fixture_output(counterexample, &filament_exact::Cancel::new())
         .expect("the supplied sources replay");
     assert!(matches!(
         replayed.settlement,
@@ -583,7 +631,7 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
     let mut outside = counterexample.clone();
     outside.initial_state = 1;
     assert!(subject(&world, ClauseLimits::default())
-        .replay_counterexample(&outside, &filament_exact::Cancel::new())
+        .replay_with_fixture_output(&outside, &filament_exact::Cancel::new())
         .is_err());
 
     let node = &world.package.graph().temporal_clauses()[0];
@@ -600,7 +648,7 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
     )
     .expect("construction does not compare the bytes");
     assert!(wrong
-        .replay_counterexample(&counterexample, &filament_exact::Cancel::new())
+        .replay_with_fixture_output(&counterexample, &filament_exact::Cancel::new())
         .is_err());
 }
 
@@ -625,10 +673,10 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         &[("c", json!({"value": {"integer": "0"}}))],
     );
     let source = run_with_native_budget(&world, ClauseLimits::default());
-    assert_eq!(
+    assert!(matches!(
         source.terminal().expect("a terminal record").value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     let binding = world.binding(&["c"]);
     let emission = fsl_package::emit_checked(&world.package, fsl_package::EmitLimits::fixture())
         .expect("the package emits");
@@ -784,7 +832,7 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
     );
     let source = run_with_native_budget(&world, ClauseLimits::default());
     let terminal = source.terminal().expect("the source clause settles");
-    assert_eq!(terminal.value(), &TerminalValue::Refuted);
+    assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(terminal.value().category().exit_code(), 10);
     let clause = &world.package.graph().temporal_clauses()[0];
     let key = OccurrenceKey::new(clause.identity(), clause.claim().clone());
@@ -958,7 +1006,7 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
         .expect("the declared analysis output allowance admits this request")
     };
     let terminal = records[0].terminal().expect("a terminal record");
-    assert_eq!(terminal.value(), &TerminalValue::Failed, "{terminal:?}");
+    assert!(matches!(terminal.value(), TerminalValue::Failed), "{terminal:?}");
     assert_eq!(
         terminal
             .diagnostic()
@@ -1306,7 +1354,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
     let source = |selected: bool| {
         subject_with_native_budget(&world, ClauseLimits::default())
             .configured(temporal(selected))
-            .replay_counterexample(&payload, &filament_exact::Cancel::new())
+            .replay_with_fixture_output(&payload, &filament_exact::Cancel::new())
     };
     let package = |selected: bool| {
         let mut replayed = None;
@@ -1323,20 +1371,25 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
                 )
                 .expect("the package holds the clause")
                 .configured(temporal(selected))
-                .replay_counterexample(&payload, &filament_exact::Cancel::new()),
+                .replay_with_fixture_output(&payload, &filament_exact::Cancel::new()),
             );
         });
         replayed.expect("the package route ran")
     };
 
-    let reproduced = ModelTraceSettlement::Reproduced {
-        value: ModelTraceValue::Truth(false),
-        trace_position: Some(0),
-    };
     let from_source = source(true).expect("the source route replays the closure lasso");
     let from_package = package(true).expect("the package route replays the closure lasso");
-    assert_eq!(from_source.settlement, reproduced);
-    assert_eq!(from_source, from_package);
+    for replay in [&from_source, &from_package] {
+        assert!(matches!(
+            replay.settlement,
+            ModelTraceSettlement::Reproduced {
+                value: ModelTraceValue::Truth(false),
+                trace_position: Some(0),
+            }
+        ));
+    }
+    assert_eq!(from_source.hints, from_package.hints);
+    assert_eq!(from_source.terminals, from_package.terminals);
 
     for refused in [source(false), package(false)] {
         let Err(ReplayRefusal::ModelTrace(refusal)) = refused else {
@@ -1406,9 +1459,11 @@ fn closure_round_trip(formula: &str, stem: usize) {
     let source_subject =
         subject_with_native_budget(&world, ClauseLimits::default()).configured(temporal());
     let source = settle(source_subject.item(RequestIndex::new(0)));
-    assert_eq!(
-        source.terminal().expect("a terminal record").value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            source.terminal().expect("a terminal record").value(),
+            TerminalValue::Refuted
+        ),
         "{source:?}"
     );
     let found = source
@@ -1458,7 +1513,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
                 "the read-back lasso reproduces"
             );
         };
-    reproduces(source_subject.replay_counterexample(&read, &filament_exact::Cancel::new()));
+    reproduces(source_subject.replay_with_fixture_output(&read, &filament_exact::Cancel::new()));
 
     over_package_route(&world, |input, bytes, supply| {
         let package = PackageClauseSubject::new(
@@ -1474,13 +1529,15 @@ fn closure_round_trip(formula: &str, stem: usize) {
         .configured(temporal());
         // The read-back lasso replays over the package bytes before the package
         // item settles, so a mismatch names its stage.
-        reproduces(package.replay_counterexample(&read, &filament_exact::Cancel::new()));
+        reproduces(package.replay_with_fixture_output(&read, &filament_exact::Cancel::new()));
         let record = settle(package.item(RequestIndex::new(0)));
         // A package item that fails after its engine refuted names where: the
         // engine's value and the `over` reference its wire is spelled with.
-        assert_eq!(
-            record.terminal().expect("a terminal record").value(),
-            &TerminalValue::Refuted,
+        assert!(
+            matches!(
+                record.terminal().expect("a terminal record").value(),
+                TerminalValue::Refuted
+            ),
             "engine {:?}, over {:?}",
             record.model_check.as_ref().map(|model| &model.value),
             record.over_reference
@@ -1531,7 +1588,7 @@ fn replay_under_work(
         ClauseLimits::default(),
     )
     .expect("the package holds the clause")
-    .replay_counterexample(cx, &filament_exact::Cancel::new())
+    .replay_with_fixture_output(cx, &filament_exact::Cancel::new())
 }
 
 /// FR-255-AC-57 and FR-255-AC-58: the caller's `i2.work_units` reaches the replay re-read. At
@@ -1699,7 +1756,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
     let source = subject_with_native_budget(&world, ClauseLimits::default());
     assert!(matches!(
         source
-            .replay_counterexample(payload, &Cancel::new())
+            .replay_with_fixture_output(payload, &Cancel::new())
             .expect("the uncancelled source witness replays")
             .settlement,
         ModelTraceSettlement::Reproduced { .. }
@@ -1710,7 +1767,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
     ] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        assert!(matches!(source.replay_counterexample(payload, &cancel),
+        assert!(matches!(source.replay_with_fixture_output(payload, &cancel),
             Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
         assert_eq!(cancel.tripped(), Some(cause));
     }
@@ -1727,7 +1784,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         .expect("the admitted package owns the actual clause");
         assert!(matches!(
             package
-                .replay_counterexample(payload, &Cancel::new())
+                .replay_with_fixture_output(payload, &Cancel::new())
                 .expect("the uncancelled package witness replays")
                 .settlement,
             ModelTraceSettlement::Reproduced { .. }
@@ -1738,7 +1795,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         ] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert!(matches!(package.replay_counterexample(payload, &cancel),
+            assert!(matches!(package.replay_with_fixture_output(payload, &cancel),
                 Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
             assert_eq!(cancel.tripped(), Some(cause));
         }
@@ -1773,7 +1830,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
     )
     .expect("the checked source owns the clause before replay emission");
     assert!(matches!(
-        source.replay_counterexample(payload, &Cancel::new()),
+        source.replay_with_fixture_output(payload, &Cancel::new()),
         Err(fsl_replay::ReplayRefusal::Fault(_))
     ));
     for cause in [
@@ -1782,7 +1839,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
     ] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        assert!(matches!(source.replay_counterexample(payload, &cancel),
+        assert!(matches!(source.replay_with_fixture_output(payload, &cancel),
             Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
         assert_eq!(cancel.tripped(), Some(cause));
     }
@@ -1800,7 +1857,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         )
         .expect("the native package owns the clause before replay byte admission");
         assert!(matches!(
-            package.replay_counterexample(payload, &Cancel::new()),
+            package.replay_with_fixture_output(payload, &Cancel::new()),
             Err(fsl_replay::ReplayRefusal::Request(
                 fsl_replay::ReplayRequestRefusal::BoundExceeded(fsl_replay::BoundExceeded {
                     bound: 0,
@@ -1814,7 +1871,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
         ] {
             let cancel = Cancel::new();
             cancel.cancel(cause);
-            assert!(matches!(package.replay_counterexample(payload, &cancel),
+            assert!(matches!(package.replay_with_fixture_output(payload, &cancel),
                 Err(fsl_replay::ReplayRefusal::Cancelled(found)) if found == cause));
             assert_eq!(cancel.tripped(), Some(cause));
         }
