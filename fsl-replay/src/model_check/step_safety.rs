@@ -268,8 +268,9 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
 /// `steps` has `rows` rows; no certificate leaves every record `Uncertified`.
 /// # Errors
 ///
-/// Returns the original physical native construction failure before publishing
-/// a terminal record; a configured limit keeps its existing settlement rule.
+/// Returns the original physical native construction failure or typed replay
+/// output-materialization refusal before publishing a terminal record; a
+/// configured limit keeps its existing settlement rule.
 pub fn certify_step_records(
     request: &RefinementSmtRequest<'_>,
     certificate: Option<&RefinementSmtCertificate>,
@@ -409,7 +410,7 @@ pub fn settle_step_records(
     certification: StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepRecordsSettlement, fsl_eval::simulation::ExpansionStop> {
+) -> Result<StepRecordsSettlement, super::settle::ModelCheckSettlementError> {
     let records: Vec<_> = verdicts
         .into_iter()
         .enumerate()
@@ -484,7 +485,7 @@ fn safety_of(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepSafety, fsl_eval::simulation::ExpansionStop> {
+) -> Result<StepSafety, super::settle::ModelCheckSettlementError> {
     if let Some(row) = decisive_row(records, certification, hypotheses, replay_initial)? {
         return Ok(StepSafety::Settlement(settled(row)));
     }
@@ -510,7 +511,7 @@ fn decisive_row(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<Option<Row>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Option<Row>, super::settle::ModelCheckSettlementError> {
     if records
         .first()
         .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Refuted))
