@@ -1452,7 +1452,7 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
     use filament_exact::Value;
     use fsl_analyze::plan_source::SourcePlan;
     use fsl_eval::simulation::model::{
-        NativeCandidateControl as Control, NativeCandidateEvent as Event,
+        ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
     };
     let robots = [("b", json!({})), ("a", json!({}))];
     let world = finite_argument_world(
@@ -4505,9 +4505,8 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
                     undefined.push((
                         clause.to_owned(),
                         matches!(
-                            outcome,
-                            fsl_eval::simulation::model::SharedClauseOutcome::KernelUndefined(_)
-                                | fsl_eval::simulation::model::SharedClauseOutcome::FamilyUndefined(_)
+                            &*outcome,
+                            ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_)
                         ),
                     ));
                 }
