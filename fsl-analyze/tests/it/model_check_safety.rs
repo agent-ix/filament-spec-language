@@ -489,7 +489,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         )
         .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
-        replay: Box::new(|_, _| panic!("a budget-stopped run has no counterexample")),
+        replay: Box::new(|_, _, _| panic!("a budget-stopped run has no counterexample")),
     };
     let mut item = item;
     assert!(item.engines.set(Setting::AnalysisRetainedBytes, 16 * 1024));
@@ -658,7 +658,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
     let TemporalOutcome::Undefined(undefined) = outcome else {
         panic!("division by zero yields an undefined temporal outcome: {outcome:?}");
     };
-    assert_eq!(undefined.site.position, TemporalPosition::new(2));
+    assert_eq!(undefined.at, TemporalPosition::new(2));
     assert!(matches!(
         undefined.cause,
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
@@ -1870,7 +1870,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         },
     );
     let record = settle_model_check(
-        &outcome,
+        outcome,
         &ModelCheckLimits::default(),
         &request,
         &mut output_owner,
