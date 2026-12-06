@@ -1022,7 +1022,7 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
                     witness.path.clone(),
                     witness.source.clone(),
                     &["a", "b", "c"],
-                    &mut graph_output_owner,
+                    replay_owner,
                 );
                 assert!(matches!(
                     &(replay.settlement),
@@ -1748,7 +1748,10 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
         )
     );
     assert_eq!(record.limit_reached, Some(reached));
-    assert_eq!(record.end.as_ref(), Some(end));
+    match record.end.as_ref() {
+        Some(actual) => crate::state_graph::assert_end_fields(actual, end, &mut graph_output_owner),
+        None => panic!("the sampled witnesses retain their stopped end"),
+    }
 
     limits.witness_samples = 0;
     let mut result = run(
@@ -2179,7 +2182,7 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
 
     use fsl_foundation::Setting;
     let world = config_world(REACHES_TWO, &[(0, 0)]);
-    let mut run_with = |bound: Option<u64>| {
+    let run_with = |bound: Option<u64>, output_owner| {
         let mut engines = fsl_analyze::analyze::EngineBounds::default();
         if let Some(bound) = bound {
             assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
@@ -2187,9 +2190,9 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
         let retained = engines.item_budget(UNLIMITED, &Cancel::new());
         let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
         request.retained = Some(&retained);
-        (run(request, &mut graph_output_owner), retained)
+        (run(request, output_owner), retained)
     };
-    let (stopped, retained) = run_with(Some(1));
+    let (stopped, retained) = run_with(Some(1), &mut graph_output_owner);
     assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), 0);
     crate::state_graph::assert_end_fields(
         &(stopped.graph.end),
@@ -2204,13 +2207,13 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
     );
     assert_eq!(stopped.graph.nodes.len(), 1, "only the one initial state");
     assert!(stopped.graph.edges.is_empty());
-    let (again, _) = run_with(Some(1));
+    let (again, _) = run_with(Some(1), &mut graph_output_owner);
     crate::state_graph::assert_end_fields(
         &(stopped.graph.end),
         &(again.graph.end),
         &mut graph_output_owner,
     );
-    let (published, _) = run_with(None);
+    let (published, _) = run_with(None, &mut graph_output_owner);
     crate::state_graph::assert_end_fields(
         &(published.graph.end),
         &(RunEnd::Completed),
@@ -2322,12 +2325,13 @@ fn a_claim_with_no_instances_settles_no_instance_without_exploration() {
         &mut graph_output_owner,
     );
     assert!(result.graph.nodes.is_empty());
-    let [marker] = result.items[0].as_slice() else {
+    if result.items[0].len() != 1 {
         panic!(
             "expected one item-level NoInstance marker: {:?}",
             result.items[0]
         );
-    };
+    }
+    let mut marker = OwnedInstance::in_slot(&mut result.items[0], 0);
     crate::state_graph::assert_outcome_fields(
         &(marker.outcome),
         &(StateGraphOutcome::NoInstance),
