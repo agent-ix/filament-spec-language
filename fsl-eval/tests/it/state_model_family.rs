@@ -529,7 +529,31 @@ fn available_source_attribute_and_reaches_negatives_have_owned_raw_pairs_and_loc
             panic!("StateModel ownership: {refusal:?}");
         };
         assert_eq!(cause.family(), FamilyKind::StateModel);
-        assert_eq!(cause.cause, expected_cause);
+        match (&cause.cause, &expected_cause) {
+            (
+                CheckCause::UnknownField {
+                    owner: actual_owner,
+                    field: actual_field,
+                    span: actual_span,
+                },
+                CheckCause::UnknownField {
+                    owner: expected_owner,
+                    field: expected_field,
+                    span: expected_span,
+                },
+            ) => {
+                assert_eq!(actual_owner, expected_owner);
+                assert_eq!(actual_field, expected_field);
+                assert_eq!(actual_span, expected_span);
+            }
+            (CheckCause::IllTyped(actual), CheckCause::IllTyped(expected)) => {
+                assert_eq!(actual, expected);
+            }
+            (CheckCause::MissingName(actual), CheckCause::MissingName(expected)) => {
+                assert_eq!(actual, expected);
+            }
+            (actual, expected) => panic!("cause mismatch: actual {actual:?}, expected {expected:?}"),
+        }
         let code = cause.catalog_code().unwrap();
         assert_eq!((code.code(), code.cause()), expected_code);
         assert_eq!(code.prefix(), Some("state-model"));
