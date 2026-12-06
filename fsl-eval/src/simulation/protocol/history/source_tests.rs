@@ -31,7 +31,7 @@ pub(super) const LIMITS: ScalarLimits = ScalarLimits {
     normalized_scalars: 100_000,
     unit_edges: 100_000,
     value_occurrences: 100_000,
-    work_units: 1_000_000,
+    work_units: 100_000_000,
     result_units: 100_000,
     projection_bytes: 0,
 };

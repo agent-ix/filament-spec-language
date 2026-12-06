@@ -925,7 +925,7 @@ fn native_family_result_moves_original_cause_and_prepared_point_past_late_cancel
             fields: Vec::new(),
             operations: Vec::new(),
             body: r#"
-function refers using v(): Boolean pure { protocol Named }
+function refers using vp(): Boolean pure { protocol Named }
 protocol Named using p over (c: M::Cell) on origin {
   role R on M::Cell;
   run sequence Main { check Ready using v { true }; }
@@ -936,7 +936,7 @@ protocol Named using p over (c: M::Cell) on origin {
             initial: serde_json::json!({}),
         },
         &[
-            ("v", "filament.value.complete/v1"),
+            ("vp", "filament.value.complete/v1"),
             ("p", "filament.protocol.finite-global/v1"),
         ],
     );
