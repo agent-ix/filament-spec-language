@@ -3438,7 +3438,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub model_check: Option<Box<ModelCheckRecord>>,
     /// EN-1's full record over a protocol subject, carrying the
     /// counterexample of a `refuted` item.
-    pub protocol_check: Option<Box<ModelCheckRecord<ProtocolTransition>>>,
+    pub protocol_check: Option<Box<ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>>>,
     /// EN-6's full record, carrying the counterexample of a `refuted` item.
     pub zone_check: Option<Box<ZoneCheckRecord>>,
     /// The value-validity arm's counterexample, carried by a `refuted` item.
@@ -3518,6 +3518,23 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub item_diagnostics: Vec<OutcomeDiagnostic>,
     /// Item-associated provider diagnostic retained for the outcome document.
     pub provider_diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+}
+
+/// The diagnostic storage belonging to a protocol record in its analyze parent.
+#[derive(Debug)]
+pub enum ProtocolDiagnosticSource {
+    /// An independently supplied original diagnostic stream.
+    Owned(fsl_replay::RecordedDiagnosticStream),
+    /// The canonical stream owned by this same analyze record's terminal.
+    Terminal,
+}
+
+/// A protocol record names terminal diagnostic storage its parent does not hold.
+#[derive(Debug, thiserror::Error)]
+#[error("request {request_index:?} names missing terminal diagnostic storage")]
+pub struct MissingTerminalDiagnostic {
+    /// The request whose protocol source link could not resolve.
+    pub request_index: RequestIndex,
 }
 
 /// How an item settled.
@@ -4038,6 +4055,30 @@ impl AnalyzeRecord {
             .and_then(|record| record.counterexample.as_ref())
     }
 
+    /// Borrow the protocol's original diagnostic stream from its owning source.
+    ///
+    /// # Errors
+    /// A terminal source link must resolve to an actual terminal diagnostic field.
+    pub fn protocol_load_buffering_diagnostics(
+        &self,
+    ) -> Result<Option<&fsl_replay::RecordedDiagnosticStream>, MissingTerminalDiagnostic> {
+        match self
+            .protocol_check
+            .as_ref()
+            .and_then(|model| model.load_buffering_diagnostics.as_ref())
+        {
+            None => Ok(None),
+            Some(ProtocolDiagnosticSource::Owned(stream)) => Ok(Some(stream)),
+            Some(ProtocolDiagnosticSource::Terminal) => self
+                .terminal()
+                .and_then(TerminalRecord::load_buffering_diagnostics)
+                .map(Some)
+                .ok_or(MissingTerminalDiagnostic {
+                    request_index: self.request_index,
+                }),
+        }
+    }
+
     /// The outcome item (FR-286) this record writes, with its counterexample
     /// spelled over `package`: the item [`analyze_item`] writes for the same
     /// record, so `analyze` and `prove` agree. `None` for a record settled by
@@ -4045,7 +4086,7 @@ impl AnalyzeRecord {
     /// diagnostic.
     #[implements("FR-286-AC-14")]
     pub fn outcome_item(
-        &mut self,
+        mut self,
         package: &CheckedPackage,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         self.outcome_item_using(Some(package))
@@ -5007,8 +5048,20 @@ fn settle(
                     .to_terminal(index, backend.clone())
                     .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
             );
+            let protocol = match (*protocol).try_map_load_buffering_diagnostics(|original| {
+                Ok::<
+                    _,
+                    (
+                        Option<fsl_replay::RecordedDiagnosticStream>,
+                        core::convert::Infallible,
+                    ),
+                >(original.map(ProtocolDiagnosticSource::Owned))
+            }) {
+                Ok(protocol) => protocol,
+                Err((_, never)) => match never {},
+            };
             AnalyzeRecord {
-                protocol_check: Some(protocol),
+                protocol_check: Some(Box::new(protocol)),
                 protocol_subject: subject.map(|subject| *subject),
                 ..AnalyzeRecord::of(index, settlement)
             }

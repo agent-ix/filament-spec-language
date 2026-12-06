@@ -14,7 +14,7 @@ use fsl_replay::{
     RecordedDiagnosticStream, TerminalRecord,
 };
 
-use super::super::AnalyzeRecord;
+use super::super::{AnalyzeRecord, ProtocolDiagnosticSource};
 
 /// The original raw record, its pre-H main outcome, its previous diagnostic
 /// field and its original unused consuming output reservation, all by move.
@@ -137,16 +137,13 @@ pub fn try_record_native_protocol_record(
         Ok(record) => record,
         Err((record, ())) => return Err((record, outcome, previous, output)),
     };
-    // This is only the existing projected Recorded handle (or inline fixed
-    // data), never a raw native box clone. Original reservation admits exactly
-    // these two handle references before H. Native payload construction
-    // qualifications remain with their original owners.
-    let projected = record
+    let has_projected = record
         .terminal_holder()
         .and_then(|terminal| terminal.load_buffering_diagnostics())
-        .cloned();
+        .is_some();
     if let Some(model) = record.protocol_check.as_mut() {
-        model.load_buffering_diagnostics = projected;
+        model.load_buffering_diagnostics =
+            has_projected.then_some(ProtocolDiagnosticSource::Terminal);
     }
     Ok((record, outcome, previous, output))
 }

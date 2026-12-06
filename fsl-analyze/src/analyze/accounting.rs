@@ -133,9 +133,9 @@ pub(crate) fn graph_parameters(
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
+pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
-    model: &fsl_replay::ModelCheckRecord<T>,
+    model: &fsl_replay::ModelCheckRecord<T, D>,
 ) -> Result<(), AccountingError> {
     for (limit, value) in &model.limits {
         accounting.set_limit(limit.as_str(), *value)?;
@@ -144,9 +144,9 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
 }
 
 #[implements("FR-621-AC-37")]
-pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition>(
+pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     accounting: &mut ItemAccounting,
-    model: &fsl_replay::ModelCheckRecord<T>,
+    model: &fsl_replay::ModelCheckRecord<T, D>,
 ) -> Result<(), AccountingError> {
     let method = if model.method == fsl_replay::K_INDUCTION {
         AccountingMethod::Induction
