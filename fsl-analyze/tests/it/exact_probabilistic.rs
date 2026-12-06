@@ -5771,11 +5771,13 @@ fn fair_minimum_over_a_component_with_an_exit_back_into_its_scc_is_refuted() {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert!(matches!(
-        record.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Refuted),
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
         "{record:#?}"
-    ));
+    );
 }
 
 /// EN-5 extrema over an end component that holds the solve's target, on
