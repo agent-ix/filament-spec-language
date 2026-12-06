@@ -66,7 +66,7 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
     };
     assert!(
         matches!(
-            rejection.at.as_locus(),
+            rejection.at,
             fsl_replay::CertificateLocus::ProofStep {
                 part: fsl_replay::QueryPart::Unrolling,
                 index: 19,
@@ -74,7 +74,6 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
         ),
         "{rejection:?}"
     );
-    assert_eq!(rejection.at.as_locus(), &at, "{rejection:?}");
     let mut output_owner = super::super::settlement_output_owner();
     let settled = settle_smt_proof(
         &request,
