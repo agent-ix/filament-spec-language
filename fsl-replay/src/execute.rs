@@ -251,6 +251,9 @@ pub enum ReplayRefusal {
         /// The exact request-owner refusal, including its counters.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// The request's output owner refused retaining replay's byte materialization.
+    #[error("replay output materialization refused: {0:?}")]
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
@@ -813,6 +816,19 @@ pub enum ReplayRefusal {
 }
 
 impl ReplayRefusal {
+    /// Return the original output-owner refusal, when output materialization
+    /// was denied directly or while retaining a hybrid certificate pointer.
+    pub fn output_admission_failure(
+        &self,
+    ) -> Option<&fsl_foundation::budget::OutputAdmissionFailure> {
+        match self {
+            Self::OutputAdmission(failure) | Self::CertificateRetention { failure, .. } => {
+                Some(failure)
+            }
+            _ => None,
+        }
+    }
+
     /// Borrow the original native construction's physical allocator request.
     /// Transport admission records retain their separate typed payloads.
     pub fn native_allocation_requested(&self) -> Option<usize> {
@@ -852,9 +868,8 @@ impl ReplayRefusal {
             Self::RuntimeValuePathComparison(failure) => {
                 runtime_value_path_comparison_catalog(failure).0
             }
-            Self::CertificateRetention { failure, .. } => {
-                output_admission_catalog(failure).0
-            }
+            Self::CertificateRetention { failure, .. } => output_admission_catalog(failure).0,
+            Self::OutputAdmission(failure) => output_admission_catalog(failure).0,
             Self::SourceCount(_) => Code::InvalidRequest,
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
@@ -1113,9 +1128,8 @@ impl ReplayRefusal {
             Self::RuntimeValuePathComparison(failure) => {
                 Some(runtime_value_path_comparison_catalog(failure).1)
             }
-            Self::CertificateRetention { failure, .. } => {
-                Some(output_admission_catalog(failure).1)
-            }
+            Self::CertificateRetention { failure, .. } => Some(output_admission_catalog(failure).1),
+            Self::OutputAdmission(failure) => Some(output_admission_catalog(failure).1),
         }
     }
 
