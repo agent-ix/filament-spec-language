@@ -177,7 +177,7 @@ fn runtime_value_path_comparison_preserves_leaf_diagnostics() {
 
 /// A protocol witness codec refusal keeps its catalog pair and request-owner
 /// counters on the replay refusal rather than being collapsed into a fault.
-#[trace("FR-531-AC-69", "FR-286-AC-43")]
+#[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
 #[test]
 fn witness_codec_refusal_preserves_native_admission_diagnostic() {
     use fsl_foundation::budget::OutputAdmissionFailure;
@@ -207,6 +207,13 @@ fn witness_codec_refusal_preserves_native_admission_diagnostic() {
     assert_eq!(allocation.code(), Code::ResourceExhausted);
     assert_eq!(allocation.cause(), Some("allocation-failed"));
     assert_eq!(allocation.native_allocation_requested(), Some(4096));
+
+    let capacity = ReplayRefusal::WitnessCodec(crate::CauseCodecError::IdentityComparison(
+        filament_exact::ValueFundingError::Capacity { requested: 53 },
+    ));
+    assert_eq!(capacity.code(), Code::ResourceExhausted);
+    assert_eq!(capacity.cause(), Some("reservation-size-overflow"));
+    assert_eq!(capacity.native_allocation_requested(), None);
 }
 
 /// Replay materialization keeps the allocator and reservation-size leaves
