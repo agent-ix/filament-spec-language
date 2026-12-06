@@ -216,6 +216,50 @@ fn witness_codec_refusal_preserves_native_admission_diagnostic() {
     assert_eq!(capacity.native_allocation_requested(), None);
 }
 
+/// A checked value copy retains its own funding failure without borrowing a
+/// proof-basis or codec-specific refusal label.
+#[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
+#[test]
+fn value_materialization_preserves_funding_failure_kind() {
+    use fsl_foundation::budget::OutputAdmissionFailure;
+    use filament_exact::ValueFundingError;
+
+    let policy = ReplayRefusal::ValueMaterialization(ValueFundingError::Policy(
+        OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        },
+    ));
+    assert_eq!(policy.code(), Code::ResourceExhausted);
+    assert_eq!(policy.cause(), Some("insufficient-next-charge"));
+    assert!(matches!(
+        policy.output_admission_failure(),
+        Some(OutputAdmissionFailure::Work {
+            limit: 17,
+            consumed: 16,
+            requested: 2,
+        })
+    ));
+    assert_eq!(policy.native_allocation_requested(), None);
+
+    let allocation = ReplayRefusal::ValueMaterialization(ValueFundingError::Allocation {
+        requested: 47,
+    });
+    assert_eq!(allocation.code(), Code::ResourceExhausted);
+    assert_eq!(allocation.cause(), Some("allocation-failed"));
+    assert_eq!(allocation.output_admission_failure(), None);
+    assert_eq!(allocation.native_allocation_requested(), Some(47));
+
+    let capacity = ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity {
+        requested: 53,
+    });
+    assert_eq!(capacity.code(), Code::ResourceExhausted);
+    assert_eq!(capacity.cause(), Some("reservation-size-overflow"));
+    assert_eq!(capacity.output_admission_failure(), None);
+    assert_eq!(capacity.native_allocation_requested(), None);
+}
+
 /// Replay materialization keeps the allocator and reservation-size leaves
 /// distinct while using their existing catalog pairs.
 #[trace("FR-259-AC-6", "FR-259-AC-7")]
