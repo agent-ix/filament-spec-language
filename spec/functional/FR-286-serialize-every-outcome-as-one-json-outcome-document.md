@@ -518,6 +518,16 @@ envelope reads, and the driver can show them.
   identify its `alias`, `protocol` and optional `selected` profile. These
   generate-only members do not widen the diagnostic details vocabulary for
   other operations.
+- A recording lifecycle-evidence diagnostic owned by FR-990-AC-20 SHALL
+  retain that criterion's exact closed terminal `detail` as its diagnostic
+  `details`, including `{"pointer": P}` for an original recording refusal.
+  That pointer is a JSON Pointer and the diagnostic uses the existing
+  `Document` locus with the same original recording reference and pointer.
+  The selection-refusal form instead retains its original invocation member
+  and `Document` locus without a recording reference, as FR-990-AC-20 requires.
+  This exception does not widen other diagnostic details or establish native
+  provenance from candidate bytes; the shared reader checks the exact
+  terminal/diagnostic correlation and the original session authenticates it.
 - Every other diagnostic SHALL carry `details` `null`: its `locus`,
   `cause` and payload members already locate it.
 
