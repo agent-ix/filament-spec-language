@@ -78,6 +78,7 @@ fn zero() -> Rational {
 /// bounds the fresh exploration of a finite violation's endpoint and of a
 /// non-local time-lock.
 #[implements("FR-237-AC-17")]
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn settle(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
@@ -666,6 +667,7 @@ fn trace_of(
 
 /// FR-237 "Evaluation" under the timed profile: the formula over the timed
 /// lasso (FR-231), `false` at the origin reproducing.
+#[implements("FSpec-FR-331-AC-87")]
 fn timed_formula(
     timed: &TimedSystem<'_, '_>,
     payload: &TemporalCounterexample,
@@ -730,6 +732,7 @@ fn timed_undefined_letter(
     read_first_undefined(&trace, formula, &mut letters)
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
     trace: &TimedTrace,
     formula: &FormulaReplay<'_>,

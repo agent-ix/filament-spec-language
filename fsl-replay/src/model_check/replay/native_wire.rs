@@ -152,6 +152,7 @@ fn first_difference(supplied: &Json, written: &Json) -> String {
 ///
 /// [`ReplayRefusal`] as [`replay_model_trace`] refuses a model counterexample.
 #[implements("FR-237-AC-15")]
+#[implements("FSpec-FR-331-AC-87")]
 pub fn replay_model_wire(
     source: &CheckedItemSource<'_>,
     subject: &ModelTraceSubject,
