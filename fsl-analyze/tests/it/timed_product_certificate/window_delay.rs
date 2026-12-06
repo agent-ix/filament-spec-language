@@ -280,12 +280,12 @@ fn delay_window_on_each_preserves_original_work_storage_and_cancel() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
     let record = run(request(&world, "Claim"), &cancel);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("cancelled").value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Deadline
         })
-    );
+    ));
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
 
@@ -342,12 +342,12 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
     )
     .expect("the explicit analysis request admits its output")
     .remove(0);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("a cancellation record").value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Deadline
         })
-    );
+    ));
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
 
