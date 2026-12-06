@@ -124,8 +124,12 @@ fn an_undecided_tie_settles_ambiguous_backend() {
             &self,
             _request: &fsl_analyze::provider::ProviderRequest<'_>,
             _cancel: &filament_exact::Cancel,
-        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-            panic!("an ambiguous item is sent to no provider")
+            _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Result<
+            Vec<fsl_analyze::provider::ProviderAnswer>,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        > {
+            Ok((|| panic!("an ambiguous item is sent to no provider"))())
         }
     }
     let provider = fsl_analyze::analyze::Engine::external(
@@ -200,8 +204,12 @@ fn a_provider_registers_for_the_kinds_it_advertises() {
             &self,
             _request: &fsl_analyze::provider::ProviderRequest<'_>,
             _cancel: &filament_exact::Cancel,
-        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-            panic!("registration calls no provider")
+            _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Result<
+            Vec<fsl_analyze::provider::ProviderAnswer>,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        > {
+            Ok((|| panic!("registration calls no provider"))())
         }
     }
     let build = |descriptor| {
@@ -322,56 +330,63 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        let wire = serde_json::to_value(request).expect("the request serializes");
-        self.sent.lock().expect("the record lock").push(wire);
-        for (item, target) in request.items().iter().zip(request.targets()) {
-            if let fsl_analyze::provider::ProviderTarget::Contract(claim) = target {
-                assert_eq!(claim.claim(), item.occurrence());
-                self.targets.lock().expect("the target lock").push((
-                    claim.form(),
-                    claim.claim().clone(),
-                    claim.subject().clone(),
-                ));
-            }
-        }
-        request
-            .targets()
-            .iter()
-            .zip(request.items())
-            .map(|(target, item)| {
-                let mut verdict = self.verdict.clone();
-                // A provider that refutes a contract claim names that claim as
-                // the one the counterexample violates.
-                if let (
-                    fsl_analyze::provider::ProviderVerdict::RefutedContract { counterexample },
-                    fsl_analyze::provider::ProviderTarget::Contract(claim),
-                ) = (&mut verdict, target)
-                {
-                    counterexample.violated = fsl_replay::contract_check::DocumentLocus::new(
-                        claim.claim().node(),
-                        claim.claim().origin(),
-                    );
-                    // The document was written over the same unit checked as
-                    // another package: its operation anchor names the
-                    // item's package.
-                    let mut document =
-                        serde_json::to_value(&**counterexample).expect("the document serializes");
-                    let package = serde_json::to_value(&counterexample.violated.node)
-                        .expect("the node serializes")["package"]
-                        .clone();
-                    for execution in document["executions"].as_array_mut().expect("executions") {
-                        if execution["operation"].is_object() {
-                            execution["operation"]["package"] = package.clone();
-                        }
-                    }
-                    **counterexample =
-                        serde_json::from_value(document).expect("the document reads back");
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            let wire = serde_json::to_value(request).expect("the request serializes");
+            self.sent.lock().expect("the record lock").push(wire);
+            for (item, target) in request.items().iter().zip(request.targets()) {
+                if let fsl_analyze::provider::ProviderTarget::Contract(claim) = target {
+                    assert_eq!(claim.claim(), item.occurrence());
+                    self.targets.lock().expect("the target lock").push((
+                        claim.form(),
+                        claim.claim().clone(),
+                        claim.subject().clone(),
+                    ));
                 }
-                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
-                    .expect("a test request index is an FR-331-safe count")
-            })
-            .collect()
+            }
+            request
+                .targets()
+                .iter()
+                .zip(request.items())
+                .map(|(target, item)| {
+                    let mut verdict = self.verdict.clone();
+                    // A provider that refutes a contract claim names that claim as
+                    // the one the counterexample violates.
+                    if let (
+                        fsl_analyze::provider::ProviderVerdict::RefutedContract { counterexample },
+                        fsl_analyze::provider::ProviderTarget::Contract(claim),
+                    ) = (&mut verdict, target)
+                    {
+                        counterexample.violated = fsl_replay::contract_check::DocumentLocus::new(
+                            claim.claim().node(),
+                            claim.claim().origin(),
+                        );
+                        // The document was written over the same unit checked as
+                        // another package: its operation anchor names the
+                        // item's package.
+                        let mut document = serde_json::to_value(&**counterexample)
+                            .expect("the document serializes");
+                        let package = serde_json::to_value(&counterexample.violated.node)
+                            .expect("the node serializes")["package"]
+                            .clone();
+                        for execution in document["executions"].as_array_mut().expect("executions")
+                        {
+                            if execution["operation"].is_object() {
+                                execution["operation"]["package"] = package.clone();
+                            }
+                        }
+                        **counterexample =
+                            serde_json::from_value(document).expect("the document reads back");
+                    }
+                    fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
+                        .expect("a test request index is an FR-331-safe count")
+                })
+                .collect()
+        })
     }
 }
 

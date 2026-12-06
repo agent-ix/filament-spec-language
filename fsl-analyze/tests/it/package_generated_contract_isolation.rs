@@ -126,12 +126,18 @@ impl ExternalProvider for CheckerCalls {
         &self,
         request: &ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        answers(
-            request,
-            vec![ProviderVerdict::Proved; request.items().len()],
-        )
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            self.0.fetch_add(1, Ordering::Relaxed);
+            answers(
+                request,
+                vec![ProviderVerdict::Proved; request.items().len()],
+            )
+        })
     }
 }
 

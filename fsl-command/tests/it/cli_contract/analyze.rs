@@ -457,32 +457,38 @@ mod persisted_analyze {
             &self,
             request: &ProviderRequest<'_>,
             cancel: &Cancel,
-        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-            use fsl_analyze::value_check::{check_value_target, ValueOutcome};
-            self.0.fetch_add(1, Ordering::SeqCst);
-            request
-                .targets()
-                .iter()
-                .zip(request.items())
-                .map(|(target, item)| {
-                    let ProviderTarget::Value(target) = target else {
-                        panic!("only native value targets")
-                    };
-                    let verdict = match check_value_target(
-                        target,
-                        std::num::NonZeroU64::new(1000).unwrap(),
-                        cancel,
-                    ) {
-                        Ok(ValueOutcome::Proved { .. }) => ProviderVerdict::Proved,
-                        Ok(ValueOutcome::Refuted(found)) => ProviderVerdict::Refuted {
-                            counterexample: found.assignment().to_vec(),
-                        },
-                        _ => ProviderVerdict::Unknown,
-                    };
-                    fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
-                        .expect("the actual routed item index")
-                })
-                .collect()
+            _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Result<
+            Vec<fsl_analyze::provider::ProviderAnswer>,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        > {
+            Ok({
+                use fsl_analyze::value_check::{check_value_target, ValueOutcome};
+                self.0.fetch_add(1, Ordering::SeqCst);
+                request
+                    .targets()
+                    .iter()
+                    .zip(request.items())
+                    .map(|(target, item)| {
+                        let ProviderTarget::Value(target) = target else {
+                            panic!("only native value targets")
+                        };
+                        let verdict = match check_value_target(
+                            target,
+                            std::num::NonZeroU64::new(1000).unwrap(),
+                            cancel,
+                        ) {
+                            Ok(ValueOutcome::Proved { .. }) => ProviderVerdict::Proved,
+                            Ok(ValueOutcome::Refuted(found)) => ProviderVerdict::Refuted {
+                                counterexample: found.assignment().to_vec(),
+                            },
+                            _ => ProviderVerdict::Unknown,
+                        };
+                        fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
+                            .expect("the actual routed item index")
+                    })
+                    .collect()
+            })
         }
     }
 

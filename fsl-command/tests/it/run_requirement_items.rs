@@ -374,35 +374,41 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        let mut seen = self.seen.lock().expect("the record lock");
-        seen.settle_calls += 1;
-        seen.deadline_ms = request.deadline_ms();
-        seen.max_frame_bytes = request.limits().max_frame_bytes;
-        let wire = serde_json::to_value(request).expect("the request serializes");
-        seen.requests.push(wire.clone());
-        seen.facts.extend(request.items().iter().map(|item| {
-            (
-                item.result_bound().clone(),
-                item.conversion_context().cloned(),
-                item.path_condition().to_vec(),
-            )
-        }));
-        seen.options.extend(
-            wire["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|item| item.get("options").cloned().unwrap_or(Value::Null)),
-        );
-        request
-            .items()
-            .iter()
-            .map(|item| {
-                fsl_analyze::provider::ProviderAnswer::new(item.index(), self.verdict.clone())
-                    .expect("the actual routed item index")
-            })
-            .collect()
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            let mut seen = self.seen.lock().expect("the record lock");
+            seen.settle_calls += 1;
+            seen.deadline_ms = request.deadline_ms();
+            seen.max_frame_bytes = request.limits().max_frame_bytes;
+            let wire = serde_json::to_value(request).expect("the request serializes");
+            seen.requests.push(wire.clone());
+            seen.facts.extend(request.items().iter().map(|item| {
+                (
+                    item.result_bound().clone(),
+                    item.conversion_context().cloned(),
+                    item.path_condition().to_vec(),
+                )
+            }));
+            seen.options.extend(
+                wire["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|item| item.get("options").cloned().unwrap_or(Value::Null)),
+            );
+            request
+                .items()
+                .iter()
+                .map(|item| {
+                    fsl_analyze::provider::ProviderAnswer::new(item.index(), self.verdict.clone())
+                        .expect("the actual routed item index")
+                })
+                .collect()
+        })
     }
 }
 

@@ -1919,6 +1919,10 @@ fn retention_invariant_document(operation: Operation, message: String) -> Outcom
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The originating request's output owner refused provider query, model,
+    /// or result preparation; preserve the original funding fields.
+    #[error("external provider output admission refused: {0:?}")]
+    ProviderOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// The canonical hyper constructor retained its original native report and refusal.
     #[error("hyper terminal retention refused: {0:?}")]
     HyperTerminalRetention(fsl_replay::HyperTerminalRetentionError),
@@ -4798,7 +4802,7 @@ pub fn analyze_items_with_diagnostics(
     )
 }
 
-#[implements("FSpec-FR-520-AC-12", "FSpec-FR-331-AC-81")]
+#[implements("FSpec-FR-520-AC-12", "FSpec-FR-331-AC-81", "FR-1065-AC-9")]
 fn analyze_items_with_context(
     engines: &Engines,
     items: Vec<AnalyzeItem<'_>>,
@@ -4807,7 +4811,8 @@ fn analyze_items_with_context(
     diagnostic: Option<DiagnosticExecution<'_>>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
-    let mut settled = crate::provider::settle_items(engines, &items, cancel);
+    let mut settled = crate::provider::settle_items(engines, &items, cancel, output_admission)
+        .map_err(AnalyzeRefusal::ProviderOutputAdmission)?;
     let records: Vec<AnalyzeRecord> = items
         .into_iter()
         .map(|item| {

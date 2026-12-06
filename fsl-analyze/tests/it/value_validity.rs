@@ -2024,12 +2024,18 @@ impl ExternalProvider for Fake {
         &self,
         request: &ProviderRequest<'_>,
         _cancel: &Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        let verdict = {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.verdict.clone()
-        };
-        answers(request, vec![verdict; request.items().len()])
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            let verdict = {
+                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.verdict.clone()
+            };
+            answers(request, vec![verdict; request.items().len()])
+        })
     }
 }
 
@@ -2262,15 +2268,21 @@ impl ExternalProvider for Serializing {
         &self,
         request: &ProviderRequest<'_>,
         _cancel: &Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        self.0
-            .lock()
-            .expect("the record")
-            .push(serde_json::to_value(request).expect("the request serializes"));
-        answers(
-            request,
-            vec![ProviderVerdict::Proved; request.items().len()],
-        )
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            self.0
+                .lock()
+                .expect("the record")
+                .push(serde_json::to_value(request).expect("the request serializes"));
+            answers(
+                request,
+                vec![ProviderVerdict::Proved; request.items().len()],
+            )
+        })
     }
 }
 
@@ -2534,12 +2546,18 @@ impl ExternalProvider for Cancelling {
         &self,
         request: &ProviderRequest<'_>,
         cancel: &Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
-        let verdict = {
-            cancel.cancel(filament_exact::CancelCause::Deadline);
-            self.0.clone()
-        };
-        answers(request, vec![verdict; request.items().len()])
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        Ok({
+            let verdict = {
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+                self.0.clone()
+            };
+            answers(request, vec![verdict; request.items().len()])
+        })
     }
 }
 

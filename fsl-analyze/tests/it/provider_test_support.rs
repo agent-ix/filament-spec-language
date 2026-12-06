@@ -40,11 +40,18 @@ impl CountingUnknownProvider {
 }
 
 impl ExternalProvider for CountingUnknownProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        answers(
-            request,
-            vec![ProviderVerdict::Unknown; request.items().len()],
-        )
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        Ok({
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            answers(
+                request,
+                vec![ProviderVerdict::Unknown; request.items().len()],
+            )
+        })
     }
 }

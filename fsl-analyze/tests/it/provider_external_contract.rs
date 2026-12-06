@@ -211,20 +211,27 @@ struct SequenceProvider {
 }
 
 impl ExternalProvider for SequenceProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
-        assert_eq!(request.items().len(), self.answers.len());
-        self.answers
-            .iter()
-            .zip(request.items())
-            .map(|((verdict, plugin), item)| {
-                let answer = ProviderAnswer::new(item.index(), verdict.clone())
-                    .expect("a test request index is an FR-331-safe count");
-                match plugin {
-                    Some(plugin) => answer.with_plugin_input(plugin.build()),
-                    None => answer,
-                }
-            })
-            .collect()
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        Ok({
+            assert_eq!(request.items().len(), self.answers.len());
+            self.answers
+                .iter()
+                .zip(request.items())
+                .map(|((verdict, plugin), item)| {
+                    let answer = ProviderAnswer::new(item.index(), verdict.clone())
+                        .expect("a test request index is an FR-331-safe count");
+                    match plugin {
+                        Some(plugin) => answer.with_plugin_input(plugin.build()),
+                        None => answer,
+                    }
+                })
+                .collect()
+        })
     }
 }
 
@@ -239,42 +246,56 @@ struct RecordingProvider {
 struct AccountingProvider;
 
 impl ExternalProvider for AccountingProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
-        request
-            .items()
-            .iter()
-            .map(|item| {
-                let mut accounting =
-                    AccountingRecord::new(item.index(), AccountingSettlement::Result)
-                        .expect("a test request index is an FR-331-safe count");
-                accounting
-                    .set_limit("max_states", 37)
-                    .expect("a native model-checking accounting limit");
-                ProviderAnswer::new(item.index(), ProviderVerdict::Proved)
-                    .expect("a test request index is an FR-331-safe count")
-                    .with_accounting(accounting)
-            })
-            .collect()
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        Ok({
+            request
+                .items()
+                .iter()
+                .map(|item| {
+                    let mut accounting =
+                        AccountingRecord::new(item.index(), AccountingSettlement::Result)
+                            .expect("a test request index is an FR-331-safe count");
+                    accounting
+                        .set_limit("max_states", 37)
+                        .expect("a native model-checking accounting limit");
+                    ProviderAnswer::new(item.index(), ProviderVerdict::Proved)
+                        .expect("a test request index is an FR-331-safe count")
+                        .with_accounting(accounting)
+                })
+                .collect()
+        })
     }
 }
 
 impl ExternalProvider for RecordingProvider {
-    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderAnswer> {
-        let verdict = {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            if self.cancel_during_check {
-                cancel.cancel(CancelCause::Deadline);
-            }
-            self.verdict.clone()
-        };
-        request
-            .items()
-            .iter()
-            .map(|item| {
-                ProviderAnswer::new(item.index(), verdict.clone())
-                    .expect("a test request index is an FR-331-safe count")
-            })
-            .collect()
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        Ok({
+            let verdict = {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if self.cancel_during_check {
+                    cancel.cancel(CancelCause::Deadline);
+                }
+                self.verdict.clone()
+            };
+            request
+                .items()
+                .iter()
+                .map(|item| {
+                    ProviderAnswer::new(item.index(), verdict.clone())
+                        .expect("a test request index is an FR-331-safe count")
+                })
+                .collect()
+        })
     }
 }
 

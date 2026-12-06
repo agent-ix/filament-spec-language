@@ -421,6 +421,45 @@ pub struct ProviderRequest<'r> {
 }
 
 impl<'r> ProviderRequest<'r> {
+    /// Select one value-validity item together with the exact target paired
+    /// with it by this admitted request.
+    ///
+    /// # Errors
+    /// Returns a typed refusal when `index` is absent, ambiguous, paired to a
+    /// non-value target, or does not match the target's exact occurrence.
+    #[implements("FR-1065-AC-1", "FR-1065-AC-6")]
+    pub fn scalar_query_selection(
+        &self,
+        index: RequestIndex,
+    ) -> Result<ScalarQuerySelection<'_, 'r>, ScalarQuerySelectionRefusal> {
+        let mut matches = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.index() == index);
+        let Some((position, item)) = matches.next() else {
+            return Err(ScalarQuerySelectionRefusal::MissingItem);
+        };
+        if matches.next().is_some() {
+            return Err(ScalarQuerySelectionRefusal::DuplicateItem);
+        }
+        let target = match self.targets.get(position) {
+            Some(ProviderTarget::Value(target)) => *target,
+            Some(ProviderTarget::Contract(_) | ProviderTarget::Composition(_)) => {
+                return Err(ScalarQuerySelectionRefusal::NonValueTarget);
+            }
+            None => return Err(ScalarQuerySelectionRefusal::MissingTarget),
+        };
+        if target.claim() != item.occurrence() {
+            return Err(ScalarQuerySelectionRefusal::MismatchedOccurrence);
+        }
+        Ok(ScalarQuerySelection {
+            request: self,
+            position,
+            target,
+        })
+    }
+
     /// The package's dependency closure by identity with each package's v2
     /// bytes, empty when it imports nothing.
     pub fn dependencies(&self) -> &[fsl_replay::HybridProcessDependency] {
@@ -471,6 +510,54 @@ impl<'r> ProviderRequest<'r> {
     /// The provider deadline: FR-331 `request.deadline_ms`.
     pub fn deadline_ms(&self) -> u64 {
         self.limits.deadline_ms
+    }
+}
+
+/// Why an FR-1065 scalar selection could not be derived from one provider request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ScalarQuerySelectionRefusal {
+    /// The request has no item with the requested index.
+    #[error("the provider request has no item at that index")]
+    MissingItem,
+    /// The request repeats the requested index, so its target is ambiguous.
+    #[error("the provider request repeats that item index")]
+    DuplicateItem,
+    /// The indexed item has no paired target entry.
+    #[error("the provider request has no target paired with that item")]
+    MissingTarget,
+    /// The indexed item is not a value-validity target.
+    #[error("the provider request item is not a value-validity target")]
+    NonValueTarget,
+    /// The paired target names a different exact occurrence than the item.
+    #[error("the provider request item and target occurrences differ")]
+    MismatchedOccurrence,
+}
+
+/// The exact provider request, item index, and value target selected together.
+///
+/// The request borrow prevents a caller from detaching the target from its
+/// package bytes, dependencies, manifest, limits, or routed item while an
+/// FSL scalar query is prepared and settled.
+pub struct ScalarQuerySelection<'s, 'r> {
+    request: &'s ProviderRequest<'r>,
+    position: usize,
+    target: &'s fsl_replay::value_check::ValueTarget<'r>,
+}
+
+impl ScalarQuerySelection<'_, '_> {
+    /// The selected item in the original request's provider-local order.
+    pub fn item(&self) -> &RequirementItem {
+        &self.request.items[self.position]
+    }
+
+    /// The target paired with [`Self::item`] by the original request.
+    pub fn target(&self) -> &fsl_replay::value_check::ValueTarget<'_> {
+        self.target
+    }
+
+    /// The exact provider-local request index of the selected item.
+    pub fn request_index(&self) -> RequestIndex {
+        self.item().index()
     }
 }
 
@@ -1018,8 +1105,17 @@ pub trait ExternalProvider: std::fmt::Debug + Send + Sync {
     /// Decide every item of `request`, stopping early when `cancel` fires:
     /// one answer per item, in [`ProviderRequest::items`] order. An item
     /// with no answer, and every item of a list of another length, settles
-    /// as [`ProviderVerdict::Unknown`].
-    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderAnswer>;
+    /// as [`ProviderVerdict::Unknown`]. `output_admission` is the same mutable
+    /// request owner used by analyze for provider preparation and retained
+    /// outputs. Return its exact failure without a partial answer; do not
+    /// replace it with an unknown verdict.
+    #[implements("FR-1065-AC-9")]
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure>;
 }
 
 /// Why an external provider descriptor cannot be registered.
@@ -1747,14 +1843,16 @@ type Group<'g, 'w> = (
 /// route to, after routing and negotiation (FR-635), and return each item's
 /// answer. Nothing is sent once `cancel` has fired: `run` settles every
 /// item of a cancelled handle `incomplete`.
+#[implements("FR-1065-AC-9")]
 pub(crate) fn settle_items(
     engines: &Engines,
     items: &[AnalyzeItem<'_>],
     cancel: &Cancel,
-) -> Settled {
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Settled, fsl_foundation::budget::OutputAdmissionFailure> {
     let mut settled = Settled::new();
     if cancel.cause().is_some() {
-        return settled;
+        return Ok(settled);
     }
     // The items of each backend and package, in request order.
     let mut groups: Vec<Group<'_, '_>> = Vec::new();
@@ -1854,7 +1952,7 @@ pub(crate) fn settle_items(
             descriptor: engine.descriptor(),
             limits: engines.options().provider_limits,
         };
-        let answers = provider.settle(&request, cancel);
+        let answers = provider.settle(&request, cancel, output_admission)?;
         let complete = answers.len() == indices.len();
         let mut answers = answers.into_iter();
         for (local_position, index) in indices.into_iter().enumerate() {
@@ -1924,7 +2022,7 @@ pub(crate) fn settle_items(
             settled.insert(index, Ok(answer));
         }
     }
-    settled
+    Ok(settled)
 }
 
 /// Settle a provider item from its answer: a refusal of its target first,
