@@ -674,6 +674,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             ReplayRefusal::ConsumingUse { .. }
             | ReplayRefusal::RuntimeValuePathComparison(_)
             | ReplayRefusal::CertificateRetention { .. }
+            | ReplayRefusal::OutputAdmission(_)
             | ReplayRefusal::FamilyIncomplete(_)
             | ReplayRefusal::Request(_)
             | ReplayRefusal::Package(_)
