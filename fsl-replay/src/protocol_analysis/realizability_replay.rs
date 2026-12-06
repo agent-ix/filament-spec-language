@@ -14,6 +14,7 @@ use fsl_eval::simulation::model::TerminalClass;
 use fsl_eval::simulation::protocol::{ProtocolState, Sc};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::budget::OutputAdmission;
+use ix_trace_rs::implements;
 
 use super::arena::{finding_value, Arena, ArenaError, FindingValue, Seen};
 use super::{
@@ -93,6 +94,7 @@ type Walked = Result<(ProtocolState<Sc>, Seen), RealizabilityDisagreement>;
 ///
 /// [`ArenaError`] when the arena cannot be read; a disagreement is the
 /// inner `Err`.
+#[implements("FSpec-FR-352-AC-14", "FR-574-AC-8")]
 pub fn replay_realizability_counterexample(
     arena: &Arena<'_, '_>,
     key: &ProtocolAnalysisKey,
@@ -144,6 +146,14 @@ pub fn replay_realizability_counterexample(
     let Some(expected_record) = root.record(obligation, position).ok() else {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     };
+    // The closed protocol wire view owns the identity comparison. Admit its
+    // bounded materialization from the same request owner before cloning the
+    // expected record's spelling into that view.
+    owner.admit_output_materialization(expected_record.measured_bytes())?;
+    let expected_wire = crate::result::ProtocolWitnessWire::of(&expected_record)?;
+    if !expected_wire.equal_record_using(record, owner)? {
+        return Ok(Err(RealizabilityDisagreement::RecordMismatch));
+    }
     if !crate::execute::separating_records_equal_with_funding(&expected_record, record, owner)? {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     }

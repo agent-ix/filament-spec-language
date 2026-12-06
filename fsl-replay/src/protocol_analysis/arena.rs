@@ -25,6 +25,9 @@ pub enum ArenaError {
     /// The request owner refused funded comparison of the retained witness.
     #[error(transparent)]
     WitnessComparison(#[from] crate::ReplayRefusal),
+    /// The request owner refused or could not type-check the protocol witness wire comparison.
+    #[error(transparent)]
+    WitnessCodec(#[from] crate::CauseCodecError),
     /// The protocol refused while settling an initial state.
     #[error(transparent)]
     Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),
