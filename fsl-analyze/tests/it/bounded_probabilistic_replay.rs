@@ -205,7 +205,7 @@ fn evidence(world: &World, claim: &str) -> ProbabilisticCounterexample {
         .expect("the declared analysis output allowance admits this request")
     };
     let record = records.first().unwrap();
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(record.terminal().unwrap().value(), TerminalValue::Refuted));
     assert!(record.exact_probabilistic.is_none());
     record
         .probabilistic_counterexample
@@ -818,14 +818,14 @@ fn interval_bounds_and_precision_budget_cannot_be_cast_into_bounded_refutations(
             } else {
                 // FR-202-AC-16 forbids a reproduced token for Bounds; the run stops at
                 // the rational budget, which is `incomplete` naming it.
-                assert_eq!(
+                assert!(matches!(
                     record.terminal().unwrap().value(),
-                    &TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
                         limit: fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits,
                         value: 1,
                         required: None,
                     })
-                );
+                ));
             }
             assert!(record.probabilistic_counterexample.is_none());
             assert!(record.exact_probabilistic.is_none());
@@ -864,7 +864,7 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(record.terminal().unwrap().value(), TerminalValue::Refuted));
     let witness = record
         .probabilistic_counterexample
         .as_ref()
