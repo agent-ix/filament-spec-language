@@ -3486,7 +3486,7 @@ mod deep_conditional_tests {
                 }
                 let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
                 let result = validate_ranges(&document, &Cancel::new(), &mut meter);
-                assert_eq!(result, Ok(()));
+                assert_eq!((result).unwrap(), ());
             })
             .expect("the thread starts")
             .join()
