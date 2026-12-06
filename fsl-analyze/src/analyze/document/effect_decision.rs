@@ -750,8 +750,11 @@ impl SettledRun {
                 .ok_or(super::AnalyzeDocumentError::Fault)?;
             let claim_name = item["claim_name"].as_str().map(str::to_owned);
             let request = item["request"].clone();
-            let written = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(record))
-                .map_err(|_| super::AnalyzeDocumentError::Fault)?;
+            let written = fsl_replay::OutcomeItem::wire_from_terminal_using(
+                record,
+                &mut self.output_admission,
+            )
+            .map_err(super::AnalyzeDocumentError::CauseCodec)?;
             *item = super::item_document(
                 written,
                 super::ItemMembers {
@@ -770,7 +773,7 @@ impl SettledRun {
                     disposed: true,
                     smt_cross_check_disagreement: None,
                 },
-                None,
+                Some(&mut self.output_admission),
             )?;
         }
         self.document["items"] = Value::Array(self.items.clone());

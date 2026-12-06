@@ -220,6 +220,10 @@ pub enum PlanResult {
     Simulation(serde_json::Value),
     /// The simulation's original native failure, retaining its point and request.
     NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),
+    /// The simulation's original native failure retained by a shared finding.
+    NativeEvaluationShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
+    /// The original native execution refusal; its canonical diagnostic remains available.
+    AnalyzeRefused(crate::analyze::AnalyzeRefusal),
     /// The original runtime output conversion failed; no partial runs are published.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// The FR-752 entry's FR-190 record, whose `result` and `cause` carry
@@ -905,12 +909,34 @@ impl Execution<'_> {
             // The item's binding or provision did not admit: that step is
             // declined, and its siblings still run.
             Err(StageFailure::Refused(refusal)) => {
-                return Ok(unsettled(
-                    PlanStatus::Declined,
-                    "invalid_runtime_input",
-                    analyze_refusal_cause(&refusal),
-                    "binding",
-                ));
+                if let Some(cause) = analyze_refusal_cause(&refusal) {
+                    return Ok(unsettled(
+                        PlanStatus::Declined,
+                        "invalid_runtime_input",
+                        cause,
+                        "binding",
+                    ));
+                }
+                use filament_semantic_value::catalog::Category;
+                let category = refusal.document_for(fsl_replay::Operation::Plan).category();
+                return Ok(PlanDisposition {
+                    status: match category {
+                        Category::Refusal => PlanStatus::Declined,
+                        Category::Unsupported => PlanStatus::Unsupported,
+                        Category::Incomplete => PlanStatus::Incomplete,
+                        Category::InternalFailure => PlanStatus::Failed,
+                        Category::Success
+                        | Category::Violation
+                        | Category::Undefined
+                        | Category::Pending
+                        | Category::Indeterminate
+                        | Category::Inconclusive => PlanStatus::Inconclusive,
+                    },
+                    method: node.method.name.clone(),
+                    evidence: None,
+                    blocked_by: None,
+                    result: Some(PlanResult::AnalyzeRefused(refusal)),
+                });
             }
             Err(_) => return Err(crate::fault::plan("analyze-adapter")),
         };
@@ -1092,6 +1118,15 @@ fn simulate(
                 result: Some(PlanResult::NativeEvaluation(original)),
             });
         }
+        Err(SimulationFault::NativeConstructionShared(original)) => {
+            return Ok(PlanDisposition {
+                status: PlanStatus::Incomplete,
+                method: node.method.name.clone(),
+                evidence: None,
+                blocked_by: None,
+                result: Some(PlanResult::NativeEvaluationShared(original)),
+            });
+        }
         Err(SimulationFault::OutputAdmission(failure)) => {
             return Err(StageFailure::Refused(PlanRefusal::OutputAdmission(failure)));
         }
@@ -1242,10 +1277,19 @@ fn types_consume_value_bits(
     Ok(false)
 }
 
-/// The catalog cause of an analyze refusal of a step's item.
+/// The legacy preflight cause; native execution refusals retain their typed source.
 #[implements("FSpec-FR-520-AC-11")]
-fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static str {
-    match refusal {
+fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
+    Some(match refusal {
+        crate::analyze::AnalyzeRefusal::ProtocolComparison(_)
+        | crate::analyze::AnalyzeRefusal::TaskProofRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ModelSettlement(_)
+        | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HybridCertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
+        | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ZoneSourceKey { .. }
+        | crate::analyze::AnalyzeRefusal::ZoneValueRetention { .. } => return None,
         crate::analyze::AnalyzeRefusal::EffectDecision(refusal) => refusal.cause().as_str(),
         crate::analyze::AnalyzeRefusal::Document(failure) => match failure {
             fsl_semantics::model::observation::AdmissionFailure::Refused(record)
@@ -1267,7 +1311,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static s
         | crate::analyze::AnalyzeRefusal::CallerBound { .. }
         | crate::analyze::AnalyzeRefusal::InvocationInvalid
         | crate::analyze::AnalyzeRefusal::InvocationRequired => "invalid-value",
-    }
+    })
 }
 
 #[cfg(test)]

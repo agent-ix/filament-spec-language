@@ -186,6 +186,8 @@ pub struct SimulationItem {
 pub(crate) enum SimulationFault {
     /// Original native physical failure data, not a semantic simulation finding.
     NativeConstruction(ClauseOutcome),
+    /// Original native physical failure retained by an already-shared finding.
+    NativeConstructionShared(std::sync::Arc<ClauseOutcome>),
     /// The subject does not admit: the whole request refuses (FR-624).
     Binding(AdmissionFailure),
     /// The original reference owner or output policy refused conversion.
@@ -513,7 +515,7 @@ fn enumerate(
         max_state_key_bytes: settings.max_state_key_bytes(),
     };
     let mut meter = Meter::new(limits.accounting);
-    let mut run = match enumerate_model(system, BOUND_POSITIONS, bounds, &mut meter, || {
+    let run = match enumerate_model(system, BOUND_POSITIONS, bounds, &mut meter, || {
         cancel.poll()
     }) {
         Ok(run) => run,
@@ -618,8 +620,8 @@ fn enumerate(
     reported.sort_unstable();
     let mut found = Vec::new();
     for (state, trace, at) in reported {
-        if let Some(state) = run.states.get_mut(state) {
-            for finding in &mut state.findings {
+        if let Some(state) = run.states.get(state) {
+            for finding in &state.findings {
                 found.extend(finding_value(finding, trace, at, output_owner)?);
             }
         }
@@ -636,7 +638,7 @@ fn enumerate(
 /// invariant's.
 #[implements("FR-634-AC-6")]
 fn finding_value(
-    finding: &mut ModelFinding,
+    finding: &ModelFinding,
     trace: usize,
     position: usize,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -679,7 +681,7 @@ fn finding_value(
 
 /// The typed cause of an invariant clause evaluation that decided no Boolean.
 fn clause_cause(
-    outcome: &mut ClauseOutcome,
+    outcome: &std::sync::Arc<ClauseOutcome>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, SimulationFault> {
     if let Some(cause) = outcome.undefined_cause() {
@@ -687,9 +689,11 @@ fn clause_cause(
             json!({"kind": "undefined-evaluation", "code": fsl_replay::undefined_reason(&cause)}),
         );
     }
-    Ok(match outcome {
-        outcome @ ClauseOutcome::Allocation { .. } => {
-            return Err(SimulationFault::NativeConstruction(outcome.clone()))
+    Ok(match outcome.as_ref() {
+        ClauseOutcome::Allocation { .. } => {
+            return Err(SimulationFault::NativeConstructionShared(
+                std::sync::Arc::clone(outcome),
+            ))
         }
         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
             json!({"kind": "undefined-evaluation"})
@@ -700,32 +704,45 @@ fn clause_cause(
         }
         ClauseOutcome::Incomplete(incomplete) => meter_cause(incomplete),
         ClauseOutcome::FamilyIncomplete(cause) => {
-            cause
-                .project_fields(&mut |request| output_owner.admit_value_funding(request))
-                .map_err(|failure| match failure {
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                        filament_exact::ValueFundingError::Policy(failure),
-                    ) => SimulationFault::OutputAdmission(failure),
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                        filament_exact::ValueFundingError::Allocation { requested },
-                    ) => SimulationFault::IncompleteProjectionAllocation { requested },
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                        filament_exact::ValueFundingError::Capacity { requested },
-                    ) => SimulationFault::IncompleteProjectionCapacity { requested },
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Pending => {
-                        SimulationFault::IncompleteProjection(
+            use fsl_foundation::semantic_incomplete::IncompleteFields;
+            let projected;
+            let fields = match &cause.fields {
+                IncompleteFields::Projected(fields) => fields.as_ref(),
+                IncompleteFields::Unavailable => {
+                    return Err(SimulationFault::IncompleteProjection(
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
+                    ));
+                }
+                IncompleteFields::Unprojected => {
+                    let source =
+                        cause
+                            .source
+                            .as_deref()
+                            .ok_or(SimulationFault::IncompleteProjection(
                             fsl_foundation::semantic_incomplete::IncompleteProjectionState::Pending,
-                        )
-                    }
-                    fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Unavailable => {
-                        SimulationFault::IncompleteProjection(
-                            fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
-                        )
-                    }
-                })?;
-            let fields = cause
-                .projected_fields()
-                .map_err(SimulationFault::IncompleteProjection)?
+                        ))?;
+                    projected = filament_semantic_value::catalog::projection::incomplete_fields_with_funding(
+                        source,
+                        &mut |request| output_owner.admit_value_funding(request),
+                    )
+                    .map_err(|failure| match failure {
+                        filament_exact::ValueFundingError::Policy(failure) => {
+                            SimulationFault::OutputAdmission(failure)
+                        }
+                        filament_exact::ValueFundingError::Allocation { requested } => {
+                            SimulationFault::IncompleteProjectionAllocation { requested }
+                        }
+                        filament_exact::ValueFundingError::Capacity { requested } => {
+                            SimulationFault::IncompleteProjectionCapacity { requested }
+                        }
+                    })?
+                    .map_err(|_| SimulationFault::IncompleteProjection(
+                        fsl_foundation::semantic_incomplete::IncompleteProjectionState::Unavailable,
+                    ))?;
+                    projected.as_ref()
+                }
+            };
+            let fields = fields
                 .map(|fields| fsl_replay::projected_fields_json(fields, output_owner))
                 .transpose()
                 .map_err(|error| match error {
@@ -772,29 +789,28 @@ fn sample(
         max_steps: settings.max_steps(),
     };
     let mut meter = Meter::new(limits.accounting);
-    let mut draw =
-        match sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, &mut meter, || {
-            cancel.poll()
-        }) {
-            Ok(draw) => draw,
-            Err(refused) => {
-                if let Some(requested) = refused.allocation_requested() {
-                    return Err(SimulationFault::NativeConstruction(
-                        ClauseOutcome::Allocation {
-                            requested,
-                            location: None,
-                        },
-                    ));
-                }
-                let (category, cause) = not_simulated(&refused);
-                document.insert("cause".to_owned(), cause);
-                document.insert("traces".to_owned(), json!([]));
-                document.insert("coverage".to_owned(), coverage_value(&Coverage::default()));
-                document.insert("findings".to_owned(), json!([]));
-                document.insert("frontier".to_owned(), json!([]));
-                return Ok(category);
+    let draw = match sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, &mut meter, || {
+        cancel.poll()
+    }) {
+        Ok(draw) => draw,
+        Err(refused) => {
+            if let Some(requested) = refused.allocation_requested() {
+                return Err(SimulationFault::NativeConstruction(
+                    ClauseOutcome::Allocation {
+                        requested,
+                        location: None,
+                    },
+                ));
             }
-        };
+            let (category, cause) = not_simulated(&refused);
+            document.insert("cause".to_owned(), cause);
+            document.insert("traces".to_owned(), json!([]));
+            document.insert("coverage".to_owned(), coverage_value(&Coverage::default()));
+            document.insert("findings".to_owned(), json!([]));
+            document.insert("frontier".to_owned(), json!([]));
+            return Ok(category);
+        }
+    };
     let mut emission = Emission {
         meter: &mut meter,
         written: 0,
@@ -899,7 +915,7 @@ fn sample(
             .and_then(|written| written["states"].as_array().map(Vec::len))
             .unwrap_or(0);
         for entry in trace.findings.iter().filter(|entry| entry.depth < states) {
-            for finding in &mut entry.findings {
+            for finding in &entry.findings {
                 found.extend(finding_value(finding, index, entry.depth, output_owner)?);
             }
         }

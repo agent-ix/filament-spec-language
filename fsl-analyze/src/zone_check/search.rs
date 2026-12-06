@@ -652,6 +652,14 @@ pub enum ZoneCheckRefusal {
     /// The original native constructor stopped before a value existed.
     #[error("native construction stopped: {0:?}")]
     NativeConstruction(ExpansionStop),
+    /// A checked source key could not be constructed, with its original native classification.
+    #[error("zone certificate source key refused ({code:?}): {original:?}")]
+    SourceKey {
+        /// The complete original source key refusal.
+        original: fsl_eval::simulation::model::ModelKeyError,
+        /// The canonical checker code obtained before moving the source.
+        code: fsl_foundation::Code,
+    },
     /// The request owner refused retaining the original rejected certificate locus.
     #[error("zone certificate rejection retention refused: {failure:?}")]
     CertificateRetention {

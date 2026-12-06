@@ -378,32 +378,38 @@ fn certified<O>(
             ZoneCheckRecord::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
         }
         Ok(ZoneCertificateVerdict::Stopped(cause)) => ZoneCheckRecord::incomplete(cause),
-        Err(ZoneCertificateRefusal::NativeConstruction(stop)) => {
-            return Err(ZoneCheckRefusal::NativeConstruction(stop));
+        Err(refusal) => {
+            let code = refusal.code();
+            match refusal {
+                ZoneCertificateRefusal::SourceKey(original) => {
+                    return Err(ZoneCheckRefusal::SourceKey { original, code })
+                }
+                ZoneCertificateRefusal::NativeConstruction(stop) => {
+                    return Err(ZoneCheckRefusal::NativeConstruction(stop));
+                }
+                ZoneCertificateRefusal::ObligationMismatch { .. }
+                | ZoneCertificateRefusal::IdentityMismatch { .. }
+                | ZoneCertificateRefusal::RefinementMismatch { .. } => {
+                    ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayRefused(
+                        fsl_foundation::diagnostic::Code::StaleDependency,
+                    ))
+                }
+                // FR-125 Instancing: the item has no instance set to check over.
+                ZoneCertificateRefusal::Vacuous(vacuity) => {
+                    ZoneCheckRecord::inconclusive(undecided_cause(&vacuity.into()))
+                }
+                // A checker that cannot read the certificate's item is a tool
+                // failure (ADR-013 C-09), never a verdict.
+                ZoneCertificateRefusal::Package(_)
+                | ZoneCertificateRefusal::Admission(_)
+                | ZoneCertificateRefusal::TimedSubject(_)
+                | ZoneCertificateRefusal::TaskProductPlan(_)
+                | ZoneCertificateRefusal::UnsupportedItem
+                | ZoneCertificateRefusal::Unbounded
+                | ZoneCertificateRefusal::Undecided
+                | ZoneCertificateRefusal::Fault(_) => ZoneCheckRecord::failed(),
+            }
         }
-        Err(
-            ZoneCertificateRefusal::ObligationMismatch { .. }
-            | ZoneCertificateRefusal::IdentityMismatch { .. }
-            | ZoneCertificateRefusal::RefinementMismatch { .. },
-        ) => ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayRefused(
-            fsl_foundation::diagnostic::Code::StaleDependency,
-        )),
-        // FR-125 Instancing: the item has no instance set to check over.
-        Err(ZoneCertificateRefusal::Vacuous(vacuity)) => {
-            ZoneCheckRecord::inconclusive(undecided_cause(&vacuity.into()))
-        }
-        // A checker that cannot read the certificate's item is a tool
-        // failure (ADR-013 C-09), never a verdict.
-        Err(
-            ZoneCertificateRefusal::Package(_)
-            | ZoneCertificateRefusal::Admission(_)
-            | ZoneCertificateRefusal::TimedSubject(_)
-            | ZoneCertificateRefusal::TaskProductPlan(_)
-            | ZoneCertificateRefusal::UnsupportedItem
-            | ZoneCertificateRefusal::Unbounded
-            | ZoneCertificateRefusal::Undecided
-            | ZoneCertificateRefusal::Fault(_),
-        ) => ZoneCheckRecord::failed(),
     };
     record.non_zeno = non_zeno;
     Ok(record)
@@ -581,6 +587,73 @@ mod tests {
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay::{CertificateLocus, CertificateRule};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-249-AC-1")]
+    fn source_key_refusals_keep_native_categories_and_original_payloads() {
+        use filament_semantic_value::semantic_node::IdentityRefusal;
+        use fsl_eval::simulation::model::ModelKeyError;
+        use fsl_foundation::diagnostic::Code;
+
+        let cases = [
+            (ModelKeyError::Denied, Code::ResourceExhausted),
+            (ModelKeyError::SizeOverflow, Code::ResourceExhausted),
+            (
+                ModelKeyError::Unsupported("retained-type"),
+                Code::UnknownRequiredFeature,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::NonCanonical),
+                Code::InvalidRuntimeInput,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::InputBytes {
+                    bound: 17,
+                    required: 29,
+                }),
+                Code::StageLimitExceeded,
+            ),
+            (
+                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { requested: 43 }),
+                Code::ResourceExhausted,
+            ),
+        ];
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        for (original, expected_code) in cases {
+            let original_kind = std::mem::discriminant(&original);
+            let refusal = certified::<()>(
+                Err(ZoneCertificateRefusal::SourceKey(original)),
+                None,
+                &mut owner,
+            )
+            .expect_err("source-key refusal retains its original native data");
+            let ZoneCheckRefusal::SourceKey { original, code } = refusal else {
+                panic!("source-key refusal must keep its typed source: {refusal:?}");
+            };
+            assert_eq!(code, expected_code);
+            assert_eq!(std::mem::discriminant(&original), original_kind);
+            match original {
+                ModelKeyError::Denied | ModelKeyError::SizeOverflow => {}
+                ModelKeyError::Unsupported(name) => assert_eq!(name, "retained-type"),
+                ModelKeyError::TransitionIdentity(IdentityRefusal::NonCanonical) => {}
+                ModelKeyError::TransitionIdentity(IdentityRefusal::InputBytes {
+                    bound,
+                    required,
+                }) => {
+                    assert_eq!((bound, required), (17, 29));
+                }
+                ModelKeyError::TransitionIdentity(IdentityRefusal::Allocation { requested }) => {
+                    assert_eq!(requested, 43)
+                }
+                _ => panic!("fixture must preserve the exact original variant"),
+            }
+        }
+        assert_eq!(owner.work_units(), 0);
+        assert_eq!(owner.output_bytes(), 0);
+    }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]

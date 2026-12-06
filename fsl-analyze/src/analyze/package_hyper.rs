@@ -356,6 +356,7 @@ impl<'a> PackageHyperSubject<'a> {
                 seed: form.seed,
                 meter: limits.accounting,
             },
+            output_owner,
             cancel,
             &mut |seed, samples, max_walk_steps| {
                 super::accounting::update(accounting, |core| {
@@ -393,7 +394,7 @@ impl<'a> PackageHyperSubject<'a> {
                 Ok(settled) => settled,
                 Err(refusal) => {
                     return Ok(EngineReport::Refused(
-                        super::items::model_settlement_refusal(refusal)?,
+                        super::items::product_settlement_refusal(refusal)?,
                     ));
                 }
             };

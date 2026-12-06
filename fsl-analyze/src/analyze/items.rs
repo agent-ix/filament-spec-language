@@ -1743,6 +1743,9 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 #[implements("FSpec-FR-331-AC-87")]
 pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, AnalyzeRefusal> {
     Ok(match refusal {
+        ZoneCheckRefusal::SourceKey { original, code } => {
+            return Err(AnalyzeRefusal::ZoneSourceKey { original, code })
+        }
         ZoneCheckRefusal::CertificateRetention { rejection, failure } => {
             return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
         }
@@ -2190,13 +2193,13 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
             package,
             node,
             ref failure,
-        }) => package_parameter_type_refusal(package, node, failure),
+        }) => package_parameter_type_refusal(&package, &node, failure),
         ModelCheckRefusal::Protocol(ProtocolRefusal::PackageNodeFootprint {
             package,
             node,
             ref failure,
         }) => package_projection_refusal(
-            package,
+            &package,
             "protocol-node-footprint",
             serde_json::json!(node),
             failure,
@@ -2940,6 +2943,19 @@ pub(crate) fn model_settlement_refusal(
         }
         refusal => Err(AnalyzeRefusal::ModelSettlement(refusal)),
     }
+}
+
+/// Keep product construction refusals distinct from request-owned retention denial.
+pub(super) fn product_settlement_refusal(
+    original: fsl_replay::ProductClosureRefusal,
+) -> Result<Refusal, AnalyzeRefusal> {
+    if let fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } = original {
+        return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
+    }
+    if original.allocation_requested().is_some() {
+        return Ok(Refusal::NativeProduct(original));
+    }
+    Ok(Refusal::Failed(BROKEN))
 }
 
 /// Retain the original exact-product construction source through settlement.

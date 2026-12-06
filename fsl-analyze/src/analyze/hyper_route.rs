@@ -355,6 +355,7 @@ fn single(
             seed: form.seed,
             meter: limits.accounting,
         },
+        output_owner,
         cancel,
         &mut |seed, samples, max_walk_steps| {
             super::accounting::update(accounting, |core| {
@@ -402,7 +403,7 @@ fn single(
                 Ok(settled) => settled,
                 Err(refusal) => {
                     return Ok(EngineReport::Refused(
-                        super::items::model_settlement_refusal(refusal)?,
+                        super::items::product_settlement_refusal(refusal)?,
                     ));
                 }
             };
@@ -476,7 +477,7 @@ fn single(
         let named = if proved || clause.parameters().len() != 1 {
             None
         } else {
-            match item_binding(clause, system, instance) {
+            match item_binding(clause, system, &settled.instance) {
                 Some(named) => named,
                 None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             }
@@ -522,12 +523,12 @@ fn single(
 fn item_binding(
     clause: &fsl_semantics::check::CheckedHyperClause,
     system: &ModelSystem<'_>,
-    instance: &fsl_replay::ExistentialInstanceOutcome,
+    instance: &[(String, String)],
 ) -> Option<Option<fsl_replay::StateGraphInstance>> {
     let (Some(parameter), Some(declared), Some((_, key))) = (
         clause.parameters().first(),
         clause.parameter_object_type(0),
-        instance.instance.first(),
+        instance.first(),
     ) else {
         return Some(None);
     };

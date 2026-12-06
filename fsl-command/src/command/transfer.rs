@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use filament_exact::ValueType;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use fsl_analyze::analyze::document::{
-    analyze_document, resolve_items, AnalyzeDocumentError, AnalyzeRun, DocumentSelection,
-    ItemSelection, ResolvedItem, SubjectSelection,
+    analyze_document, resolve_items, AnalyzeRun, DocumentSelection, ItemSelection, ResolvedItem,
+    SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, SourceProvision};
 use fsl_foundation::Code;
@@ -758,18 +758,7 @@ impl Transfer<'_> {
             self.settle.negotiate,
             self.settle.cancel,
         )
-        .map_err(|error| match error {
-            AnalyzeDocumentError::ReferenceOutput(error) => {
-                super::analyze::reference_output_cause(error)
-            }
-            AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-            AnalyzeDocumentError::NativeConstruction(outcome) => {
-                super::analyze::native_construction_cause(outcome)
-            }
-            AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
-            AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
-            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
-        })?;
+        .map_err(super::analyze::analyze_document_cause)?;
         analyzed
             .0
             .get("items")

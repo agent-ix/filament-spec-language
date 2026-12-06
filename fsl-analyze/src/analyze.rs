@@ -751,26 +751,6 @@ pub fn checked_model_subject<'a>(
     checked_subject(&subject.simulation, subject.proof_bounds.clone())
 }
 
-/// Formal replay premises exclude descriptive effect-decision receipts.
-/// The original provision remains available for item-local receipt binding.
-fn replay_documents(
-    binding: &SubjectBinding<'_>,
-) -> Result<Vec<Vec<u8>>, fsl_replay::ReplayRefusal> {
-    let mut documents: Vec<Vec<u8>> = binding
-        .packages
-        .values()
-        .map(|bytes| bytes.as_ref().clone())
-        .collect();
-    for bytes in binding.snapshots.values() {
-        if !document::effect_decision::is_receipt(bytes)
-            .map_err(document::effect_decision::ReceiptError::into_replay_error)?
-        {
-            documents.push(bytes.clone());
-        }
-    }
-    Ok(documents)
-}
-
 /// The analysis-item engine settings a caller can pass to `analyze`, and to
 /// `monitor` beside routed `items`, that the item adapters enforce (FR-255
 /// "Lifecycle caller-limit coverage"). A setting joins this list when its
@@ -1784,7 +1764,26 @@ pub enum AnalyzeRefusal {
         /// The original report, including its proof and all native certificate metadata.
         report: Box<task_product_item::TaskProductReport>,
         /// The original native accounting established before retention was requested.
-        accounting: fsl_replay::outcome::accounting::ItemAccounting,
+        accounting: Result<
+            fsl_replay::outcome::accounting::ItemAccounting,
+            fsl_replay::outcome::accounting::AccountingError,
+        >,
+    },
+    /// The original typed source-key refusal and its checker-selected classification.
+    #[error("zone certificate source key refused ({code:?}): {original:?}")]
+    ZoneSourceKey {
+        /// The original native key refusal; no data is replaced by rendered text.
+        original: fsl_eval::simulation::model::ModelKeyError,
+        /// The classification supplied by the original checker.
+        code: fsl_foundation::Code,
+    },
+    /// The request could not retain a zone value for both native and terminal output.
+    #[error("zone value retention refused: {failure:?}")]
+    ZoneValueRetention {
+        /// The original native record, restored before returning the failure.
+        original: Box<ZoneCheckRecord>,
+        /// The actual originating request admission refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// An original provider settlement refusal retained without changing its native source.
     #[error(transparent)]
@@ -1995,7 +1994,7 @@ pub enum Counterexample {
 
 /// What a state-graph engine run reports for one item (FR-628): the record of
 /// the instance that decides it and the spelling of its evidence.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GraphReport {
     /// Backend fields prepared while their original runtime was available.
     pub backend_instance: Option<fsl_replay::ReferenceOutput>,
@@ -2097,7 +2096,8 @@ impl AnalyzeRefusal {
             }
             Self::TaskProofRetention { failure, .. }
             | Self::CertificateRetention { failure, .. }
-            | Self::GraphStopRetention { failure, .. } => {
+            | Self::GraphStopRetention { failure, .. }
+            | Self::ZoneValueRetention { failure, .. } => {
                 let (code, cause) = fsl_replay::output_admission_catalog(failure);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
@@ -2138,6 +2138,15 @@ impl AnalyzeRefusal {
                             )])
                     }
                 }
+            }
+            Self::ZoneSourceKey { code, .. } => {
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        None::<&str>,
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
             }
             Self::EffectDecision(refusal) => {
                 OutcomeDocument::new(operation, None, Category::Refusal)
@@ -3039,6 +3048,8 @@ pub(crate) enum Refusal {
         original: fsl_replay::RunEnd,
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// The original product reconstruction failure with physical allocation evidence.
+    NativeProduct(fsl_replay::ProductClosureRefusal),
     /// The original physical predicate-construction source returned by statistical settlement.
     NativeStatistical(fsl_replay::statistical::UnsettledRefusal),
     /// A physical graph construction refusal and its original failing native instance.
@@ -3754,6 +3765,7 @@ impl<Record> AnalyzeRecord<Record> {
             region_cause,
             over_reference,
             refinement_steps,
+            refinement_replay,
             protocol_subject,
             protocol_analysis,
             protocol_conformance,
@@ -3802,6 +3814,7 @@ impl<Record> AnalyzeRecord<Record> {
                             region_cause,
                             over_reference,
                             refinement_steps,
+                            refinement_replay,
                             protocol_subject,
                             protocol_analysis,
                             protocol_conformance,
@@ -3850,6 +3863,7 @@ impl<Record> AnalyzeRecord<Record> {
             region_cause,
             over_reference,
             refinement_steps,
+            refinement_replay,
             protocol_subject,
             protocol_analysis,
             protocol_conformance,
@@ -4105,8 +4119,8 @@ impl AnalyzeRecord {
     fn take_counterexample(&mut self) -> Option<Counterexample> {
         if let Some(found) = self
             .protocol_analysis
-            .as_ref()
-            .and_then(|artifact| artifact.counterexample())
+            .take()
+            .and_then(|artifact| artifact.into_counterexample())
         {
             return Some(Counterexample::ProtocolAnalysis(Box::new(found)));
         }
@@ -5505,14 +5519,27 @@ fn settle(
                 ..AnalyzeRecord::of(index, settlement)
             }
         }
-        EngineReport::Zone(zone, zone_over, output) => {
+        EngineReport::Zone(mut zone, zone_over, output) => {
+            let terminal_value = match zone.value.try_split_for_retention(output_admission) {
+                Ok((native, terminal)) => {
+                    zone.value = native;
+                    terminal
+                }
+                Err((original, failure)) => {
+                    zone.value = original;
+                    return Err(AnalyzeRefusal::ZoneValueRetention {
+                        original: zone,
+                        failure,
+                    });
+                }
+            };
             // A refuted value without its reproduced counterexample is an
             // engine fault, never a verdict.
             let settlement = terminal(
                 TerminalRecord::of_model_settlement(
                     index,
                     backend.clone(),
-                    zone.value.clone(),
+                    terminal_value,
                     zone.counterexample.as_ref(),
                 )
                 .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
@@ -5683,6 +5710,27 @@ fn settle(
             record: allocation,
         }) => {
             let refusal = document::effect_decision::allocation_refusal(&allocation);
+            settle(
+                index,
+                kind,
+                engine,
+                EngineReport::Refused(refusal),
+                output_admission,
+            )?
+        }
+        EngineReport::Refused(Refusal::NativeProduct(original)) => {
+            let refusal = match original {
+                fsl_replay::ProductClosureRefusal::NativeConstruction(stop) => {
+                    items::native_construction(stop)
+                }
+                fsl_replay::ProductClosureRefusal::Admission(failure) => match failure.as_ref() {
+                    AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
+                        document::effect_decision::allocation_refusal(record)
+                    }
+                    AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+                },
+                _ => Refusal::Failed(items::BROKEN),
+            };
             settle(
                 index,
                 kind,

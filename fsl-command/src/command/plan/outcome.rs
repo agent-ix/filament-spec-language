@@ -317,21 +317,11 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
             entry
         }
         PlanResult::Simulation(runs) => runs.clone(),
-        PlanResult::NativeEvaluation(original) => match original {
-            fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                requested,
-                location,
-            } => serde_json::to_value(fsl_replay::OutcomeDocument::native_allocation(
-                fsl_replay::Operation::Analyze,
-                *requested,
-                location.as_ref(),
-            ))?,
-            _ => {
-                return Err(serde::ser::Error::custom(
-                    "the original native failure is not an allocation outcome",
-                ))
-            }
-        },
+        PlanResult::NativeEvaluation(original) => native_evaluation_value(original)?,
+        PlanResult::NativeEvaluationShared(original) => native_evaluation_value(original.as_ref())?,
+        PlanResult::AnalyzeRefused(refusal) => {
+            serde_json::to_value(refusal.document_for(fsl_replay::Operation::Plan))?
+        }
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();
             json!({"refusal": {"code":code.code(), "cause":code.cause(),
@@ -360,6 +350,26 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
                 refusal["details"] = json!({"domains":domains});
             }
             json!({"refusal":refusal})
+        }
+    })
+}
+
+fn native_evaluation_value(
+    original: &fsl_eval::simulation::model::ClauseOutcome,
+) -> Result<Value, serde_json::Error> {
+    Ok(match original {
+        fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            requested,
+            location,
+        } => serde_json::to_value(fsl_replay::OutcomeDocument::native_allocation(
+            fsl_replay::Operation::Analyze,
+            *requested,
+            location.as_ref(),
+        ))?,
+        _ => {
+            return Err(serde::ser::Error::custom(
+                "the original native failure is not an allocation outcome",
+            ))
         }
     })
 }
