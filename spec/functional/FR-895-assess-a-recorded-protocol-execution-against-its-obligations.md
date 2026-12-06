@@ -148,7 +148,13 @@ resolution in the actual selected source/package protocol and applicability to
 the actual checked forward effect before any verdict, retained assessment/rows,
 safe projection or native prefix factory. Missing required evidence or definition
 refuses `invalid_runtime_input`/`missing-member` at its actual observation member;
-malformed structural identities retain their exact key-reader descendant locus.
+malformed structural identities retain the original shared key-reader typed
+error and available category-member locus: `Shape` names the definition root;
+`Package`, `Path` and `Ordinal` name its corresponding existing member; `Key`
+preserves its available `EmptyPackage`, `EmptyPath` or `OrdinalOutOfRange`
+member attribution. The reader carries no nested failing array index, so this
+rule promises none and requires no rescan, second parser/walker or dependency
+change. Allocation/admission failures retain their original typed owner.
 Foreign, unknown or same-protocol wrong-effect definitions refuse
 `invalid_runtime_input`/`invalid-value` at `/observations/<i>/evidence/definition`;
 extra evidence fields retain closed-shape `invalid-value` at the actual member.
