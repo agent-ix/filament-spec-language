@@ -18,8 +18,10 @@ use super::*;
 use crate::outcome::ItemLabel;
 use crate::proof_result::{
     read_plugin_inconclusive_cause, Certification, FslOnlyCause, InconclusiveCause,
-    PluginResultRefusal, PremiseOutcome, TerminalRecord, TerminalValue, TransferReason,
+    PluginResultRefusal, PremiseOutcome, ProofBasis, RetainedUncertifiedProof, TerminalRecord,
+    TerminalValue, TransferReason,
 };
+use std::sync::Arc;
 
 pub(super) const PACKAGE: &str = "app@1";
 
@@ -1068,6 +1070,29 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
     assert_eq!(wire["reason"], "fairness");
     assert_eq!(wire["constraint"]["kind"], "weak");
     assert_eq!(wire["constraint"]["granularity"], "each");
+}
+
+#[trace("FSpec-FR-331-AC-87")]
+#[test]
+fn retained_uncertified_proof_serializes_the_original_basis_and_certification() {
+    let source = Arc::new(TerminalValue::Proved {
+        basis: ProofBasis::BoundedComplete { depth: 7 },
+        certification: Certification::Trusted,
+    });
+    let proof = RetainedUncertifiedProof::new(source).expect("an uncertified proof source");
+    let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
+
+    assert_eq!(
+        cause.to_wire().expect("wire"),
+        (
+            "cause",
+            json!({
+                "type": "proof-not-certified",
+                "basis": {"BoundedComplete": {"depth": 7}},
+                "certification": "Trusted",
+            })
+        )
+    );
 }
 
 // ---- case 11; FR-492-AC-11; FR-529-AC-11 -----------------------------------
