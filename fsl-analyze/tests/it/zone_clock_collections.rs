@@ -160,28 +160,34 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
             key: "c".to_owned(),
         };
         let mut letters = BehaviourLetters::new(&letters, &instance, &behaviour);
-        assert!(matches!(
-            evaluate_at(
-                &node.clause().evaluator_view(),
-                trace,
-                TemporalPosition::new(0),
-                &mut letters,
-                &mut Meter::new(system.meter_limits()),
-            )
-            .expect("the evaluator reads the behavior"),
-            TemporalOutcome::Holds,
-        ), "{kind}");
+        assert!(
+            matches!(
+                evaluate_at(
+                    &node.clause().evaluator_view(),
+                    trace,
+                    TemporalPosition::new(0),
+                    &mut letters,
+                    &mut Meter::new(system.meter_limits()),
+                )
+                .expect("the evaluator reads the behavior"),
+                TemporalOutcome::Holds,
+            ),
+            "{kind}"
+        );
 
         let certificate = proved(claim(
             &world,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
             &Cancel::new(),
         ));
-        assert!(matches!(
-            check(&world, &certificate, CertificateCheckLimits::default())
-                .expect("the independent reader checks the certificate"),
-            ZoneCertificateVerdict::Accepted,
-        ), "{kind}");
+        assert!(
+            matches!(
+                check(&world, &certificate, CertificateCheckLimits::default())
+                    .expect("the independent reader checks the certificate"),
+                ZoneCertificateVerdict::Accepted,
+            ),
+            "{kind}"
+        );
     }
 }
 
