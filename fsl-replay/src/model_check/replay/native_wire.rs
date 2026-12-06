@@ -315,6 +315,7 @@ enum ProtocolStepMismatch {
 /// Match one raw step using the owner's wire writers, concrete key encoder
 /// and comparison admission. The caller retains its own resource and refusal
 /// policy; matching itself imports no state or transition from the document.
+#[implements("FR-217-AC-11")]
 #[allow(
     clippy::type_complexity,
     reason = "a native successor, its supplied-member mismatch, or the caller's typed refusal"
@@ -380,6 +381,7 @@ impl WireRun<'_> {
 
     /// The typed counterexample the document names, found step by step among
     /// the system's own successors, and written back as the document.
+    #[implements("FR-217-AC-11")]
     fn establish<M: MemoryModel>(
         &self,
         system: &ProtocolSystem<'_, M>,
