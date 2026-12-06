@@ -5341,6 +5341,7 @@ impl OutcomeDocument {
 
     /// The document of a refused replay with its request path and package binding.
     #[implements("FR-286-AC-21")]
+    #[implements("FR-286-AC-43")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,
@@ -5410,6 +5411,8 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
+            ReplayRefusal::ValueMaterialization(filament_exact::ValueFundingError::Allocation { requested }) =>
+                Some(native_allocation_details(*requested, None)),
             ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
                 crate::ProtocolSystemsRefusal::Package(
                     fsl_eval::simulation::model::PendingPackageForm::World(
@@ -5894,7 +5897,8 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::Input(_) => Some(OutcomeStage::S8),
         ReplayRefusal::RuntimeValuePathComparison(_) => Some(OutcomeStage::S8),
         ReplayRefusal::CertificateRetention { .. } => Some(OutcomeStage::S8),
-        ReplayRefusal::OutputAdmission(_) => Some(OutcomeStage::S8),
+        ReplayRefusal::OutputAdmission(_)
+        | ReplayRefusal::ValueMaterialization(_) => Some(OutcomeStage::S8),
         ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
         | ReplayRefusal::ReplayMaterializationReservationSizeOverflow => Some(OutcomeStage::S8),
     }
