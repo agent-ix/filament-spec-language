@@ -161,6 +161,10 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
         limits,
         invocation_ref("source"),
         invocation_ref("source"),
+        filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "selected-observation".to_owned(),
+        },
     )
 }
 
