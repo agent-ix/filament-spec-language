@@ -2060,12 +2060,14 @@ mod tests {
             };
             let limits = ReplayLimits::default().with_input_bytes(1);
             assert!(read_bounded(make("9"), limits).is_ok(), "{arm}");
-            assert_eq!(
-                read_bounded(make("99"), limits),
-                Err(BoundExceeded {
-                    bound: 1,
-                    actual: 2
-                }),
+            assert!(
+                matches!(
+                    read_bounded(make("99"), limits),
+                    Err(BoundExceeded {
+                        bound: 1,
+                        actual: 2
+                    })
+                ),
                 "{arm}"
             );
         }
@@ -2128,12 +2130,10 @@ mod tests {
             charges(),
         );
         assert_eq!(disagreeing.settlement(), WitnessSettlement::Inconclusive);
-        assert_eq!(
-            disagreeing.disagreement(),
-            Some(&DisagreementCause::Verdicts {
-                proved: Verdict::from_category(Category::Success),
-                replayed: Verdict::from_category(Category::Refusal),
-            })
+        assert!(
+            matches!(disagreeing.disagreement(), Some(DisagreementCause::Verdicts { proved, replayed })
+            if *proved == Verdict::from_category(Category::Success)
+                && *replayed == Verdict::from_category(Category::Refusal))
         );
         // A disagreement never carries a decisive record.
         assert!(disagreeing.record().is_none());
@@ -2170,12 +2170,9 @@ mod tests {
             charges(),
         );
         assert_eq!(witness.settlement(), WitnessSettlement::Inconclusive);
-        assert_eq!(
-            witness.disagreement(),
-            Some(&DisagreementCause::NoValue {
-                proved: violation,
-                replayed: violation,
-            })
+        assert!(
+            matches!(witness.disagreement(), Some(DisagreementCause::NoValue { proved, replayed })
+            if *proved == violation && *replayed == violation)
         );
         assert!(witness.record().is_none());
         assert_eq!(witness.value(), None);
@@ -2210,6 +2207,10 @@ mod tests {
     #[trace("TC-191", "FR-072-AC-3", "FR-072-AC-5")]
     #[test]
     fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        });
         let first = WitnessArmResult::settle(
             Verdict::from_category(Category::Success),
             Verdict::from_category(Category::Success),
@@ -2221,7 +2222,9 @@ mod tests {
         );
 
         // "Serialize": read the record's own typed fields back out.
-        let read_back_record = first.record().unwrap().clone();
+        let read_back_record =
+            crate::execute::clone_witness_with_funding(first.record().unwrap(), &mut owner)
+                .unwrap();
 
         // "Read": re-`settle` an independent, second result from exactly
         // those read-back fields -- not from the fixture's own constants --
@@ -2231,15 +2234,28 @@ mod tests {
             Verdict::from_category(Category::Success),
             Category::Success,
             Some(EvaluatedValue::Boolean(true)),
-            agrees(read_back_record.clone()),
+            agrees(
+                crate::execute::clone_witness_with_funding(&read_back_record, &mut owner).unwrap(),
+            ),
             regions(),
             charges(),
         );
-        assert_eq!(round_tripped.record(), Some(&read_back_record));
+        assert!(crate::execute::separating_records_equal_with_funding(
+            round_tripped
+                .record()
+                .expect("the decisive record survives"),
+            &read_back_record,
+            &mut owner,
+        )
+        .unwrap());
         assert_eq!(round_tripped.record().unwrap().index, Some(2));
-        assert_eq!(
-            round_tripped.record().unwrap().value_path,
-            record(vec!["outer", "items", "member"]).value_path
+        assert!(
+            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &round_tripped.record().unwrap().value_path,
+                &record(vec!["outer", "items", "member"]).value_path,
+                &mut owner,
+            )
+            .unwrap()
         );
         assert_eq!(
             round_tripped.record().unwrap().trace_position,
@@ -2255,13 +2271,21 @@ mod tests {
             regions(),
             charges(),
         );
-        // Same rendered `{:?}` shape modulo the path text, but `PartialEq`
-        // (derived, structural) says unequal because the value path
-        // differs -- never computed by comparing `to_string()` output.
-        assert_ne!(first, second);
-        assert_ne!(
-            first.record().unwrap().value_path,
-            second.record().unwrap().value_path
+        // The whole records differ because their native value paths differ;
+        // both decisions use typed funded comparisons, never rendered text.
+        assert!(!crate::execute::separating_records_equal_with_funding(
+            first.record().unwrap(),
+            second.record().unwrap(),
+            &mut owner,
+        )
+        .unwrap());
+        assert!(
+            !fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                &first.record().unwrap().value_path,
+                &second.record().unwrap().value_path,
+                &mut owner,
+            )
+            .unwrap()
         );
 
         // FR-072-AC-5: an oversized encoding refuses. B3: `read_bounded`
