@@ -883,7 +883,8 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                 assert_eq!(paid_slot.root(), slot.root());
                 let actual = projected_text(projection);
                 assert_eq!(actual.text_type(), expected.text_type());
-                assert_eq!(actual.payload().as_str(), "é");
+                let expected_payload = if capture == 0 { "e\u{301}" } else { "\u{e9}" };
+                assert_eq!(actual.payload().as_str(), expected_payload);
                 assert_eq!(actual.payload(), expected.payload());
                 assert_eq!(actual.payload().provenance(), &TextProvenance::Runtime);
                 assert_eq!(actual.retained(), expected.retained());
