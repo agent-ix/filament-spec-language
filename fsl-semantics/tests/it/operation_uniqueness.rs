@@ -100,7 +100,7 @@ fn duplicate_operation_identity_refuses_at_the_second_operation() {
 
 /// Fields precede operations in the declaration reader, even when unrelated
 /// type records move. A cross-kind identity collision admits no model.
-#[trace("FR-056-AC-30", "FR-512-AC-17")]
+#[trace("FR-056-AC-30")]
 #[test]
 fn a_field_and_operation_identity_collision_names_the_later_operation() {
     admit(&input(vec![query("advance", json!([]))]))

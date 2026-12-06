@@ -175,8 +175,12 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, ModelRefusal> {
     )
     .map_err(|error| {
         match filament_canonical::read(bytes, u64::try_from(bytes.len()).unwrap_or(u64::MAX)) {
-            Err(shared) => reader_refusal(shared, bytes.len()),
-            Ok(_) => refusal(format!(
+            Err(
+                shared @ (filament_canonical::ReadError::NumberOutOfRange { .. }
+                | filament_canonical::ReadError::Allocation { .. }
+                | filament_canonical::ReadError::Limit(_)),
+            ) => reader_refusal(shared, bytes.len()),
+            _ => refusal(format!(
                 "package document is malformed JSON at byte {}: {}",
                 error.offset, error.message
             )),

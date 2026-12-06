@@ -1152,30 +1152,31 @@ const RESULT_PARAMETER: &str = "result";
 #[implements("FR-056-AC-30", "FR-512-AC-4", "FR-512-AC-7", "FSpec-FR-142-AC-20")]
 fn refuse_repeated_identity(
     package: &str,
-    values: &[Value],
-    array_at: &str,
+    arrays: &[(&[Value], &str)],
     member_name: Option<&str>,
 ) -> Result<(), ModelRefusal> {
     let mut seen = HashMap::new();
-    for (position, value) in values.iter().enumerate() {
-        let Some(identity) = value.get("identity").and_then(Value::as_str) else {
-            continue;
-        };
-        if let Some(first) = seen.insert(identity, position) {
-            let at = format!("{array_at}[{position}]");
-            let member = MemberPath::from_document_location(&at);
-            let member = match member_name {
-                Some(name) => member.child(name),
-                None => member,
+    for &(values, array_at) in arrays {
+        for (position, value) in values.iter().enumerate() {
+            let Some(identity) = value.get("identity").and_then(Value::as_str) else {
+                continue;
             };
-            return Err(ModelRefusal {
-                code: Code::InvalidModelBinding,
-                cause: ModelRefusalCause::ConflictingBinding {
-                    key: declaration_key(package, identity),
-                    member: Some(member),
-                },
-                detail: format!("{at}: identity {identity:?} repeats {array_at}[{first}]"),
-            });
+            if let Some((first_array, first)) = seen.insert(identity, (array_at, position)) {
+                let at = format!("{array_at}[{position}]");
+                let member = MemberPath::from_document_location(&at);
+                let member = match member_name {
+                    Some(name) => member.child(name),
+                    None => member,
+                };
+                return Err(ModelRefusal {
+                    code: Code::InvalidModelBinding,
+                    cause: ModelRefusalCause::ConflictingBinding {
+                        key: declaration_key(package, identity),
+                        member: Some(member),
+                    },
+                    detail: format!("{at}: identity {identity:?} repeats {first_array}[{first}]"),
+                });
+            }
         }
     }
     Ok(())
@@ -1191,7 +1192,6 @@ fn refuse_repeated_operation_name(
     operations: &[Value],
     operations_at: &str,
 ) -> Result<(), ModelRefusal> {
-    refuse_repeated_identity(package, operations, operations_at, None)?;
     let mut seen: Vec<(&str, &str)> = Vec::with_capacity(operations.len());
     for (position, operation) in operations.iter().enumerate() {
         let (Some(name), Some(identity)) = (
@@ -1420,7 +1420,7 @@ pub(super) fn read_operation_member(
     }
     let params_at = format!("{at}.params");
     let parameters = ctx.array_field("params")?;
-    refuse_repeated_identity(package, parameters, &params_at, None)?;
+    refuse_repeated_identity(package, &[(parameters, &params_at)], None)?;
     let parameters = parameters
         .iter()
         .enumerate()
@@ -1719,7 +1719,9 @@ pub(super) fn read_persistence_interface(
             "a persistence interface declares one or more operations",
         ));
     }
-    refuse_repeated_operation_name(package, operations, &format!("{}.operations", ctx.at))?;
+    let operations_at = format!("{}.operations", ctx.at);
+    refuse_repeated_identity(package, &[(operations, &operations_at)], None)?;
+    refuse_repeated_operation_name(package, operations, &operations_at)?;
     for (position, operation) in operations.iter().enumerate() {
         let operation_at = format!("{}.operations[{position}]", ctx.at);
         if let Some(pre) = operation.get("pre").and_then(Value::as_array) {
@@ -2372,7 +2374,15 @@ pub(super) fn read_object_type(
         supertypes,
     }));
     let fields_at = format!("{at}.fields");
-    for (position, field) in ctx.array_field("fields")?.iter().enumerate() {
+    let fields = ctx.array_field("fields")?;
+    let operations_at = format!("{at}.operations");
+    let operations = ctx.array_field("operations")?;
+    refuse_repeated_identity(
+        package,
+        &[(fields, &fields_at), (operations, &operations_at)],
+        None,
+    )?;
+    for (position, field) in fields.iter().enumerate() {
         records.push(DomainPackageRecord::FieldMember(read_field_member(
             package,
             node,
@@ -2381,8 +2391,6 @@ pub(super) fn read_object_type(
             position,
         )?));
     }
-    let operations_at = format!("{at}.operations");
-    let operations = ctx.array_field("operations")?;
     refuse_repeated_operation_name(package, operations, &operations_at)?;
     for (position, operation) in operations.iter().enumerate() {
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
@@ -2492,6 +2500,7 @@ pub(super) fn read_record_value_type(
     let operations_at = format!("{at}.operations");
     let operations = ctx.array_field("operations")?;
     if names == OperationNames::Validated {
+        refuse_repeated_identity(package, &[(operations, &operations_at)], None)?;
         refuse_repeated_operation_name(package, operations, &operations_at)?;
     }
     for (position, operation) in operations.iter().enumerate() {
@@ -3547,7 +3556,7 @@ pub(super) fn read_variant_type(
         refusals.push(ctx.malformed_in("kind", "a variant type's construct has shape enumeration"));
     }
     let variants = ctx.array_field("variants")?;
-    refuse_repeated_identity(package, variants, &format!("{at}.variants"), None)?;
+    refuse_repeated_identity(package, &[(variants, &format!("{at}.variants"))], None)?;
     if variants.is_empty() {
         refusals.push(ctx.malformed_in("variants", "a variant type declares one or more cases"));
     }
@@ -5325,8 +5334,7 @@ pub fn read_domain_package(
     if let Some(dimensions) = declared_dimensions {
         if let Err(refusal) = refuse_repeated_identity(
             &selection.identity,
-            dimensions,
-            "$.dimensions",
+            &[(dimensions, "$.dimensions")],
             Some("identity"),
         ) {
             intake_refusals.push(refusal);

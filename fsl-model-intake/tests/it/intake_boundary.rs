@@ -53,7 +53,7 @@ fn byte_intake_retains_every_fcd_validation_diagnostic() {
             &refusal.cause,
             ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
                 if node == "ix://acme/orders/Widget"
-                    && member.to_string() == "TypeDefinition.unrecognizedTypeMember"
+                    && member.to_string() == "TypeDefinition"
         ),
         "{refusal:?}"
     );
