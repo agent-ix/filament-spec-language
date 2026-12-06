@@ -521,6 +521,7 @@ pub struct RetainedPlanSemanticIncomplete {
 
 impl RetainedPlanSemanticIncomplete {
     /// Validate the original native variant, returning any other handle unchanged.
+    #[implements("FR-090-AC-27")]
     pub fn new(source: SharedClauseOutcome) -> Result<Self, SharedClauseOutcome> {
         if matches!(
             &*source,
@@ -533,6 +534,7 @@ impl RetainedPlanSemanticIncomplete {
     }
 
     /// Borrow the validated original semantic cause without projecting it.
+    #[implements("FR-090-AC-27")]
     pub fn cause(&self) -> &fsl_foundation::semantic_incomplete::SemanticIncomplete {
         match &*self.source {
             fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => cause,
@@ -541,6 +543,7 @@ impl RetainedPlanSemanticIncomplete {
     }
 
     /// Borrow the original conjunction handle with its owner and selected entry.
+    #[implements("FR-090-AC-27")]
     pub fn source(&self) -> &SharedClauseOutcome {
         &self.source
     }
@@ -984,6 +987,7 @@ pub(crate) fn family_incomplete_stop(
 }
 
 /// Retain the producer's original semantic-incomplete outcome unchanged.
+#[implements("FR-090-AC-27")]
 pub(crate) fn retained_family_incomplete_stop(
     outcome: SharedClauseOutcome,
 ) -> Result<PlanStopCause, SharedClauseOutcome> {
@@ -1289,6 +1293,7 @@ impl From<RuleStop> for Stop {
 
 /// The `incomplete` cause of a stopped rule evaluation.
 #[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
 pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::NativeConstruction(stop) => {
@@ -1653,6 +1658,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     #[implements("FR-262-AC-14")]
+    #[implements("FR-090-AC-27")]
     fn expand(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
         if self.rules.probabilistic() {
             return self.expand_probabilistic(parent, next);
@@ -1880,6 +1886,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
     }
 
     #[implements("FR-262-AC-14")]
+    #[implements("FR-090-AC-27")]
     fn actions_at(&mut self, state: &ModelSimState) -> Result<Option<Vec<Action>>, Stop> {
         use fsl_eval::simulation::model::{
             ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,

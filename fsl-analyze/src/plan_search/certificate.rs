@@ -317,6 +317,7 @@ impl CheckMeter<'_> {
 /// cancellation stops the check before a verdict.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 #[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
 pub(crate) fn check<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
@@ -818,6 +819,7 @@ struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
 /// successor scenarios independently of search (FSpec FR-809).
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
 #[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
 fn check_probabilistic_successors<R: PlanRules>(
     context: ProbabilisticSuccessorContext<'_, '_, '_, R>,
 ) -> Result<bool, PlanStopCause> {

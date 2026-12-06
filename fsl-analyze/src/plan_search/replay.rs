@@ -440,6 +440,7 @@ pub fn substitute<R: PlanRules>(
 /// The ordinal is checked against the actual number and order of outcomes,
 /// including the absence rule for a single outcome.
 #[implements("FR-262-AC-14")]
+#[implements("FR-090-AC-27")]
 fn selected_outcome(
     system: &ModelSystem<'_>,
     state: &ModelSimState,

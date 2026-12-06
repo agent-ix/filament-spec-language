@@ -191,6 +191,7 @@ impl TemporalSmtOutcomeEvidence {
         &self.cross_check_runs
     }
 
+    #[implements("FR-290-AC-16")]
     pub(crate) fn into_settlement_and_runs(
         self,
     ) -> (Option<SmtProofSettlement>, Vec<CrossCheckRun>) {

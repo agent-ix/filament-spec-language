@@ -213,6 +213,7 @@ fn run(
 }
 
 #[implements("FR-621-AC-37")]
+#[implements("FSpec-FR-331-AC-87")]
 fn run_with_accounting(
     read: &Run<'_, '_>,
     owner: &mut OutputAdmission,

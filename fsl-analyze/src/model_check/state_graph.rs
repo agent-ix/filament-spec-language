@@ -1082,6 +1082,7 @@ pub enum StateGraphPipelineRefusal {
 /// certificate checks remain in the core settlement map.
 /// The optional deadlock-freedom result remains on `run` for its own FR-127
 /// settlement path.
+#[implements("FSpec-FR-331-AC-87")]
 pub fn check_and_settle_state_graph(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
@@ -1096,6 +1097,7 @@ pub fn check_and_settle_state_graph(
 /// # Errors
 /// Returns the same native pipeline refusal as `check_and_settle_state_graph`.
 #[implements("FR-621-AC-37")]
+#[implements("FSpec-FR-331-AC-87")]
 pub fn check_and_settle_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
@@ -1110,6 +1112,7 @@ pub fn check_and_settle_state_graph_with_accounting(
 /// the failing replay callback. No partial instance result escapes as success.
 #[implements("FR-621-AC-25")]
 #[implements("FR-262-AC-14")]
+#[implements("FSpec-FR-331-AC-87")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,

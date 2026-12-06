@@ -220,6 +220,7 @@ pub(super) fn settle_model_item(
 #[implements("FR-621-AC-37")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FR-621-AC-40")]
+#[implements("FSpec-FR-331-AC-87")]
 fn settle_model_item_inner(
     index: RequestIndex,
     item: ModelItem<'_>,
@@ -499,6 +500,7 @@ pub(super) fn settle_protocol_item(
     reason = "Return the original request, budget and one-shot main settlement without an extra owning envelope"
 )]
 #[implements("FR-159-AC-2", "FR-159-AC-3", "FR-226-AC-9", "FR-226-AC-13")]
+#[implements("FSpec-FR-331-AC-87")]
 fn protocol_settlement_parts<'a, 'scope>(
     item: ProtocolItem<'a>,
     cancel: &'scope Cancel,
@@ -2921,6 +2923,7 @@ pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> 
 
 /// Preserve the physical constructor failure or the original request-owner
 /// refusal without projecting or copying its certificate rejection locus.
+#[implements("FSpec-FR-331-AC-87")]
 pub(crate) fn model_settlement_refusal(
     error: fsl_replay::ModelCheckSettlementError,
 ) -> Result<Refusal, AnalyzeRefusal> {

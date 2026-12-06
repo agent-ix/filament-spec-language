@@ -20,6 +20,7 @@ use fsl_replay::{
 use fsl_replay::{Certification, Execution};
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
+use ix_trace_rs::implements;
 
 use super::refine::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
@@ -345,6 +346,7 @@ pub(crate) fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteC
 
 /// FR-235's rows for a `Holds` by what FR-245's checker returned for its
 /// certificate: `Proved{ZoneCertified, Certified}` only when it accepts.
+#[implements("FSpec-FR-331-AC-87")]
 fn certified<O>(
     checked: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>>,
     non_zeno: Option<NonZeno>,

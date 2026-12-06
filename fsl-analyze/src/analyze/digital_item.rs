@@ -41,6 +41,7 @@ use crate::model_check::manifest as en1;
 /// clause or no timed model.
 #[implements("FR-1051-AC-4")]
 #[implements("FR-128-AC-20")]
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn digital_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
