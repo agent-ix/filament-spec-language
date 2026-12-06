@@ -191,7 +191,7 @@ impl UnsettledRefusal {
 
 /// FR-192: settle `outcome` as one terminal record. `subject` supplies the
 /// configured bound an expansion stop naming a limit settles with.
-#[implements("FR-262-AC-14")]
+#[implements("FR-262-AC-14", "FR-192-AC-7", "FSpec-FR-331-AC-87")]
 pub fn settle_statistical(
     outcome: StatisticalOutcome,
     subject: SubjectLimits<'_>,
@@ -242,6 +242,9 @@ pub fn settle_statistical(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 ))
             }
+            StatisticalStop::FamilyIncompleteShared(cause) => StatisticalRecord::of(
+                TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause)),
+            ),
             StatisticalStop::Expansion(stop) => expansion_stop(&stop, subject)?,
             StatisticalStop::IdleTailUndecided(stop) => StatisticalRecord::of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop)),
@@ -1055,6 +1058,31 @@ mod tests {
             settle_statistical_refusal(refused),
             Err(UnsettledRefusal::Admission)
         ));
+    }
+
+    #[trace("FR-192-AC-7", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn shared_family_stop_settles_with_the_original_arc() {
+        use std::sync::Arc;
+        let source = Arc::new(fsl_foundation::semantic_incomplete::SemanticIncomplete {
+            code: "unavailable_observation".into(),
+            cause: "missing-required-valuation".into(),
+            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+            occurrence_index: Some(3),
+            value_path: None,
+            source: None,
+        });
+        let record = settle(stopped(StatisticalStop::FamilyIncompleteShared(
+            Arc::clone(&source),
+        )));
+        let TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(actual)) =
+            &record.value
+        else {
+            panic!("a shared family stop must keep its native incomplete cause");
+        };
+        assert!(Arc::ptr_eq(actual, &source));
+        assert_eq!(record.category(), Category::Incomplete);
+        assert_eq!(record.diagnostic, None);
     }
 
     fn predicate(outcome: ClauseOutcome) -> StatisticalRecord {
