@@ -150,8 +150,12 @@ fn plugin_refusal_value_rejects_nonrefusals_with_original_storage() {
 fn plugin_refusal_value_keeps_existing_incomplete_shared_and_inline_failures() {
     let mut output = owner();
     let original = TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
-        lower: Box::new(ExactRational::new(Rational::from_integer(Integer::from(0)))),
-        upper: Box::new(ExactRational::new(Rational::from_integer(Integer::from(1)))),
+        lower: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
+            0_i64,
+        )))),
+        upper: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
+            1_i64,
+        )))),
     });
     let (original, sibling) = original.try_split_for_retention(&mut output).unwrap();
     assert!(matches!(original, TerminalValue::IncompleteShared(_)));
