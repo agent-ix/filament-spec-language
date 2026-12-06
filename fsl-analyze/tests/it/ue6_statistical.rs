@@ -125,7 +125,7 @@ fn ue6_statistical_model_origin_witness_replays() {
     );
     let replayed =
         crate::statistical_witness_support::replay(&world, "Safe", &verdict.provenance, witness);
-    assert_eq!(replayed, Ok(SampledWitnessReplay::Reproduced));
+    assert!(matches!(replayed, Ok(SampledWitnessReplay::Reproduced)));
 
     // By hand: the walk's first `inc` reaches `v = 1` at position 1, where the
     // guard computes `6 mod (1 - 1)`.
@@ -146,13 +146,11 @@ fn ue6_statistical_model_origin_witness_replays() {
         crate::statistical_witness_support::replay(&world, "Safe", &verdict.provenance, &changed);
     // The replay reads the original value, so the changed cause alone
     // disagrees.
-    assert_eq!(
+    assert!(matches!(
         replayed,
-        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
-            recorded: Box::new(changed.value.clone()),
-            replayed: Some(Box::new(witness.value.clone())),
-        }))
-    );
+        Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value { recorded, replayed: Some(replayed) }))
+            if *recorded == changed.value && *replayed == witness.value
+    ));
 }
 
 /// FR-189-AC-21, regenerative method: a long-run walk whose step reaches the
