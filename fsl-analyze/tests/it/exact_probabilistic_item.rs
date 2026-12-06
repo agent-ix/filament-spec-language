@@ -1101,7 +1101,7 @@ fn a_malformed_probability_certificate_settles_a_typed_rejection() {
         record.terminal().expect("a terminal record").value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
             if *rule == CertificateRule::Malformed
-                && at.as_locus() == &CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values)
+                && matches!(at.as_locus(), CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values))
     ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
