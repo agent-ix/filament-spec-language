@@ -42,9 +42,10 @@ pub fn replay_counterexample(
 pub enum ConformanceCounterexample {
     /// Over every behaviour: FSpec FR-433's protocol counterexample.
     Protocol(fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>),
-    /// Over a recording: the FSpec FR-737 recording document's bytes and the
-    /// index of the first violating observation in causal order.
-    Recording { recording: Vec<u8>, trace_position: usize },
+    /// Over a recording: the retained FSpec FR-737 recording document's bytes
+    /// and the deciding observation's index in its observations array.
+    /// None applies only to FR-895's eligible closed-absence decision.
+    Recording { recording: Vec<u8>, trace_position: Option<usize> },
 }
 
 pub enum ConformanceReplay {
@@ -84,10 +85,37 @@ replay run's limits, and `cancel` stops it.
   as FR-433 states.
 - **Over a recording.** The function admits the recording against the
   subject's protocol as FR-895 admits it. It then assesses the observations
-  up to and including `trace_position`, in causal order, by FR-895's
-  obligations. The replay returns `Reproduced` when that prefix violates an
-  obligation and no earlier observation does, and `ReplayParity` otherwise.
-  An admission defect is a refusal, with FR-895's code and cause.
+  in the supplied retained causal scope by FR-895's obligations. With
+  `trace_position: Some(i)`, `i` is the deciding observation's array index
+  in that supplied recording, not its causal rank or an index into another
+  recording. The replay returns `Reproduced` when that prefix violates an
+  obligation at that actual deciding observation and no earlier observation
+  does, and `ReplayParity` otherwise. Projected local-order, correlation,
+  lifecycle and any supplied existing selection/workflow observation indices
+  all use the same compact array scope; checked and native transition
+  identities remain unchanged, as FR-895-AC-61 and FSpec FR-351-AC-12 state.
+
+  With `trace_position: None`, replay returns `Reproduced` only for FR-895's
+  actual eligible closed-absence decision with no deciding observation: it
+  checks the declared missing obligation, its `missing` cause, empty witness,
+  actual checked obligated target and the closing evidence required by that
+  obligation. Missing Finish retains its declared target and complete closure
+  scope; missing window-clock evidence follows its own closed-recording rule
+  without importing the Finish prerequisite. An open absence remains pending,
+  and an actual evaluated reading or observation-decided violation retains
+  its real `Some(i)`. A `refuted` label plus `None` alone never establishes
+  agreement. A valid admitted recording with different decisive evidence
+  returns `ReplayParity`; an admission defect is a refusal with FR-895's
+  code and cause.
+
+  Public raw replay reads only the supplied recording's index scope and
+  acquires no original-source authority from supplied metadata. The original
+  assessment's positions and published obligation witness/attempt indices stay
+  in the original recording's scope; only the original contextual reader
+  verifies their translation using its actual privately retained kept-index
+  association. No public index-map field, sparse array, whole-recording
+  fallback, default position, invented root or partial witness supplies a
+  missing association or decisive component.
 - **The refusal carries its code.** Every refusal of the protocol system's
   build, of admission, and of replay is a `ConformanceReplayRefusal` with
   the FSpec catalog code and cause that the `analyze` item of the same
@@ -122,7 +150,7 @@ item reports it.
 | FR-991-AC-1 | `fsl_analyze::protocol_analysis::conformance` publishes `replay_counterexample`, `ConformanceCounterexample`, `ConformanceReplay` and `ConformanceReplayRefusal` with the signatures above. | Test (TC-2802) |
 | FR-991-AC-2 | The deadlock counterexample of the order fixture without its `receive` (FR-896-AC-2) replays to `Reproduced` over the subject built from that fixture's checked package, with no source text supplied. The item's `replay` member reports the same result. | Test (TC-2802) |
 | FR-991-AC-3 | The same counterexample with its last step's transition identity changed is refused, `code()` `invalid_runtime_input`, `cause()` `invalid-value` and `position()` that step's index. With an extra step appended that is enabled at the deadlock state, it returns `ReplayParity`. | Test (TC-2802) |
-| FR-991-AC-4 | FR-895-AC-5's recording, with `trace_position` at the unexpected `Tell` send, returns `Reproduced`. With `trace_position` one earlier it returns `ReplayParity`. A recording naming the undeclared role `Courier` is refused `invalid_runtime_input`, cause `missing-name`. | Test (TC-2803) |
+| FR-991-AC-4 | FR-895-AC-5's recording, with `trace_position: Some(i)` at the unexpected `Tell` send's actual array index in the retained recording, returns `Reproduced`. With `Some(i)` one earlier it returns `ReplayParity`. FR-895-AC-61's compact/permuted recording controls reproduce at compact array positions 1 and 0 respectively, rejecting original-index or causal-rank substitutions without acquiring original authority from caller metadata. FR-895-AC-60's eligible closed-absence controls reproduce with None only after checking the actual declared missing obligation, checked target and its own closing prerequisites; open absence or refuted-plus-None with different decisive evidence does not reproduce, and actual evaluated readings retain Some(i). A recording naming the undeclared role `Courier` is refused `invalid_runtime_input`, cause `missing-name`. | Test (TC-2803) |
 
 ## Dependencies
 
