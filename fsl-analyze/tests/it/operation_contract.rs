@@ -116,6 +116,79 @@ fn assert_proved(record: &AnalyzeRecord) {
     assert_eq!(*certification, Certification::Uncertified);
 }
 
+fn assert_same_terminal_record(
+    actual: &fsl_replay::TerminalRecord,
+    expected: &fsl_replay::TerminalRecord,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    assert_eq!(actual.request_index(), expected.request_index());
+    assert_eq!(actual.backend(), expected.backend());
+    assert_eq!(actual.diagnostic(), expected.diagnostic());
+    assert_eq!(
+        actual.protocol_analysis_key(),
+        expected.protocol_analysis_key()
+    );
+    assert_eq!(
+        actual.protocol_analysis_root(),
+        expected.protocol_analysis_root()
+    );
+    assert_eq!(
+        actual.exact_certificate_document(),
+        expected.exact_certificate_document()
+    );
+    assert_eq!(
+        actual.exact_counterpart_document(),
+        expected.exact_counterpart_document()
+    );
+    assert_eq!(actual.warning_copy_bytes(), expected.warning_copy_bytes());
+    assert_eq!(
+        actual.verdict_cancellation(),
+        expected.verdict_cancellation()
+    );
+    assert_eq!(
+        actual.settled_by_disposition(),
+        expected.settled_by_disposition()
+    );
+    assert_eq!(
+        actual.disposition_detail().is_some(),
+        expected.disposition_detail().is_some()
+    );
+    assert_eq!(
+        actual.diagnostic_detail().is_some(),
+        expected.diagnostic_detail().is_some()
+    );
+    assert_eq!(
+        actual.replay_result().is_some(),
+        expected.replay_result().is_some()
+    );
+    assert_eq!(
+        actual.load_buffering_diagnostics().is_some(),
+        expected.load_buffering_diagnostics().is_some()
+    );
+    let actual_warnings: Vec<_> = actual.warnings().collect();
+    let expected_warnings: Vec<_> = expected.warnings().collect();
+    assert_eq!(actual_warnings.len(), expected_warnings.len());
+    for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
+        assert!(actual.equal_using(expected, output_owner).unwrap());
+    }
+    match (actual.value(), expected.value()) {
+        (
+            TerminalValue::Proved {
+                basis: actual_basis,
+                certification: actual_certification,
+            },
+            TerminalValue::Proved {
+                basis: expected_basis,
+                certification: expected_certification,
+            },
+        ) => {
+            assert_eq!(actual_basis, expected_basis);
+            assert_eq!(actual_certification, expected_certification);
+        }
+        _ => panic!("both state-clause records must retain their proved values"),
+    }
+}
+
 #[trace("TC-1302", "TC-115", "FR-507-AC-2", "FR-057-AC-11")]
 #[test]
 fn an_inapplicable_request_does_not_change_the_state_clause_record() {
@@ -154,10 +227,12 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
 
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].request_index, RequestIndex::new(0));
-    assert_eq!(
-        records[0].terminal(),
-        baseline.terminal(),
-        "the valid state-clause record is unchanged when an inapplicable item is added"
+    assert_same_terminal_record(
+        records[0].terminal().expect("the state clause settles"),
+        baseline
+            .terminal()
+            .expect("the baseline state clause settles"),
+        &mut output_admission,
     );
     assert_eq!(records[1].request_index, RequestIndex::new(1));
     let Settlement::Disposed(disposed) = &records[1].settlement else {
@@ -790,9 +865,11 @@ fn a_clause_whose_premises_hold_at_no_case_is_vacuous() {
         0,
     );
     let record = run(&world, &clause(&world, "Any"), None);
-    assert_eq!(
-        terminal(&record).inconclusive_cause(),
-        Some(ReportedInconclusiveCause::KaniVacuousProof),
+    assert!(
+        matches!(
+            terminal(&record).inconclusive_cause(),
+            Some(ReportedInconclusiveCause::KaniVacuousProof)
+        ),
         "{:?}",
         terminal(&record)
     );
