@@ -2878,7 +2878,7 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
     };
     let cancel = Cancel::new();
     let bounded = two.settle_holding_source(&tso, holds, Some(1), &mut output_owner, &cancel);
-    let Some(fsl_replay::model_check::settle::ModelCheckOutcomeView::Holds { certificate, stats }) =
+    let Some(fsl_replay::ModelCheckOutcomeView::Holds { certificate, stats }) =
         bounded.original_view()
     else {
         panic!("bounded settlement retains the original Holds source");
