@@ -3133,6 +3133,7 @@ impl TerminalRecord {
     ///
     /// # Errors
     /// Return the original value for a non-refusal or malformed native cause.
+    #[implements("FR-069-AC-1", "FSpec-FR-331-AC-87")]
     pub fn from_plugin_refusal_value(
         request_index: RequestIndex,
         backend: BackendId,
