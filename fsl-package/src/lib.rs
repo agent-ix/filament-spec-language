@@ -18,6 +18,10 @@
 // `filament-contract-model` and are behind `std`.
 extern crate alloc;
 
+/// Selected wire reader and model types accepted by package admission.
+#[cfg(feature = "std")]
+pub use filament_contract_model as contract_model;
+
 #[cfg(feature = "std")]
 mod source_enum_catalog;
 #[cfg(feature = "std")]

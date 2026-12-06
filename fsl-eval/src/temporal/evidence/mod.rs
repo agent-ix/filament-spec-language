@@ -27,6 +27,11 @@ mod request;
 mod trigger;
 mod work;
 
+/// Selected evaluator failure types returned by temporal evidence calls.
+pub use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure};
+/// Selected meter and limit types used by temporal evidence calls.
+pub use filament_exact::{LimitKind, Meter, ScalarLimits, Undefined};
+
 pub use super::facts::{ClauseFacts, ClauseFormula};
 pub use activation::{
     activate, Activation, ActivationFault, ActivationInput, ActivationStop, ClauseShape,
