@@ -128,6 +128,7 @@ pub fn settle_refinement_refusal(
 /// typed rejection and output-owner denial before publishing a terminal
 /// record; a configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
+#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
 pub fn settle_refinement(
     outcome: RefinementOutcome,
     limits: &ModelCheckLimits,
@@ -170,6 +171,7 @@ pub fn settle_refinement(
 /// typed rejection and output-owner denial before publishing a terminal
 /// record; a configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
+#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
 pub fn settle_refinement_with_assumption_replay(
     outcome: RefinementOutcome,
     limits: &ModelCheckLimits,
@@ -208,6 +210,7 @@ pub fn settle_refinement_with_assumption_replay(
     ))
 }
 
+#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
 fn refinement_record(
     safety: ModelCheckRecord,
     liveness: Option<ModelCheckRecord>,
@@ -243,6 +246,7 @@ fn refinement_record(
 /// The liveness half's record: `proved` `Uncertified` when it holds, `refuted`
 /// when its lasso replays, and the same rows as the safety half's otherwise.
 #[implements("FR-127-AC-20")]
+#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
 fn settle_liveness(
     outcome: ModelCheckOutcome,
     limits: &ModelCheckLimits,
@@ -405,6 +409,7 @@ pub fn settle_refinement_safety(
     Ok(record)
 }
 
+#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
 fn settle_refinement_safety_retaining(
     outcome: SafetyOutcome,
     limits: &ModelCheckLimits,
@@ -591,4 +596,97 @@ fn settle_refinement_safety_with_assumption_replay_retaining(
         Err(refusal) => Row::refused(&refusal)?,
     };
     Ok((record_of(row, limits, None, None), None))
+}
+
+#[cfg(test)]
+mod retained_source_tests {
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    fn disagreement(
+        replayed: filament_semantic_value::catalog::Category,
+    ) -> RefinementTraceSettlement {
+        RefinementTraceSettlement::Inconclusive(crate::result::DisagreementCause::Verdicts {
+            proved: crate::result::Verdict::from_category(
+                filament_semantic_value::catalog::Category::Violation,
+            ),
+            replayed: crate::result::Verdict::from_category(replayed),
+        })
+    }
+
+    fn retained_cause(value: &TerminalValue) -> &crate::result::DisagreementCause {
+        let TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(handle)) =
+            value
+        else {
+            panic!("the original replay cause remains in the selected or nonselected half")
+        };
+        handle.cause()
+    }
+
+    #[test]
+    #[trace("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    fn refinement_record_keeps_both_half_causes_and_last_callback_source() {
+        let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 1_048_576,
+        });
+        let safety_source = RetainedRefinementTraceSettlement::try_retain(
+            disagreement(filament_semantic_value::catalog::Category::Success),
+            &mut output_owner,
+        )
+        .expect("the owner admits the safety source");
+        let liveness_source = RetainedRefinementTraceSettlement::try_retain(
+            disagreement(filament_semantic_value::catalog::Category::Inconclusive),
+            &mut output_owner,
+        )
+        .expect("the same owner admits the liveness source");
+        let safety_original = match safety_source.borrowed_settlement() {
+            RefinementTraceSettlement::Inconclusive(cause) => cause as *const _,
+            _ => unreachable!(),
+        };
+        let liveness_original = match liveness_source.borrowed_settlement() {
+            RefinementTraceSettlement::Inconclusive(cause) => cause as *const _,
+            _ => unreachable!(),
+        };
+        let safety = record_of(
+            Row::inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+                safety_source.replay_parity_handle().unwrap(),
+            )),
+            &ModelCheckLimits::default(),
+            None,
+            None,
+        );
+        let liveness = record_of(
+            Row::inconclusive(InconclusiveCause::RetainedRefinementReplayParity(
+                liveness_source.replay_parity_handle().unwrap(),
+            )),
+            &ModelCheckLimits::default(),
+            None,
+            None,
+        );
+
+        let record = refinement_record(safety, Some(liveness), Some(liveness_source));
+        assert!(std::ptr::eq(
+            safety_original,
+            retained_cause(record.safety().unwrap()) as *const _
+        ));
+        assert!(std::ptr::eq(
+            liveness_original,
+            retained_cause(record.liveness().unwrap()) as *const _
+        ));
+        assert!(std::ptr::eq(
+            liveness_original,
+            match record
+                .replay_settlement
+                .as_ref()
+                .unwrap()
+                .borrowed_settlement()
+            {
+                RefinementTraceSettlement::Inconclusive(cause) => cause as *const _,
+                _ => unreachable!(),
+            }
+        ));
+    }
 }
