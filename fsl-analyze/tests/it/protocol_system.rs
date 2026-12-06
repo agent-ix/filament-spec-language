@@ -1871,10 +1871,10 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (records, found) = split_records(records, &case.checked);
+    let (mut records, found) = split_records(records, &case.checked);
     assert!(found.is_empty());
     assert_eq!(calls.get(), 1);
-    crate::model_settle_support::assert_allocation_outcome(&records, 7332);
+    crate::model_settle_support::assert_allocation_outcome(&mut records, 7332);
 }
 
 /// Part of FR-211-AC-5 (TC-656, ADR-027 PD-4): each channel wait cause is reported
