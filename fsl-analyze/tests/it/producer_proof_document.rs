@@ -196,7 +196,7 @@ fn values_off_the_cyclic_mdp_equations_are_refused_by_the_producer() {
     let system = ModelSystem::new(fixture.subject().simulation).unwrap();
     let claim = fixture.claim("Likely");
     let item = claim_identity(claim).unwrap();
-    assert_eq!(
+    assert!(matches!(
         cyclic_mdp_proof_document(
             &system,
             claim,
@@ -209,5 +209,5 @@ fn values_off_the_cyclic_mdp_equations_are_refused_by_the_producer() {
         Err(fsl_replay::ProbabilityDocumentError::MalformedMember(
             "values"
         ))
-    );
+    ));
 }
