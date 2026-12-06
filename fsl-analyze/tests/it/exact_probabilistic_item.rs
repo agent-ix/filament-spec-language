@@ -495,10 +495,10 @@ fn witness_replay_spends_the_remainder_after_production() {
     );
 
     let complete_record = settle_with_work(&world, "WorkRefutation", replay_total);
-    assert_eq!(
+    assert!(matches!(
         complete_record.terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     assert!(complete_record.probabilistic_counterexample.is_some());
 
     // The analyzer's source and package-owner branches call distinct replay
@@ -512,10 +512,10 @@ fn witness_replay_spends_the_remainder_after_production() {
         "PackageRefuted",
         ModelCheckLimits::default(),
     );
-    assert_eq!(
+    assert!(matches!(
         package_record.terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     let package_counterexample = package_record
         .probabilistic_counterexample
         .as_ref()
@@ -604,10 +604,10 @@ fn undefined_reexploration_spends_the_remaining_item_work() {
         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
     let world = World::new(&prob_world::coin(claim));
     let (generous, checkpoints) = settle_with_work_and_checkpoints(&world, "Dropped", 1 << 24);
-    assert_eq!(
+    assert!(matches!(
         generous.terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     let spans = [
         ExactWorkPhase::ProofOnlyBuild,
         ExactWorkPhase::UndefinedReexploration,
@@ -672,10 +672,10 @@ fn undefined_reexploration_spends_the_remaining_item_work() {
 
     let full = spans[3].2;
     let complete_record = settle_with_work(&world, "Dropped", full);
-    assert_eq!(
+    assert!(matches!(
         complete_record.terminal().unwrap().value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     let undefined = complete_record
         .probabilistic_counterexample
         .as_ref()
@@ -723,10 +723,10 @@ fn exact_threshold_equality_is_certified_but_a_stricter_threshold_is_refuted() {
     );
 
     let above = settle(&world, "AboveBound", ModelCheckLimits::default());
-    assert_eq!(
+    assert!(matches!(
         above.terminal().expect("a terminal record").value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     assert!(
         above.exact_probabilistic.is_none(),
         "a refutation is not a certified proof"
@@ -814,12 +814,14 @@ fn a_partial_product_that_settles_nothing_stops_at_the_state_budget() {
                 ..ModelCheckLimits::default()
             },
         );
-        let stopped = TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxStates,
-            value: 1,
-            required: None,
-        });
-        if record.terminal().map(|terminal| terminal.value()) != Some(&stopped) {
+        if !matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxStates,
+                value: 1,
+                required: None,
+            }))
+        ) {
             wrong.push(format!("{claim}: {:?}", record.settlement));
         }
         assert!(record.exact_probabilistic.is_none(), "{claim}");
@@ -838,14 +840,14 @@ fn a_state_budget_of_one_settles_incomplete() {
     let record = settle(&world, "Likely", limits);
     let terminal = record.terminal().expect("a terminal record");
     assert_eq!(terminal.backend().map(|b| b.as_str()), Some("en-5"));
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::ExactProbMaxStates,
             value: 1,
             required: None,
         })
-    );
+    ));
     assert!(record.exact_probabilistic.is_none());
 }
 
@@ -903,9 +905,9 @@ fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_ev
             .expect("the slot is initialized once");
         let record = run(&cancel);
         assert_eq!(polls.load(Ordering::Relaxed), final_poll);
-        assert_eq!(
-            record.terminal().expect("a terminal record").value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled { source: cause })
+        assert!(
+            matches!(record.terminal().expect("a terminal record").value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause)
         );
         assert!(
             record.exact_probabilistic.is_none(),
@@ -952,9 +954,9 @@ fn cancelling_after_the_solver_finishes_is_observed_by_the_independent_checker()
             reached_checker.get(),
             "the solver must finish before cancellation"
         );
-        assert_eq!(
-            record.terminal().expect("a terminal record").value(),
-            &TerminalValue::Incomplete(IncompleteCause::Cancelled { source })
+        assert!(
+            matches!(record.terminal().expect("a terminal record").value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: actual }) if *actual == source)
         );
         assert!(
             record.exact_probabilistic.is_none(),
@@ -969,7 +971,10 @@ fn a_missed_bound_is_refuted_only_with_replayed_nonreach_evidence() {
     let world = World::new(&prob_world::link(CLAIMS));
     let record = settle(&world, "Unlikely", ModelCheckLimits::default());
     assert!(record.exact_probabilistic.is_none());
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        record.terminal().unwrap().value(),
+        TerminalValue::Refuted
+    ));
     assert!(record.probabilistic_counterexample.is_some());
 }
 
@@ -1032,13 +1037,12 @@ fn a_rejected_certificate_never_settles_proved() {
         .expect("the first failing one-step equation")
         .state
         .clone();
-    assert_eq!(
+    assert!(matches!(
         terminal.value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::InequalityFails,
-            at: CertificateLocus::ProbabilityProductState(expected.clone()),
-        })
-    );
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
+            if *rule == CertificateRule::InequalityFails
+                && matches!(at.as_locus(), CertificateLocus::ProbabilityProductState(key) if key == &expected)
+    ));
     let locus = CertificateLocus::ProbabilityProductState(expected.clone());
     let wire = serde_json::to_value(&locus).unwrap();
     // Encode the complete canonical octets independently of the locus serializer.
@@ -1093,13 +1097,12 @@ fn a_malformed_probability_certificate_settles_a_typed_rejection() {
         .expect("the declared analysis output allowance admits this request")
     }
     .remove(0);
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("a terminal record").value(),
-        &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule: CertificateRule::Malformed,
-            at: CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values),
-        })
-    );
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
+            if *rule == CertificateRule::Malformed
+                && at.as_locus() == &CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Values)
+    ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
     let terminal = record.terminal().unwrap();
@@ -1196,9 +1199,11 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
         } else {
             rows.reverse();
         }
-        assert_eq!(
-            check(&serde_json::to_vec(&malformed).unwrap()),
-            Err(fsl_replay::ProbabilityDocumentError::Malformed),
+        assert!(
+            matches!(
+                check(&serde_json::to_vec(&malformed).unwrap()),
+                Err(fsl_replay::ProbabilityDocumentError::Malformed)
+            ),
             "duplicate/out-of-order byte rows remain document admission errors"
         );
     }
@@ -1224,16 +1229,16 @@ fn missing_document_values_reject_but_identity_and_objective_mismatches_refuse()
     );
     let mut identity = original.clone();
     identity["identity"]["ordinal"] = serde_json::json!(1);
-    assert_eq!(
+    assert!(matches!(
         check(&serde_json::to_vec(&identity).unwrap()),
         Err(fsl_replay::ProbabilityDocumentError::IdentityMismatch)
-    );
+    ));
     let mut objective = original;
     objective["objective"]["optimization"] = serde_json::json!("maximum");
-    assert_eq!(
+    assert!(matches!(
         check(&serde_json::to_vec(&objective).unwrap()),
         Err(fsl_replay::ProbabilityDocumentError::ObjectiveMismatch)
-    );
+    ));
 }
 
 #[trace("TC-764", "FR-201-AC-11", "FR-282-AC-12")]
@@ -1287,14 +1292,9 @@ fn analyzer_document_budgets_preserve_stage_specific_stops_without_certification
         } else {
             ModelCheckLimit::CertificateMaxBytes
         };
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: expected,
-                value: 0,
-                required: None,
-            })
-        );
+        assert!(matches!(record.terminal().unwrap().value(),
+            TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, value: 0, required: None })
+                if *limit == expected));
         assert_eq!(
             expected.setting(),
             if storage {
@@ -1392,7 +1392,10 @@ fn p95_settles_proved_with_its_exact_value() {
 
     let world = World::new(&prob_world::link(CLAIMS));
     let record = settle(&world, "Unlikely", ModelCheckLimits::default());
-    assert_eq!(record.terminal().unwrap().value(), &TerminalValue::Refuted);
+    assert!(matches!(
+        record.terminal().unwrap().value(),
+        TerminalValue::Refuted
+    ));
 }
 
 /// FR-203-AC-5 (TC-641): FR-196-AC-5's `Coin` refutation, a claim read
@@ -1417,9 +1420,8 @@ fn an_undefined_evaluation_settles_refuted_whatever_the_threshold() {
         );
         let world = World::new(&prob_world::coin(&claim));
         let record = settle(&world, "Dropped", ModelCheckLimits::default());
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Refuted,
+        assert!(
+            matches!(record.terminal().unwrap().value(), TerminalValue::Refuted),
             "{threshold}"
         );
         let counterexample = record
@@ -1445,10 +1447,10 @@ pub(crate) fn undefined_evidence(
     claim: &str,
 ) -> fsl_replay::ProbabilityUndefinedWitness {
     let record = settle(world, claim, ModelCheckLimits::default());
-    assert_eq!(
+    assert!(matches!(
         record.terminal().expect("terminal").value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     let found = record
         .probabilistic_counterexample
         .expect("reproduced evidence");
@@ -1698,12 +1700,9 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
             .expect("the declared analysis output allowance admits this request")
         }
         .remove(0);
-        assert_eq!(
-            record.terminal().unwrap().value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
-                fsl_foundation::diagnostic::Code::InvalidRuntimeInput
-            ))
-        );
+        assert!(matches!(record.terminal().unwrap().value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(code))
+                if *code == fsl_foundation::diagnostic::Code::InvalidRuntimeInput));
         assert!(record.probabilistic_counterexample.is_none());
     }
     for mut wrong in [every.clone(), bounded] {
@@ -1820,7 +1819,7 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
             panic!("expected typed replay exhaustion, got {error:?}");
         };
         let settled = fsl_replay::settle_exact_prob_build_issue(
-            issue,
+            *issue,
             fsl_replay::statistical::SubjectLimits {
                 expansion,
                 meter: &meter,
@@ -2077,10 +2076,10 @@ fn defined_horizon_zero_always_items_settle_with_checked_exact_evidence() {
     assert!(proved.probabilistic_counterexample.is_none());
 
     let refuted = settle(&world, "False", ModelCheckLimits::default());
-    assert_eq!(
+    assert!(matches!(
         refuted.terminal().expect("the false claim settles").value(),
-        &TerminalValue::Refuted
-    );
+        TerminalValue::Refuted
+    ));
     assert!(refuted.exact_probabilistic.is_none());
     let witness = refuted
         .probabilistic_counterexample
@@ -2521,12 +2520,13 @@ fn a_raised_lower_end_or_a_lowered_upper_end_is_rejected_by_its_inequality() {
             *touched.borrow_mut() = Some(entry.state.clone());
         });
         let key = touched.borrow().clone().expect("a tampered state");
-        assert_eq!(
-            record.terminal().expect("a terminal record").value(),
-            &TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                rule: CertificateRule::InequalityFails,
-                at: CertificateLocus::ProbabilityProductState(key),
-            }),
+        assert!(
+            matches!(
+                record.terminal().expect("a terminal record").value(),
+                TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at })
+                    if *rule == CertificateRule::InequalityFails
+                        && matches!(at.as_locus(), CertificateLocus::ProbabilityProductState(actual) if actual == &key)
+            ),
             "side {corrupted_side}: {record:#?}"
         );
         assert!(calls.get() > 2, "the precision was raised before settling");
@@ -2738,9 +2738,11 @@ fn a_refutation_settles_refuted_or_incomplete_at_every_storage_budget_and_cancel
     let live = Cancel::new();
     let _counting = live.count_charges();
     let control = run(None, &live);
-    assert_eq!(
-        control.terminal().expect("a terminal record").value(),
-        &TerminalValue::Refuted,
+    assert!(
+        matches!(
+            control.terminal().expect("a terminal record").value(),
+            TerminalValue::Refuted
+        ),
         "the positive control refutes"
     );
     let total = live.charges();
