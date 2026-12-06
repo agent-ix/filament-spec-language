@@ -73,7 +73,7 @@ pub(crate) fn assert_protocol_holds_fields(
     }
 }
 
-fn assert_protocol_certificate_fields(
+pub(crate) fn assert_protocol_certificate_fields(
     actual: TemporalCertificateCheck,
     expected: TemporalCertificateCheck,
 ) {
@@ -325,30 +325,11 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
             .counterexample
             .take()
             .expect("settlement retains the original counterexample");
-        (
-            ModelCheckOutcome::Violated {
-                counterexample,
-                stats,
-            },
-            record.label,
-        )
+        (counterexample, stats, record.label)
     };
 
-    let (exact, exact_label) = run(None, None);
-    let (exact_spilled, exact_spilled_label) = run(None, Some(1024));
-    let (
-        ModelCheckOutcome::Violated {
-            counterexample: exact_counterexample,
-            stats: exact_stats,
-        },
-        ModelCheckOutcome::Violated {
-            counterexample: spilled_counterexample,
-            stats: spilled_stats,
-        },
-    ) = (&exact, &exact_spilled)
-    else {
-        panic!("expected exact and spilled temporal violations");
-    };
+    let (exact_counterexample, exact_stats, exact_label) = run(None, None);
+    let (spilled_counterexample, spilled_stats, exact_spilled_label) = run(None, Some(1024));
     assert_eq!(spilled_counterexample, exact_counterexample);
     assert_eq!(spilled_stats.product_states, exact_stats.product_states);
     assert_eq!(spilled_stats.product_edges, exact_stats.product_edges);
@@ -359,21 +340,13 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
         bits: FingerprintBits::Bits64,
         seed,
     });
-    let (fingerprinted, fingerprinted_label) = run(fingerprint, None);
-    let (fingerprinted_spilled, fingerprinted_spilled_label) = run(fingerprint, Some(1024));
+    let (fingerprinted_counterexample, fingerprinted_stats, fingerprinted_label) =
+        run(fingerprint, None);
     let (
-        ModelCheckOutcome::Violated {
-            counterexample: fingerprinted_counterexample,
-            stats: fingerprinted_stats,
-        },
-        ModelCheckOutcome::Violated {
-            counterexample: spilled_fingerprinted_counterexample,
-            stats: spilled_fingerprinted_stats,
-        },
-    ) = (&fingerprinted, &fingerprinted_spilled)
-    else {
-        panic!("expected exact and spilled fingerprinted temporal violations");
-    };
+        spilled_fingerprinted_counterexample,
+        spilled_fingerprinted_stats,
+        fingerprinted_spilled_label,
+    ) = run(fingerprint, Some(1024));
     assert_eq!(
         spilled_fingerprinted_counterexample,
         fingerprinted_counterexample
@@ -1904,10 +1877,7 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
         "{:?}",
         outcome.stats()
     );
-    assert_eq!(
-        adversarial.label("P", &letters, outcome, &mut protocol_owner),
-        ResultLabel::Refuted
-    );
+
     let TemporalCertificateCheck::Rejected(CertificateRejection {
         rule: CertificateRule::WitnessFails,
         at: CertificateLocus::ProductState(at),
@@ -1939,6 +1909,10 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
         .iter()
         .all(|state| cycle.contains(&state.model_state)));
     assert_eq!(&at, &looping[0].states[0]);
+    assert_eq!(
+        adversarial.label("P", &letters, outcome, &mut protocol_owner),
+        ResultLabel::Refuted
+    );
 }
 
 /// FR-126-AC-34/FR-159: protocol TP-4's liveness product keeps its component
@@ -2516,20 +2490,7 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
         closure_check_over(&case, "Fill", &letters, certificate),
         TemporalCertificateCheck::Accepted
     ));
-    match (case
-        .record("Fill", &letters, outcome, &mut protocol_owner)
-        .value)
-        .native_value()
-    {
-        TerminalValue::Proved {
-            basis: actual_basis,
-            certification: actual_certification,
-        } => {
-            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
-            assert_eq!(actual_certification, &(Certification::Certified));
-        }
-        actual => panic!("expected proved, got {actual:?}"),
-    };
+
     assert!(certificate
         .states
         .iter()
@@ -2596,6 +2557,20 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
             required: None,
         }),
     );
+    match (case
+        .record("Fill", &letters, outcome, &mut protocol_owner)
+        .value)
+        .native_value()
+    {
+        TerminalValue::Proved {
+            basis: actual_basis,
+            certification: actual_certification,
+        } => {
+            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
+            assert_eq!(actual_certification, &(Certification::Certified));
+        }
+        actual => panic!("expected proved, got {actual:?}"),
+    };
 }
 
 /// FR-338-AC-31 (future): over the repaired `Fill`, `always (holds(k.v = 0)
@@ -2632,20 +2607,7 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
         closure_check_over(&case, "Fill", &letters, certificate),
         TemporalCertificateCheck::Accepted
     ));
-    match (case
-        .record("Fill", &letters, outcome, &mut protocol_owner)
-        .value)
-        .native_value()
-    {
-        TerminalValue::Proved {
-            basis: actual_basis,
-            certification: actual_certification,
-        } => {
-            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
-            assert_eq!(actual_certification, &(Certification::Certified));
-        }
-        actual => panic!("expected proved, got {actual:?}"),
-    };
+
     let subject = case.subject("Fill");
     let system = sc_system(&subject).with_cycle_keys(std::collections::BTreeSet::new());
     let origin = system
@@ -2679,6 +2641,20 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
         }),
     );
 
+    match (case
+        .record("Fill", &letters, outcome, &mut protocol_owner)
+        .value)
+        .native_value()
+    {
+        TerminalValue::Proved {
+            basis: actual_basis,
+            certification: actual_certification,
+        } => {
+            assert_eq!(actual_basis, &(ProofBasis::Exhaustive));
+            assert_eq!(actual_certification, &(Certification::Certified));
+        }
+        actual => panic!("expected proved, got {actual:?}"),
+    };
     let short = repaired_tp3(
         "on origin",
         "always (holds(k.v = 0) implies eventually[0,1] holds(k.v = 3))",
