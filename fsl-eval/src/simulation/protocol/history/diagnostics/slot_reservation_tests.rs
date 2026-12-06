@@ -12,13 +12,28 @@ use super::field_setup_slot;
 #[test]
 fn setup_slot_preserves_actual_additional_element_argument_and_native_error_before_late_cancel() {
     for cancel_after in [false, true] {
+        let probe_request = Cancel::new();
+        let probe_owner = DiagnosticBudget::new(
+            100_000,
+            super::super::source_tests::LIMITS,
+            &probe_request,
+        );
+        let mut probe_slots = Vec::<u64>::new();
+        fsv_failing_allocator::begin_counting();
+        field_setup_slot(&probe_owner, &mut probe_slots)
+            .expect("the probe setup admits its actual Vec reservation");
+        let allocations = fsv_failing_allocator::end_counting();
+        assert!(allocations > 0, "the probe includes a physical Vec request");
+
         let request = Cancel::new();
         let _polls = request.count_charges();
         let owner = DiagnosticBudget::new(100_000, super::super::source_tests::LIMITS, &request);
         let mut slots = Vec::<u64>::new();
         // All actual input owners are ready. The original helper's Work and
         // initialized-slot decisions precede its SAME native Vec reservation.
-        fsv_failing_allocator::arm(0);
+        // Deny the last request from an equivalent successful setup pass; the
+        // Vec reservation is the final allocation in field_setup_slot.
+        fsv_failing_allocator::arm(allocations - 1);
         let result = field_setup_slot(&owner, &mut slots);
         let failed = fsv_failing_allocator::disarm();
         assert_eq!(
