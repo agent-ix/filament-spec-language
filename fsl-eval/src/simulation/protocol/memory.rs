@@ -15,7 +15,9 @@ use std::collections::BTreeSet;
 
 use super::fairness::ProtocolFairness;
 use super::footprint::ProtocolLocation;
-use super::identity::ThreadPath;
+use super::identity::{
+    projected_enc, write_projected, IdentityProjection, IdentityValue, ThreadPath,
+};
 use super::ra::CarriedView;
 use super::race::{AccessRecord, DataRace};
 use crate::simulation::footprint::{Footprint, Location};
@@ -54,14 +56,7 @@ pub struct MemoryStepId {
 
 impl MemoryStepId {
     pub(crate) fn enc(&self) -> Enc {
-        Enc::tagged(
-            "memory-step",
-            vec![
-                ("model", Enc::text(self.model.label())),
-                ("step", Enc::text(self.step)),
-                ("thread", self.thread.enc()),
-            ],
-        )
+        projected_enc(self)
     }
 }
 
@@ -194,14 +189,7 @@ pub struct MemoryChoice {
 
 impl MemoryChoice {
     pub(crate) fn enc(&self) -> Enc {
-        let mut members = Vec::new();
-        if let Some(depth) = self.read_depth {
-            members.push(("read_depth", Enc::text(depth.to_string())));
-        }
-        if let Some(depth) = self.slot_depth {
-            members.push(("slot_depth", Enc::text(depth.to_string())));
-        }
-        Enc::Object(members)
+        projected_enc(self)
     }
 }
 
@@ -258,6 +246,22 @@ pub trait MemoryModel {
             filament_canonical::to_vec(component, filament_canonical::Limits::new(u64::MAX))
                 .map_or(0, |bytes| bytes.len()),
         )
+    }
+
+    /// Write this owner's component through the caller's admitted canonical writer.
+    /// Owners without a funded projection remain explicitly unavailable.
+    ///
+    /// # Errors
+    /// Returns `Unsupported` until the selected owner supplies this capability.
+    fn write_component_into<S: Sink + ?Sized>(
+        &self,
+        _component: &Self::Component,
+        _identity: filament_semantic_value::identity_limits::IdentityLimits,
+        _writer: &mut Writer<'_, S>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        Err(crate::simulation::model::ModelKeyError::Unsupported(
+            "memory component has no admitted identity projection",
+        ))
     }
 
     /// The RFC 8785 bytes of `component` as the state key's `memory` member,
@@ -463,6 +467,23 @@ impl Encode for ScComponent {
 impl MemoryModel for Sc {
     type Component = ScComponent;
 
+    fn write_component_into<S: Sink + ?Sized>(
+        &self,
+        component: &Self::Component,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), crate::simulation::model::ModelKeyError> {
+        component.encode_into(writer).map_err(|error| match error {
+            Error::ReservationDenied { .. } => crate::simulation::model::ModelKeyError::Denied,
+            Error::Allocation { .. } | Error::Limit(_) => {
+                crate::simulation::model::ModelKeyError::Encoding(
+                    crate::simulation::EncodingRefusal::of(&error, identity),
+                )
+            }
+            _ => crate::simulation::model::ModelKeyError::Unsupported("memory component writer"),
+        })
+    }
+
     fn initial(&self) -> ScComponent {
         ScComponent
     }
@@ -551,5 +572,47 @@ impl MemoryModel for Sc {
         _footprint: &mut Footprint,
     ) -> bool {
         !matches!(step, FootprintStep::Memory { .. })
+    }
+}
+
+impl IdentityProjection for MemoryStepId {
+    const TAG: Option<&'static str> = Some("memory-step");
+
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        emit("model", IdentityValue::Text(self.model.label()))?;
+        emit("step", IdentityValue::Text(self.step))?;
+        emit("thread", IdentityValue::Thread(&self.thread))
+    }
+}
+
+impl Encode for MemoryStepId {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        write_projected(self, writer)
+    }
+}
+
+impl IdentityProjection for MemoryChoice {
+    const TAG: Option<&'static str> = None;
+
+    fn fields<'a, E>(
+        &'a self,
+        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if let Some(depth) = self.read_depth {
+            emit("read_depth", IdentityValue::Ordinal(depth))?;
+        }
+        if let Some(depth) = self.slot_depth {
+            emit("slot_depth", IdentityValue::Ordinal(depth))?;
+        }
+        Ok(())
+    }
+}
+
+impl Encode for MemoryChoice {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        write_projected(self, writer)
     }
 }

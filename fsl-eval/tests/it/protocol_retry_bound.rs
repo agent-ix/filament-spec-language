@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-520-AC-4 / TC-1315 row 5: compensation attempt bounds at the engine.
 
+mod native_key;
 mod recording_view;
 
 use filament_semantic_value::checking::CheckMode;

@@ -1534,6 +1534,15 @@ impl ModelSystem<'_> {
             .and_then(filament_exact::Cancel::cause)
     }
 
+    /// The actual shared cancellation handle of the active native request.
+    /// Cloning the handle neither clears its cause nor replaces its owner.
+    pub fn plan_cancel_handle(&self) -> Option<filament_exact::Cancel> {
+        self.request_cancel
+            .lock()
+            .expect("request cancellation lock")
+            .clone()
+    }
+
     /// Share cancellation with expansion and every evaluation charge.
     /// Diagnostic systems observe the signal without adopting its token.
     #[implements("FR-226-AC-13")]
