@@ -1462,6 +1462,7 @@ pub struct ConformancePrefixOutput {
 impl ConformancePrefixOutput {
     /// Project an actual incomplete-input terminal without changing raw rows.
     /// Other terminal families return `None` rather than manufacturing a disposition.
+    #[implements("FR-990-AC-19")]
     pub fn with_incomplete_input(mut self, terminal: &TerminalRecord) -> Option<Self> {
         if !matches!(
             terminal.value(),
@@ -3901,6 +3902,7 @@ pub enum OutcomeReadError {
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-38")]
 #[implements("FR-630-AC-14")]
+#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18", "FR-990-AC-19")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let _canonical = filament_canonical::read(bytes, u64::MAX)?;
     let wire: serde_json::Value =

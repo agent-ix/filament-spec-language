@@ -570,6 +570,7 @@ pub fn read_analyze_record(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
 fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect> {
     // Step 1.
     let Value::Object(members) = entry else {
@@ -676,6 +677,7 @@ fn check_required(members: &Map<String, Value>, shape: &Shape) -> Result<(), Def
     }
 }
 
+#[implements("FR-990-AC-17")]
 fn check_defined(members: &Map<String, Value>, shape: &Shape) -> Result<(), Defect> {
     let mut undefined: Vec<&str> = members
         .keys()
