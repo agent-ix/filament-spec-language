@@ -261,6 +261,8 @@ pub struct PlanDisposition {
 /// One disposition per node in source order; the coordinator renders nothing.
 #[derive(Debug)]
 pub struct PlanOutcome {
+    /// The originating request owner after all step execution.
+    pub output_admission: fsl_foundation::budget::OutputAdmission,
     /// Authored step names paired with their dispositions.
     pub dispositions: Vec<(String, PlanDisposition)>,
 }
@@ -270,7 +272,7 @@ pub struct PlanOutcome {
 /// # Errors
 /// Returns a whole-plan `PlanRefusal` before any step runs. Internal engine
 /// adapter failures remain stage failures.
-#[implements("FR-753-AC-5")]
+#[implements("FR-753-AC-5", "FSpec-FR-331-AC-87")]
 pub fn execute_plan(
     package: &CheckedPackage,
     plan: &VerificationPlan,
@@ -326,7 +328,10 @@ pub fn execute_plan(
     let dispositions = settle_in_order(plan, &order, |index| {
         execution.run_step(&plan.nodes[index], index, &mut output_owner)
     })?;
-    Ok(Staged::new(PlanOutcome { dispositions }))
+    Ok(Staged::new(PlanOutcome {
+        dispositions,
+        output_admission: output_owner,
+    }))
 }
 
 /// FSpec FR-824 "Outcome document": settle each node in `order` (every

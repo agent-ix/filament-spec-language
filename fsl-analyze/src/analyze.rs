@@ -4598,18 +4598,20 @@ impl AnalyzeRecord {
     /// a disposition, which the driver writes from its own disposition and
     /// diagnostic. Consumes the parent so a protocol source link cannot outlive
     /// the terminal diagnostic storage moved into the item.
-    #[implements("FR-286-AC-14")]
+    #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87")]
     pub fn outcome_item(
         mut self,
         package: &CheckedPackage,
+        output_owner: &mut OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
-        self.outcome_item_using(Some(package))
+        self.outcome_item_using(Some(package), output_owner)
     }
 
-    #[implements("FR-286-AC-14")]
+    #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87")]
     fn outcome_item_using(
         &mut self,
         package: Option<&CheckedPackage>,
+        output_owner: &mut OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
         let kind = self
             .counterexample()
@@ -4626,7 +4628,9 @@ impl AnalyzeRecord {
         };
         Some(
             wire.map_err(OutcomeItemError::from)
-                .and_then(|wire| OutcomeItem::from_analyze(terminal, wire, undefined))
+                .and_then(|wire| {
+                    OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner)
+                })
                 .map(|item| match &self.protocol_conformance {
                     Some(output) => item.with_protocol_conformance(output.clone()),
                     None => item,
@@ -7775,7 +7779,8 @@ mod tests {
             )
             .expect("the declared fixture request admits");
             let records = terminal_records(records);
-            serde_json::to_value(OutcomeItem::from_terminal(&records[0])).expect("serializes")
+            OutcomeItem::wire_from_terminal_using(&records[0], &mut output_admission)
+                .expect("the declared output owner admits the original terminal")
         };
 
         let unbounded = written(refusing(|| Refusal::RequiresBound));

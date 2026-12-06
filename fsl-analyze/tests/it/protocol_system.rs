@@ -1738,14 +1738,21 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(|payload| case.replay("Fill", payload.clone())),
+        replay: Box::new(|payload, _owner| case.replay("Fill", payload.clone())),
     };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     let (terminals, found) = split_records(records, &case.checked);
     assert_eq!(terminals[0].value(), &fsl_replay::TerminalValue::Refuted);
     let [found] = found.as_slice() else {
@@ -1840,18 +1847,25 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(|payload| {
+        replay: Box::new(|payload, _owner| {
             assert!(!payload.prefix.is_empty(), "actual native counterexample");
             calls.set(calls.get() + 1);
             Err(crate::model_settle_support::allocation_refusal(7332))
         }),
     };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![derived_protocol_item(derived, obligation, item).unwrap()],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     let (records, found) = split_records(records, &case.checked);
     assert!(found.is_empty());
     assert_eq!(calls.get(), 1);
@@ -2561,14 +2575,21 @@ fn analyzed(
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(|payload| case.replay("P", payload.clone())),
+        replay: Box::new(|payload, _owner| case.replay("P", payload.clone())),
     };
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     split_records(records, &case.checked)
 }
 

@@ -218,3 +218,32 @@ fn warning_retaining_wire_denial_does_not_drain_original_source() {
     assert_eq!(warning.pair().0.operation(), "\"load\"");
     assert_eq!(output.output_bytes(), bytes);
 }
+
+#[test]
+#[trace("FR-226-AC-6", "FSpec-FR-331-AC-87")]
+fn warning_retaining_comparator_observes_receiver_and_ordered_arguments() {
+    fn with_fields(receiver: Option<&str>, arguments: &[&str]) -> ModelTransition {
+        ModelTransition::new(
+            "\"load\"".to_owned(),
+            receiver.map(str::to_owned),
+            arguments.iter().map(|value| (*value).to_owned()).collect(),
+            filament_canonical::Limits::new(65536),
+        )
+        .unwrap()
+    }
+    let original = with_fields(Some("1"), &["2", "3"]);
+    let mut output = owner(65536, 65536);
+    assert!(
+        transitions_equal(&original, &with_fields(Some("1"), &["2", "3"]), &mut output).unwrap()
+    );
+    for other in [
+        with_fields(None, &["2", "3"]),
+        with_fields(Some("4"), &["2", "3"]),
+        with_fields(Some("1"), &["3", "2"]),
+        with_fields(Some("1"), &["2"]),
+        with_fields(Some("1"), &["2", "4"]),
+    ] {
+        assert!(!transitions_equal(&original, &other, &mut output).unwrap());
+    }
+    assert!(output.work_units() > 0);
+}

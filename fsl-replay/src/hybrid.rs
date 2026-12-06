@@ -2057,7 +2057,7 @@ mod tests {
                 "cause": {"type": "no-initial-state"},
             }))
             .expect("the process result reads against the admitted hybrid claim");
-        assert_eq!(
+        assert!(matches!(
             admitted.read_no_initial_state_result(&json!({
                 "request_index": 1,
                 "backend": "hybrid-fixture",
@@ -2066,7 +2066,7 @@ mod tests {
                 "cause": {"type": "no-initial-state"},
             })),
             Err(HybridProcessRequestRefusal::ResultMismatch)
-        );
+        ));
         let process = serde_json::to_value(OutcomeItem::from_terminal(&process))
             .expect("the process result serializes");
         assert_eq!(process["result"], "inconclusive");

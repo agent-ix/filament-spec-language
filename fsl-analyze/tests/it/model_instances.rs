@@ -393,6 +393,12 @@ impl World {
         universes: Vec<PopulationUniverse>,
         limits: ModelCheckLimits,
     ) -> Result<fsl_analyze::model_check::StateGraphRun, ModelCheckRefusal> {
+        let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut graph_output_owner =
+            crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
+
         let body = format!("possible Reach using v over (x: M::{over}) {{ true }}\n");
         let graph = declarations_in(PACKAGE, &self.document, &body)
             .check(
@@ -420,6 +426,7 @@ impl World {
                 seed: None,
                 retained: None,
             },
+            &mut graph_output_owner,
             &Cancel::new(),
         )?;
         Ok(run)

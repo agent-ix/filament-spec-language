@@ -565,6 +565,9 @@ fn violated(
 }
 
 fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+    if crate::analyze::is_replay_materialization_failure(&refusal) {
+        return Err(ZoneCheckRefusal::ReplayMaterialization(refusal));
+    }
     if let Some(requested) = refusal.native_allocation_requested() {
         return Err(ZoneCheckRefusal::NativeConstruction(
             fsl_eval::simulation::ExpansionStop::allocation(requested),
@@ -606,6 +609,39 @@ mod tests {
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay::{CertificateLocus, CertificateRule};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-128-AC-20")]
+    fn replay_copy_denial_keeps_its_native_owner_failure_through_zone_settlement() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
+            .expect_err("the actual request owner denies the first document visit");
+        let refusal = replay_refusal(original)
+            .expect_err("replay materialization cannot become an inconclusive verdict");
+        let ZoneCheckRefusal::ReplayMaterialization(original) = refusal else {
+            panic!("the original replay failure must reach the request boundary");
+        };
+        let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(original);
+        assert!(matches!(
+            &error,
+            crate::analyze::AnalyzeRefusal::ReplayMaterialization(ReplayRefusal::OutputAdmission(
+                OutputAdmissionFailure::Work {
+                    limit: 0,
+                    consumed: 0,
+                    requested: 1
+                }
+            ))
+        ));
+        let document = error.document_for(fsl_replay::Operation::Analyze).as_json();
+        assert_eq!(document["diagnostics"][0]["details"]["limit_kind"], "work");
+        assert_eq!(document["diagnostics"][0]["details"]["limit"], 0);
+        assert_eq!(document["diagnostics"][0]["details"]["consumed"], 0);
+        assert_eq!(document["diagnostics"][0]["details"]["requested"], 1);
+        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
+    }
 
     #[test]
     #[trace("FR-286-AC-43")]

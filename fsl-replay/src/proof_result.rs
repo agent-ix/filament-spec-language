@@ -47,6 +47,8 @@ mod plugin;
 mod plugin_read;
 mod plugin_replay;
 #[cfg(test)]
+mod graph_retention_tests;
+#[cfg(test)]
 mod refusal_value_tests;
 mod retention;
 pub use retention::RetainedUncertifiedProof;
@@ -3200,22 +3202,29 @@ impl TerminalRecord {
     }
 
     /// The record of a settled state-graph instance (FR-169) produced by
-    /// `backend`.
+    /// `backend`, retaining its original native report under the same owner.
+    ///
+    /// # Errors
+    /// Returns the original report and the actual shared-storage denial.
+    #[implements("FSpec-FR-331-AC-87")]
+    #[allow(clippy::result_large_err, reason = "Return the original native report on denial")]
     pub fn of_state_graph(
         request_index: RequestIndex,
         backend: BackendId,
-        record: crate::StateGraphRecord,
-    ) -> Self {
-        Self::with_backend(request_index, backend, record.value)
-    }
-
-    /// Settle the terminal half of an owner-admitted state-graph value split.
-    pub fn of_state_graph_value(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-    ) -> Self {
-        Self::with_backend(request_index, backend, value)
+        mut record: crate::StateGraphRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(Self, crate::StateGraphRecord),
+        (crate::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)> {
+        match record.value.try_split_for_retention(owner) {
+            Ok((native, terminal)) => {
+                record.value = native;
+                Ok((Self::with_backend(request_index, backend, terminal), record))
+            }
+            Err((original, failure)) => {
+                record.value = original;
+                Err((record, failure))
+            }
+        }
     }
 
     /// The terminal value of a settled hyperproperty item. A refutation
@@ -3259,21 +3268,6 @@ impl TerminalRecord {
                 })
             }
         }
-    }
-
-    /// Settle the terminal half of an owner-admitted hypervalue split.
-    /// A refutation is accepted only when its retained hyper record has the
-    /// replayed counterexample required by the public hyper result contract.
-    pub fn of_hyper_value(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        has_counterexample: bool,
-    ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value.native_value(), TerminalValue::Refuted) && !has_counterexample {
-            return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
-        }
-        Ok(Self::with_backend(request_index, backend, value))
     }
 
     /// The record of `value`, a model-check settlement map's (FR-127's,
@@ -5941,19 +5935,6 @@ mod tests {
                 ))
             }
 
-            /// The terminal half of a hyper record whose value was retained for its
-            /// native report under the caller's output owner.
-            pub fn of_hyper_value(
-                request_index: RequestIndex,
-                backend: BackendId,
-                value: TerminalValue,
-                has_counterexample: bool,
-            ) -> Result<Self, TerminalRecordRefusal> {
-                if matches!(value.native_value(), TerminalValue::Refuted) && !has_counterexample {
-                    return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
-                }
-                Ok(Self::with_backend(request_index, backend, value))
-            }
         };
         for (name, is_witness) in [
             ("witness disagreement String", true),

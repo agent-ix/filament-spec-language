@@ -2046,14 +2046,21 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
             )
             .expect("the protocol item names its package"),
             engines: Default::default(),
-            replay: Box::new(|_| panic!("the run reports no counterexample")),
+            replay: Box::new(|_, _owner| panic!("the run reports no counterexample")),
         };
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![derived_protocol_item(derived, obligation, item).expect("the run")],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
         )
+        .expect("the explicit analysis request admits its output")
         .remove(0)
     };
     for (limits, bound) in [

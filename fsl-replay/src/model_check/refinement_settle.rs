@@ -388,7 +388,7 @@ fn record_of(
         limit_reached: row.limit_reached,
         counterexample,
         hints: Vec::new(),
-        warnings: Vec::new(),
+        warnings: Vec::new().into(),
         load_buffering_diagnostics: None,
         verdict_cancellation: None,
         memory_bound: None,

@@ -1469,13 +1469,22 @@ fn deadlock_parity_with_terminal_variant(
         .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
         .expect("one engine");
     let settled = |item: fsl_analyze::analyze::ModelItem<'_>| {
-        let item = derived_model_item(derived, obligation, item).expect("the join admits");
-        let mut records = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
+        let item = derived_model_item(derived, obligation, item).expect("the join admits");
+        let mut records = {
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        };
         format!("{:?}", records.remove(0))
     };
     let from_source = settled(source_item());

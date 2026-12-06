@@ -160,12 +160,21 @@ fn zone_run<'w>(
 
 /// The records `analyze` settles for `items`.
 fn analyzed(items: Vec<AnalyzeItem<'_>>) -> Vec<AnalyzeRecord> {
-    analyze_items(
-        &Engines::fsl().expect("the layer-A manifests register"),
-        items,
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-    )
+    {
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        analyze_items(
+            &Engines::fsl().expect("the layer-A manifests register"),
+            items,
+            &Cancel::new(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+    }
 }
 
 /// FR-243-AC-1 and FR-232 end to end: the dense `Rpc`'s derived
@@ -422,12 +431,22 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
             ids(derived.candidates().expect("its candidates")),
             [en1::BACKEND_ID, en6::BACKEND_ID]
         );
-        let mut records = analyze_items(
-            &Engines::fsl().expect("the layer-A manifests register"),
-            vec![derived_model_item(derived, obligation, item).expect("the deadlock-freedom run")],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
+        let mut records = {
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &Engines::fsl().expect("the layer-A manifests register"),
+                vec![derived_model_item(derived, obligation, item)
+                    .expect("the deadlock-freedom run")],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        };
         let record = records.remove(0);
         assert_eq!(record.request_index.get(), 1);
         settled(&record)
@@ -616,12 +635,21 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
 
     let engines = Engines::fsl().expect("the layer-A manifests register");
     let run = |item| {
-        let mut records = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-        );
+        let mut records = {
+            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+                fsl_analyze::analyze::DeadlineSupply::Unbounded,
+            );
+            let mut output_admission =
+                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            analyze_items(
+                &engines,
+                vec![item],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared analysis output allowance admits this request")
+        };
         settled(&records.remove(0)).1
     };
     let value =

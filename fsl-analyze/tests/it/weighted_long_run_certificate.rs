@@ -482,15 +482,23 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
     let world = periodic(2, "1: 1, 3: 1", "1", true);
     // The zero-weight component uses its unweighted fraction, and its own
     // certificate is accepted by the independent checker.
+    let analysis_request = world.request("Fraction", ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            world.request("Fraction", ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     assert!(
         !matches!(records[0].settlement, Settlement::Disposed(_)),
         "{:?}",
@@ -672,15 +680,23 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
         };
         assert_eq!(record.catalog.code(), "invalid_probabilistic_model");
         assert_eq!(record.catalog.cause(), "negative-reward");
+        let analysis_request = world.request("Fraction", ModelCheckLimits::default());
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                world.request("Fraction", ModelCheckLimits::default()),
+                analysis_request,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the explicit analysis request admits its output");
         assert!(matches!(
             records[0].terminal().unwrap().value(),
             fsl_replay::TerminalValue::Declined {
@@ -693,15 +709,23 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
     }
     let model = periodic_model(0, "1: 1, 3: 1", "1", false);
     let world = World::with_objects(&model, &[]);
+    let analysis_request = world.request("Fraction", ModelCheckLimits::default());
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            world.request("Fraction", ModelCheckLimits::default()),
+            analysis_request,
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
-    );
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
     assert_eq!(
         records[0]
             .terminal()
@@ -781,15 +805,23 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
             checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Unsupported)
         );
+        let analysis_request = world.request("Fraction", ModelCheckLimits::default());
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                world.request("Fraction", ModelCheckLimits::default()),
+                analysis_request,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the explicit analysis request admits its output");
         let Settlement::Disposed(disposed) = &records[0].settlement else {
             panic!("{:?}", records[0]);
         };
@@ -814,15 +846,23 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
             checker_reading(&world, "Fraction", &system),
             Err(ProbabilityDocumentError::Build(_))
         ));
+        let analysis_request = world.request("Fraction", ModelCheckLimits::default());
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                world.request("Fraction", ModelCheckLimits::default()),
+                analysis_request,
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
-        );
+            &mut output_admission,
+        )
+        .expect("the explicit analysis request admits its output");
         assert!(records[0].exact_probabilistic.is_none());
         assert!(!matches!(
             records[0].terminal().map(|record| record.value()),

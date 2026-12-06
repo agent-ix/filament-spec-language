@@ -44,9 +44,9 @@ use crate::model_check::replay::{
 };
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, ProofBasis, SettlementBasis, SharedCertificateLocus, StaleIdentity,
-    StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal, TerminalValue,
-    UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
+    MemoryBoundMember, ProofBasis, RecordWarnings, SettlementBasis, SharedCertificateLocus,
+    StaleIdentity, StatedInstanceBound, StatedMemoryBound, TerminalRecord, TerminalRecordRefusal,
+    TerminalValue, UnavailabilityCause, WeakAccessFailure as OutcomeWeakAccessFailure,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ProtocolSubject;
@@ -181,7 +181,7 @@ pub struct ModelCheckRecord<
     /// The warnings EN-1's pre-check raised (FR-226): each beside the
     /// value, outside the counterexample, its replay identity and the
     /// obligation identity, and changing no verdict.
-    pub warnings: Vec<RecordWarning>,
+    pub warnings: RecordWarnings,
     /// The independently owned diagnostic stream, when generated.
     /// Absence establishes neither completion nor route applicability.
     pub load_buffering_diagnostics: Option<D>,
@@ -498,8 +498,9 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
     /// The terminal receives one admitted value handle; the returned native
     /// record keeps its metadata and the sibling handle. Its diagnostics name
     /// the terminal through `diagnostic_link`, while the original diagnostic
-    /// stream moves only to the terminal. Warnings remain native on the record
-    /// for a caller to project under its own output policy.
+    /// stream moves only to the terminal. Load-buffering warnings share one
+    /// source admitted with the terminal value; other warnings keep their
+    /// existing owned projection.
     ///
     /// # Errors
     /// Returns the original record and typed failure if its refuted value
@@ -526,16 +527,21 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             });
         }
 
-        let (terminal_value, record_value) = match self.value.try_split_for_retention(output_owner)
-        {
-            Ok(values) => values,
-            Err((value, failure)) => {
-                return Err(ModelCheckTerminalRetentionError::OutputAdmission {
-                    original: Self { value, ..self },
-                    failure,
-                });
-            }
-        };
+        let (native_warnings, record_value, terminal_value, retained_warnings) =
+            match self.warnings.try_split_with_value(self.value, output_owner) {
+                Ok(parts) => parts,
+                Err((warnings, value, failure)) => {
+                    return Err(ModelCheckTerminalRetentionError::OutputAdmission {
+                        original: Self {
+                            warnings,
+                            value,
+                            ..self
+                        },
+                        failure,
+                    });
+                }
+            };
+        self.warnings = native_warnings;
         self.value = record_value;
         let diagnostic_link = diagnostic_link(self.load_buffering_diagnostics.as_ref());
         let Self {
@@ -560,7 +566,11 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             checker,
         } = self;
 
-        let mut terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
+        let terminal = TerminalRecord::with_backend(request_index, backend, terminal_value);
+        let mut terminal = match retained_warnings {
+            Some(source) => terminal.with_retained_warnings(source),
+            None => terminal,
+        };
         if let Some(snapshot) = &verdict_cancellation {
             terminal = terminal.with_verdict_cancellation(*snapshot);
         }
@@ -625,6 +635,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
             value,
             counterexample.as_ref(),
         )?;
+        let terminal = warnings.attach_to_terminal(terminal);
         let terminal = match verdict_cancellation {
             Some(snapshot) => terminal.with_verdict_cancellation(snapshot),
             None => terminal,
@@ -632,18 +643,7 @@ impl<T: SubjectTransition> ModelCheckRecord<T> {
         if let Some(stream) = load_buffering_diagnostics {
             return Ok(terminal.with_load_buffering_diagnostics(stream));
         }
-        let warnings = warnings
-            .into_iter()
-            .map(|warning| match warning {
-                RecordWarning::LoadBufferingShape { load, store } => {
-                    crate::RecordedWarning::LoadBufferingShape {
-                        load: crate::shared_wire::TransitionIdentity::owned(load),
-                        store: crate::shared_wire::TransitionIdentity::owned(store),
-                    }
-                }
-            })
-            .collect();
-        Ok(terminal.with_warnings(warnings))
+        Ok(terminal)
     }
 }
 
@@ -1093,7 +1093,7 @@ fn settle_protocol_check_using(
         match load_buffering_warnings(&crate::certificate::subject::protocol_subject(
             &certificate.subject,
         )) {
-            Ok(warnings) => record.warnings = warnings,
+            Ok(warnings) => record.warnings = warnings.into(),
             // FR-220, FR-126: the pre-check stopped on the budget the run's own
             // construction stopped on, before any state was explored. It decided
             // no shared location, so FR-226 has no shape to warn of, and the
@@ -1452,7 +1452,7 @@ fn settle<T: SubjectTransition>(
         limit_reached: row.limit_reached,
         counterexample,
         hints,
-        warnings: Vec::new(),
+        warnings: Vec::new().into(),
         load_buffering_diagnostics: None,
         verdict_cancellation: None,
         memory_bound: None,
@@ -1480,7 +1480,7 @@ fn stopped_record<T: SubjectTransition>(
         limit_reached: row.limit_reached,
         counterexample: None,
         hints: Vec::new(),
-        warnings: Vec::new(),
+        warnings: Vec::new().into(),
         load_buffering_diagnostics: None,
         verdict_cancellation: None,
         memory_bound: None,
@@ -2089,10 +2089,11 @@ mod diagnostic_handoff_tests {
             .expect("canonical native transition");
         let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)
             .expect("canonical native transition");
-        record.warnings.push(RecordWarning::LoadBufferingShape {
+        record.warnings = vec![RecordWarning::LoadBufferingShape {
             load: load.clone(),
             store: store.clone(),
-        });
+        }]
+        .into();
         let pair_bytes = u64::try_from(
             std::mem::size_of::<RecordWarning>() + load.retained_bytes() + store.retained_bytes(),
         )
@@ -2487,6 +2488,102 @@ mod retained_terminal_tests {
             }
         ));
         assert_eq!(invalid_owner.output_bytes(), 0);
+    }
+
+    #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-331-AC-87")]
+    #[test]
+    fn model_terminal_retention_shares_original_warnings_and_restores_them_on_denial() {
+        let limits = filament_canonical::Limits::new(1024);
+        let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
+            .expect("canonical load transition");
+        let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)
+            .expect("canonical store transition");
+        let load_operation = load.operation().as_ptr();
+        let warnings = vec![RecordWarning::LoadBufferingShape { load, store }];
+        let warnings_storage = warnings.as_ptr();
+        let mut record = record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }));
+        record.warnings = warnings.into();
+
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        });
+        let (terminal, native) = record
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut owner,
+                |_| None::<()>,
+            )
+            .expect("the original warning list and value share one admitted source transaction");
+        assert_eq!(native.warnings.as_ptr(), warnings_storage);
+        let [RecordWarning::LoadBufferingShape { load, .. }] = &native.warnings[..] else {
+            panic!("the native record retains its original warning");
+        };
+        assert_eq!(load.operation().as_ptr(), load_operation);
+        assert_eq!(terminal.warnings().count(), 1);
+
+        let mut value_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: u64::MAX,
+        });
+        record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }))
+        .into_terminal_retaining(
+            RequestIndex::new(3),
+            BackendId::new("en-1"),
+            &mut value_owner,
+            |_| None::<()>,
+        )
+        .expect("the value-only baseline is admitted");
+        let value_only_bytes = value_owner.output_bytes();
+
+        let limits = filament_canonical::Limits::new(1024);
+        let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
+            .expect("canonical load transition");
+        let store = ModelTransition::new(r#""Cell::store""#.to_owned(), None, vec![], limits)
+            .expect("canonical store transition");
+        let load_operation = load.operation().as_ptr();
+        let warnings = vec![RecordWarning::LoadBufferingShape { load, store }];
+        let warnings_storage = warnings.as_ptr();
+        let mut record = record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: CancelCause::Requested,
+        }));
+        record.warnings = warnings.into();
+        let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: value_only_bytes,
+        });
+        let error = record
+            .into_terminal_retaining(
+                RequestIndex::new(3),
+                BackendId::new("en-1"),
+                &mut denied_owner,
+                |_| None::<()>,
+            )
+            .expect_err("the same owner must admit the extra warning source too");
+        let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
+            panic!("the denial returns the original full native record");
+        };
+        assert_eq!(denied_owner.output_bytes(), 0);
+        assert!(matches!(
+            failure,
+            OutputAdmissionFailure::OutputBytes { .. }
+        ));
+        assert_eq!(original.warnings.as_ptr(), warnings_storage);
+        let [RecordWarning::LoadBufferingShape { load, .. }] = &original.warnings[..] else {
+            panic!("warning denial keeps the original warning");
+        };
+        assert_eq!(load.operation().as_ptr(), load_operation);
+        assert!(matches!(
+            original.value,
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            })
+        ));
     }
 }
 

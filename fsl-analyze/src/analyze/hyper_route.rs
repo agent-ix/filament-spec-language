@@ -275,6 +275,11 @@ pub(super) fn hyper_item<'a>(
                                 Err(cause) => EngineReport::Refused(cause),
                             }
                         }
+                        Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
+                            return Ok(EngineReport::Refused(
+                                super::items::model_settlement_refusal(original)?,
+                            ));
+                        }
                         Err(fsl_replay::HyperSettleRefusal::CertificateRetention {
                             rejection,
                             failure,
@@ -870,6 +875,11 @@ fn run_relation(
                     Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                     Err(cause) => EngineReport::Refused(cause),
                 }
+            }
+            Err(fsl_replay::HyperSettleRefusal::Settlement(original)) => {
+                return Ok(EngineReport::Refused(
+                    super::items::model_settlement_refusal(original)?,
+                ));
             }
             Err(fsl_replay::HyperSettleRefusal::CertificateRetention { rejection, failure }) => {
                 return Err(super::AnalyzeRefusal::CertificateRetention { rejection, failure });
