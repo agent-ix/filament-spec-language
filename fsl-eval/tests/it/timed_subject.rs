@@ -16,6 +16,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use std::collections::BTreeMap;
 
+use crate::temporal_laws::assert_temporal_outcome;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{Integer, Rational, ScalarLimits};
 use filament_semantic_value::catalog::CatalogCode;
@@ -484,10 +485,10 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
     // A delay past the server deadline before `reply` is refused.
     let mut late = TimedBehaviour::new(initial.clone());
     late.advance(&timed, &exact(0, 1), &send).expect("send");
-    assert_eq!(
+    assert!(matches!(
         late.advance(&timed, &exact(7, 2), &reply),
         Err(MoveRefusal::Delay)
-    );
+    ));
 }
 
 /// FR-249-AC-6: a source operation bound by a checked release carries that
@@ -1948,7 +1949,7 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
         )
         .expect("evaluated")
     };
-    assert_eq!(at(2), TemporalOutcome::Holds);
+    assert!(matches!(at(2), TemporalOutcome::Holds));
     assert!(matches!(at(1), TemporalOutcome::Violated { .. }));
 }
 
@@ -2047,7 +2048,7 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
         at(0, 2)
     );
     // Position 2 itself reads `Replied`.
-    assert_eq!(at(1, 2), TemporalOutcome::Holds);
+    assert!(matches!(at(1, 2), TemporalOutcome::Holds));
 }
 
 /// FR-231-AC-3: under `time M tick M::Call::tick period 5 ms unit ms`,
@@ -2238,10 +2239,11 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
         "filament.temporal.infinite-trace/v1",
         " clock \"model-steps\"",
     );
-    assert_eq!(with_time, without_time);
-    assert!(with_time
-        .iter()
-        .all(|reading| reading == &TemporalOutcome::Holds));
+    assert_eq!(with_time.len(), without_time.len());
+    for (with_time, without_time) in with_time.iter().zip(&without_time) {
+        assert_temporal_outcome(with_time, without_time);
+        assert!(matches!(with_time, TemporalOutcome::Holds));
+    }
 }
 
 /// FSpec FR-181 "Timed subjects" (TC-686): a clock of an object a step makes
@@ -3140,7 +3142,10 @@ fn an_unbounded_collection_is_bounded_by_max_clocks() {
         assert_eq!(timed.live_clocks(initial.discrete()), 3 + 2 * held as u64);
         let steps = timed.steps(initial);
         if stops {
-            assert_eq!(steps.err(), Some(TimedStop::MaxClocks { max_clocks }));
+            assert!(matches!(
+                steps,
+                Err(TimedStop::MaxClocks { max_clocks: actual }) if actual == max_clocks
+            ));
             let roomy = TimedSystem::new(&held_system, "M").expect("a timed subject");
             let [initial] = &roomy
                 .initial()
@@ -3981,7 +3986,10 @@ fn an_unbounded_collection_of_records_places_every_live_clock() {
                 "{holders} holders at {max_clocks}"
             );
         } else {
-            assert_eq!(stepped.err(), Some(TimedStop::MaxClocks { max_clocks }));
+            assert!(matches!(
+                stepped,
+                Err(TimedStop::MaxClocks { max_clocks: actual }) if actual == max_clocks
+            ));
         }
     }
 }
@@ -6091,10 +6099,10 @@ fn a_model_tuple_clock_traverses_a_nonterminal_collection_and_counts_its_budget(
             8
         );
         if max_clocks == 7 {
-            assert_eq!(
-                timed.steps(&state).err(),
-                Some(TimedStop::MaxClocks { max_clocks })
-            );
+            assert!(matches!(
+                timed.steps(&state),
+                Err(TimedStop::MaxClocks { max_clocks: actual }) if actual == max_clocks
+            ));
         } else {
             assert_eq!(
                 timed
@@ -7019,10 +7027,10 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
         .initial()
         .expect("the fixture native initial domain constructs");
     assert!(timed.steps(&initial[2]).is_ok());
-    assert_eq!(
-        timed.steps(&initial[3]).err(),
-        Some(TimedStop::MaxClocks { max_clocks: 5 })
-    );
+    assert!(matches!(
+        timed.steps(&initial[3]),
+        Err(TimedStop::MaxClocks { max_clocks: 5 })
+    ));
     // Each count is a distinct state key: the record writes one `Clock`
     // shell per element.
     let keys: std::collections::BTreeSet<Vec<u8>> = initial
