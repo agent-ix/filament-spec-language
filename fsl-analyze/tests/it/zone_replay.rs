@@ -984,7 +984,9 @@ fn a_timed_refutation_settles_through_its_replay() {
         &mut output_admission,
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
-        |payload, _output_owner| replay_on(&locked, payload, true, &Limits::default()).map(replayed),
+        |payload, _output_owner| {
+            replay_on(&locked, payload, true, &Limits::default()).map(replayed)
+        },
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
