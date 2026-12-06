@@ -6,6 +6,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_foundation::node_wire::node_key_to_json;
 use fsl_foundation::wire_format::WireFormat;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 use super::settle::under_policy;
@@ -64,11 +65,11 @@ pub enum TransferPremiseValue {
 impl TransferPremiseValue {
     /// The slot value a settled premise `value` gives: `proved` keeps its
     /// certification, every other label is the premise's unproved result.
+    #[implements("FSpec-FR-820-AC-1")]
     pub fn of(value: &TerminalValue) -> Self {
-        match (ItemLabel::of(value), value) {
-            (ItemLabel::Proved, TerminalValue::Proved { certification, .. }) => {
-                Self::Proved(*certification)
-            }
+        let raw = value.native_value();
+        match (ItemLabel::of(raw), raw.certification()) {
+            (ItemLabel::Proved, Some(certification)) => Self::Proved(certification),
             (label, _) => Self::Other(label),
         }
     }
