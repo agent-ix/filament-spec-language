@@ -3862,6 +3862,7 @@ fn duplicate_covered<M: MemoryModel>(
 /// An original await's structural timeout is covered by a later actually bound
 /// forward action of that same native thread. This initial form has no retained
 /// registration or queue state whose independent changes could go unobserved.
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11", "FR-895-AC-60")]
 fn timeout_covered<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &NativeProtocolPrefixView<'_, M>,

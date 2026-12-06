@@ -1957,6 +1957,7 @@ fn assess_with_input(
     .map(|(assessment, _, _)| assessment)
 }
 
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn assess_with_input_retained<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
@@ -2026,6 +2027,7 @@ fn assess_with_input_retained<'a>(
     )
 }
 
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn assess_with_input_retained_clock<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
@@ -2139,6 +2141,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
 }
 
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn assess_with_input_retained_by<'a>(
     package: &CheckedPackage<'a, '_>,
     selected_protocol: Option<&str>,
@@ -2242,6 +2245,7 @@ fn assess_with_input_retained_by<'a>(
 #[implements("FR-895-AC-58")]
 #[implements("FSpec-FR-737-AC-13", "FR-895-AC-63")]
 #[implements("FR-991-AC-4")]
+#[implements("FR-895-AC-52")]
 fn assess_admitted_input<'tables>(
     package: &CheckedPackage<'_, '_>,
     protocol: &CheckedProtocol<'_>,
@@ -3766,6 +3770,7 @@ pub(super) fn edge_publication_key(
 #[implements("FR-895-AC-47", "FR-895-AC-48", "FR-895-AC-49", "FR-895-AC-50")]
 #[implements("FR-990-AC-15")]
 #[implements("FR-991-AC-4")]
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn assess_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -4422,6 +4427,7 @@ fn control_obligations(
 #[implements("FR-990-AC-13")]
 #[implements("FR-895-AC-52")]
 #[implements("FR-895-AC-62")]
+#[implements("FR-895-AC-58")]
 fn compensation_window_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -4490,6 +4496,7 @@ fn compensation_window_obligations(
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-13")]
 #[implements("FR-895-AC-52")]
+#[implements("FR-895-AC-58")]
 fn await_window_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -9151,6 +9158,7 @@ mod walk_tests {
 /// Assess once and compare the original decisive key before its facade drops.
 /// Legacy source comparison preserves its existing non-native raw semantics.
 #[implements("FR-991-AC-4")]
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 pub(super) fn assess_selected_recording_against_decision(
     original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     selected_protocol: &str,
@@ -9279,6 +9287,7 @@ struct RecordingClockReservation<'a, 'policy> {
     failure: Option<RecordingRefusal>,
 }
 impl RecordingClockReservation<'_, '_> {
+    #[implements("FR-895-AC-52", "FR-895-AC-58")]
     fn pay(
         &mut self,
         kind: filament_contract_model::NativeJoinChargeKind,
@@ -9297,18 +9306,21 @@ impl RecordingClockReservation<'_, '_> {
     }
 }
 impl filament_exact::Reservation for RecordingClockReservation<'_, '_> {
+    #[implements("FR-895-AC-52", "FR-895-AC-58")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
         self.pay(
             filament_contract_model::NativeJoinChargeKind::Storage,
             bytes as u128,
         )
     }
+    #[implements("FR-895-AC-52", "FR-895-AC-58")]
     fn mechanical_work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
         self.pay(
             filament_contract_model::NativeJoinChargeKind::Work,
             u128::from(units),
         )
     }
+    #[implements("FR-895-AC-52", "FR-895-AC-58")]
     fn initialize_integer(
         &mut self,
         previous_limbs32: usize,
@@ -9321,6 +9333,7 @@ impl filament_exact::Reservation for RecordingClockReservation<'_, '_> {
             after - before,
         )
     }
+    #[implements("FR-895-AC-52", "FR-895-AC-58")]
     fn initialize_payload(
         &mut self,
         bytes: usize,
@@ -9334,6 +9347,7 @@ impl filament_exact::Reservation for RecordingClockReservation<'_, '_> {
 
 /// The actual u64 endpoint is always inline in Exact's i128 carrier. Admit
 /// the same initialized numeric length before its allocation-free conversion.
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn recording_clock_endpoint(
     value: u64,
     reservation: &mut impl filament_exact::Reservation,
@@ -9344,6 +9358,7 @@ fn recording_clock_endpoint(
     Ok(filament_exact::Integer::from(value))
 }
 
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn recording_clock_exact<T>(
     result: Result<T, filament_exact::IntegerReserveError>,
     reservation: &mut RecordingClockReservation<'_, '_>,
@@ -9362,6 +9377,7 @@ fn recording_clock_exact<T>(
     })
 }
 
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn recording_clock_funding(
     request: filament_exact::ValueFundingRequest,
     charge: &mut dyn FnMut(
@@ -9386,6 +9402,7 @@ fn recording_clock_funding(
     }
 }
 
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn recording_clock_funding_error(
     error: filament_exact::ValueFundingError<RecordingRefusal>,
 ) -> RecordingRefusal {
@@ -9405,6 +9422,7 @@ fn recording_clock_funding_error(
 /// Read the original exact scalar spelling without changing clock causality.
 /// Source's legacy policy and an actual invocation's original allowance remain
 /// the existing raw owner's callback; this helper creates no budget or context.
+#[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn recording_clock_within(
     value: Option<&serde_json::Value>,
     within: fsl_semantics::check::CheckedDeadline,
@@ -9544,6 +9562,7 @@ mod exact_clock_funding_tests {
 
 /// One qualified subject has one window; unkeyed events still denote distinct
 /// observations. Ordinary identity admission has already refused contradictions.
+#[implements("FR-895-AC-52", "FR-895-AC-62", "FSpec-FR-737-AC-14")]
 fn recording_window_replayed(
     document: &RecordingDocument<'_>,
     position: usize,

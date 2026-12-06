@@ -5313,6 +5313,7 @@ fn terminal_from_settlement(request_index: RequestIndex, settlement: Settlement)
 #[implements("FSpec-FR-331-AC-81")]
 #[implements("FSpec-FR-520-AC-12")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-895-AC-58", "FR-621-AC-42")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,
