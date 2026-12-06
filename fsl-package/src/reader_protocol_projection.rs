@@ -7484,9 +7484,8 @@ fn literal_value_using(
                     None => value.into(),
                 })));
             }
-            let type_projection = types.projection(type_id)?.as_ref();
-            let projection = type_projection.ok()?;
-            let ValueType::Text(text_type) = projection.value_type() else {
+            let literal_type = project_literal_type_using(type_id, &types)?;
+            let ValueType::Text(text_type) = &literal_type else {
                 return None;
             };
             let text = match (native_meter, preparation) {
