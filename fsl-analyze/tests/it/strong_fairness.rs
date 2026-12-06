@@ -364,7 +364,7 @@ fn a_loop_that_enables_nothing_starved_and_a_stutter_loop_are_fair() {
 /// claim, its counterexample replayed through the fixture's own clause.
 pub(crate) fn settle_en1(
     fixture: &Fixture,
-    outcome: &ModelCheckOutcome,
+    outcome: ModelCheckOutcome,
     atom: fn(i64) -> Option<bool>,
 ) -> ModelCheckRecord {
     let letters = Letters { atom };
@@ -396,7 +396,7 @@ pub(crate) fn settle_en1(
         .expect("the certificate request names the subject's package and clause"),
         &mut output_owner,
         &Cancel::new(),
-        |payload, _replay_owner| replay_with(fixture, payload.clone()),
+        |payload, _replay_owner| replay_with(fixture, payload),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -409,17 +409,19 @@ pub(crate) fn settle_en1(
 #[test]
 fn an_unfair_en1_lasso_settles_replay_parity() {
     let (fixture, payload) = mutex_lasso_for(STRONG_EACH);
-    let settle = |payload: &TemporalCounterexample| {
+    let mut open = payload.clone();
+    open.prefix.pop();
+    let settle = |payload: TemporalCounterexample| {
         settle_en1(
             &fixture,
-            &ModelCheckOutcome::Violated {
-                counterexample: Box::new(payload.clone()),
+            ModelCheckOutcome::Violated {
+                counterexample: Box::new(payload),
                 stats: RunStats::default(),
             },
             is_one,
         )
     };
-    let record = settle(&payload);
+    let record = settle(payload);
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert!(
         matches!(
@@ -433,9 +435,7 @@ fn an_unfair_en1_lasso_settles_replay_parity() {
     );
     assert!(record.counterexample.is_none());
 
-    let mut open = payload;
-    open.prefix.pop();
-    let record = settle(&open);
+    let record = settle(open);
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert!(matches!(
         &record.value,
@@ -464,7 +464,7 @@ fn a_weakly_unfair_en1_lasso_settles_replay_parity() {
     payload.fairness = weak.clauses[0].fairness().to_vec();
     let record = settle_en1(
         &weak,
-        &ModelCheckOutcome::Violated {
+        ModelCheckOutcome::Violated {
             counterexample: Box::new(payload),
             stats: RunStats::default(),
         },
