@@ -838,6 +838,7 @@ pub fn replay_strategy(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     let budget = request.budget;
     let meter = request.subject.model.simulation.meter;

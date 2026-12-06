@@ -369,7 +369,17 @@ fn the_hidden_choice_refutes_by_indistinguishable_histories() {
 #[test]
 fn the_repaired_example_is_realized_by_a_table_the_walk_accepts() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
-    let found = witness(fixture.run());
+    let request = fixture.request(64);
+    let mut output_admission = request_output_admission(&request);
+    let found = witness(
+        realize(
+            &fixture.admitted,
+            request,
+            &Cancel::new(),
+            &mut output_admission,
+        )
+        .expect("admitted"),
+    );
     assert!(found.closure.closed);
     assert!(found.closure.plays >= 2, "both branches are played");
     let warehouse = found
@@ -384,7 +394,13 @@ fn the_repaired_example_is_realized_by_a_table_the_walk_accepts() {
             peer: fixture.named("Seller")
         })
     );
-    let walked = replay_strategy(&fixture.admitted, fixture.request(64), &found).expect("admitted");
+    let walked = replay_strategy(
+        &fixture.admitted,
+        fixture.request(64),
+        &found,
+        &mut output_admission,
+    )
+    .expect("admitted");
     assert_eq!(witness(walked), found);
 
     let mut edited = found.clone();
@@ -393,8 +409,13 @@ fn the_repaired_example_is_realized_by_a_table_the_walk_accepts() {
             strategy.table.insert(Vec::new(), StrategyAction::End);
         }
     }
-    let failed =
-        replay_strategy(&fixture.admitted, fixture.request(64), &edited).expect("admitted");
+    let failed = replay_strategy(
+        &fixture.admitted,
+        fixture.request(64),
+        &edited,
+        &mut output_admission,
+    )
+    .expect("admitted");
     assert_eq!(
         inconclusive(failed),
         InconclusiveCause::StrategyReplayFailed
