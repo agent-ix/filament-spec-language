@@ -135,6 +135,10 @@ fn request(package: &Value, program: &str) -> ReplayRequestWire {
             revision_namespace: "test-revisions".to_owned(),
             revision: "test-revision-1".to_owned(),
         }),
+        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+            authority: "agent-ix".to_owned(),
+            identity: "test:replay-library-clocks/observation".to_owned(),
+        }),
         source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
