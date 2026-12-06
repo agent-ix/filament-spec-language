@@ -1885,6 +1885,7 @@ fn recording_read_details(error: &AnalyzeReadError) -> serde_json::Map<String, s
     details
 }
 
+#[implements("FR-621-AC-35", "FR-621-AC-36")]
 fn recording_native_prefix_encoding_limit(
     error: &fsl_replay::NativeProtocolPrefixRefusal,
 ) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
@@ -1900,6 +1901,7 @@ fn recording_native_prefix_encoding_limit(
     }
 }
 
+#[implements("FR-621-AC-35", "FR-621-AC-36")]
 fn recording_native_prefix_details(
     error: &fsl_replay::NativeProtocolPrefixRefusal,
 ) -> serde_json::Map<String, serde_json::Value> {

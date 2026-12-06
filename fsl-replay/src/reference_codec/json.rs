@@ -3,6 +3,7 @@
 
 use super::{Admission, ModelKeyError, Provision};
 use filament_canonical::{Items, Members, Node, NodeRef, ReadError};
+use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 pub(super) const MALFORMED: &str = "malformed admitted JSON";
@@ -155,6 +156,7 @@ impl Admission<'_> {
 
     /// The configured arbitrary-precision owner exposes its existing storage spelling.
     /// Admission precedes the one owned String clone; no numeric parser runs here.
+    #[implements("FR-895-AC-58")]
     pub(super) fn json_number_clone(
         &self,
         number: &serde_json::Number,
@@ -168,6 +170,7 @@ impl Admission<'_> {
     /// Materialize only exact integral values from the original canonical writer.
     /// Its integer owner admits magnitudes through 2^53 inclusive; tagged semantic
     /// numeric values remain strings. This never parses arbitrary numeric text.
+    #[implements("FR-895-AC-57", "FR-895-AC-58")]
     pub(super) fn json_written_integer(
         &self,
         number: filament_canonical::Number<'_>,
