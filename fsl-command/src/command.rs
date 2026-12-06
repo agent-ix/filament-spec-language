@@ -846,6 +846,9 @@ pub enum RunCause {
     /// The original native outcome retained by an existing shared finding.
     #[error("native construction failed: {0:?}")]
     NativeConstructionShared(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
+    /// The original conjunction owner of a native plan allocation failure.
+    #[error("native plan construction failed")]
+    NativeConstructionRetained(fsl_eval::simulation::model::SharedClauseOutcome),
     /// Local file could not be opened, read or written.
     #[error("cannot access {path}: {error}")]
     Io {
@@ -1488,6 +1491,15 @@ impl RunCause {
                 }
                 _ => Code::RuntimeInvariant,
             },
+            Self::NativeConstructionRetained(source) => match &**source {
+                fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => {
+                    Code::ResourceExhausted
+                }
+                _ => Code::RuntimeInvariant,
+            },
+            Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+                original.catalog().0
+            }
             Self::Io { .. } => Code::IoError,
             Self::Json(_) => Code::InvalidRequest,
             Self::ClauseRequest { .. }
@@ -1610,10 +1622,14 @@ impl RunCause {
     /// [`Category::exit_code`](filament_semantic_value::catalog::Category::exit_code)
     /// is the command's exit status (FR-285): writing the outcome out is an
     /// internal failure, as is a broken S6a invariant (FR-100 "Internal
-    /// failure at S6a"); every other cause takes its code's category.
+    /// failure at S6a"). Typed codec refusals retain their catalog category;
+    /// every other cause takes its code's category.
     #[implements("FSpec-FR-805-AC-13")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
+            Self::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+                original.catalog().0.category()
+            }
             Self::Output(_)
             | Self::ClauseOutput(_)
             | Self::ExportOutput { .. }
@@ -1733,6 +1749,28 @@ impl RunError {
                     self.cause.to_string(),
                 )]),
             },
+            RunCause::NativeConstructionRetained(source) => match &**source {
+                fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location,
+                } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
+                _ => OutcomeDocument::new(
+                    operation,
+                    None,
+                    filament_semantic_value::catalog::Category::InternalFailure,
+                )
+                .with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("established-invariant-broken"),
+                    Code::RuntimeInvariant.as_str(),
+                    None,
+                    self.cause.to_string(),
+                )]),
+            },
+            RunCause::ClauseOutput(fsl_replay::spine::NativeRunResultError::Witness(original)) => {
+                let code = original.catalog().0;
+                OutcomeDocument::new(operation, None, code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::from_cause_codec_error(original)])
+            }
             RunCause::Spine(failure) => OutcomeDocument::new(
                 operation,
                 Some(failure.refusal.stage().into()),
