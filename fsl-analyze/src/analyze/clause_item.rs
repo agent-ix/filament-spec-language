@@ -860,7 +860,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
 /// model-derived item, preserving its model-owned obligation identity and
 /// occurrence without creating an FR-323 target or invocation.
 #[implements("FR-071-AC-34", "FR-128-AC-19")]
-pub(super) fn request_and_envelope_model_subject<
+pub(crate) fn request_and_envelope_model_subject<
     T: Clone + fsl_eval::simulation::SubjectTransition,
 >(
     parts: WireParts<'_, '_>,
@@ -1015,7 +1015,7 @@ pub(crate) struct ProtocolReplayInputs<'r, 'a> {
 /// FR-217's replay of the protocol counterexample `payload` over the same
 /// source and subject, for the item `shape` names: the protocol analogue of
 /// [`replay_over`].
-#[implements("FR-217-AC-10")]
+#[implements("FR-217-AC-10", "FR-071-AC-34", "FR-941-AC-8")]
 #[implements("FR-620-AC-17", "FSpec-FR-323-AC-50", "FSpec-FR-207-AC-13")]
 pub(crate) fn replay_protocol_over(
     inputs: &ProtocolReplayInputs<'_, '_>,
@@ -1038,6 +1038,31 @@ pub(crate) fn replay_protocol_over(
     )
     .map_err(|_| fault("package-emission"))?;
     let package = read_package(emission.package().bytes(), inputs.limits)?;
+    if members.function.is_some() && ModelSubjectTarget::from_occurrence(&occurrence).is_some() {
+        let (wire, target, envelope) = request_and_envelope_model_subject(
+            WireParts {
+                package,
+                dependencies: super::request::dependency_wires(inputs.package),
+                binding: inputs.binding,
+                limits: inputs.limits,
+                byte_provision: inputs.provision.wire_entries(),
+                backend: inputs.backend,
+                invocation: inputs.invocation,
+            },
+            &occurrence,
+            payload,
+            output_owner,
+        )?;
+        return fsl_replay::replay_protocol_trace_from_model_subject(
+            wire,
+            inputs.binding.packages,
+            target,
+            &inputs.subject,
+            &envelope,
+            inputs.reference_budget.clone(),
+            inputs.limits.replay,
+        );
+    }
     let transcript = || Witness::parse(text).map_err(|_| fault("transcript"));
     let wire = ReplayRequestWire {
         certificate: None,

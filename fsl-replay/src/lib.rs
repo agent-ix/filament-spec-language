@@ -493,6 +493,7 @@ pub use model_check::replay::{
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,
+    replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
     BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,

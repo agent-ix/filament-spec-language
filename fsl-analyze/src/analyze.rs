@@ -98,8 +98,8 @@ pub use crate::contract_check::contract_item;
 pub use crate::value_check::value_item;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
-    read_package, replay_protocol_over, request_and_envelope, ProtocolReplayInputs, ReplayShape,
-    WireParts,
+    read_package, replay_protocol_over, request_and_envelope, request_and_envelope_model_subject,
+    ProtocolReplayInputs, ReplayShape, WireParts,
 };
 pub use clause_item::{
     ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
