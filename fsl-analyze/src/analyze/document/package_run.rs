@@ -1375,11 +1375,11 @@ fn with_package_settlement<R>(
             })
             .collect();
         let protocol_conformance = records
-            .iter()
+            .iter_mut()
             .filter_map(|record| {
                 record
                     .protocol_conformance
-                    .clone()
+                    .take()
                     .map(|output| (record.request_index, output))
             })
             .collect();

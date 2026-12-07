@@ -2622,11 +2622,12 @@ impl AnalyzeOutcome {
     #[implements("FR-621-AC-42")]
     pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
+        let conformance = std::mem::take(&mut self.protocol_conformance);
         analyze_document_routed_with_conformance(
             &mut self.records,
             &self.counterexamples,
-            &std::collections::BTreeMap::new(),
-            &self.protocol_conformance,
+            std::collections::BTreeMap::new(),
+            conformance,
             &self.shared_recording_outputs,
             &self.item_diagnostics,
             &mut output_admission,
@@ -2690,8 +2691,8 @@ pub fn analyze_document_routed(
         records,
         counterexamples,
         routes,
-        &std::collections::BTreeMap::new(),
-        &std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         output_admission,
     )
@@ -2702,7 +2703,7 @@ fn analyze_document_routed_with_conformance(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
-    conformance: &std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
+    mut conformance: std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     shared_recording_outputs: &std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::SharedRecordingOutput,
@@ -2716,10 +2717,10 @@ fn analyze_document_routed_with_conformance(
             let item = analyze_item(record, counterexamples, output_admission)?;
             let item = match (
                 shared_recording_outputs.get(&record.request_index()),
-                conformance.get(&record.request_index()),
+                conformance.remove(&record.request_index()),
             ) {
                 (Some(output), _) => item.with_shared_recording_output(output.clone()),
-                (None, Some(output)) => item.with_protocol_conformance(output.clone()),
+                (None, Some(output)) => item.with_protocol_conformance(output),
                 (None, None) => item,
             };
             Ok::<_, OutcomeItemError>(
@@ -4794,10 +4795,12 @@ impl AnalyzeRecord {
                     if let Some(owner) = &self.recording_owner {
                         item.with_shared_recording_output(owner.publication.clone())
                     } else {
-                        match (&self.shared_recording_output, &self.protocol_conformance) {
-                            (Some(output), _) => item.with_shared_recording_output(output.clone()),
-                            (None, Some(output)) => item.with_protocol_conformance(output.clone()),
-                            (None, None) => item,
+                        if let Some(output) = &self.shared_recording_output {
+                            item.with_shared_recording_output(output.clone())
+                        } else if let Some(output) = self.protocol_conformance.take() {
+                            item.with_protocol_conformance(output)
+                        } else {
+                            item
                         }
                     }
                 })
@@ -7226,8 +7229,8 @@ mod tests {
         let document = analyze_document_routed_with_conformance(
             &[record.terminal().unwrap().clone()],
             &[],
-            &std::collections::BTreeMap::new(),
-            &std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
             &shared,
             &std::collections::BTreeMap::new(),
         )
@@ -7302,7 +7305,7 @@ mod tests {
             &mut [terminal],
             &[],
             &std::collections::BTreeMap::new(),
-            &[(index, output)].into_iter().collect(),
+            [(index, output)].into_iter().collect(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             &mut output_admission,

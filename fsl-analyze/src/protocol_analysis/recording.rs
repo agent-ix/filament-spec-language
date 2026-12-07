@@ -220,7 +220,7 @@ pub struct RecordingGlobalResult {
 }
 
 /// An owned assessment of a protocol recording.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct RecordingAssessment {
     /// One result per obligation represented by this recording assessment.
     pub obligations: Vec<RecordingObligation>,
@@ -355,7 +355,7 @@ pub struct RecordingEffectOccurrence {
 }
 
 /// Why a recording could not be read against the checked protocol.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RecordingRefusal {
     cause: &'static str,
     detail: String,

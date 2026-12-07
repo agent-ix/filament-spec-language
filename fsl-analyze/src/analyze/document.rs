@@ -6864,7 +6864,7 @@ fn write_run(
         &mut records,
         &outcome.counterexamples,
         routes,
-        &BTreeMap::new(),
+        BTreeMap::new(),
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
         &mut output_admission,

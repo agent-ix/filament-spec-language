@@ -524,7 +524,7 @@ fn recording_result(
             Some(prefixes) => {
                 let mut outputs = Vec::with_capacity(prefixes.len());
                 for (position, prefix) in prefixes.into_iter().enumerate() {
-                    let prefix_terminal = recording_incomplete_input(index);
+                    let mut prefix_terminal = recording_incomplete_input(index);
                     let prefix_output = fsl_replay::ConformancePrefixOutput {
                         observations: position + 1,
                         label: prefix.global.label,
@@ -2653,9 +2653,10 @@ fn behavior_report(
     run_stats: fsl_replay::RunStats,
 ) -> crate::analyze::EngineReport {
     use fsl_replay::{
-        ConformanceClosureOutput, ConformanceGlobalOutput, ProtocolConformanceOutput,
+        ConformanceClosureOutput, ConformanceGlobalOutput,
         TerminalRecord,
     };
+    use fsl_replay::outcome::ProtocolConformanceOutput;
 
     let label = if record.value.incomplete_cause().is_some() {
         "incomplete"

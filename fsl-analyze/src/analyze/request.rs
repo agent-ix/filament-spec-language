@@ -916,11 +916,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let protocol_conformance = settled
-            .iter()
+            .iter_mut()
             .filter_map(|record| {
                 record
                     .protocol_conformance
-                    .clone()
+                    .take()
                     .map(|output| (record.request_index, output))
             })
             .collect();
