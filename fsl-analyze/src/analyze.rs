@@ -2092,6 +2092,13 @@ pub enum AnalyzeRefusal {
     /// supply its exact invocation document identity (FSL FR-620).
     #[error("function-target replay requires the caller-selected invocation document")]
     InvocationRequired,
+    /// A selected item can emit function-target replay but the caller did not
+    /// supply its independent source observation identity (FSL FR-620).
+    #[error("function-target replay requires the caller-selected source observation identity")]
+    SourceObservationRequired,
+    /// The caller-supplied source observation reference has an empty label.
+    #[error("the caller-selected source observation identity is malformed")]
+    SourceObservationInvalid,
     /// A selected native diagnostic route has no explicit request grant.
     #[error("request {request_index:?} requires diagnostics.load_buffering")]
     DiagnosticGrantRequired {
@@ -2561,7 +2568,9 @@ impl AnalyzeRefusal {
             | Self::EngineConflict { .. }
             | Self::CallerBound { .. }
             | Self::InvocationInvalid
-            | Self::InvocationRequired => OutcomeDocument::new(
+            | Self::InvocationRequired
+            | Self::SourceObservationInvalid
+            | Self::SourceObservationRequired => OutcomeDocument::new(
                 operation,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),

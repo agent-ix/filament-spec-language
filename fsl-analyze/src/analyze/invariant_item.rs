@@ -180,6 +180,8 @@ pub struct PackageItemInputs<'a> {
     pub limits: AnalyzeLimits,
     /// The caller-selected invocation identity, when this package request has one.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// The caller-selected source observation identity for function replay.
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> PackageInvariantSubject<'a> {

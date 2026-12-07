@@ -1103,6 +1103,7 @@ pub struct PackageClauseSubject<'a> {
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> PackageClauseSubject<'a> {
@@ -1135,6 +1136,7 @@ impl<'a> PackageClauseSubject<'a> {
                 binding,
                 limits,
                 invocation: None,
+                source_observation: None,
             },
             claim,
             run,
@@ -1156,6 +1158,7 @@ impl<'a> PackageClauseSubject<'a> {
             binding,
             limits,
             invocation,
+            source_observation,
         } = inputs;
         let key = claim.node();
         let input = package.input();
@@ -1185,6 +1188,7 @@ impl<'a> PackageClauseSubject<'a> {
             package_bytes,
             supply,
             invocation,
+            source_observation,
         })
     }
 
@@ -1227,6 +1231,7 @@ impl<'a> PackageClauseSubject<'a> {
             supply: self.supply,
             protocol,
             invocation: self.invocation,
+            source_observation: self.source_observation,
         }
         .item(index)
     }
@@ -1621,6 +1626,7 @@ struct PackageProtocolWork<'a> {
     supply: fsl_replay::HandoffSupply<'a>,
     protocol: ProtocolBinding,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-850/FR-940: a derived protocol freedom item anchored at the package
@@ -1636,6 +1642,8 @@ pub(super) struct PackageProtocolSelection<'a> {
     pub(super) index: RequestIndex,
     /// Caller-selected invocation for derived function-target replay.
     pub(super) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// Caller-selected source observation for derived function-target replay.
+    pub(super) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-850/FR-940: a derived protocol freedom item anchored at the package
@@ -1655,6 +1663,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         protocol,
         index,
         invocation,
+        source_observation,
     } = selection;
     PackageProtocolWork {
         input: package.input(),
@@ -1668,6 +1677,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         supply,
         protocol,
         invocation,
+        source_observation,
     }
     .item(index)
 }
@@ -2021,7 +2031,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                 byte_provision: Vec::new(),
                 backend: en1::BACKEND_ID,
                 invocation: self.invocation.as_ref(),
-                source_observation: None,
+                source_observation: self.source_observation.as_ref(),
             },
             shape,
             payload,

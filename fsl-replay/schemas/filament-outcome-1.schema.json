@@ -51,7 +51,7 @@
         "operation":{"const":"analyze"},"last_stage":{"type":"null"},"result":{"type":"null"},
         "artifacts":{"type":"array","maxItems":0},"registry":{"type":"array","maxItems":0},
         "aggregate":{"type":"object","required":["status","gaps"],"properties":{"status":{"const":"incomplete"},"gaps":{"type":"array","maxItems":0}}},
-        "diagnostics":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"object","required":["code","locus"],"properties":{"code":{"enum":["invalid_result","stage_limit_exceeded","resource_exhausted","cancelled","unsupported_construct","runtime_invariant","output-failure","unknown_required_feature","invalid_runtime_input"]},"locus":{"type":"null"}}}}
+        "diagnostics":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"object","required":["code","locus","details"],"properties":{"code":{"enum":["invalid_result","stage_limit_exceeded","resource_exhausted","cancelled","unsupported_construct","runtime_invariant","output-failure","unknown_required_feature","invalid_runtime_input"]},"locus":{"type":"null"},"details":{"type":"object"}}}}
       }
     },
     "recordingReadDiagnostic":{

@@ -315,6 +315,8 @@ pub struct PackageRun<'a> {
     pub certification: fsl_replay::CertificationPolicy,
     /// The caller-selected function invocation identity.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// The caller-selected source observation identity for function replay.
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// One item as the package's name tables resolve it.
@@ -586,6 +588,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 #[implements("FR-1044-AC-16")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+#[implements("FR-620-AC-22")]
 #[implements("FR-621-AC-42")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
@@ -607,6 +610,7 @@ fn with_package_settlement<R>(
         mut budget,
         certification,
         invocation,
+        source_observation,
     } = run;
     let explicit_items = items.is_some();
     let defaults = items
@@ -648,6 +652,20 @@ fn with_package_settlement<R>(
             super::super::AnalyzeRefusal::InvocationRequired
         })
         .into());
+    }
+    if needs_invocation
+        && source_observation.as_ref().is_none_or(|reference| {
+            reference.authority.trim().is_empty() || reference.identity.trim().is_empty()
+        })
+    {
+        return Err(
+            AnalyzeDocumentError::Refused(if source_observation.is_some() {
+                super::super::AnalyzeRefusal::SourceObservationInvalid
+            } else {
+                super::super::AnalyzeRefusal::SourceObservationRequired
+            })
+            .into(),
+        );
     }
     // FR-1044: admit each selected composition's facts before constructing
     // owning worlds, so their native work and world work share this ledger.
@@ -2641,6 +2659,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 binding: self.binding.clone(),
                 limits: self.limits,
                 invocation: self.invocation.cloned(),
+                source_observation: self.source_observation.clone(),
             },
             claim,
             ClauseLimits {
@@ -4496,6 +4515,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         bytes: self.package_bytes,
                         supply: self.supply,
                         invocation: self.invocation.cloned(),
+                        source_observation: self.source_observation.clone(),
                     },
                     protocol,
                     trace,
@@ -4617,6 +4637,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         protocol,
                         index: item.request_index,
                         invocation: self.invocation.cloned(),
+                        source_observation: self.source_observation.clone(),
                     },
                 )
             }
@@ -4632,6 +4653,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         binding: self.binding.clone(),
                         limits: self.limits,
                         invocation: self.invocation.cloned(),
+                        source_observation: self.source_observation.clone(),
                     },
                     &item.claim,
                     form,
@@ -4700,6 +4722,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                         binding: self.binding.clone(),
                         limits: self.limits,
                         invocation: self.invocation.cloned(),
+                        source_observation: self.source_observation.clone(),
                     },
                     &item.claim,
                     &form,

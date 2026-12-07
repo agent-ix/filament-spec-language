@@ -295,6 +295,7 @@ impl<'a> PackageDeadlockSubject<'a> {
                 binding,
                 limits,
                 invocation: None,
+                source_observation: None,
             },
             claim,
             form,
@@ -315,6 +316,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             binding,
             limits,
             invocation,
+            source_observation: _,
         } = inputs;
         Self {
             input: package.input(),

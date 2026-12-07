@@ -510,6 +510,7 @@ fn package_composition_cause(
 /// Execute an admitted package through its existing bare analysis view.
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-620-AC-22")]
 #[implements("FR-964-AC-5")]
 fn run_package_with<R>(
     selection: PackageSelection,
@@ -567,7 +568,7 @@ fn run_package_with<R>(
         mut subject,
         limits,
         invocation,
-        source_observation: _,
+        source_observation,
     } = *members;
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
@@ -601,6 +602,7 @@ fn run_package_with<R>(
             &admitted.lock().profile_selections,
         ),
         invocation,
+        source_observation,
     };
     let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
@@ -2629,6 +2631,7 @@ fn settle_over_admitted_package<R>(
             package.graph().assurance_profile_selected(),
         ),
         invocation: routed.invocation.clone(),
+        source_observation: routed.source_observation.clone(),
     };
     let name = bare.package().name().to_owned();
     let settled = with_admitted_package_analyze(run, settle.negotiate, settle.cancel, |admitted| {

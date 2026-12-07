@@ -1400,6 +1400,8 @@ pub(crate) struct PackageFiniteReplay<'a> {
     pub(crate) supply: fsl_replay::HandoffSupply<'a>,
     /// Explicit caller identity copied to a derived function-target replay.
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// Caller-selected source observation for a derived function-target replay.
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> PackageFiniteReplay<'a> {
@@ -1593,7 +1595,7 @@ impl<'a> PackageFiniteReplay<'a> {
                             byte_provision: Vec::new(),
                             backend: BACKEND_ID,
                             invocation: self.invocation.as_ref(),
-                            source_observation: None,
+                            source_observation: self.source_observation.as_ref(),
                         },
                         shape,
                         payload,
