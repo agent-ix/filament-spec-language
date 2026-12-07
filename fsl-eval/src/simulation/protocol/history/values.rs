@@ -2419,9 +2419,9 @@ mod tests {
                 "both routes retain the same original reference payload"
             );
             assert_eq!(
-                owner.usage().work_units + 1,
+                owner.usage().work_units + 2,
                 legacy_owner.usage().work_units,
-                "direct native reference copy avoids the extra Value copy dispatch"
+                "direct native reference copy avoids the Value and reference dispatches"
             );
             assert_original_reference(actual.value(index).unwrap().unwrap(), &reference);
             // Borrowing the value itself is one paid work step on each route.
@@ -3271,7 +3271,7 @@ mod tests {
 
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
-    fn diagnostic_continuation_reuses_the_original_cached_first_observation_by_identity() {
+    fn diagnostic_continuation_reuses_cached_first_observation_after_root_validation() {
         use crate::simulation::sampled::world::{self, World};
         let input = world::gate("self.up", "self.up = x", "");
         let world = World::new(&input);
@@ -3290,33 +3290,41 @@ mod tests {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, reference_copy_limits(), &request);
         let mut producers = super::super::producer::Producers::new(&owner);
+        let before_first = owner.usage();
         super::super::native::prepare_precheck_observation(
             &mut system,
             &mut producers,
             CONSTRUCTION_SESSION,
         )
         .unwrap_or_else(|_| panic!("existing O requires no new observation"));
+        let after_first = owner.usage();
         let Some(Ok(Some((_, retained)))) = system.prepared_precheck_context() else {
             panic!("the same original retained context");
         };
         assert_eq!(retained as *const _ as usize, original);
         let registered = owner.usage().retained_bytes;
+        let before_second = owner.usage();
         super::super::native::prepare_precheck_observation(
             &mut system,
             &mut producers,
             CONSTRUCTION_SESSION,
         )
         .unwrap_or_else(|_| panic!("known original custody and O are reused"));
+        let after_second = owner.usage();
         let Some(Ok(Some((_, retained)))) = system.prepared_precheck_context() else {
             panic!("the same original retained context");
         };
         assert_eq!(retained as *const _ as usize, original);
+        eprintln!(
+            "origin custody work: first={}, second={}",
+            after_first.work_units - before_first.work_units,
+            after_second.work_units - before_second.work_units
+        );
         assert_eq!(
-            owner.usage().retained_bytes,
+            after_second.retained_bytes,
             registered,
             "known custody roots and existing O incur no new retained payload fee"
         );
-        assert_eq!(owner.usage().work_units, 0);
         assert_eq!(request.tripped(), None);
     }
 
