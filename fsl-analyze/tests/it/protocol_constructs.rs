@@ -1597,7 +1597,8 @@ fn nested_repeat_emission_is_admitted() {
 #[trace("TC-770", "FR-286-AC-14")]
 #[test]
 fn a_send_step_is_written_with_its_send_record() {
-    use fsl_replay::{CounterexampleKind, ModelStep, ProtocolWire, TemporalCounterexample};
+    use fsl_replay::outcome::ProtocolWire;
+    use fsl_replay::{CounterexampleKind, ModelStep, TemporalCounterexample};
     let unit = case(
         &channel(
             "ch",

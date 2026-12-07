@@ -677,7 +677,11 @@ fn incremental_assessment_of_a_conforming_recording_ends_at_the_batch_verdict() 
     assert_violations_persist(&incremental);
     let batch =
         assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None).expect("batch");
-    assert_eq!(incremental.last(), Some(&batch));
+    assert_eq!(
+        serde_json::to_value(incremental.last().expect("one final prefix"))
+            .expect("the incremental assessment serializes"),
+        serde_json::to_value(&batch).expect("the batch assessment serializes")
+    );
 }
 
 /// FR-895-AC-11, FR-895-AC-10: `Seller`'s local order puts `Note` before
@@ -720,7 +724,11 @@ fn incremental_assessment_reports_a_violation_from_the_prefix_that_shows_it() {
     assert_eq!(note.cause, Some(RecordingCause::Unexpected));
     let batch =
         assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None).expect("batch");
-    assert_eq!(incremental.last(), Some(&batch));
+    assert_eq!(
+        serde_json::to_value(incremental.last().expect("one final prefix"))
+            .expect("the incremental assessment serializes"),
+        serde_json::to_value(&batch).expect("the batch assessment serializes")
+    );
 }
 
 /// One `Flow` replay item with `assessment` set to `assessment`.
@@ -2461,7 +2469,11 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
             .expect("source incremental assessment");
     let batch = assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None)
         .expect("source batch assessment");
-    assert_eq!(incremental.last(), Some(&batch));
+    assert_eq!(
+        serde_json::to_value(incremental.last().expect("one final prefix"))
+            .expect("the incremental assessment serializes"),
+        serde_json::to_value(&batch).expect("the batch assessment serializes")
+    );
     let item_prefixes = item["prefixes"]
         .as_array()
         .expect("incremental item prefixes");

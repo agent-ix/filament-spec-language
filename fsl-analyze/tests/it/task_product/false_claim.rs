@@ -121,7 +121,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     });
     assert!(
         matches!(fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &native),
-        Err(fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed })
+        Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed })
             if pointer == "/prefix/2/transition" && supplied == "DeadlineMiss" && recomputed == "no enabled step with this action")
     );
     // Give the forgery a continuation so claim settlement reaches the
@@ -134,7 +134,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     });
     assert!(
         matches!(fsl_replay::replay_task_product_counterexample(&subject, &claim, max_clocks, &proposed_refutation),
-        Err(fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed })
+        Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed })
             if pointer == "/prefix/2/transition" && supplied == "DeadlineMiss" && recomputed == "no enabled step with this action")
     );
     let mut forged = genuine;

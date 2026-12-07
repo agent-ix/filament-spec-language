@@ -2622,7 +2622,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         )
         .err()
         .unwrap_or_else(|| panic!("{key}: the binding must be refused"));
-        let ProductClosureRefusal::InvalidExistentialInstance { instance } = refusal else {
+        let fsl_replay::ExistentialSettlementRefusal::InvalidInstance { instance } = refusal else {
             panic!(
                 "{key}: expected the typed binding refusal with original source, got {refusal:?}"
             )
