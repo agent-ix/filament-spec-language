@@ -396,10 +396,25 @@ fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, item
 /// `protocol` over `recording`, bound to [`recording_identity`] by its
 /// `documents` entry (FR-1032).
 fn replay(name: &str, protocol: &str, recording: &Value) -> Run {
+    let (over_population, over_key) = if protocol.contains("over (k: M::Cell)") {
+        ("cells", "x")
+    } else {
+        ("cores", "core")
+    };
+    let completed = crate::recording_fixture::complete_litmus_origin_document(
+        recording.clone(),
+        protocol,
+        "Flow",
+        over_population,
+        over_key,
+        serde_json::to_value(workflow_key()).expect("typed workflow key"),
+        &[],
+    )
+    .unwrap_or_else(|| recording.clone());
     replay_with(
         name,
         protocol,
-        recording,
+        &completed,
         json!({"file": "recording.json", "identity": recording_identity()}),
         json!([{"claim": "Flow", "kind": "global-conformance",
                 "execution_instance": workflow_key(), "recording": recording_identity()}]),
