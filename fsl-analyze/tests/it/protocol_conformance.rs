@@ -468,6 +468,85 @@ fn conformance_writes_the_analysis_record() {
     assert_eq!(item["replay"]["reproduced"], true);
 }
 
+/// FR-896-AC-2: a selected lock with a request the holder cannot hear retains
+/// its concrete deadlock witness when replayed from the initialized model.
+#[trace("FR-896-AC-2", "FR-990-AC-2")]
+#[test]
+fn selected_lock_handover_unheard_replays_its_deadlock() {
+    const HANDOVER: &str = r#"language "ix:native" edition "1-draft";
+profile pp = "filament.protocol.finite-global/v1";
+model L = "example/lock";
+
+record Request { granted: Boolean; }
+protocol Handover using pp over (lock: L::Lock) on origin {
+  role Asker on L::Lock;
+  role Holder on L::Lock;
+  channel Ask from Asker to Holder carries Request
+    ordering unordered delivery exactly-once-premise capacity 4 overflow reject;
+  run sequence Main {
+    send Asked via Ask as (asked: Request) { true };
+    receive Heard via Ask of Asked as (heard: Request) { false };
+  }
+  finish Done as (done: Boolean) { true };
+}
+"#;
+    let ws = Workspace::new("gc-handover-unheard");
+    let item = json!({
+        "claim": "Handover",
+        "kind": "global-conformance",
+        "temporal": {
+            "item_kind": "deadlock-freedom",
+            "subject": {
+                "protocol": {
+                    "protocol": "Handover",
+                    "over": {"reference": {"population": "ix://example/lock/locks", "key": "m"}},
+                    "roles": {
+                        "Asker": {"type": "model-binding", "selection": "example/lock"},
+                        "Holder": {"type": "model-binding", "selection": "example/lock"}
+                    }
+                }
+            }
+        }
+    });
+    let request = request_over(
+        &ws,
+        HANDOVER,
+        include_bytes!("../fixtures/hidden-choice-source/model/lock.semantic-ir.json"),
+        &[include_bytes!("../fixtures/hidden-choice-source/data/lock-free.json").to_vec()],
+        json!({"items": [item]}),
+    );
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(&request).expect("the request was written"))
+            .expect("the native request is JSON");
+    let request_body = &mut document["request"];
+    request_body["invocation"] = json!({
+        "authority": "example",
+        "identity": "example:lock/handover-unheard-run",
+        "revision_namespace": "example",
+        "revision": "1"
+    });
+    request_body["models"][0]["source"] = json!({
+        "file": "model.json",
+        "authority": "example",
+        "identity": "example:lock/model",
+        "document": "model",
+        "formal_revision": 1
+    });
+    request_body["program"]["source"] = json!({
+        "file": "program.fsl",
+        "authority": "example",
+        "identity": "example:lock/handover-unheard",
+        "document": "handoverunheard",
+        "formal_revision": 1
+    });
+    ws.write("analyze.json", document.to_string().as_bytes());
+
+    let item = analyze(&request).item(0);
+    assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(item["counterexample"]["kind"], "deadlock", "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+}
+
 /// FR-990-AC-5: a run stopped by `max_states` leaves its undecided
 /// obligations `pending` and the closure `incomplete`, never `proved`.
 #[trace("TC-2800", "FR-990-AC-5", "FSpec-FR-059-AC-3")]
