@@ -605,7 +605,7 @@ fn only_a_closed_recording_closure_gives_complete_success() {
         )
     };
     let closed = run("closed");
-    assert_eq!(closed["closure"]["state"], "closed");
+    assert_eq!(closed["closure"]["state"], "closed", "{closed}");
     assert_eq!(closed["closure"]["producer"], "recording");
     assert_eq!(closed["global"]["complete"], true);
     let open = run("open");
