@@ -220,21 +220,27 @@ impl BarePackage<'_> {
         let mut models = Vec::new();
         let mut sources = Vec::new();
         for root in roots {
-            let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
+            macro_rules! bad {
+                () => {{
+                    #[cfg(debug_assertions)]
+                    eprintln!("direct_dense_tables rejected at line {}", line!());
+                    BareTimedModelFailure::Unread(root.metadata.node_id.clone())
+                }};
+            }
             if root.source.kind != CheckedTimeSourceKind::Dense || !root.urgencies.is_empty() {
-                return Err(bad());
+                return Err(bad!());
             }
-            let model_node = self.node_key(&root.model).ok_or_else(bad)?;
-            let model = state.direct_dense_model(&model_node).ok_or_else(bad)?;
+            let model_node = self.node_key(&root.model).ok_or_else(|| bad!())?;
+            let model = state.direct_dense_model(&model_node).ok_or_else(|| bad!())?;
             if !selections.insert(model.model().to_owned()) {
-                return Err(bad());
+                return Err(bad!());
             }
-            let unit_node = self.node_key(&root.source.unit).ok_or_else(bad)?;
-            let time_dimension = self.node_key(&root.time_dimension).ok_or_else(bad)?;
+            let unit_node = self.node_key(&root.source.unit).ok_or_else(|| bad!())?;
+            let time_dimension = self.node_key(&root.time_dimension).ok_or_else(|| bad!())?;
             let (unit, nominal_nodes) = self
                 .units
                 .direct_time_nodes(self.package(), &unit_node, &time_dimension)
-                .ok_or_else(bad)?;
+                .ok_or_else(|| bad!())?;
             let mut regions = self
                 .package()
                 .source_map()
@@ -244,29 +250,29 @@ impl BarePackage<'_> {
                         && entry.role == CheckedOccurrenceRole::Expression
                 })
                 .flat_map(|entry| &entry.regions);
-            let region = regions.next().ok_or_else(bad)?;
+            let region = regions.next().ok_or_else(|| bad!())?;
             if regions.next().is_some() {
-                return Err(bad());
+                return Err(bad!());
             }
-            let region = crate::checked_v2::source_region(region).map_err(|_| bad())?;
+            let region = crate::checked_v2::source_region(region).map_err(|_| bad!())?;
             let Some(filament_contract_model::CheckedNodeOwner::Source {
                 authority,
                 identity,
             }) = root.metadata.owner.as_ref()
             else {
-                return Err(bad());
+                return Err(bad!());
             };
             if region.source().authority() != authority.as_ref()
                 || region.source().identity() != identity.as_ref()
             {
-                return Err(bad());
+                return Err(bad!());
             }
             let source = ModelTimeSource {
                 model: model.model().to_owned(),
                 model_node: model_node.clone(),
                 span: fsl_foundation::Span {
-                    start: usize::try_from(region.start()).map_err(|_| bad())?,
-                    end: usize::try_from(region.end()).map_err(|_| bad())?,
+                    start: usize::try_from(region.start()).map_err(|_| bad!())?,
+                    end: usize::try_from(region.end()).map_err(|_| bad!())?,
                 },
                 declared_in: Some(region.source().clone()),
                 tick_operation_key: None,
@@ -285,11 +291,11 @@ impl BarePackage<'_> {
                 let template = declarations
                     .source()
                     .clock_template(clock)
-                    .map_err(|_| bad())?;
+                    .map_err(|_| bad!())?;
                 let origin = declarations
                     .source()
                     .clock_origin(clock)
-                    .map_err(|_| bad())?;
+                    .map_err(|_| bad!())?;
                 let mut matching = Vec::new();
                 for place in &root.clock_places {
                     if place.model != root.model
@@ -302,40 +308,40 @@ impl BarePackage<'_> {
                             place.metadata.node_id.clone(),
                         ));
                     }
-                    if declarations.clock_template(place).map_err(|_| bad())? == template
-                        && declarations.clock_origin(place).map_err(|_| bad())? == origin
+                    if declarations.clock_template(place).map_err(|_| bad!())? == template
+                        && declarations.clock_origin(place).map_err(|_| bad!())? == origin
                     {
                         matching.push(place);
                     }
                 }
                 let [place] = matching.as_slice() else {
-                    return Err(bad());
+                    return Err(bad!());
                 };
                 if !joined.insert(place.metadata.node_id.clone()) {
-                    return Err(bad());
+                    return Err(bad!());
                 }
-                places.push(self.node_key(&place.metadata.node_id).ok_or_else(bad)?);
+                places.push(self.node_key(&place.metadata.node_id).ok_or_else(|| bad!())?);
                 place_clocks.insert(
                     place.metadata.node_id.clone(),
                     ClockId::from_index(places.len() - 1),
                 );
             }
             if joined.len() != root.clock_places.len() {
-                return Err(bad());
+                return Err(bad!());
             }
             let constraint = |id: &CheckedNodeId| {
                 let checked = root
                     .constraints
                     .iter()
                     .find(|constraint| &constraint.metadata.node_id == id)
-                    .ok_or_else(bad)?;
+                    .ok_or_else(|| bad!())?;
                 let CheckedConstraintTarget::Place { place, slots, .. } = &checked.target else {
-                    return Err(bad());
+                    return Err(bad!());
                 };
                 if !slots.is_empty() {
-                    return Err(bad());
+                    return Err(bad!());
                 }
-                let clock = *place_clocks.get(place).ok_or_else(bad)?;
+                let clock = *place_clocks.get(place).ok_or_else(|| bad!())?;
                 let operation = match checked.comparison {
                     ClockComparison::Lt => ClockOp::Less,
                     ClockComparison::Le => ClockOp::LessOrEqual,
@@ -343,7 +349,7 @@ impl BarePackage<'_> {
                     ClockComparison::Ge => ClockOp::GreaterOrEqual,
                     ClockComparison::Gt => ClockOp::Greater,
                 };
-                let bound = package_rational(&checked.bound).ok_or_else(bad)?;
+                let bound = package_rational(&checked.bound).ok_or_else(|| bad!())?;
                 Ok(ClockConstraint::from_package_parts(
                     clock,
                     Vec::new(),
@@ -351,7 +357,7 @@ impl BarePackage<'_> {
                     None,
                     operation,
                     bound,
-                    self.node_key(&checked.metadata.node_id).ok_or_else(bad)?,
+                    self.node_key(&checked.metadata.node_id).ok_or_else(|| bad!())?,
                     None,
                 ))
             };
@@ -367,7 +373,7 @@ impl BarePackage<'_> {
                 ),
                 BareTimedModelFailure,
             > {
-                let frame = self.protocol_operation(anchor).map_err(|_| bad())?;
+                let frame = self.protocol_operation(anchor).map_err(|_| bad!())?;
                 let matching = state_clauses
                     .iter()
                     .enumerate()
@@ -398,14 +404,14 @@ impl BarePackage<'_> {
                             }
                         });
                     }
-                    return Err(bad());
+                    return Err(bad!());
                 };
                 let declaration = operation_table
                     .declared_by(frame.declaring.clone())
                     .iter()
                     .find(|declaration| declaration.name() == frame.operation)
                     .cloned()
-                    .ok_or_else(bad)?;
+                    .ok_or_else(|| bad!())?;
                 Ok((
                     ClauseOperation {
                         declaring: frame.declaring,
@@ -420,7 +426,7 @@ impl BarePackage<'_> {
             let mut guards = Vec::new();
             for guard in &root.guards {
                 if guard.point_anchor.is_some() {
-                    return Err(bad());
+                    return Err(bad!());
                 }
                 let (operation, index, clause, context, clause_node) = operation(
                     &guard.operation,
@@ -429,14 +435,14 @@ impl BarePackage<'_> {
                 let mut parts = Vec::with_capacity(guard.parts.len());
                 for part in &guard.parts {
                     if !part.binders.is_empty() || part.quantifier.is_some() {
-                        return Err(bad());
+                        return Err(bad!());
                     }
-                    let predicate = self.node_key(&part.predicate).ok_or_else(bad)?;
+                    let predicate = self.node_key(&part.predicate).ok_or_else(|| bad!())?;
                     let state_clause = self
                         .project_state_clause(&clause_node, &clause)
-                        .map_err(|_| bad())?;
+                        .map_err(|_| bad!())?;
                     let predicate_owner = (clause.clone(), state_clause.owner_index());
-                    let predicate_node = graph_nodes.get(&part.predicate).ok_or_else(bad)?;
+                    let predicate_node = graph_nodes.get(&part.predicate).ok_or_else(|| bad!())?;
                     let mut pending = predicate_node
                         .body
                         .reference_targets()
@@ -452,10 +458,10 @@ impl BarePackage<'_> {
                         if self.package().node_kind(&reference)
                             == Some(CheckedNodeKind::Value(ValueForm::Parameter))
                         {
-                            let node = graph_nodes.get(&reference).ok_or_else(bad)?;
+                            let node = graph_nodes.get(&reference).ok_or_else(|| bad!())?;
                             let level = group_member(&node.body, "level")
                                 .and_then(crate::protocol_view::integer)
-                                .ok_or_else(bad)?;
+                                .ok_or_else(|| bad!())?;
                             predicate_binders.push((level, reference));
                             continue;
                         }
@@ -477,14 +483,14 @@ impl BarePackage<'_> {
                             .first()
                             .and_then(|key| graph_ids_by_key.get(key))
                         {
-                            let node = graph_nodes.get(source_self).ok_or_else(bad)?;
+                            let node = graph_nodes.get(source_self).ok_or_else(|| bad!())?;
                             let level = group_member(&node.body, "level")
                                 .and_then(crate::protocol_view::integer)
-                                .ok_or_else(bad)?;
+                                .ok_or_else(|| bad!())?;
                             if level != 0
                                 || group_member(&node.body, "name").and_then(text) != Some("self")
                             {
-                                return Err(bad());
+                                return Err(bad!());
                             }
                             predicate_binders.push((level, source_self.clone()));
                         }
@@ -494,7 +500,7 @@ impl BarePackage<'_> {
                         .windows(2)
                         .any(|pair| pair[0].0 == pair[1].0)
                     {
-                        return Err(bad());
+                        return Err(bad!());
                     }
                     let predicate_binder_ids = predicate_binders
                         .into_iter()
@@ -502,11 +508,11 @@ impl BarePackage<'_> {
                         .collect::<Vec<_>>();
                     let predicate_binders = predicate_binder_ids
                         .iter()
-                        .map(|binder| self.node_key(binder).ok_or_else(bad))
+                        .map(|binder| self.node_key(binder).ok_or_else(|| bad!()))
                         .collect::<Result<Vec<_>, _>>()?;
                     let parameter_types = predicate_binder_ids
                         .iter()
-                        .map(|binder| self.protocol_parameter_type(binder).map_err(|_| bad()))
+                        .map(|binder| self.protocol_parameter_type(binder).map_err(|_| bad!()))
                         .collect::<Result<Vec<_>, _>>()?;
                     let data = self
                         .checked_timed_predicate(
@@ -516,7 +522,7 @@ impl BarePackage<'_> {
                             Some(predicate_owner),
                             None,
                         )
-                        .map_err(|_| bad())?;
+                        .map_err(|_| bad!())?;
                     let clocks = part
                         .constraints
                         .iter()
@@ -532,7 +538,7 @@ impl BarePackage<'_> {
                         clocks,
                         Vec::new(),
                     )
-                    .ok_or_else(bad)?;
+                    .ok_or_else(|| bad!())?;
                     parts.push(part);
                 }
                 guards.push(
@@ -542,30 +548,30 @@ impl BarePackage<'_> {
                         parts,
                         index,
                         context,
-                        self.node_key(&guard.metadata.node_id).ok_or_else(bad)?,
+                        self.node_key(&guard.metadata.node_id).ok_or_else(|| bad!())?,
                         None,
                     )
-                    .ok_or_else(bad)?,
+                    .ok_or_else(|| bad!())?,
                 );
             }
             let mut resets = Vec::new();
             for reset in &root.resets {
                 if reset.point_anchor.is_some() {
-                    return Err(bad());
+                    return Err(bad!());
                 }
                 let (operation, index, clause, context, _clause_node) = operation(
                     &reset.operation,
                     fsl_semantics::model::clause_observation::Observation::Post,
                 )?;
                 let CheckedResetTarget::Place { place, slots, .. } = &reset.target else {
-                    return Err(bad());
+                    return Err(bad!());
                 };
                 if !slots.is_empty() {
-                    return Err(bad());
+                    return Err(bad!());
                 }
-                let clock = *place_clocks.get(place).ok_or_else(bad)?;
-                let value = package_rational(&reset.value).ok_or_else(bad)?;
-                let reset_origin = self.node_key(&reset.metadata.node_id).ok_or_else(bad)?;
+                let clock = *place_clocks.get(place).ok_or_else(|| bad!())?;
+                let value = package_rational(&reset.value).ok_or_else(|| bad!())?;
+                let reset_origin = self.node_key(&reset.metadata.node_id).ok_or_else(|| bad!())?;
                 let reset = ClockReset::from_package_parts(
                     clock,
                     value,
@@ -588,18 +594,18 @@ impl BarePackage<'_> {
                         reset_origin,
                         None,
                     )
-                    .ok_or_else(bad)?,
+                    .ok_or_else(|| bad!())?,
                 );
             }
             let mut invariants = Vec::new();
             let invariant_context = state
                 .direct_dense_model_context(&model_node)
-                .ok_or_else(bad)?;
+                .ok_or_else(|| bad!())?;
             for invariant in &root.invariants {
                 if !invariant.binders.is_empty() {
-                    return Err(bad());
+                    return Err(bad!());
                 }
-                let expression = self.node_key(&invariant.predicate).ok_or_else(bad)?;
+                let expression = self.node_key(&invariant.predicate).ok_or_else(|| bad!())?;
                 // Resolve the invariant's implicit self binder from the
                 // predicate's own references. State-clause binders have
                 // unrelated identities and cannot stand in for this one.
@@ -609,7 +615,7 @@ impl BarePackage<'_> {
                     .nodes
                     .iter()
                     .find(|node| node.node_id == invariant.predicate)
-                    .ok_or_else(bad)?;
+                    .ok_or_else(|| bad!())?;
                 let mut pending = predicate
                     .body
                     .reference_targets()
@@ -661,13 +667,13 @@ impl BarePackage<'_> {
                 self_binders.sort_by(|left, right| left.0.cmp(&right.0));
                 self_binders.dedup_by(|left, right| left.0 == right.0);
                 let [(self_binder, context)] = self_binders.as_slice() else {
-                    return Err(bad());
+                    return Err(bad!());
                 };
                 if context != &invariant_context {
-                    return Err(bad());
+                    return Err(bad!());
                 }
                 let context = context.clone();
-                let self_binder = self.node_key(self_binder).ok_or_else(bad)?;
+                let self_binder = self.node_key(self_binder).ok_or_else(|| bad!())?;
                 let data = self
                     .checked_timed_predicate(
                         expression,
@@ -676,7 +682,7 @@ impl BarePackage<'_> {
                         None,
                         None,
                     )
-                    .map_err(|_| bad())?;
+                    .map_err(|_| bad!())?;
                 let bounds = invariant
                     .bounds
                     .iter()
@@ -689,9 +695,9 @@ impl BarePackage<'_> {
                         vec![alternative],
                         bounds,
                         Vec::new(),
-                        self.node_key(&invariant.metadata.node_id).ok_or_else(bad)?,
+                        self.node_key(&invariant.metadata.node_id).ok_or_else(|| bad!())?,
                     )
-                    .ok_or_else(bad)?,
+                    .ok_or_else(|| bad!())?,
                 );
             }
             let consumed_model_nodes = std::iter::once(root.metadata.node_id.clone())
@@ -719,14 +725,14 @@ impl BarePackage<'_> {
                 .chain(joined);
             for id in consumed_model_nodes {
                 if !consumed.insert(id) {
-                    return Err(bad());
+                    return Err(bad!());
                 }
             }
-            let model = model.with_package_places(places).ok_or_else(bad)?;
+            let model = model.with_package_places(places).ok_or_else(|| bad!())?;
             models.push(
                 model
                     .with_package_clauses(guards, resets, invariants)
-                    .ok_or_else(bad)?,
+                    .ok_or_else(|| bad!())?,
             );
             sources.push(source);
         }
