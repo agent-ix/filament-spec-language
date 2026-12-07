@@ -1824,8 +1824,12 @@ fn replay_request_maps_a_closed_object_environment_and_rejects_extra_identity_me
         &fs::read(&request_path).unwrap(),
         fsl_replay::ReplayLimits::default().input_bytes,
         |path, pointer| {
-            assert_eq!(pointer, "/byte_provision/0/bytes_path");
-            assert_eq!(path, "inputs/bytes.native");
+            match pointer {
+                "/byte_provision/0/bytes_path" => assert_eq!(path, "inputs/bytes.native"),
+                "/byte_provision/1/bytes_path" => assert_eq!(path, "inputs/invocation.native"),
+                "/byte_provision/2/bytes_path" => assert_eq!(path, "inputs/observation.native"),
+                _ => panic!("unexpected byte provision pointer {pointer}"),
+            }
             Ok::<_, fsl_command::replay_request::RequestDefect>(
                 fs::read(fixture.corpus.join(path)).unwrap(),
             )
