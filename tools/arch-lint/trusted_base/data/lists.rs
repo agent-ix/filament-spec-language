@@ -433,6 +433,22 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-51"],
     ),
     (
+        "fsl_replay::model_check::replay::replay_protocol_trace_from_model_subject",
+        &["R-51"],
+    ),
+    (
+        "fsl_replay::model_check::replay::replay_protocol_trace_from_model_subject_package",
+        &["R-51"],
+    ),
+    (
+        "fsl_replay::model_check::replay::replay_protocol_model_subject_with_temporal_selections",
+        &["R-51"],
+    ),
+    (
+        "fsl_replay::model_check::replay::replay_protocol_model_subject_from_package",
+        &["R-51"],
+    ),
+    (
         "fsl_replay::model_check::replay::replay_timed_counterexample",
         &["R-52"],
     ),
@@ -547,6 +563,14 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::shared_wire::transition::TransitionIdentity::borrowed", "C-2"),
     ("fsl_replay::shared_wire::transition::TransitionIdentity::into_model", "C-3"),
     ("fsl_replay::spine::native_result::temporal::fairness_wire", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::project_native_protocol_output", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::read_native_protocol_node_key", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::read_native_protocol_step_owned", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::materialize_recording_read_json", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::materialize_recording_read_json_with_ordinary_items", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::project_native_protocol_node_text", "C-1"),
+    ("fsl_replay::model_check::replay::native_wire::project_native_protocol_recording_witness", "C-2"),
+    ("fsl_replay::model_check::replay::native_wire::clone_recording_read_json", "C-2"),
     ("fsl_replay::fault::contract", "C-4"),
     ("fsl_replay::fault::malformed_probability_certificate", "C-4"),
     ("fsl_replay::fault::malformed_probability_document", "C-4"),

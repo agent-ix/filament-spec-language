@@ -1079,7 +1079,7 @@ impl RecordingAccountingStorage {
         cancel: &filament_exact::Cancel,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        crate::admit_native_protocol_charge(
+        crate::protocol_analysis::admit_native_protocol_charge(
             system,
             original,
             cancel,

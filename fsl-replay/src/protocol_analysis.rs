@@ -21,7 +21,294 @@ use fsl_package::protocol_view::{
     queue_capacity, queue_channel, queue_overflow, ChannelOrdering, ControlOperation, Delivery,
     Overflow, QueueCapacity, ViewRefusal,
 };
+use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize};
+
+mod native_prefix;
+pub use native_prefix::{with_producer_native_protocol_prefix, ProducerNativeProtocolPrefixView};
+
+/// Charge producer-owned native protocol work or storage against the original
+/// operation. Certificate replay retains its independent admission path.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
+pub fn admit_native_protocol_charge<M: fsl_eval::simulation::protocol::MemoryModel>(
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    kind: filament_contract_model::NativeJoinChargeKind,
+    amount: u128,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    use crate::NativeProtocolPrefixRefusal as Refusal;
+
+    let Some((actual, identity)) = system.model().input().reference_budget() else {
+        return Err(Refusal::MissingBudget);
+    };
+    if !std::sync::Arc::ptr_eq(actual, &original.0) {
+        return Err(Refusal::ForeignBudget);
+    }
+    if identity != original.1 || system.identity_limits() != original.1 {
+        return Err(Refusal::IdentityPolicy {
+            expected: original.1,
+            input: identity,
+            system: system.identity_limits(),
+        });
+    }
+    let actual_cancel = system
+        .model()
+        .plan_cancel_handle()
+        .ok_or(Refusal::MissingCancellation)?;
+    if actual_cancel != *cancel {
+        return Err(Refusal::ForeignCancellation);
+    }
+    charge_original_budget(original, cancel, kind, amount, locus)
+}
+
+/// Charge producer-owned recording reads without entering certificate-checker
+/// admission code.
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
+pub fn admit_recording_read_charge(
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    kind: filament_contract_model::NativeJoinChargeKind,
+    amount: u128,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    charge_original_budget(original, cancel, kind, amount, locus)
+}
+
+/// Admit producer-owned JSON retention against the original native operation.
+/// The replay checker performs the same claim separately in checker code.
+#[implements("FR-895-AC-54", "FR-895-AC-55", "FR-895-AC-57", "FR-895-AC-58")]
+pub fn admit_native_protocol_json_ownership<M: fsl_eval::simulation::protocol::MemoryModel>(
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    value: &serde_json::Value,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_producer_protocol_owner(system, original, cancel)?;
+    let scope = ProducerNativeBudget::new(original, &actual_cancel, locus);
+    let result = fsl_eval::simulation::model::admit_json_payload_ownership(
+        value,
+        &mut ProducerNativeModelBudget(&scope),
+        &actual_cancel,
+    );
+    scope.key_result(result)
+}
+
+/// Check producer-side recording-root membership using its own admission scope.
+#[implements("FR-896-AC-12", "FR-895-AC-57")]
+pub fn native_protocol_recording_root_matches<M: fsl_eval::simulation::protocol::MemoryModel>(
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    reference: &filament_exact::ObjectReference,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<bool, crate::NativeProtocolPrefixRefusal> {
+    let actual_cancel = verify_producer_protocol_owner(system, original, cancel)?;
+    let scope = ProducerNativeBudget::new(original, &actual_cancel, locus);
+    let result = system.model().recording_root_reference_with_budget(
+        reference,
+        original.1,
+        &mut ProducerNativeModelBudget(&scope),
+        &actual_cancel,
+    );
+    scope.key_result(result)
+}
+
+fn verify_producer_protocol_owner<M: fsl_eval::simulation::protocol::MemoryModel>(
+    system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<filament_exact::Cancel, crate::NativeProtocolPrefixRefusal> {
+    use crate::NativeProtocolPrefixRefusal as Refusal;
+
+    let Some((actual, identity)) = system.model().input().reference_budget() else {
+        return Err(Refusal::MissingBudget);
+    };
+    if !std::sync::Arc::ptr_eq(actual, &original.0) {
+        return Err(Refusal::ForeignBudget);
+    }
+    if identity != original.1 || system.identity_limits() != original.1 {
+        return Err(Refusal::IdentityPolicy {
+            expected: original.1,
+            input: identity,
+            system: system.identity_limits(),
+        });
+    }
+    let actual_cancel = system
+        .model()
+        .plan_cancel_handle()
+        .ok_or(Refusal::MissingCancellation)?;
+    if actual_cancel != *cancel {
+        return Err(Refusal::ForeignCancellation);
+    }
+    Ok(actual_cancel)
+}
+
+struct ProducerNativeBudget<'a> {
+    original: &'a fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &'a filament_exact::Cancel,
+    locus: filament_contract_model::NativeJoinLocus,
+    first: std::cell::RefCell<Option<crate::NativeProtocolPrefixRefusal>>,
+}
+
+impl<'a> ProducerNativeBudget<'a> {
+    fn new(
+        original: &'a fsl_eval::simulation::model::ReferenceBudget,
+        cancel: &'a filament_exact::Cancel,
+        locus: filament_contract_model::NativeJoinLocus,
+    ) -> Self {
+        Self {
+            original,
+            cancel,
+            locus,
+            first: std::cell::RefCell::new(None),
+        }
+    }
+
+    fn charge(
+        &self,
+        kind: filament_contract_model::NativeJoinChargeKind,
+        amount: u128,
+    ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+        let result = charge_original_budget(self.original, self.cancel, kind, amount, self.locus);
+        if let Err(error) = &result {
+            let mut first = self.first.borrow_mut();
+            if first.is_none() {
+                *first = Some(error.clone());
+            }
+        }
+        result
+    }
+
+    fn key_result<T>(
+        &self,
+        result: Result<T, fsl_eval::simulation::model::ModelKeyError>,
+    ) -> Result<T, crate::NativeProtocolPrefixRefusal> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self
+                .first
+                .borrow()
+                .clone()
+                .unwrap_or(crate::NativeProtocolPrefixRefusal::Key(error))),
+        }
+    }
+}
+
+struct ProducerNativeModelBudget<'a, 'b>(&'a ProducerNativeBudget<'b>);
+
+impl filament_exact::Reservation for ProducerNativeModelBudget<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .charge(
+                filament_contract_model::NativeJoinChargeKind::Storage,
+                bytes as u128,
+            )
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
+
+impl filament_exact::IntegerDecimalBudget for ProducerNativeModelBudget<'_, '_> {
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .charge(
+                filament_contract_model::NativeJoinChargeKind::Work,
+                u128::from(units),
+            )
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+}
+
+impl fsl_eval::simulation::model::ModelKeyBudget for ProducerNativeModelBudget<'_, '_> {
+    fn integer(
+        &mut self,
+        _: &filament_exact::Integer,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        self.0
+            .charge(filament_contract_model::NativeJoinChargeKind::Work, 1)
+            .map_err(|_| filament_exact::ReservationDenied)
+    }
+
+    fn owned_storage(
+        &mut self,
+        units: u128,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        self.0
+            .charge(
+                filament_contract_model::NativeJoinChargeKind::Storage,
+                units,
+            )
+            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::Denied)
+    }
+}
+
+fn charge_original_budget(
+    original: &fsl_eval::simulation::model::ReferenceBudget,
+    cancel: &filament_exact::Cancel,
+    kind: filament_contract_model::NativeJoinChargeKind,
+    amount: u128,
+    locus: filament_contract_model::NativeJoinLocus,
+) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    use crate::NativeProtocolPrefixRefusal as Refusal;
+
+    let stop = |budget: &fsl_package::NativeJoinBudget| {
+        if let Some(denied) = budget.first_unpaid() {
+            Some(Refusal::Budget {
+                denied,
+                consumed: budget.consumed(),
+                limits: filament_contract_model::NativeJoinCharge {
+                    work: budget.work_limit(),
+                    storage: budget.storage_limit(),
+                },
+                locus: budget.first_unpaid_locus(),
+            })
+        } else {
+            budget
+                .first_unpaid_read_storage()
+                .map(|attempted| Refusal::ReadStorage {
+                    attempted,
+                    consumed: budget.read_storage_consumed(),
+                    limit: budget.read_storage_limit(),
+                    locus: budget.first_unpaid_locus(),
+                })
+        }
+    };
+    let check_stop = || {
+        let budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
+        stop(&budget).map_or(Ok(()), Err)
+    };
+    let poll = || {
+        check_stop()?;
+        cancel.poll();
+        check_stop()?;
+        cancel
+            .tripped()
+            .map_or(Ok(()), |cause| Err(Refusal::Cancelled(cause)))
+    };
+    poll()?;
+    let result = {
+        let mut budget = original.0.lock().map_err(|_| Refusal::Poisoned)?;
+        if let Some(refusal) = stop(&budget) {
+            Err(refusal)
+        } else {
+            budget
+                .accounted_charge(kind, amount, locus)
+                .map_err(|denied| Refusal::Budget {
+                    denied,
+                    consumed: budget.consumed(),
+                    limits: filament_contract_model::NativeJoinCharge {
+                        work: budget.work_limit(),
+                        storage: budget.storage_limit(),
+                    },
+                    locus: budget.first_unpaid_locus(),
+                })
+        }
+    };
+    result?;
+    poll()
+}
 
 /// The refusal of a key with an absent member: `invalid_runtime_input` with
 /// cause `missing-member`, naming the member (FR-572, PA-13).

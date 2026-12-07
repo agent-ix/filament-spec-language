@@ -3,8 +3,8 @@
 
 use super::{recording_output_native, recording_output_text, recording_output_vec};
 use crate::protocol_analysis::recording::RecordingRefusal;
-use fsl_replay::{ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput};
 use fsl_replay::outcome::ProtocolConformanceOutput;
+use fsl_replay::{ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput};
 use ix_trace_rs::implements;
 /// Materialize the existing raw output field table BEFORE native prefix work.
 /// Nested owned JSON uses the same admitted cloning walker as contextual reads.
@@ -30,8 +30,10 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
         ));
     }
     let mut admit = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(recording_output_native)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(recording_output_native)
     };
     let mut text = |value: &str| recording_output_text(value, &mut admit).map(Value::String);
     // All user-sized nested values are already-owned originals. This does not
@@ -41,8 +43,10 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
             .map_err(recording_output_native)
     };
     let mut rows = recording_output_vec(output.obligations.len(), &mut |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(recording_output_native)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(recording_output_native)
     })?;
     for row in &output.obligations {
         let mut members = recording_payload_object(system, original, cancel, locus)?;
@@ -97,7 +101,7 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
         }
         if let Some(attempts) = &row.attempt_outcomes {
             let mut array = recording_output_vec(attempts.len(), &mut |kind, amount| {
-                fsl_replay::admit_native_protocol_charge(
+                fsl_replay::protocol_analysis::admit_native_protocol_charge(
                     system, original, cancel, kind, amount, locus,
                 )
                 .map_err(recording_output_native)
@@ -147,7 +151,7 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
                 continue;
             }
             let mut array = recording_output_vec(values.len(), &mut |kind, amount| {
-                fsl_replay::admit_native_protocol_charge(
+                fsl_replay::protocol_analysis::admit_native_protocol_charge(
                     system, original, cancel, kind, amount, locus,
                 )
                 .map_err(recording_output_native)
@@ -187,8 +191,10 @@ pub(super) fn raw_payload_funded<M: fsl_eval::simulation::protocol::MemoryModel>
         locus,
     )?;
     let mut premises = recording_output_vec(output.closure.premises.len(), &mut |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(recording_output_native)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(recording_output_native)
     })?;
     for premise in &output.closure.premises {
         premises.push(clone_json(premise)?);
@@ -265,7 +271,7 @@ fn recording_payload_object<M: fsl_eval::simulation::protocol::MemoryModel>(
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<serde_json::Map<String, serde_json::Value>, RecordingRefusal> {
-    fsl_replay::admit_native_protocol_charge(
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -311,8 +317,10 @@ pub(super) fn global_payload_funded<M: fsl_eval::simulation::protocol::MemoryMod
     use serde_json::Value;
     let withheld = withhold && global.label == "proved";
     let mut admit = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(recording_output_native)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(recording_output_native)
     };
     let mut global_members = recording_payload_object(system, original, cancel, locus)?;
     for (name, value) in [
@@ -405,8 +413,10 @@ pub(super) fn complete_payload_funded<M: fsl_eval::simulation::protocol::MemoryM
         ));
     }
     let mut admit = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(recording_output_native)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(recording_output_native)
     };
     let global_members = global_payload_funded(global, false, system, original, cancel, locus)?;
     let mut rows = recording_output_vec(summaries.len(), &mut admit)?;
@@ -466,8 +476,10 @@ fn recording_payload_key<M: fsl_eval::simulation::protocol::MemoryModel>(
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<String, RecordingRefusal> {
     let mut admit = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(recording_output_native)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(recording_output_native)
     };
     // Existing Admission JSON builder's object-node metadata tariff.
     admit(

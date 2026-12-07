@@ -38,6 +38,58 @@ fn choice(name: &str) -> ChoicePremise {
     }
 }
 
+#[trace("FR-895-AC-56", "FR-895-AC-57")]
+#[test]
+fn producer_recording_charge_uses_the_original_ledger_and_preserves_its_denial() {
+    use std::sync::{Arc, Mutex};
+
+    let locus = filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::Package,
+        form: "producer-recording-charge",
+    };
+    let original = (
+        Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(1, 1))),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
+    let cancel = filament_exact::Cancel::new();
+
+    admit_recording_read_charge(
+        &original,
+        &cancel,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        1,
+        locus,
+    )
+    .expect("the exact original work grant admits one unit");
+    let refusal = admit_recording_read_charge(
+        &original,
+        &cancel,
+        filament_contract_model::NativeJoinChargeKind::Work,
+        1,
+        locus,
+    )
+    .expect_err("the next unit exceeds the original grant");
+    let crate::NativeProtocolPrefixRefusal::Budget {
+        denied,
+        consumed,
+        limits,
+        locus: denied_at,
+    } = refusal
+    else {
+        panic!("expected the typed first budget denial, got {refusal:?}");
+    };
+    assert_eq!(
+        denied.kind,
+        filament_contract_model::NativeJoinChargeKind::Work
+    );
+    assert_eq!(denied.amount, 1);
+    assert_eq!(consumed.work, 1);
+    assert_eq!(consumed.storage, 0);
+    assert_eq!(limits.work, 1);
+    assert_eq!(limits.storage, 1);
+    assert_eq!(denied_at, Some(locus));
+}
+
 fn projection() -> ProjectionKeyDraft {
     ProjectionKeyDraft {
         definition_key: Some("pkg/Def".to_owned()),

@@ -5223,14 +5223,12 @@ pub enum AnalyzeDocumentError {
 #[implements("FR-621-AC-17")]
 fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDocumentError {
     match error {
-        fsl_replay::OutcomeItemError::CauseProjection(original) => {
-            match original {
-                fsl_replay::CauseCodecError::OutputAdmission(failure) => {
-                    AnalyzeDocumentError::OutputAdmission(failure)
-                }
-                original => AnalyzeDocumentError::CauseCodec(original),
+        fsl_replay::OutcomeItemError::CauseProjection(original) => match original {
+            fsl_replay::CauseCodecError::OutputAdmission(failure) => {
+                AnalyzeDocumentError::OutputAdmission(failure)
             }
-        }
+            original => AnalyzeDocumentError::CauseCodec(original),
+        },
         fsl_replay::OutcomeItemError::PathComparison(original) => {
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::ProtocolComparison(
                 fsl_replay::ReplayRefusal::RuntimeValuePathComparison(original),
@@ -6864,13 +6862,15 @@ fn write_run(
             form: "recording_result_preparation",
         };
         let admitted = match (original, cancel) {
-            (Some(original), Some(cancel)) => fsl_replay::admit_recording_read_charge(
-                original,
-                cancel,
-                filament_contract_model::NativeJoinChargeKind::Work,
-                0,
-                at,
-            ),
+            (Some(original), Some(cancel)) => {
+                fsl_replay::protocol_analysis::admit_recording_read_charge(
+                    original,
+                    cancel,
+                    filament_contract_model::NativeJoinChargeKind::Work,
+                    0,
+                    at,
+                )
+            }
             _ => Err(fsl_replay::NativeProtocolPrefixRefusal::Fault(
                 "original recording result preparation controls are unavailable",
             )),
@@ -7669,8 +7669,8 @@ fn generic_finite_replay_disposition(
             return fsl_replay::spine::undefined_item_disposition_value(
                 fsl_replay::undefined_reason(cause),
             )
-                .map(Some)
-                .map_err(|_| AnalyzeDocumentError::Fault);
+            .map(Some)
+            .map_err(|_| AnalyzeDocumentError::Fault);
         }
         _ => return Ok(None),
     };

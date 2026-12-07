@@ -1560,12 +1560,14 @@ pub(crate) fn assess_selected_recording_native<
         &RecordingAssessment,
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
-    )
-        -> Result<Arc<fsl_replay::outcome::ProtocolConformanceOutput>, RecordingRefusal>,
+    ) -> Result<
+        Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
+        RecordingRefusal,
+    >,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
     // The added borrowed RawValue selection scans only these original tokens;
     // admit that work before the raw owner captures any evidence ranges.
-    fsl_replay::admit_native_protocol_charge(
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -1592,8 +1594,10 @@ pub(crate) fn assess_selected_recording_native<
     )?;
     let retained_indices = if let Some((indices, count)) = original_indices {
         let mut charge = |kind, amount| {
-            fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-                .map_err(RecordingRefusal::native_prefix_failure)
+            fsl_replay::protocol_analysis::admit_native_protocol_charge(
+                system, original, cancel, kind, amount, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)
         };
         let mut owned = causal_storage::<usize>(indices.len(), &mut charge)?;
         charge(
@@ -1665,7 +1669,7 @@ pub(crate) fn assess_selected_recording_native_prefixes<
     ),
     RecordingRefusal,
 > {
-    fsl_replay::admit_native_protocol_charge(
+    fsl_replay::protocol_analysis::admit_native_protocol_charge(
         system,
         original,
         cancel,
@@ -1715,8 +1719,10 @@ pub(crate) fn assess_selected_recording_native_prefixes<
     let mut prefixes = Vec::new();
     let prepared = (|| {
         let mut charge = |kind, amount| {
-            fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-                .map_err(RecordingRefusal::native_prefix_failure)
+            fsl_replay::protocol_analysis::admit_native_protocol_charge(
+                system, original, cancel, kind, amount, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)
         };
         lifecycle::metadata_reserve(&mut prefixes, count, &mut charge)?;
         let admitted = settled
@@ -1855,8 +1861,10 @@ fn prefix_population_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
         return Ok(None);
     };
     let mut charge = |kind, amount| {
-        fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_native_protocol_charge(
+            system, original, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     let mut result = causal_storage::<ActivatedRolePopulation>(population.len(), &mut charge)?;
     let mut groups = population.iter();
@@ -2163,11 +2171,13 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
         selected_workflow_bindings,
         original_indices,
         &mut |kind, amount| {
-            fsl_replay::admit_native_protocol_charge(system, original, cancel, kind, amount, locus)
-                .map_err(RecordingRefusal::native_prefix_failure)
+            fsl_replay::protocol_analysis::admit_native_protocol_charge(
+                system, original, cancel, kind, amount, locus,
+            )
+            .map_err(RecordingRefusal::native_prefix_failure)
         },
         &mut |raw| {
-            fsl_replay::admit_native_protocol_charge(
+            fsl_replay::protocol_analysis::admit_native_protocol_charge(
                 system,
                 original,
                 cancel,
@@ -5708,12 +5718,12 @@ fn recording_value_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     value: &serde_json::Value,
     value_type: &ValueType,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    native: &fsl_replay::NativeProtocolPrefixView<'_, M>,
+    native: &fsl_replay::protocol_analysis::ProducerNativeProtocolPrefixView<'_, M>,
     original_bytes: usize,
 ) -> Result<Option<Value>, fsl_replay::NativeProtocolPrefixRefusal> {
     use fsl_foundation::walk::{fold_reserved, Reservation, ReservationDenied, ReservationRefusal};
     struct Original<'v, 'p, M: fsl_eval::simulation::protocol::MemoryModel> {
-        view: &'v fsl_replay::NativeProtocolPrefixView<'p, M>,
+        view: &'v fsl_replay::protocol_analysis::ProducerNativeProtocolPrefixView<'p, M>,
         failure: Option<fsl_replay::NativeProtocolPrefixRefusal>,
     }
     impl<M: fsl_eval::simulation::protocol::MemoryModel> Reservation for Original<'_, '_, M> {
@@ -5774,7 +5784,7 @@ fn recording_value_allocation(requested: usize) -> fsl_replay::NativeProtocolPre
 /// The existing supplied-record decoder; native mode borrows its original scope.
 struct RecordingValue<'t, 'v, 'p, M: fsl_eval::simulation::protocol::MemoryModel> {
     types: &'t filament_semantic_value::declaration::TypeEnvironment,
-    native: Option<&'v fsl_replay::NativeProtocolPrefixView<'p, M>>,
+    native: Option<&'v fsl_replay::protocol_analysis::ProducerNativeProtocolPrefixView<'p, M>>,
     original_bytes: usize,
 }
 
@@ -9231,8 +9241,10 @@ pub(super) fn assess_selected_recording_against_decision(
                 "funded replay clocks retain their original allowance",
             ));
         };
-        fsl_replay::admit_recording_read_charge(owner, cancel, kind, amount, locus)
-            .map_err(RecordingRefusal::native_prefix_failure)
+        fsl_replay::protocol_analysis::admit_recording_read_charge(
+            owner, cancel, kind, amount, locus,
+        )
+        .map_err(RecordingRefusal::native_prefix_failure)
     };
     let clock = original
         .reference_budget()
@@ -9553,8 +9565,10 @@ mod exact_clock_funding_tests {
                 form: "recording-clock-value",
             };
             let mut charge = |kind, amount| {
-                fsl_replay::admit_recording_read_charge(&original, &cancel, kind, amount, locus)
-                    .map_err(RecordingRefusal::native_prefix_failure)
+                fsl_replay::protocol_analysis::admit_recording_read_charge(
+                    &original, &cancel, kind, amount, locus,
+                )
+                .map_err(RecordingRefusal::native_prefix_failure)
             };
             let error = recording_clock_within(
                 Some(&value),

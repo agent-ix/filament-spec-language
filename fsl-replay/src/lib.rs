@@ -274,7 +274,6 @@ pub use certificate::closure::{
     check_protocol_components, CertificateRejection, CertificateRequest, ClosureCertificate,
     ClosureRefusal, ProductStateRef, ProtocolCertificateRequest, TemporalCertificateCheck,
 };
-pub use certificate::settlement::ModelCheckSettlementError;
 pub use certificate::product::{
     check_model_relation_closure, check_package_hyper_closure, check_product_closure,
     product_state_key, HyperExecutionEdges, HyperProductMember, HyperSubjectClosure,
@@ -284,6 +283,7 @@ pub use certificate::product::{
 };
 pub use certificate::resources::{CheckerResourceRefusal, CheckerResources};
 pub use certificate::scc::{Component, ComponentCertificate, ComponentWitness, ProofCertificate};
+pub use certificate::settlement::ModelCheckSettlementError;
 pub use certificate::simulation::{
     check_simulation_certificate, CertifiedEdge, CertifiedPosition, EvaluationOutcome, FailedStep,
     IncompleteLimit, SimulationCertificate, SimulationCertificateRequest, SimulationRefusal,
@@ -406,8 +406,7 @@ pub use model_check::counterexample::{
 };
 pub use model_check::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
 pub use model_check::existential_settle::{
-    settle_existential, settle_package_existential, ExistentialRecord,
-    ExistentialSettlementRefusal,
+    settle_existential, settle_package_existential, ExistentialRecord, ExistentialSettlementRefusal,
 };
 pub use model_check::finite_hyper_replay::{
     replay_finite_hyper_refutation, reproduce_finite_hyper_refutation, FiniteHyperReplayFailure,
@@ -449,9 +448,6 @@ pub mod replay {
         encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest, SubjectIdentity,
     };
 }
-pub use scalar_smt::{
-    encode_scalar_smt_query, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
-};
 pub use model_check::identity::{
     node_occurrence, ClauseIdentity, ClauseRootRefusal, HyperIdentity, StateGraphIdentity,
 };
@@ -485,31 +481,29 @@ pub use model_check::refinement_settle::{
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
 pub use model_check::replay::{
-    admit_native_protocol_charge, admit_recording_read_charge,
-    admit_native_protocol_json_ownership, project_native_protocol_output,
-    clone_recording_read_json, read_native_protocol_node_key, read_native_protocol_step_owned,
-    materialize_recording_read_json, project_native_protocol_node_text, with_native_protocol_prefix,
-    materialize_recording_read_json_with_ordinary_items, native_protocol_recording_root_matches,
-    NativeProtocolPrefixMember, NativeProtocolPrefixRefusal, NativeProtocolPrefixView,
+    clone_recording_read_json, materialize_recording_read_json,
+    materialize_recording_read_json_with_ordinary_items, project_native_protocol_node_text,
+    project_native_protocol_output, read_native_protocol_node_key, read_native_protocol_step_owned,
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
-    replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,
-    replay_protocol_model_subject_from_package, replay_protocol_model_subject_with_temporal_selections,
+    replay_model_trace_with_temporal_selections, replay_model_wire,
+    replay_protocol_model_subject_from_package,
+    replay_protocol_model_subject_with_temporal_selections, replay_protocol_trace,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
     BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
-    ModelTraceSubject, ModelTraceValue, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
+    ModelTraceSubject, ModelTraceValue, NativeProtocolPrefixMember, NativeProtocolPrefixRefusal,
+    NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
     StrongFairnessHint, TimedReplay,
 };
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
     settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
     settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
-    CertificateChecker, Execution, ModelCheckRecord,
-    ModelCheckTerminalRetentionError, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
-    EXPLICIT_STATE, K_INDUCTION,
+    CertificateChecker, Execution, ModelCheckRecord, ModelCheckTerminalRetentionError,
+    RecordWarning, ResultLabel, SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
@@ -542,6 +536,9 @@ pub use monitor_plan::{
     MonitorAtom, MonitorPlanRefusal, MonitorProgram, MonitorSubject, MonitorTarget, PlanId,
     PlanRootPremises, PremiseDefect, SubformulaId, TickInterval, TimedMonitorPlan,
     TimingObligation, TimingObligationSettings, PLAN_ROOT_BINDINGS,
+};
+pub use scalar_smt::{
+    encode_scalar_smt_query, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
 };
 
 // FR-492: the refinement simulation query, its request and kind, as
@@ -591,22 +588,21 @@ pub use outcome::{
     graph_undefined_occurrence, hyper_counterexample_wire, omitted_witnesses,
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_model_counterexample_wire, read_outcome_diagnostics,
-    read_outcome_document, read_outcome_document_with_diagnostics, read_protocol_counterexample, read_recording_result_entry,
-    read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
-    read_temporal_counterexample_in, replay_model_trace_document, replay_task_product_trace,
-    sampled_witness_wire, state_key_wire, task_product_transition_wire,
+    read_outcome_document, read_outcome_document_with_diagnostics, read_protocol_counterexample,
+    read_recording_result_entry, read_task_temporal_counterexample, read_task_temporal_document,
+    read_temporal_counterexample, read_temporal_counterexample_in, replay_model_trace_document,
+    replay_task_product_trace, sampled_witness_wire, state_key_wire, task_product_transition_wire,
     task_source_transition_wire, task_temporal_wire, task_temporal_wire_with_queue_growth,
     task_transition_wire, temporal_wire, temporal_wire_from_initial, test_trace_wire,
     ClauseRunNotAnItem, ConformanceClosureOutput, ConformanceGlobalOutput,
-    ConformanceMessageBoundOutput, ConformanceObligationOutput, ConformancePrefixOutput,
-    ConformanceProjectionOutput, ConformanceRecordingIdentity, ConformanceReplayOutput,
-    CounterexampleWireError, ExecuteResult, ItemCause, ItemLabel, ModelCounterexampleWire,
-    OmittedWitness, Operation, OutcomeDiagnostic, OutcomeDiagnosticRead, OutcomeDocument,
-    OutcomeDocumentRead, OutcomeItem, OutcomeItemError, OutcomeLocus, OutcomeReadError,
-    OutcomeStage, OutcomeWriteError, ParityReason, ProbabilisticValueSchema,
-    ConformanceInstanceRecoveryOutput, ConformanceRecoveryOutcome, RecordingResultCause,
-    TemporalCounterexampleReadRefusal, TraceAlphabet, UnspelledMember, WitnessDeclarations,
-    OUTCOME_FORMAT,
+    ConformanceInstanceRecoveryOutput, ConformanceMessageBoundOutput, ConformanceObligationOutput,
+    ConformancePrefixOutput, ConformanceProjectionOutput, ConformanceRecordingIdentity,
+    ConformanceRecoveryOutcome, ConformanceReplayOutput, CounterexampleWireError, ExecuteResult,
+    ItemCause, ItemLabel, ModelCounterexampleWire, OmittedWitness, Operation, OutcomeDiagnostic,
+    OutcomeDiagnosticRead, OutcomeDocument, OutcomeDocumentRead, OutcomeItem, OutcomeItemError,
+    OutcomeLocus, OutcomeReadError, OutcomeStage, OutcomeWriteError, ParityReason,
+    ProbabilisticValueSchema, RecordingResultCause, TemporalCounterexampleReadRefusal,
+    TraceAlphabet, UnspelledMember, WitnessDeclarations, OUTCOME_FORMAT,
 };
 pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,

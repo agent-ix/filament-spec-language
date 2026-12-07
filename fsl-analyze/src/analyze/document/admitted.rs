@@ -311,7 +311,9 @@ impl<'a> AnalyzeSelection<'a> {
             .cancel
             .as_ref()
             .ok_or(fsl_replay::NativeProtocolPrefixRefusal::MissingCancellation)?;
-        fsl_replay::admit_recording_read_charge(original, cancel, kind, amount, locus)
+        fsl_replay::protocol_analysis::admit_recording_read_charge(
+            original, cancel, kind, amount, locus,
+        )
     }
 
     /// Materialize an already-owned immutable result view under the SAME controls.
