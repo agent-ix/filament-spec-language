@@ -7682,7 +7682,7 @@ fn generic_finite_replay_disposition(
 /// One FR-621 item from the FR-286 item `written`.
 #[ix_trace_rs::string_edge]
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
-#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-37", "FR-628-AC-3", "FR-286-AC-32")]
 #[implements("FR-941-AC-8")]
 fn item_document(
     written: Value,
@@ -7707,7 +7707,14 @@ fn item_document(
         return Err(AnalyzeDocumentError::Fault);
     };
     record.remove("accounting");
-    record.remove("record");
+    let terminal_record = record.remove("record");
+    if let Some(Value::Object(terminal_record)) = terminal_record {
+        for (name, value) in terminal_record {
+            if matches!(name.as_str(), "seed" | "witness_samples") {
+                record.insert(name, value);
+            }
+        }
+    }
     let index = record.remove("request_index").unwrap_or(Value::Null);
     let category = record.remove("category").unwrap_or(Value::Null);
     let counterexample = record.remove("counterexample");
