@@ -15,12 +15,65 @@ use crate::analyze_cli_support::{
 };
 
 fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessment) {
-    assert_eq!(left.obligations, right.obligations);
-    assert_eq!(left.closure, right.closure);
-    assert_eq!(left.facts, right.facts);
-    assert_eq!(left.global, right.global);
+    assert_eq!(left.obligations.len(), right.obligations.len());
+    for (left, right) in left.obligations.iter().zip(&right.obligations) {
+        assert_eq!(left.obligation, right.obligation);
+        assert_eq!(left.verdict, right.verdict);
+        assert_eq!(left.cause, right.cause);
+        assert_eq!(left.witness.as_slice(), right.witness.as_slice());
+        assert_eq!(
+            left.attempt_outcomes.as_deref(),
+            right.attempt_outcomes.as_deref()
+        );
+        assert_eq!(left.violations.as_slice(), right.violations.as_slice());
+        assert_eq!(left.awaiting.as_slice(), right.awaiting.as_slice());
+    }
+    assert_eq!(left.closure.state, right.closure.state);
+    assert_eq!(left.closure.producer, right.closure.producer);
+    assert_eq!(left.closure.premises.len(), right.closure.premises.len());
+    for (left, right) in left.closure.premises.iter().zip(&right.closure.premises) {
+        assert_eq!(left.kind, right.kind);
+        assert_eq!(left.instance, right.instance);
+        assert_eq!(left.node, right.node);
+        assert_eq!(left.role_instance, right.role_instance);
+    }
+    assert_eq!(left.facts.len(), right.facts.len());
+    for (left, right) in left.facts.iter().zip(&right.facts) {
+        assert_eq!(left, right);
+    }
+    assert_eq!(left.global.label, right.global.label);
+    assert_eq!(left.global.basis, right.global.basis);
+    assert_eq!(left.global.complete, right.global.complete);
+    assert_eq!(left.global.cause, right.global.cause);
     assert_eq!(left.trace_position, right.trace_position);
-    assert_eq!(left.native_facts(), right.native_facts());
+    match (left.native_facts(), right.native_facts()) {
+        (Some(left), Some(right)) => {
+            assert_eq!(
+                left.original_observation_count(),
+                right.original_observation_count()
+            );
+            assert_eq!(
+                left.original_observation_indices(),
+                right.original_observation_indices()
+            );
+            assert_eq!(left.evidence_refusal(), right.evidence_refusal());
+            assert_eq!(left.prefix_refusal(), right.prefix_refusal());
+            assert_eq!(left.stopped(), right.stopped());
+            assert_eq!(left.owner_refusal(), right.owner_refusal());
+            match (left.instance_recovery(), right.instance_recovery()) {
+                (Some(left), Some(right)) => {
+                    assert_eq!(left.len(), right.len());
+                    for (left, right) in left.iter().zip(right) {
+                        assert_eq!(left, right);
+                    }
+                }
+                (None, None) => {}
+                _ => panic!("native recovery parity"),
+            }
+        }
+        (None, None) => {}
+        _ => panic!("native facts parity"),
+    }
 }
 
 fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {

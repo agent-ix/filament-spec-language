@@ -2009,8 +2009,18 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                             assert_eq!(wire["deciding_element"], *node);
                         }
                         original_node = Some(wire["deciding_element"].clone());
-                        assert_eq!(record.value_path.observation, expected_path.observation);
-                        assert_eq!(record.value_path.subject, expected_path.subject);
+                        let mut path_owner = fsl_foundation::budget::OutputAdmission::new(
+                            fsl_foundation::budget::OutputAdmissionLimits {
+                                work_units: u64::MAX,
+                                output_bytes: u64::MAX,
+                            },
+                        );
+                        assert!(fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                            &record.value_path,
+                            &expected_path,
+                            &mut path_owner,
+                        )
+                        .expect("the comparison owner admits typed path equality"));
                         assert!(record.value_path.steps.is_empty());
                         assert!(expected_path.steps.is_empty());
                         assert_eq!(
