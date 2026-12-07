@@ -5666,7 +5666,9 @@ fn with_settlement<'a, R>(
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
         })?;
     let requires_function_invocation = items.iter().any(|item| match item {
-        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
+        ResolvedItem::Claim(claim) => {
+            super::claim_requires_function_invocation(&analysis.model, &binding, &claim.item)
+        }
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
         | ResolvedItem::Settled { .. } => false,

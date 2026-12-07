@@ -2194,6 +2194,50 @@ fn function_target_protocol_replay_requires_caller_invocation_on_both_routes() {
     }
 }
 
+#[trace("FR-620-AC-17")]
+#[test]
+fn typed_model_subject_protocol_replay_does_not_require_invocation_on_either_route() {
+    let ws = Workspace::new("package-protocol-model-subject-without-invocation");
+    let path = channel_send_request(&ws, 1, "block", "at-least-once", "", "false");
+    let original: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+
+    for item_kind in [
+        "deadlock-freedom",
+        "time-lock-freedom",
+        "race-freedom",
+        "loop-invariant",
+        "loop-termination",
+    ] {
+        let mut request = original.clone();
+        request["request"]["items"][0]["temporal"]["item_kind"] = json!(item_kind);
+        request["request"]
+            .as_object_mut()
+            .expect("request members")
+            .remove("invocation");
+        let selected_path = ws.write("analyze.json", request.to_string().as_bytes());
+        let package_path = package_request(&ws, &selected_path).0;
+
+        for route in [&selected_path, &package_path] {
+            let run = analyze(route);
+            let document = run.document();
+            let invocation_refusal = document["diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|diagnostic| {
+                    diagnostic["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("caller-selected invocation"))
+                });
+            assert!(
+                !invocation_refusal,
+                "{item_kind} on {route:?} uses the typed model-subject route: {document}"
+            );
+        }
+    }
+}
+
 fn channel_send_body(name: &str, binder: &str, body: &str) -> String {
     format!("send {name} via Release as ({binder}: M::Attempt) {{{body}}};")
 }

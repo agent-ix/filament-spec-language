@@ -708,9 +708,9 @@ pub(crate) fn with_analyze_bound<'a, R>(
         source_read,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
-    let needs_invocation = requested
-        .iter()
-        .any(|requested| super::claim_requires_function_invocation(&requested.item));
+    let needs_invocation = requested.iter().any(|requested| {
+        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item)
+    });
     match (needs_invocation, analysis.invocation.as_ref()) {
         (true, None) => {
             return Err(StageFailure::Refused(

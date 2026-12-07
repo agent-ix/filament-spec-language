@@ -80,6 +80,35 @@ pub(crate) fn over_instance(
     }
 }
 
+/// Whether this claim uses the typed model-subject target selected by the
+/// derived protocol replay route.
+pub(crate) fn uses_model_subject_replay(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    binding: &SubjectBinding<'_>,
+    item: &super::request::ClaimItem,
+) -> bool {
+    let Some(super::request::ItemForm::Temporal(form)) = item.form.as_ref() else {
+        return false;
+    };
+    let node_is_absent = match form.item_kind {
+        ItemKind::Formula => false,
+        ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom | ItemKind::RaceFreedom => true,
+        ItemKind::LoopInvariant | ItemKind::LoopTermination => true,
+        ItemKind::Refinement => false,
+    };
+    if !node_is_absent {
+        return false;
+    }
+    form.protocol
+        .as_ref()
+        .and_then(|protocol| protocol.over.as_ref())
+        .map(|over| over_instance(binding, over))
+        .and_then(|over| {
+            super::clause_item::selected_model_subject_occurrence(input, &over.population.package)
+        })
+        .is_some()
+}
+
 fn simulation<'a>(
     input: &ModelCheckInput<'a>,
     binding: &SubjectBinding<'a>,

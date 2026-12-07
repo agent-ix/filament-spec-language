@@ -2160,11 +2160,15 @@ pub enum AnalyzeRefusal {
     },
 }
 
-/// Whether an admitted claim form can emit a function-target replay request.
+/// Whether an admitted claim emits a function-target replay request.
 #[implements("FR-620-AC-17")]
-pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
-    item.kind == Capability::FiniteReplay
-        || matches!(
+pub(crate) fn claim_requires_function_invocation(
+    model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    binding: &SubjectBinding<'_>,
+    item: &request::ClaimItem,
+) -> bool {
+    let can_emit_function_target = item.kind == Capability::FiniteReplay
+        || (matches!(
             item.kind,
             Capability::TemporalSatisfaction | Capability::GlobalConformance
         ) && matches!(
@@ -2178,7 +2182,8 @@ pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
                         | fsl_route::request::ItemKind::LoopInvariant
                         | fsl_route::request::ItemKind::LoopTermination
                 )
-        )
+        ));
+    can_emit_function_target && !protocol_item::uses_model_subject_replay(model, binding, item)
 }
 
 /// The deadline stated by the frontend, which owns its timer.
