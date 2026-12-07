@@ -533,7 +533,7 @@ fn recording_result(
                         cause: None,
                         diagnostic: None,
                     };
-                    let Some(prefix_output) = prefix_output.with_incomplete_input(&prefix_terminal)
+                    let Some(prefix_output) = prefix_output.with_incomplete_input(&mut prefix_terminal)
                     else {
                         return internal_fault();
                     };

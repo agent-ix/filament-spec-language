@@ -369,6 +369,27 @@ pub struct RecordingRefusal {
     safe_output: Option<Arc<fsl_replay::outcome::ProtocolConformanceOutput>>,
 }
 
+impl PartialEq for RecordingRefusal {
+    fn eq(&self, other: &Self) -> bool {
+        self.cause == other.cause
+            && self.detail == other.detail
+            && self.position == other.position
+            && self.kind == other.kind
+            && self.header_admitted == other.header_admitted
+            && self.limit == other.limit
+            && self.pointer == other.pointer
+            && self.native == other.native
+            && self.native_catalog == other.native_catalog
+            && match (&self.safe_output, &other.safe_output) {
+                (None, None) => true,
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+                _ => false,
+            }
+    }
+}
+
+impl Eq for RecordingRefusal {}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RecordingNativeFailure {
     Join(fsl_package::NativeJoinFailure),

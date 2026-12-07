@@ -2626,7 +2626,7 @@ impl AnalyzeOutcome {
         analyze_document_routed_with_conformance(
             &mut self.records,
             &self.counterexamples,
-            std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
             conformance,
             &self.shared_recording_outputs,
             &self.item_diagnostics,
@@ -2692,7 +2692,7 @@ pub fn analyze_document_routed(
         counterexamples,
         routes,
         std::collections::BTreeMap::new(),
-        std::collections::BTreeMap::new(),
+        &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         output_admission,
     )
