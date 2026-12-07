@@ -27,6 +27,7 @@ pub(super) struct NativeOutcome {
 #[implements(
     "FR-563-AC-17",
     "FR-563-AC-18",
+    "FR-563-AC-20",
     "FR-1061-AC-6",
     "FR-1062-AC-4",
     "FR-1063-AC-4"
@@ -414,6 +415,7 @@ fn hex_decode(text: &str) -> Option<String> {
 
 /// Map a native run argument into the shared corpus-value decoder's input.
 /// Forms without an exact corpus equivalent remain unbuildable.
+#[implements("FR-563-AC-17", "FR-563-AC-20")]
 fn native_argument_value(
     value: &Value,
     compiled: &super::CompiledSources,
@@ -445,7 +447,7 @@ fn native_argument_value(
     }
 }
 
-#[implements("FR-563-AC-17")]
+#[implements("FR-563-AC-17", "FR-563-AC-20")]
 fn native_reference_value(
     value: &Value,
     compiled: &super::CompiledSources,

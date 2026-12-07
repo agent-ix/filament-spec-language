@@ -1737,7 +1737,8 @@ fn build_call(
     "FR-563-AC-11",
     "FR-563-AC-12",
     "FR-563-AC-15",
-    "FR-563-AC-17"
+    "FR-563-AC-17",
+    "FR-563-AC-20"
 )]
 fn finish_call(
     compiled: CompiledSources,
@@ -2008,6 +2009,7 @@ impl ArgumentStop {
 /// Decode one corpus `CallInput` argument by its tag, as the FR-350 adapter
 /// does. A value of another type than the parameter's is left to call
 /// admission.
+#[implements("FR-563-AC-20")]
 fn corpus_input_value(
     value: &serde_json::Value,
     value_type: &filament_exact::ValueType,
@@ -2091,6 +2093,7 @@ fn corpus_input_value(
 
 /// Bind the admitted population `name` as the argument of a parameter with
 /// the member bound `maximum`.
+#[implements("FR-563-AC-20")]
 fn admit_population(
     name: &str,
     maximum: Option<u64>,

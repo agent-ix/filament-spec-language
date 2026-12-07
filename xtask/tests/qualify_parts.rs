@@ -1014,7 +1014,12 @@ fn a_location_named_by_function_survives_a_line_shift() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace("FR-560-AC-3", "FR-563-AC-17", "FR-563-AC-19")]
+#[trace(
+    "FR-560-AC-3",
+    "FR-563-AC-17",
+    "FR-563-AC-19",
+    "FR-563-AC-20"
+)]
 #[test]
 fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
     use std::collections::BTreeSet;
@@ -1085,6 +1090,21 @@ fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
         }),
         "{:#?}",
         report.backends[0]
+    );
+    assert_eq!(report.backends[0].compared, 0, "{report:#?}");
+    assert_eq!(report.backends[0].total_findings, 1, "{report:#?}");
+    assert_eq!(report.backends[0].findings.len(), 1, "{report:#?}");
+    let empty_comparison = &report.backends[0].findings[0];
+    assert!(
+        matches!(
+            empty_comparison.kind,
+            fsl_conformance::FindingKind::EmptyComparison
+        ) && empty_comparison.unit.is_empty()
+            && empty_comparison.entry.is_empty()
+            && empty_comparison.arguments.is_empty()
+            && empty_comparison.reference.is_none()
+            && empty_comparison.result.is_none(),
+        "expected only the bounded empty-comparison finding: {empty_comparison:#?}"
     );
     for id in ["V1-EXPR-027-positive", "V1-EXPR-027-lower-boundary"] {
         assert!(
