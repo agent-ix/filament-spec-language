@@ -351,11 +351,7 @@ fn documents_with(snapshots: usize, entry: Value) -> Value {
 fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, items: Value) -> Run {
     let ws = Workspace::new(name);
     let execution_instance = serde_json::to_value(workflow_key()).expect("typed workflow key");
-    let recording = crate::recording_fixture::complete_origin_document(
-        recording.clone(),
-        execution_instance.clone(),
-        &[],
-    );
+    let recording = recording.clone();
     ws.write("recording.json", recording.to_string().as_bytes());
     let mut items = items;
     if let Some(entries) = items.as_array_mut() {

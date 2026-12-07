@@ -11,6 +11,11 @@ pub(crate) fn workflow_instance() -> Value {
     json!({"authority":"runtime-B", "kind":"workflow-instance", "identity":[0,255,128]})
 }
 
+/// The explicitly supplied origin observation identity used by these fixtures.
+pub(crate) fn observation_instance() -> Value {
+    json!({"authority":"runtime-B", "kind":"workflow-instance", "identity":[0,255,128]})
+}
+
 pub(crate) fn recording_identity() -> Value {
     json!({"authority":"test", "identity":"recording"})
 }
@@ -28,7 +33,6 @@ pub(crate) fn complete_origin_document(
     if recording.get("execution_instance").is_none() {
         recording["execution_instance"] = execution_instance.clone();
     }
-    let selected_instance = recording["execution_instance"].clone();
     let observations = recording["observations"]
         .as_array_mut()
         .expect("recording observations are an array");
@@ -49,15 +53,6 @@ pub(crate) fn complete_origin_document(
                     .any(|(evidence_index, _)| *evidence_index == index),
                 "only activation and recovery observations carry lifecycle evidence"
             ),
-        }
-        match observation.get("instance") {
-            None | Some(Value::Null) => {
-                observation["instance"] = selected_instance.clone();
-            }
-            Some(Value::String(value)) if value == "w-1" => {
-                observation["instance"] = selected_instance.clone();
-            }
-            Some(_) => {}
         }
     }
     recording

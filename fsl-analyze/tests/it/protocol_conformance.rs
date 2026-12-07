@@ -89,15 +89,15 @@ pub(crate) fn order_recording(closure: Value) -> Value {
             "protocol": "Flow",
             "observations": [
                 {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
-                 "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+                 "instance": crate::recording_fixture::observation_instance(), "keys": {"message": "m-1", "delivery": "d-1"},
                  "record": {"ok": true}},
                 {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
-                 "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+                 "instance": crate::recording_fixture::observation_instance(), "keys": {"message": "m-1", "delivery": "d-1"},
                  "record": {"ok": true}},
                 {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
-                 "instance": "w-1", "keys": {}},
+                 "instance": crate::recording_fixture::observation_instance(), "keys": {}},
                 {"kind": "finish", "node": "Flow::Done", "role": "Seller",
-                 "instance": "w-1", "keys": {}, "record": {"zz": true}}
+                 "instance": crate::recording_fixture::observation_instance(), "keys": {}, "record": {"zz": true}}
             ],
             "local_order": {"Buyer": [0], "Seller": [1, 2, 3]},
             "correlations": [{"send": 0, "receive": 1}],
@@ -267,7 +267,7 @@ fn an_out_of_protocol_send_refutes_conformance() {
         .insert(
             0,
             json!({"kind": "send", "node": "Flow::Main::Decide::yes::Ship::Told", "role": "Seller",
-                   "instance": "w-1", "keys": {"message": "m-0", "delivery": "d-0"},
+                   "instance": crate::recording_fixture::observation_instance(), "keys": {"message": "m-0", "delivery": "d-0"},
                    "record": {"ok": true}}),
         );
     recording["local_order"] = json!({"Buyer": [1], "Seller": [0, 2, 3, 4]});
@@ -303,11 +303,11 @@ fn v1_protocol_017_global_conformance_reports_delivery_premises_and_witness_orde
             "identity": {"authority": "test", "identity": "recording"},
             "protocol": "Flow",
             "observations": [
-                {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":"w-1", "keys":{"message":"m-1","delivery":"d-0"}, "record":{"ok":true}},
-                {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-1", "keys":{"message":"m-1","delivery":"d-0"}, "record":{"ok":true}},
-                {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":"w-1", "keys":{"message":"m-1","delivery":"d-1"}, "record":{"ok":true}},
-                {"kind":"case", "node":"Flow::Main::Decide::yes", "role":"Seller", "instance":"w-1", "keys":{}},
-                {"kind":"finish", "node":"Flow::Done", "role":"Seller", "instance":"w-1", "keys":{}, "record":{"zz":true}}
+                {"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer", "instance":crate::recording_fixture::observation_instance(), "keys":{"message":"m-1","delivery":"d-0"}, "record":{"ok":true}},
+                {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":crate::recording_fixture::observation_instance(), "keys":{"message":"m-1","delivery":"d-0"}, "record":{"ok":true}},
+                {"kind":"receive", "node":"Flow::Main::Got", "role":"Seller", "instance":crate::recording_fixture::observation_instance(), "keys":{"message":"m-1","delivery":"d-1"}, "record":{"ok":true}},
+                {"kind":"case", "node":"Flow::Main::Decide::yes", "role":"Seller", "instance":crate::recording_fixture::observation_instance(), "keys":{}},
+                {"kind":"finish", "node":"Flow::Done", "role":"Seller", "instance":crate::recording_fixture::observation_instance(), "keys":{}, "record":{"zz":true}}
             ],
             "local_order": {"Buyer":[0], "Seller":[1,2,3,4]},
             "correlations": [{"send":0,"receive":1}, {"send":0,"receive":2}],
@@ -320,7 +320,13 @@ fn v1_protocol_017_global_conformance_reports_delivery_premises_and_witness_orde
     };
 
     for (delivery, closure, expected_verdict, expected_cause, expected_witness) in [
-        ("at-least-once-open", "open", "pending", None, Some(json!([]))),
+        (
+            "at-least-once-open",
+            "open",
+            "pending",
+            None,
+            Some(json!([])),
+        ),
         (
             "at-least-once-closed",
             "closed",
@@ -378,10 +384,10 @@ fn v1_protocol_017_global_conformance_reports_delivery_premises_and_witness_orde
         "identity":{"authority":"test","identity":"recording"},
         "protocol":"Flow",
         "observations":[
-            {"kind":"send","node":"Flow::Main::Placed","role":"Buyer","instance":"w-1","keys":{"message":"m-1","delivery":"d-1"},"record":{"ok":true}},
-            {"kind":"send","node":"Flow::Main::Placed","role":"Buyer","instance":"w-1","keys":{"message":"m-2","delivery":"d-2"},"record":{"ok":true}},
-            {"kind":"receive","node":"Flow::Main::Got","role":"Seller","instance":"w-1","keys":{"message":"m-2","delivery":"d-2"},"record":{"ok":true}},
-            {"kind":"receive","node":"Flow::Main::Got","role":"Seller","instance":"w-1","keys":{"message":"m-1","delivery":"d-1"},"record":{"ok":true}}
+            {"kind":"send","node":"Flow::Main::Placed","role":"Buyer","instance":crate::recording_fixture::observation_instance(),"keys":{"message":"m-1","delivery":"d-1"},"record":{"ok":true}},
+            {"kind":"send","node":"Flow::Main::Placed","role":"Buyer","instance":crate::recording_fixture::observation_instance(),"keys":{"message":"m-2","delivery":"d-2"},"record":{"ok":true}},
+            {"kind":"receive","node":"Flow::Main::Got","role":"Seller","instance":crate::recording_fixture::observation_instance(),"keys":{"message":"m-2","delivery":"d-2"},"record":{"ok":true}},
+            {"kind":"receive","node":"Flow::Main::Got","role":"Seller","instance":crate::recording_fixture::observation_instance(),"keys":{"message":"m-1","delivery":"d-1"},"record":{"ok":true}}
         ],
         "local_order":{"Buyer":[0,1],"Seller":[2,3]},
         "correlations":[{"send":0,"receive":3},{"send":1,"receive":2}],
