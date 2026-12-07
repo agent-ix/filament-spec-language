@@ -146,9 +146,8 @@ fn read_failure(error: OutcomeReadError) -> Failure {
         ) => (RecordingResultCause::InvalidValue, pointer),
         OutcomeReadError::Canonical(_)
         | OutcomeReadError::Encoding(_)
-        | OutcomeReadError::SchemaDefinition(_) => {
-            (RecordingResultCause::InvalidValue, String::new())
-        }
+        | OutcomeReadError::SchemaDefinition(_)
+        | OutcomeReadError::Diagnostics(_) => (RecordingResultCause::InvalidValue, String::new()),
     };
     Failure {
         code: "invalid_result",
