@@ -4297,8 +4297,8 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         transition: Option<&Self::TransitionId>,
     ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
         use filament_checked::node::StepIdentityField;
-        use fsl_eval::simulation::model::ProtocolDefinition;
-        use fsl_eval::simulation::protocol::StepKind;
+        use crate::simulation::model::ProtocolDefinition;
+        use crate::simulation::protocol::StepKind;
         use fsl_semantics::model::object_environment::StepPosition;
 
         let input = self.model.input();
