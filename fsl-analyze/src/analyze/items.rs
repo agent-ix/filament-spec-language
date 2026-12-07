@@ -2003,6 +2003,7 @@ pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
+#[implements("FSpec-FR-785-AC-2")]
 fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
     use filament_semantic_value::model_transition::TransitionCause;
     use filament_semantic_value::semantic_node::IdentityRefusal;
@@ -2101,8 +2102,9 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
             }
             admission(failure)
         }
-        ModelCheckRefusal::RequiresBound(_) | ModelCheckRefusal::UnboundCapacity(_) => {
-            Refusal::RequiresBound
+        ModelCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
+        ModelCheckRefusal::UnboundCapacity(capacities) => {
+            Refusal::UnboundProtocolCapacities(capacities)
         }
         ModelCheckRefusal::Symmetry(_) => symmetry(),
         ModelCheckRefusal::UnknownConstraint { .. } => Refusal::Failed(INVALID_VALUE),
