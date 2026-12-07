@@ -3933,8 +3933,14 @@ fn normalization_refusals_and_limits_stop_intake_at_the_declaration() {
             node["supertypes"] = json!(["ix://acme/orders/Gadget"]);
         }
     }
-    let cyclic = crate::emit::tests::wire_bytes(&cyclic).unwrap();
-    let packages = fsl_model_intake::package_input([cyclic.as_slice()]).unwrap();
+    let mut packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    packages
+        .insert(
+            "acme/orders".to_owned(),
+            fsl_semantics::model::intake::ModelPackageDocument::from_value(cyclic),
+            u64::try_from(SPINE_MODEL_DOCUMENT.len()).unwrap(),
+        )
+        .unwrap();
     let text = spine_model::unit();
     let refused = fsl_semantics::model::intake::admit_unit(
         &unit_selections(&text),
