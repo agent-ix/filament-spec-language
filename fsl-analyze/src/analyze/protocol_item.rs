@@ -35,7 +35,7 @@ use super::clause_item::{
     clause_name, replay_wire, request_and_envelope_model_subject,
     selected_model_subject_occurrence, ReplayInputs, ReplayShape, WireParts, CLAUSE_TRANSCRIPT,
 };
-use super::derived_item::{derived_target, NoLetters};
+use super::derived_item::NoLetters;
 use super::items::{admission, settle_protocol_item, ProtocolItem, BROKEN};
 use super::request::ProtocolBinding;
 use super::{

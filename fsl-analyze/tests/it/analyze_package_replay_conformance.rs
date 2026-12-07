@@ -189,15 +189,7 @@ fn both_routes(name: &str, items: Value, documents: &[(&str, Value)]) -> (Run, R
         .iter()
         .any(|(_, document)| document["format"] == "filament.protocol-recording/1");
     let protocol = if has_recording {
-        // Keep the receive field individually visible to the choice owner.
-        // The guards call a checked function over that fact, incurring its
-        // function-call charge; a plain Boolean field read has no charge.
-        format!(
-            "function observed using v(x: Boolean): Boolean pure {{ x }}\n{}",
-            order_protocol(true)
-                .replace("when { not got.ok }", "when { not observed(got.ok) }")
-                .replace("when { got.ok }", "when { observed(got.ok) }")
-        )
+        recording_order_protocol()
     } else {
         order_protocol(true)
     };
@@ -997,7 +989,7 @@ fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
 )]
 #[test]
 fn a_conformance_recording_settles_as_the_source_route() {
-    let protocol = order_protocol(true);
+    let protocol = recording_order_protocol();
     let checked = crate::litmus::package_called("package-conformance-recording", &protocol);
     let mut recording = recording_document("Flow");
     recording["lifecycle"] = order_recording_lifecycle(&checked, "Flow");
@@ -1502,6 +1494,16 @@ fn recording_document(protocol: &str) -> Value {
         observation["instance"] = workflow_key();
     }
     document
+}
+
+/// The order protocol used by recording routes, matching `both_routes` exactly.
+fn recording_order_protocol() -> String {
+    format!(
+        "function observed using v(x: Boolean): Boolean pure {{ x }}\n{}",
+        order_protocol(true)
+            .replace("when { not got.ok }", "when { not observed(got.ok) }")
+            .replace("when { got.ok }", "when { observed(got.ok) }")
+    )
 }
 
 fn order_recording_lifecycle(package: &fsl_package::CheckedPackage, protocol: &str) -> Value {
