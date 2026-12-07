@@ -5577,7 +5577,7 @@ fn read_nodes_partial(
     });
 
     let mut records = Vec::new();
-    let mut refusals = Vec::new();
+    let mut refusals = unresolved_dimension_unit_references(document);
     let mut pending: Vec<PendingFrame> = Vec::new();
     let mut namespace_members: HashMap<DeclarationKey, DeclarationKey> = HashMap::new();
     let type_positions: HashMap<String, usize> = types
@@ -5670,6 +5670,104 @@ fn read_nodes_partial(
         resolve_pending_frames(package_identity, &pending, &mut records, &mut refusals);
     }
     (records, refusals)
+}
+
+/// FR-056-AC-5: dimension terms name dimensions and units name their
+/// dimension and optional target unit. Keep each absent target at the
+/// authored reference member so callers receive a typed missing-name
+/// refusal instead of silently admitting a partial unit graph.
+#[implements("FR-056-AC-5")]
+fn unresolved_dimension_unit_references(document: &Value) -> Vec<ModelRefusal> {
+    fn identities(document: &Value, collection: &str) -> HashSet<&str> {
+        document
+            .get(collection)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|node| node.get("identity").and_then(Value::as_str))
+            .collect()
+    }
+
+    fn missing_reference(node: &Value, at: String, reference: &str) -> ModelRefusal {
+        let identity = node
+            .get("identity")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        ModelRefusal {
+            code: Code::MissingDeclaration,
+            cause: ModelRefusalCause::IntakeMissingDeclaration {
+                node: identity.clone(),
+                reference: reference.to_owned(),
+                origin: node.get("origin").cloned().unwrap_or(Value::Null),
+                path: at
+                    .trim_start_matches('$')
+                    .replace('.', "/")
+                    .replace('[', "/")
+                    .replace(']', "")
+                    .parse()
+                    .expect("a generated JSON pointer is valid"),
+                member: MemberPath::from_document_location(&at),
+            },
+            detail: format!("{at}: {reference:?} names no declaration of this domain package"),
+        }
+    }
+
+    let dimensions = identities(document, "dimensions");
+    let units = identities(document, "units");
+    let mut refusals = Vec::new();
+    for (position, dimension) in document
+        .get("dimensions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (term_position, term) in dimension
+            .get("terms")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(reference) = term.get("dimension").and_then(Value::as_str) else {
+                continue;
+            };
+            if !dimensions.contains(reference) {
+                refusals.push(missing_reference(
+                    dimension,
+                    format!("$.dimensions[{position}].terms[{term_position}].dimension"),
+                    reference,
+                ));
+            }
+        }
+    }
+    for (position, unit) in document
+        .get("units")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for field in ["dimension", "target"] {
+            let Some(reference) = unit.get(field).and_then(Value::as_str) else {
+                continue;
+            };
+            let targets = if field == "dimension" {
+                &dimensions
+            } else {
+                &units
+            };
+            if !targets.contains(reference) {
+                refusals.push(missing_reference(
+                    unit,
+                    format!("$.units[{position}].{field}"),
+                    reference,
+                ));
+            }
+        }
+    }
+    refusals
 }
 
 /// Resolve canonical reference definitions through the same alias records as
