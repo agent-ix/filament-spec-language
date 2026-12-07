@@ -31,7 +31,7 @@ protocol Flow using p over (input: Boolean) on origin {
 
 // Preliminary complete-run grants must exceed measured retained/work cost;
 // exact-bound assertions below derive their limits from that run.
-const CALIBRATION_CEILING: u64 = 1_000_000_000;
+const CALIBRATION_CEILING: u64 = 10_000_000_000;
 
 pub(super) fn with_systems(run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>)) {
     super::super::over_domain_tests::fixture_source(NONEMPTY, run);
