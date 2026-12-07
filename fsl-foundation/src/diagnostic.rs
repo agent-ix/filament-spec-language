@@ -141,6 +141,8 @@ pub enum Code {
     InvalidModelBinding,
     /// Native runtime artifact structure or selected runtime data is invalid.
     InvalidRuntimeInput,
+    /// One selected source artifact identity is supplied with different bytes.
+    IdentityContentConflict,
     /// An invocation result or value is unavailable in the requested access form.
     WrongSnapshot,
     /// Native types, nominal identities or operator constraints disagree.
@@ -234,6 +236,7 @@ impl Code {
             Self::ConflictingDeclaration => "conflicting_declaration",
             Self::InvalidModelBinding => "invalid_model_binding",
             Self::InvalidRuntimeInput => "invalid_runtime_input",
+            Self::IdentityContentConflict => "identity_content_conflict",
             Self::WrongSnapshot => "wrong_snapshot",
             Self::IllTyped => "ill_typed",
             Self::UndefinedExpression => "undefined_expression",
@@ -292,6 +295,7 @@ impl Code {
             Self::ConflictingDeclaration,
             Self::InvalidModelBinding,
             Self::InvalidRuntimeInput,
+            Self::IdentityContentConflict,
             Self::WrongSnapshot,
             Self::IllTyped,
             Self::UndefinedExpression,

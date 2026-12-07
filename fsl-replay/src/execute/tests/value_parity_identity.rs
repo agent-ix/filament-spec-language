@@ -15,7 +15,8 @@ fn replay_value_parity_with_input(
     limits: crate::ReplayLimits,
 ) -> crate::ValueParityReport {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_value_parity(wire, &packages, claim, limits)
+    let mut owner = super::test_output_owner(&wire);
+    crate::replay_value_parity(wire, &packages, claim, limits, &mut owner)
 }
 
 fn argument(parameter: NodeKey, position: usize, semantic_type: NodeKey) -> ValueParityArgument {

@@ -86,7 +86,7 @@ pub(super) fn execute(
             output_bytes: limits.spine.package.emit().output_bytes,
         },
     );
-    let result = fsl_replay::replay(request, &packages, limits.replay);
+    let result = fsl_replay::replay(request, &packages, limits.replay, &mut output_owner);
     let mut outcome_document = None;
     let actual = match &result {
         Ok(result) => {

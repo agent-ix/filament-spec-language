@@ -62,6 +62,7 @@ fn prepare(
     packages: &ModelPackageInput,
     claim: &CompositeParityClaim,
     replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Prepared, ReplayRefusal> {
     let request = ReplayRequest::decode(wire, replay_limits)?;
     let function = function_target(&request, ReplayEntry::ReplayCompositeParity)?;
@@ -69,6 +70,12 @@ fn prepare(
         request.stage_limits(),
         request.accounting_limits(),
         replay_limits,
+    )?;
+    crate::execute::admit_function_source_observation(
+        &request,
+        limits.observation,
+        &Cancel::new(),
+        output_owner,
     )?;
     let compiled = recompile(&request, packages, &limits)?;
     let site = locate(
@@ -239,6 +246,7 @@ pub fn replay_composite_parity(
     claim: CompositeParityClaim,
     falsified: FalsifiedParity,
     replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> CompositeParityReport {
     let obligation = wire.obligation_identity.clone();
     let identity = CompositeIdentity::new(
@@ -246,7 +254,7 @@ pub fn replay_composite_parity(
         &claim,
         CompositeEvidence::Falsified(Box::new(falsified.clone())),
     );
-    let result = match prepare(wire, packages, &claim, replay_limits)
+    let result = match prepare(wire, packages, &claim, replay_limits, output_owner)
         .and_then(|prepared| falsified_rows(&prepared, &claim, &identity, falsified))
     {
         Ok(result) => result,
@@ -468,11 +476,12 @@ pub fn settle_verified_shadow(
     claim: CompositeParityClaim,
     verified: VerifiedShadow,
     replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> VerifiedShadowReport {
     let obligation = wire.obligation_identity.clone();
     let identity =
         CompositeIdentity::new(obligation, &claim, CompositeEvidence::Verified(verified));
-    let result = match prepare(wire, packages, &claim, replay_limits) {
+    let result = match prepare(wire, packages, &claim, replay_limits, output_owner) {
         Ok(prepared) => verified_rows(&prepared, verified),
         Err(refusal) => VerifiedShadowResult::Refused(Box::new(refusal)),
     };

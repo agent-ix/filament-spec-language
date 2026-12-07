@@ -8,7 +8,13 @@ pub(crate) fn replay_with_model_input(
     let packages =
         fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
             .expect("fixture model packages admit");
-    fsl_replay::replay(wire, &packages, limits)
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    fsl_replay::replay(wire, &packages, limits, &mut output_owner)
 }
 
 #[path = "../../../tests/support/published_fspec.rs"]

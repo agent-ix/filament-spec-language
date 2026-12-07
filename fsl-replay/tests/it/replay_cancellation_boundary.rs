@@ -92,11 +92,18 @@ fn replay_preserves_cancellation_at_the_first_conversion_charge() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: wire.accounting_limits.work_units,
+                output_bytes: u64::MAX,
+            },
+        );
         let stop = match replay_with_cancel(
             wire.clone(),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
             &cancel,
+            &mut output_owner,
         ) {
             Err(ReplayRefusal::Supplied(stop)) => stop,
             other => panic!("cancelled replay must stop at conversion, got {other:?}"),

@@ -148,9 +148,10 @@ pub fn replay_value_parity(
     packages: &ModelPackageInput,
     value_claim: ValueClaim,
     replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> ValueParityReport {
     let claim = ValueIdentity::sent(&wire, &value_claim);
-    let result = match settle(wire, packages, &claim, replay_limits) {
+    let result = match settle(wire, packages, &claim, replay_limits, output_owner) {
         Ok(result) => result,
         Err(refusal) => match refusal.input_refusal() {
             Some(input) => ValueParityResult::RefusedInput(input.clone()),
@@ -220,6 +221,7 @@ fn settle(
     packages: &ModelPackageInput,
     claim: &ValueIdentity,
     replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueParityResult, ReplayRefusal> {
     let request = ReplayRequest::decode(wire, replay_limits)?;
     let function = function_target(&request, ReplayEntry::ReplayValueParity)?;
@@ -234,6 +236,12 @@ fn settle(
         request.stage_limits(),
         request.accounting_limits(),
         replay_limits,
+    )?;
+    crate::execute::admit_function_source_observation(
+        &request,
+        limits.observation,
+        &Cancel::new(),
+        output_owner,
     )?;
     let compiled = recompile(&request, packages, &limits)?;
     let package = compiled.checked.package();

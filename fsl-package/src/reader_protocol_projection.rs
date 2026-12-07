@@ -425,6 +425,19 @@ impl ReaderProtocolProjection {
             .and_then(|node| node.occurrence.as_ref())
     }
 
+    /// The admitted body location selected by one exact requirement
+    /// occurrence, when the package records one in this function projection.
+    /// A structural node match alone never selects a claim site.
+    pub fn location_for_occurrence(
+        &self,
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+    ) -> Option<&Location> {
+        self.nodes
+            .iter()
+            .find(|node| node.occurrence.as_ref() == Some(occurrence))
+            .and_then(|node| node.location.as_ref())
+    }
+
     /// Resolve a captured semantic location through its actual occurrence
     /// and the owning admitted package. Equal locations with unequal source
     /// attributions are ambiguous; a structural match never chooses a site.

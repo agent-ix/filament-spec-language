@@ -853,11 +853,18 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             sequence_authority: "none".into(),
         },
     );
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
     let refused = fsl_replay::replay_with_temporal_selections(
         wire,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &[selection],
         ReplayLimits::default(),
+        &mut output_owner,
     )
     .expect_err("a selection naming no temporal declaration is surplus");
     assert!(

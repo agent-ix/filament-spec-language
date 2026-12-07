@@ -33,6 +33,7 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::object_closure::{
     ObjectClosure, ObjectClosureCause, ObjectClosureRefusal,
 };
+use filament_semantic_value::value_path::InvocationDocumentRef;
 
 /// Which wire format a document is read as (FR-106 "Document forms").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -259,6 +260,10 @@ enum Body {
 
 pub(super) struct ReadDocument {
     pub(super) identity: DocumentRef,
+    /// The four-label identity when this invocation document carries the
+    /// closed FR-323 identity form. Source-provenance admission compares it
+    /// with the independently selected request reference.
+    pub(super) invocation_identity: Option<InvocationDocumentRef>,
     /// FR-109 Outputs' admission usage: this document's own byte length
     /// and nesting depth (SR-751 FND-002 round 2).
     pub(super) usage: super::AdmissionUsage,
@@ -375,6 +380,18 @@ pub(super) fn read_document(
             "missing-required-artifact",
         ))
     })?;
+    read_document_bytes(kind, bytes, limits, views)
+}
+
+/// Read one already-selected document without performing the provision
+/// lookup. Source-provenance admission uses this same closed reader after it
+/// resolves each artifact through the request's existing provisions.
+pub(super) fn read_document_bytes(
+    kind: DocumentKind,
+    bytes: &[u8],
+    limits: ObservationLimits,
+    views: &[ModelView],
+) -> Result<ReadDocument, AdmissionFailure> {
     // 1.2: input bytes.
     let document_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if document_bytes > limits.document_bytes {
@@ -527,6 +544,11 @@ pub(super) fn read_document(
         authority: label("authority")?,
         identity: label("identity")?,
     };
+    let invocation_identity = if kind == DocumentKind::Snapshot {
+        None
+    } else {
+        read_invocation_document_identity(identity_member)
+    };
     if let Some(blank_label) = first_blank_label(&document_identity) {
         return Err(refuse(
             admission_record(Code::InvalidSourceIdentity, "blank-label").with("label", blank_label),
@@ -552,6 +574,7 @@ pub(super) fn read_document(
     };
     let mut read = ReadDocument {
         identity: document_identity,
+        invocation_identity,
         usage: super::AdmissionUsage {
             document_bytes,
             objects: meter.objects,
@@ -561,6 +584,26 @@ pub(super) fn read_document(
     };
     read.resolve_names(views);
     Ok(read)
+}
+
+/// Read the closed four-label identity used by function-source invocation
+/// documents. Other observation admission paths continue to use their
+/// existing two-label document identity.
+fn read_invocation_document_identity(identity: Object<'_>) -> Option<InvocationDocumentRef> {
+    const MEMBERS: &[&str] = &["authority", "identity", "revision_namespace", "revision"];
+    if identity.keys().any(|name| !MEMBERS.contains(&name))
+        || MEMBERS.iter().any(|name| !identity.contains_key(name))
+    {
+        return None;
+    }
+    let label = |name| identity.member(name)?.as_str().map(str::to_owned);
+    let selected = InvocationDocumentRef {
+        authority: label("authority")?,
+        identity: label("identity")?,
+        revision_namespace: label("revision_namespace")?,
+        revision: label("revision")?,
+    };
+    selected.is_named().then_some(selected)
 }
 
 /// Reads the document's own `model` member into a [`ModelHeader`]: a
@@ -645,6 +688,17 @@ fn read_object_ref(
 pub(super) fn reference_of(bytes: &[u8]) -> Option<DocumentRef> {
     let document = filament_canonical::read(bytes, u64::MAX).ok()?;
     read_document_ref(Json::of(document.root()), "document").ok()
+}
+
+/// The supported state-document format discriminator, when present.
+pub(super) fn format_of(bytes: &[u8]) -> Option<&'static str> {
+    let document = filament_canonical::read(bytes, u64::MAX).ok()?;
+    let object = Json::of(document.root()).as_object()?;
+    match object.member("format").and_then(|value| value.as_str())? {
+        "filament.state.invocation/v1" => Some("filament.state.invocation/v1"),
+        "filament.state.snapshot/v1" => Some("filament.state.snapshot/v1"),
+        _ => None,
+    }
 }
 
 /// Reads a `{identity: {...}}` document reference at `field`: a wire-reading

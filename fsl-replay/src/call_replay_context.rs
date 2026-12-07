@@ -759,8 +759,7 @@ mod tests {
                 assert_eq!(wire.stage_limits.get(name), expected, "{name}");
             }
         }
-        let packages = crate::package_input_for_wire(&wire);
-        let replayed = crate::replay(wire, &packages, ReplayLimits::default());
+        let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
         let settled =
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(
@@ -822,8 +821,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(wire.obligation_identity, expected);
-        let packages = crate::package_input_for_wire(&wire);
-        let replayed = crate::replay(wire, &packages, ReplayLimits::default());
+        let replayed = crate::replay_with_fixture_packages(wire, ReplayLimits::default());
         let refuted =
             TerminalRecord::from_plugin_counterexample(RequestIndex::new(0), plugin(), replayed);
         assert!(matches!(refuted.value(), TerminalValue::Refuted));
@@ -960,11 +958,10 @@ mod tests {
         );
         assert!(matches!(undefined.outcome(), CallOutcome::Undefined { .. }));
         let settle = |wire| {
-            let packages = crate::package_input_for_wire(&wire);
             TerminalRecord::from_plugin_counterexample(
                 RequestIndex::new(0),
                 plugin(),
-                crate::replay(wire, &packages, ReplayLimits::default()),
+                crate::replay_with_fixture_packages(wire, ReplayLimits::default()),
             )
         };
         let record = settle(kernel_member_request(&source, &undefined, "r", 0));

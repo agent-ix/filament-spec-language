@@ -1027,7 +1027,7 @@ pub struct HandoffSupply<'s> {
 }
 
 impl HandoffSupply<'_> {
-    pub(super) fn admit_package(
+    pub(crate) fn admit_package(
         self,
         bytes: &[u8],
         documents: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1163,7 +1163,7 @@ fn admission_replay_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> Re
 /// the refusal handoff admission gives that name. A native join refusal goes
 /// through [`native_join_refusal`].
 #[implements("FR-531-AC-61")]
-pub(super) fn handoff_join_refusal(
+pub(crate) fn handoff_join_refusal(
     refusal: fsl_package::DependencyJoinRefusal,
     budget: &filament_contract_model::NativeJoinBudget,
 ) -> ReplayRefusal {
@@ -1180,7 +1180,7 @@ pub(super) fn handoff_join_refusal(
 /// FR-531 "The native join budget": a denied identity-row charge of the
 /// handoff read is the stage-limit refusal of the join; any other refusal of
 /// the identity file stays the internal fault `handoff-identities-admit`.
-pub(super) fn handoff_identities_refusal(
+pub(crate) fn handoff_identities_refusal(
     refusal: fsl_package::IdentityFileRefusal,
     budget: &filament_contract_model::NativeJoinBudget,
 ) -> ReplayRefusal {
