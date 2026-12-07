@@ -32,7 +32,8 @@ use filament_semantic_value::declaration::EnvironmentFailure;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::{
-    SuppliedCause, SuppliedFailure, SuppliedRun, SuppliedStop, UnsupportedHelperStop,
+    SuppliedCause, SuppliedEvent, SuppliedFailure, SuppliedLocus, SuppliedRun, SuppliedStop,
+    UnsupportedHelperStop,
 };
 use filament_semantic_value::value_path::{
     InvocationBinding, InvocationIdentity, RuntimeValuePath, ValuePathSubject,
@@ -2422,6 +2423,7 @@ fn strict_projection_refusal(
 #[implements("FR-063-AC-7")]
 #[implements("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
 #[implements("FR-071-AC-33")]
+#[implements("FR-098-AC-12", "FR-277-AC-5", "FR-486-AC-7")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -2432,6 +2434,26 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ReplayResult, ReplayRefusal> {
     if let Some(cause) = cancel.cause() {
+        if matches!(
+            &wire.source,
+            ReplaySource::Witness(_) | ReplaySource::Input(_)
+        ) && wire.replay_target.members.function.is_some()
+        {
+            if let Ok(request) = ReplayRequest::decode(wire.clone(), replay_limits) {
+                let mut run = SuppliedRun::new(request.supplied_limits(), cancel.clone())
+                    .map_err(ReplayRefusal::Supplied)?;
+                if let Err(stop) = run.charge_conversion(
+                    0,
+                    SuppliedEvent::WitnessPreflight,
+                    SuppliedLocus::Witness {
+                        argument: 0,
+                        position: 0,
+                    },
+                ) {
+                    return settle_supplied(&request, SuppliedFailure::Stop(stop));
+                }
+            }
+        }
         return Err(ReplayRefusal::Cancelled(cause));
     }
     let request = ReplayRequest::decode(wire, replay_limits)?;

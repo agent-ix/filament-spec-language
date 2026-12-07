@@ -1834,6 +1834,7 @@ mod tests {
         non_function.replay_target = RequestTargetWire::frame_operation(frame_target());
         non_function.invocation = None;
         non_function.source_invocation = None;
+        non_function.observation = None;
         assert!(
             ReplayRequest::decode(non_function.clone(), crate::ReplayLimits::default()).is_ok()
         );
@@ -1843,6 +1844,7 @@ mod tests {
             RequestTargetWire::frame_operation(frame_target());
         non_function_product_invocation.source_invocation = None;
         non_function_product_invocation.invocation = Some(crate::test_invocation_ref());
+        non_function_product_invocation.observation = None;
         assert!(matches!(
             ReplayRequest::decode(
                 non_function_product_invocation,
@@ -2124,7 +2126,7 @@ mod tests {
             .push(br#"{"b": 1, "a": [true]}"#.to_vec());
         let admitted =
             ReplayRequest::decode(domain_package, crate::ReplayLimits::default()).unwrap();
-        assert_eq!(admitted.byte_provision().documents().count(), 1);
+        assert_eq!(admitted.byte_provision().package_documents().count(), 1);
 
         // Incomplete byte provision: omit the one entry.
         let mut incomplete = wire(1);
@@ -2474,6 +2476,7 @@ mod tests {
             if target.member() != TargetMember::Function {
                 wire.invocation = None;
                 wire.source_invocation = None;
+                wire.observation = None;
             }
             wire.replay_target = target
                 .clone()
@@ -2539,12 +2542,14 @@ mod tests {
         request_wire.source = model_graph_source();
         request_wire.invocation = None;
         request_wire.source_invocation = None;
+        request_wire.observation = None;
         let request = ReplayRequest::decode(request_wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.replay_target(), None);
         assert!(matches!(request.source(), ReplaySource::ModelGraph(_)));
 
         let mut with_target = wire(1);
         with_target.source = model_graph_source();
+        with_target.observation = None;
         assert!(matches!(
             ReplayRequest::decode(with_target, crate::ReplayLimits::default()),
             Err(ReplayRequestRefusal::UnexpectedModelGraphTarget {
@@ -2556,6 +2561,7 @@ mod tests {
         ordinary_without_target.replay_target = RequestTargetWire::default();
         ordinary_without_target.invocation = None;
         ordinary_without_target.source_invocation = None;
+        ordinary_without_target.observation = None;
         assert_eq!(
             ReplayRequest::decode(ordinary_without_target, crate::ReplayLimits::default())
                 .unwrap_err(),
@@ -2823,6 +2829,7 @@ mod tests {
         request_wire.source = ReplaySource::ModelTrace;
         request_wire.invocation = None;
         request_wire.source_invocation = None;
+        request_wire.observation = None;
         request_wire.obligation_identity = identity.clone();
 
         assert!(

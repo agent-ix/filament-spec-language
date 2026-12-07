@@ -751,6 +751,7 @@ pub(super) const SHARED_ANALYZE_REQUEST_MEMBERS: &[&str] = &[
     "items",
     "limits",
     "deadline_ms",
+    "source_observation",
 ];
 
 /// FR-620's closed `native-analyze/1` request (FSpec FR-520 "Document
@@ -853,6 +854,9 @@ pub(super) struct GenerateRequestWire {
     pub deadline_ms: Option<u64>,
     #[serde(default)]
     pub invocation: Option<serde_json::Value>,
+    /// FR-620-AC-22: source observation shared with `native-analyze/1`.
+    #[serde(default)]
+    pub source_observation: Option<serde_json::Value>,
     #[serde(default)]
     pub require_certified: Option<serde_json::Value>,
     #[serde(default)]
