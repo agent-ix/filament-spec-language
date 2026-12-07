@@ -1,7 +1,7 @@
 {
   "format": "filament.state.snapshot/v1",
   "identity": {"authority": "example", "identity": "recommendation-source-pre"},
-  "invocation": {"authority": "example", "identity": "recommendation"},
+  "invocation": {"authority": "example", "identity": "recommendation-invocation"},
   "observation": "pre",
   "model": {"identity": "test/counter"},
   "populations": [{"population": "ix://test/counter/counters", "complete": true,

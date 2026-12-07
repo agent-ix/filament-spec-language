@@ -2,7 +2,7 @@
   "format": "filament.state.invocation/v1",
   "identity": {
     "authority": "example",
-    "identity": "recommendation",
+    "identity": "recommendation-invocation",
     "revision_namespace": "example",
     "revision": "1"
   },
