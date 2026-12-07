@@ -3,6 +3,5 @@
   "identity": {"authority": "example", "identity": "replay-example-pre"},
   "invocation": {"authority": "example", "identity": "replay-example-invocation"},
   "observation": "pre",
-  "model": {"identity": "example"},
   "populations": []
 }

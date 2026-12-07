@@ -6,7 +6,6 @@
     "revision_namespace": "example",
     "revision": "1"
   },
-  "model": {"identity": "example"},
   "context": "ix://example/Entry",
   "operation": "entry",
   "self": {"population": "ix://example/entries", "key": "entry"},
