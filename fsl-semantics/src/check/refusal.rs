@@ -5011,7 +5011,9 @@ mod stack_safe_tests {
         }));
         assert_eq!(cause.code(), Code::MissingDeclaration);
         assert_eq!(cause.cause(), Some("missing-name"));
-        assert_eq!(cause.catalog_code().unwrap().code(), "missing-name");
+        let catalog = cause.catalog_code().unwrap();
+        assert_eq!(catalog.code(), Code::MissingDeclaration.as_str());
+        assert_eq!(catalog.cause(), "missing-name");
         assert!(matches!(cause.unwrapped(), CheckCause::StateModel(_)));
 
         let temporal = TemporalCause::Multiple {
