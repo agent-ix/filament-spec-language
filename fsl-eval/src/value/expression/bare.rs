@@ -3768,14 +3768,14 @@ mod tests {
             )
             .expect("package native data");
             let DiagnosticEvaluation::Completed { value, origins } = source_result else {
-                panic!("source capture completes");
+                panic!("source capture completes: {source_result:?}");
             };
             let DiagnosticEvaluation::Completed {
                 value: package_value,
                 origins: package_origins,
             } = package_result
             else {
-                panic!("package capture completes");
+                panic!("package capture completes: {package_result:?}");
             };
             assert!(matches!(&value, Value::Reference(actual) if *actual == owner));
             assert!(matches!(
