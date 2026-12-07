@@ -2817,6 +2817,7 @@ fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
             &run_recorded,
             &run_cancel,
         );
+        let result = result.map_err(|error| error.to_string());
         let _ = finished.send(());
         result
     });
