@@ -5122,7 +5122,13 @@ pub fn read_records(
 /// charged all source records, as FR-154 requires. A shared reader refusal
 /// ends intake before those declaration checks, retaining the reader's order.
 #[ix_trace_rs::string_edge]
-#[implements("FR-056-AC-2", "FSpec-FR-142-AC-20")]
+#[implements(
+    "FR-056-AC-2",
+    "FSpec-FR-142-AC-20",
+    "FSpec-FR-154-AC-13",
+    "FSpec-FR-208-AC-4",
+    "FSpec-FR-208-AC-12"
+)]
 #[implements("FR-056-AC-5")]
 pub fn read_domain_package(
     selection: DomainPackageRef,
@@ -5148,6 +5154,13 @@ pub fn read_domain_package(
         intake_refusals.push(refusal);
     }
     intake_refusals.sort_by(|left, right| refusal_node(left).cmp(&refusal_node(right)));
+    if !intake_refusals.is_empty() {
+        // FR-154's semantic reader stops before normalization when a node
+        // cannot be read. Retain the reader's complete, ordered refusal set
+        // at this boundary instead of returning a partial package that makes
+        // callers mistake an unreadable document for an admitted one.
+        return Err(intake_refusals);
+    }
     let refused_nodes: std::collections::BTreeSet<String> = intake_refusals
         .iter()
         .filter_map(refusal_node)
