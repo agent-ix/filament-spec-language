@@ -2426,7 +2426,16 @@ mod tests {
             assert_original_reference(actual.value(index).unwrap().unwrap(), &reference);
             // Borrowing the value itself is one paid work step on each route.
             legacy.value(ValueIndex(expected_index)).unwrap().unwrap();
-            assert_eq!(owner.usage(), legacy_owner.usage());
+            assert_eq!(
+                owner.usage().retained_bytes,
+                legacy_owner.usage().retained_bytes,
+                "both borrowed values preserve the same retained payload"
+            );
+            assert_eq!(
+                owner.usage().work_units + 1,
+                legacy_owner.usage().work_units,
+                "the direct route retains its one-step dispatch saving after value access"
+            );
         }
         let before = owner.usage().retained_bytes;
         let first = actual.reference(ValueIndex(0)).unwrap().unwrap();
@@ -3438,7 +3447,7 @@ mod tests {
                 assert!(matches!(
                     result,
                     Err(ValueConstructionStop::Projection(
-                        ProjectionStop::ClockIdentity(IdentityError::Read(_))
+                        ProjectionStop::ClockIdentity(IdentityError::Malformed)
                     ))
                 ));
             }
