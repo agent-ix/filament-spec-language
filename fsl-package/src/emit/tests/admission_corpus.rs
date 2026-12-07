@@ -873,6 +873,10 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
         (K::Relation(RelationForm::Population), NO_RECORD_FORM),
         (K::Relation(RelationForm::Membership), NO_RECORD_FORM),
         (K::Relation(RelationForm::CausalRelation), NO_RECORD_FORM),
+        (
+            K::Relation(RelationForm::Induction),
+            "FSL retains checked inductions in semantics but lowers no induction relation node",
+        ),
         (K::State(StateForm::Transition), NO_TAG),
         (K::State(StateForm::Snapshot), NO_TAG),
         (K::Temporal(TemporalForm::Clock), NO_TAG),

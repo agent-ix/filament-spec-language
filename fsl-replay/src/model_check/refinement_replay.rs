@@ -3008,7 +3008,7 @@ mod tests {
     use crate::{ProtocolPathNode, ProtocolPathRef, ProtocolTrace};
 
     #[test]
-    #[trace("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     fn retained_refinement_replay_shares_only_admitted_original_inconclusive_source() {
         let original = RefinementTraceSettlement::Inconclusive(disagreement(Category::Success));
         let requested = u64::try_from(RetainedRefinementTraceSettlement::retained_bytes()).unwrap();
