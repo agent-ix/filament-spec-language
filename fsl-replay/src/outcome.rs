@@ -1939,11 +1939,14 @@ struct OutcomeItemRecord {
     seed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     witness_samples: Option<u64>,
+    /// A disposition's terminal diagnostic inside the record envelope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diagnostic: Option<ItemDiagnostic>,
 }
 
 impl OutcomeItemRecord {
-    #[implements("FR-286-AC-3")]
-    fn from_terminal(record: &TerminalRecord) -> Self {
+    #[implements("FR-286-AC-3", "FR-990-AC-20", "FR-621-AC-42")]
+    fn from_terminal(record: &TerminalRecord, diagnostic: Option<ItemDiagnostic>) -> Self {
         let settled_by = if record.settled_by_disposition() {
             accounting::AccountingSettlement::Disposition
         } else {
@@ -1954,6 +1957,7 @@ impl OutcomeItemRecord {
             backend: None,
             seed: None,
             witness_samples: None,
+            diagnostic,
         }
     }
 }
@@ -2590,7 +2594,7 @@ impl RecordingHeaderStorage {
         let mut item = OutcomeItem::recording_failure_item(
             record.request_index(),
             value.category(),
-            diagnostic,
+            diagnostic.clone(),
             row,
         );
         item.record = Some(OutcomeItemRecord {
@@ -2602,6 +2606,7 @@ impl RecordingHeaderStorage {
             backend,
             seed: None,
             witness_samples: None,
+            diagnostic,
         });
         item.label = ItemLabel::of(value);
         item.result = (!invalid_request).then_some(item.label);
@@ -4696,7 +4701,7 @@ impl OutcomeItem {
         };
         Self {
             request_index: record.request_index().get(),
-            record: Some(OutcomeItemRecord::from_terminal(record)),
+            record: Some(OutcomeItemRecord::from_terminal(record, diagnostic.clone())),
             result: (!invalid_request).then_some(result),
             label: result,
             cause: if invalid_request
@@ -5005,6 +5010,7 @@ impl OutcomeItem {
                 backend: None,
                 seed: None,
                 witness_samples: None,
+                diagnostic: diagnostic.clone(),
             }),
             result: None,
             label: ItemLabel::Declined,
@@ -5168,6 +5174,7 @@ impl OutcomeItem {
                 backend: None,
                 seed: None,
                 witness_samples: None,
+                diagnostic: None,
             }),
             result: Some(ItemLabel::Refuted),
             label: ItemLabel::Refuted,
