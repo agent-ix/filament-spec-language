@@ -803,9 +803,6 @@ fn a_bound_symbolic_capacity_refutes_an_over_capacity_recording() {
         "roles":{"Buyer":binding,"Seller":binding},
         "capacities":{"Bound":"1"}
     }}}});
-    let mut item = item;
-    item["assessed_root"] =
-        crate::recording_fixture::litmus_root(&protocol, "Flow", "Core", "cores", "core");
     let snapshots = crate::litmus::Documents::new().snapshots.len();
     let result = analyze(&litmus_request(
         &ws,
