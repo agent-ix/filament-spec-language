@@ -103,7 +103,7 @@ fn assert_exhaustive_uncertified(proved: &Run, required: &Run) {
 
 /// FSpec FR-191-AC-7: direct finite-hyper evaluation is exhaustive and uncertified;
 /// FR-331 withholds that proof when certification is required.
-#[trace("FSpec-FR-191-AC-7", "FSpec-FR-331-AC-87")]
+#[trace("FSpec-FR-191-AC-7", "FSpec-FR-331-AC-86")]
 #[test]
 fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
     let proved = analyze_source(false);
