@@ -173,6 +173,7 @@ pub(super) fn has_non_atomic_access(
 #[implements("FR-621-AC-37")]
 #[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FR-071-AC-34", "FR-941-AC-8")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
