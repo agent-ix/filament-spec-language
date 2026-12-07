@@ -5134,7 +5134,7 @@ pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
 ) -> Result<DomainPackage, Vec<ModelRefusal>> {
-    let graph_refusals = unresolved_package_references(&document.tree);
+    let graph_refusals = unresolved_package_references(&selection.identity, &document.tree);
     if !graph_refusals.is_empty() {
         return Err(graph_refusals);
     }
@@ -5595,7 +5595,7 @@ fn read_nodes_partial(
     });
 
     let mut records = Vec::new();
-    let mut refusals = unresolved_package_references(document);
+    let mut refusals = unresolved_package_references(package_identity, document);
     let mut pending: Vec<PendingFrame> = Vec::new();
     let mut namespace_members: HashMap<DeclarationKey, DeclarationKey> = HashMap::new();
     let type_positions: HashMap<String, usize> = types
@@ -5694,7 +5694,7 @@ fn read_nodes_partial(
 /// selected package. Keep each absent target at the authored reference member
 /// and retain the identity and origin of the declaration that wrote it.
 #[implements("FR-056-AC-5")]
-fn unresolved_package_references(document: &Value) -> Vec<ModelRefusal> {
+fn unresolved_package_references(package_identity: &str, document: &Value) -> Vec<ModelRefusal> {
     fn identities<'a>(document: &'a Value, collection: &str) -> HashSet<&'a str> {
         document
             .get(collection)
@@ -5738,13 +5738,7 @@ fn unresolved_package_references(document: &Value) -> Vec<ModelRefusal> {
     let dimensions = identities(document, "dimensions");
     let units = identities(document, "units");
     let types = identities(document, "types");
-    let type_prefix = document
-        .get("types")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find_map(|node| node.get("identity")?.as_str()?.rsplit_once('/'))
-        .map(|(package, _)| format!("{package}/"));
+    let type_prefix = format!("ix://{package_identity}/");
     let mut refusals = Vec::new();
     for (position, dimension) in document
         .get("dimensions")
@@ -5808,70 +5802,6 @@ fn unresolved_package_references(document: &Value) -> Vec<ModelRefusal> {
         }
     }
 
-    fn visit_type_references(
-        value: &Value,
-        at: &str,
-        declaration: &Value,
-        types: &HashSet<&str>,
-        type_prefix: Option<&str>,
-        refusals: &mut Vec<ModelRefusal>,
-    ) {
-        match value {
-            Value::Object(members) => {
-                let declaration = if value.get("identity").and_then(Value::as_str).is_some() {
-                    value
-                } else {
-                    declaration
-                };
-                for (name, child) in members {
-                    let child_at = format!("{at}.{name}");
-                    let reference_member = name == "typeRef"
-                        || (name == "type"
-                            && (at.ends_with(".sourceEnd") || at.ends_with(".targetEnd")));
-                    if reference_member {
-                        if let Some(reference) = child.as_str() {
-                            if reference.starts_with("ix://")
-                                && !reference.starts_with(native::PREFIX)
-                                && !reference.starts_with("ix://filament/unit/")
-                                && type_prefix.is_some_and(|prefix| reference.starts_with(prefix))
-                                && !types.contains(reference)
-                                && declaration.get("origin").is_some()
-                            {
-                                refusals.push(missing_reference(
-                                    declaration,
-                                    child_at.clone(),
-                                    reference,
-                                    MemberPath::from_document_location(&format!("{at}.{name}")),
-                                ));
-                            }
-                        }
-                    }
-                    visit_type_references(
-                        child,
-                        &child_at,
-                        declaration,
-                        types,
-                        type_prefix,
-                        refusals,
-                    );
-                }
-            }
-            Value::Array(items) => {
-                for (index, child) in items.iter().enumerate() {
-                    visit_type_references(
-                        child,
-                        &format!("{at}[{index}]"),
-                        declaration,
-                        types,
-                        type_prefix,
-                        refusals,
-                    );
-                }
-            }
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-        }
-    }
-
     for (position, type_value) in document
         .get("types")
         .and_then(Value::as_array)
@@ -5879,14 +5809,51 @@ fn unresolved_package_references(document: &Value) -> Vec<ModelRefusal> {
         .flatten()
         .enumerate()
     {
-        visit_type_references(
-            type_value,
-            &format!("$.types[{position}]"),
-            type_value,
-            &types,
-            type_prefix.as_deref(),
-            &mut refusals,
-        );
+        let type_at = format!("$.types[{position}]");
+        if let Some(fields) = type_value.get("fields").and_then(Value::as_array) {
+            for (field_position, field) in fields.iter().enumerate() {
+                if let Some(reference) = field.get("typeRef").and_then(Value::as_str) {
+                    if reference.starts_with(&type_prefix)
+                        && !types.contains(reference)
+                        && field.get("origin").is_some()
+                    {
+                        let at = format!("{type_at}.fields[{field_position}].typeRef");
+                        refusals.push(missing_reference(
+                            field,
+                            at.clone(),
+                            reference,
+                            MemberPath::from_document_location(&at),
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(relationships) = type_value.get("relationships").and_then(Value::as_array) {
+            for (relationship_position, relationship) in relationships.iter().enumerate() {
+                for end in ["sourceEnd", "targetEnd"] {
+                    let Some(reference) = relationship
+                        .get(end)
+                        .and_then(|value| value.get("type"))
+                        .and_then(Value::as_str)
+                    else {
+                        continue;
+                    };
+                    if reference.starts_with(&type_prefix)
+                        && !types.contains(reference)
+                        && relationship.get("origin").is_some()
+                    {
+                        let at =
+                            format!("{type_at}.relationships[{relationship_position}].{end}.type");
+                        refusals.push(missing_reference(
+                            relationship,
+                            at.clone(),
+                            reference,
+                            MemberPath::from_document_location(&at),
+                        ));
+                    }
+                }
+            }
+        }
     }
     refusals.sort_by_key(|refusal| refusal_node(refusal).map(str::to_owned));
     refusals
