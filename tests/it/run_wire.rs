@@ -2103,7 +2103,7 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
         Vec<fsl_analyze::provider::ProviderAnswer>,
         fsl_foundation::budget::OutputAdmissionFailure,
@@ -2116,20 +2116,29 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         self.items
             .fetch_add(request.items().len(), Ordering::SeqCst);
         std::thread::sleep(self.delay);
-        Ok(provider_answers(request, &self.verdict))
+        provider_answers(request, &self.verdict, output_admission)
     }
 }
 
 fn provider_answers(
     request: &fsl_analyze::provider::ProviderRequest<'_>,
     verdict: &fsl_analyze::provider::ProviderVerdict,
-) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<
+    Vec<fsl_analyze::provider::ProviderAnswer>,
+    fsl_foundation::budget::OutputAdmissionFailure,
+> {
     request
         .items()
         .iter()
         .map(|item| {
-            fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
-                .expect("a routed fixture index is an FR-331-safe count")
+            output_admission.admit_output_materialization(std::mem::size_of::<
+                fsl_analyze::provider::ProviderAnswer,
+            >())?;
+            Ok(
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
+                    .expect("a routed fixture index is an FR-331-safe count"),
+            )
         })
         .collect()
 }
@@ -2270,7 +2279,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         cancel: &filament_exact::Cancel,
-        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
         Vec<fsl_analyze::provider::ProviderAnswer>,
         fsl_foundation::budget::OutputAdmissionFailure,
@@ -2292,7 +2301,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
                 .wait(released)
                 .expect("the provider release lock is not poisoned");
         }
-        Ok(provider_answers(request, &self.verdict))
+        provider_answers(request, &self.verdict, output_admission)
     }
 }
 
