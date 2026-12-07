@@ -400,6 +400,10 @@ of its own. `PluginReplayContext::new` takes:
 It copies what it needs and refuses nothing. A pair of units that do not
 match is caught by the replay's own recompile, which requires the recompiled
 `package_id` to equal the request's (FR-098).
+The caller also supplies the selected source invocation and pre-snapshot
+documents. The context carries those exact documents into each request
+alongside the domain package documents; replay validates their identities
+and contents under FR-071 and FR-106.
 
 A consumer that runs a call through the replay facade names none of these
 units: it takes the context of that same run from `run_with_replay_context`
@@ -432,6 +436,7 @@ builds the `ReplayRequestWire` for one counterexample. It takes:
 | `object_environment` | `None`: canonical assignments carry no snapshot | FR-071, FR-098 |
 | `declared_domains` | `DeclaredDomain::new(bound)` for each item proof bound, in the item's order | FR-071, ADR-014 B-4 |
 | `byte_provision` | each source of `EmittedUnit::sources()` under its source identity labels, and each domain package document that `AdmittedModels` holds under its identity | FR-071, FR-278 |
+| `documents` | the exact source invocation and selected pre-snapshot documents supplied to the context, together with the domain package documents from `AdmittedModels` | FR-071, FR-106 |
 
 The request carries `s1.input_bytes` from the `CallerLimits`. FR-098 refuses
 a request whose `s1.input_bytes` is above the `ReplayLimits` the driver passes

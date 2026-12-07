@@ -1020,6 +1020,7 @@ struct Run<'a, 'b> {
     protocol: &'a CheckedProtocol,
     subject: &'b ReplaySubject<'a, 'b>,
     invocation: Option<&'b filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<&'b fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl Run<'_, '_> {
@@ -1131,6 +1132,7 @@ impl Run<'_, '_> {
             subject: trace_subject,
             backend: BACKEND_ID,
             invocation: self.invocation,
+            source_observation: self.source_observation,
         };
         let outcome = ModelCheckOutcome::Violated {
             counterexample: Box::new(counterexample),
@@ -1279,6 +1281,7 @@ fn declined(cause: &'static str, position: Option<usize>, path: Option<String>) 
 /// protocol `protocol` of `package` (FR-636). A trace document with a wire
 /// defect is declined before any step replays (FSpec FR-433-AC-8).
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FR-620-AC-22")]
 pub(crate) fn finite_replay_item<'a>(
     index: RequestIndex,
     analysis: &crate::analyze::RunInput<'a>,
@@ -1290,6 +1293,7 @@ pub(crate) fn finite_replay_item<'a>(
 ) -> AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
     let invocation = analysis.invocation.clone();
+    let source_observation = analysis.source_observation.clone();
     let input = input.clone();
     let diagnostics =
         trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name, &[]);
@@ -1325,6 +1329,7 @@ pub(crate) fn finite_replay_item<'a>(
                 protocol,
                 subject: &subject,
                 invocation: invocation.as_ref(),
+                source_observation: source_observation.as_ref(),
             };
             Ok(match subject.replay(&trace) {
                 Ok(ReplayVerdict::Replayed(steps)) => finite_report(FiniteReplayReport::Replayed(
@@ -1401,6 +1406,8 @@ pub(crate) struct PackageFiniteReplay<'a> {
     pub(crate) supply: fsl_replay::HandoffSupply<'a>,
     /// Explicit caller identity copied to a derived function-target replay.
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// Caller-selected source observation for a derived function-target replay.
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> PackageFiniteReplay<'a> {
@@ -1614,6 +1621,7 @@ impl<'a> PackageFiniteReplay<'a> {
                         byte_provision: Vec::new(),
                         backend: BACKEND_ID,
                         invocation: self.invocation.as_ref(),
+                        source_observation: self.source_observation.as_ref(),
                     };
                     if let Some(occurrence) = &model_subject_occurrence {
                         let (wire, target, envelope) = request_and_envelope_model_subject(

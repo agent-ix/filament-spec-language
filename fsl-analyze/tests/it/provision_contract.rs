@@ -910,6 +910,7 @@ fn a_call_item_fault_is_settled_by_disposition() {
     );
     let settled = settle_run(
         AnalyzeRun {
+            source_observation: None,
             selections: &[],
             package: &world.package,
             binding: world.binding(&["c"]),

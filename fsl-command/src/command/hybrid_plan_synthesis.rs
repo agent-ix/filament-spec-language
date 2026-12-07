@@ -155,6 +155,7 @@ fn settle_generated_claim(
         deadline_ms: remaining_ms,
         certification: None,
         invocation: None,
+        source_observation: None,
     };
     // The ordinary analyze settlement API consumes the checked package
     // emitted by the same compile. The V2 read above independently admits

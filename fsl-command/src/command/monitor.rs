@@ -694,6 +694,7 @@ fn read_routed(
         limits,
         deadline_ms: request.deadline_ms,
         invocation: None,
+        source_observation: None,
     }))
 }
 

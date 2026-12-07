@@ -1298,6 +1298,12 @@ mod tests {
         declaration: filament_semantic_value::provenance::OccurrenceKey,
         assignments: Vec<CanonicalAssignment>,
     ) -> ReplayRequestWire {
+        let invocation = crate::test_invocation_ref();
+        let observation = filament_semantic_value::value_path::ObservationIdentity {
+            authority: "test".to_owned(),
+            identity: "call-site-observation".to_owned(),
+        };
+        let documents = crate::test_support::function_source_documents(&invocation, &observation);
         let package = crate::compile_package(
             crate::CompileUnit {
                 source: SourceIdentity::new("a", "u"),
@@ -1322,12 +1328,9 @@ mod tests {
             dependencies: Vec::new(),
             replay_target: crate::RequestTargetWire::function(function, declaration),
             source: ReplaySource::Input(assignments),
-            invocation: Some(crate::test_invocation_ref()),
-            observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "call-site-observation".to_owned(),
-            }),
-            source_invocation: Some(crate::test_invocation_ref()),
+            invocation: Some(invocation.clone()),
+            observation: Some(observation),
+            source_invocation: Some(invocation),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(0), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
@@ -1337,7 +1340,7 @@ mod tests {
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: vec![("a".to_owned(), "u".to_owned(), bytes.to_vec())],
-            documents: vec![],
+            documents,
         }
     }
 

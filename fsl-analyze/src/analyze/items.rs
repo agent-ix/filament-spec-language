@@ -2604,6 +2604,7 @@ mod tests {
             | Refusal::GraphStopRetention { .. }
             | Refusal::NativeGraphConstruction { .. }
             | Refusal::NativeGraphAllocation { .. }
+            | Refusal::UnboundProtocolCapacities(_)
             | Refusal::Identity(_) => None,
         }
     }

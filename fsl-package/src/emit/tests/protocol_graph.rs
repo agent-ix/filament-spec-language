@@ -1312,7 +1312,7 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
                 && matches!(
                     &dependent_results.aggregate(),
                     ProtocolEmissionAggregate::Refused { primary: aggregate_primary }
-                        if std::ptr::eq(aggregate_primary, primary)
+                        if std::ptr::eq(*aggregate_primary, *primary)
                 )
                 && matches!(
                     dependent_refusal.cause.as_ref(),

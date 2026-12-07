@@ -1125,8 +1125,9 @@ fn no_function_filter_by_single_segment_name_remains_outside_the_shared_definiti
     ] {
         scan(&root.join(member).join("src"), &needle, &mut found);
     }
-    // `protocol_view.rs` selects a protocol clause, not a pure function.
-    found.retain(|path| !path.ends_with("fsl-package/src/protocol_view.rs"));
+    // Protocol-view preparation selects a protocol clause by its protocol
+    // name, not a pure function by its single-segment name.
+    found.retain(|path| !path.ends_with("fsl-package/src/protocol_view/preparation.rs"));
     // `FunctionSelector::Name` is the call routes' exact single-segment
     // lookup (FR-940 keeps the call route by declared name); a request claim
     // selects through `value_function` and never reaches it.

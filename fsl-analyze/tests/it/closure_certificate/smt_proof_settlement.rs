@@ -272,6 +272,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             .clone(),
     };
     let make_run = || AnalyzeRun {
+        source_observation: None,
         selections: &[],
         package: &package,
         binding: binding.clone(),
@@ -431,6 +432,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         ..claim_item.clone()
     };
     let non_temporal_run = || AnalyzeRun {
+        source_observation: None,
         selections: &[],
         package: &package,
         binding: binding.clone(),

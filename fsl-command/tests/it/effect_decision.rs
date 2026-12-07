@@ -34,6 +34,18 @@ impl Fixture {
         case.write("workflow.native", source.as_bytes());
         case.write("counter.json", model);
         case.write("start.json", SNAPSHOT);
+        case.write(
+            "source-invocation.json",
+            include_bytes!("../../../examples/protocol-recommendation/source-invocation.json"),
+        );
+        case.write(
+            "source-pre.json",
+            include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+        );
+        case.write(
+            "source-post.json",
+            include_bytes!("../../../examples/protocol-recommendation/source-post.json"),
+        );
         let mut request: Value = serde_json::from_str(include_str!(
             "../../../examples/protocol-recommendation/analyze.json"
         ))
@@ -296,13 +308,113 @@ fn derived_global_conformance_requires_the_caller_invocation_before_running_item
     );
 }
 
+/// FR-620-AC-22: function-target replay requires an independent source
+/// observation selection before any item runs.
+#[trace("FR-620-AC-22")]
 #[test]
-#[trace(
-    "FR-1046-AC-1",
-    "FR-1046-AC-7",
-    "FR-1046-AC-9",
-    "FR-1046-AC-12"
-)]
+fn derived_global_conformance_requires_caller_source_observation() {
+    let mut fixture = Fixture::new();
+    fixture.request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source_observation");
+
+    let outcome = analyze(
+        &fixture
+            .case
+            .json("missing-source-observation.json", &fixture.request),
+    );
+    assert_eq!(
+        outcome.document["last_stage"],
+        Value::Null,
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["category"], "refusal",
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["diagnostics"][0]["code"],
+        "invalid-request"
+    );
+    assert!(outcome.document["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("caller-selected source observation identity"));
+    assert!(outcome.document["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+}
+
+/// FR-620-AC-22: the caller-selected two-label source observation reaches a
+/// function-target replay independently of the four-label invocation.
+#[trace("FR-620-AC-22", "FR-071-AC-33")]
+#[test]
+fn derived_global_conformance_replays_with_selected_source_observation() {
+    let fixture = Fixture::new();
+    assert_eq!(
+        fixture.request["request"]["source_observation"],
+        json!({"authority": "example", "identity": "recommendation-source-pre"})
+    );
+    assert_eq!(fixture.baseline.exit, 10, "{}", fixture.baseline.document);
+    assert_eq!(
+        fixture.baseline.document["items"][0]["replay"]["reproduced"], true,
+        "the function-target Witness replay uses the selected source metadata"
+    );
+}
+
+/// FR-620-AC-22: malformed or open source-observation selectors refuse the
+/// request before any item runs.
+#[trace("FR-620-AC-22")]
+#[test]
+fn derived_global_conformance_rejects_malformed_source_observation() {
+    let fixture = Fixture::new();
+    for (name, selection) in [
+        ("null", Value::Null),
+        ("wrong-kind", json!([])),
+        ("missing-label", json!({"authority": "example"})),
+        (
+            "unknown-label",
+            json!({"authority": "example", "identity": "pre", "extra": "closed"}),
+        ),
+        ("empty-label", json!({"authority": "", "identity": "pre"})),
+    ] {
+        let mut request = fixture.request.clone();
+        request["request"]["source_observation"] = selection;
+        let outcome = analyze(
+            &fixture
+                .case
+                .json(&format!("{name}-source-observation.json"), &request),
+        );
+        assert_eq!(
+            outcome.document["last_stage"],
+            Value::Null,
+            "{}",
+            outcome.document
+        );
+        assert_eq!(
+            outcome.document["category"], "refusal",
+            "{}",
+            outcome.document
+        );
+        assert_eq!(
+            outcome.document["diagnostics"][0]["code"],
+            "invalid-request"
+        );
+        assert!(outcome.document["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("source_observation"));
+        assert!(outcome.document["items"]
+            .as_array()
+            .is_none_or(Vec::is_empty));
+    }
+}
+
+#[test]
+#[trace("FR-1046-AC-1", "FR-1046-AC-7", "FR-1046-AC-9", "FR-1046-AC-12")]
 
 fn a_deep_opaque_grant_uses_the_shared_arena_on_a_small_stack() {
     let mut fixture = Fixture::new();
@@ -585,6 +697,9 @@ fn receipt_bytes_use_the_exact_aggregate_dependent_allowance() {
     let bytes = SOURCE.len()
         + MODEL.len()
         + SNAPSHOT.len()
+        + include_bytes!("../../../examples/protocol-recommendation/source-invocation.json").len()
+        + include_bytes!("../../../examples/protocol-recommendation/source-pre.json").len()
+        + include_bytes!("../../../examples/protocol-recommendation/source-post.json").len()
         + canonical_json::encode(&fixture.receipt).unwrap().len();
     let limits = RunLimits {
         dependent_bytes: bytes,
@@ -630,10 +745,16 @@ fn unselected_receipt_metadata_uses_the_existing_closed_identity() {
             .write("metadata.json", &canonical_json::encode(&receipt).unwrap());
         let outcome = fixture.run();
         assert_eq!(outcome.exit, 20, "{}", outcome.document);
+        let document_index = fixture.request["request"]["documents"]
+            .as_array()
+            .unwrap()
+            .len()
+            - 1;
+        let pointer = format!("/documents/{document_index}/identity");
         assert!(outcome
             .bytes
-            .windows(b"/documents/1/identity".len())
-            .any(|window| window == b"/documents/1/identity"));
+            .windows(pointer.len())
+            .any(|window| window == pointer.as_bytes()));
     }
 }
 
@@ -816,7 +937,7 @@ fn a_bounded_item_without_trace_keeps_its_engine_outcome() {
 }
 
 #[test]
-#[trace("FR-1046-AC-2")]
+#[trace("FR-1046-AC-2", "FR-620-AC-22", "FR-071-AC-33")]
 fn checked_package_receipts_match_the_same_actual_recommendation() {
     let mut fixture = Fixture::new();
     fixture.request["request"]["items"][0]["kind"] = json!("temporal-satisfaction");
@@ -861,6 +982,22 @@ fn checked_package_receipts_match_the_same_actual_recommendation() {
         .unwrap()
         .remove("program");
     fixture.request["request"]["package"] = json!({"directory": "handoff"});
+    let source_observation = fixture.request["request"]["source_observation"].clone();
+    fixture.request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source_observation");
+    let missing_observation = fixture.run();
+    assert_eq!(missing_observation.document["last_stage"], Value::Null);
+    assert_eq!(missing_observation.document["category"], "refusal");
+    assert_eq!(
+        missing_observation.document["diagnostics"][0]["code"],
+        "invalid-request"
+    );
+    assert!(missing_observation.document["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+    fixture.request["request"]["source_observation"] = source_observation;
     let baseline = fixture.run();
     assert_eq!(
         baseline.exit, 10,

@@ -61,6 +61,13 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
     };
+    let source_invocation = invocation_ref("source");
+    let invocation = invocation_ref("product");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents = crate::function_source_documents(&source_invocation, &observation);
     let result = run_with_replay_context(
         SourceIdentity::new("a", "u"),
         "fixture".to_owned(),
@@ -69,12 +76,10 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
-        invocation_ref("source"),
-        invocation_ref("product"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "selected-observation".to_owned(),
-        },
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),

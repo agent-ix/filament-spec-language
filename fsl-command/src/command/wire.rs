@@ -721,9 +721,10 @@ impl RequestKind for AnalyzeRequest {
     const FORMAT: fsl_foundation::wire_format::WireFormat =
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest;
 
-    #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
+    #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17", "FR-620-AC-22")]
     fn validate(&self) -> super::Result<()> {
         self.invocation_document_ref()?;
+        self.source_observation_ref()?;
         Ok(())
     }
 }
@@ -764,6 +765,10 @@ pub(super) struct AnalyzeRequest {
     /// absent when the selected items cannot emit such a replay.
     #[serde(default, deserialize_with = "present_json_value")]
     pub invocation: Option<serde_json::Value>,
+    /// FR-620-AC-22: caller-selected source observation identity for
+    /// function-target replay, independent of the product invocation.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub source_observation: Option<serde_json::Value>,
     /// FSpec FR-822's run-wide protocol observe boundary.
     #[serde(default)]
     pub boundary: Option<String>,
@@ -915,6 +920,32 @@ impl AnalyzeRequest {
             });
         }
         Ok(Some(reference))
+    }
+
+    #[implements("FR-620-AC-22")]
+    pub fn source_observation_ref(
+        &self,
+    ) -> super::Result<Option<fsl_semantics::model::observation::DocumentRef>> {
+        let Some(value) = self.source_observation.as_ref() else {
+            return Ok(None);
+        };
+        let selected = serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(
+            value.clone(),
+        )
+        .map_err(|error| super::RunCause::AnalyzeRequest {
+            member: "source_observation".to_owned(),
+            reason: error.to_string(),
+        })?;
+        if selected.authority.is_empty() || selected.identity.is_empty() {
+            return Err(super::RunCause::AnalyzeRequest {
+                member: "source_observation".to_owned(),
+                reason: "source observation labels must be nonempty".to_owned(),
+            });
+        }
+        Ok(Some(fsl_semantics::model::observation::DocumentRef {
+            authority: selected.authority,
+            identity: selected.identity,
+        }))
     }
 }
 
@@ -1451,6 +1482,62 @@ mod analyze_invocation_tests {
                 panic!("malformed selection refuses its typed invocation member");
             };
             assert_eq!(member, "invocation");
+            assert!(request.validate().is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod analyze_source_observation_tests {
+    use ix_trace_rs::trace;
+
+    use super::{AnalyzeRequest, RequestKind};
+
+    /// FR-620-AC-22: the exact independently selected two-label identity is
+    /// optional at shape-read time and retained when supplied.
+    #[trace("FR-620-AC-22")]
+    #[test]
+    fn analyze_source_observation_selection_is_closed_and_typed() {
+        let absent = serde_json::from_str::<AnalyzeRequest>("{}")
+            .expect("unrelated routes may omit source observation");
+        assert_eq!(absent.source_observation_ref().unwrap(), None);
+
+        let selected = serde_json::from_str::<AnalyzeRequest>(
+            r#"{"source_observation":{"authority":"example","identity":"pre-call"}}"#,
+        )
+        .unwrap()
+        .source_observation_ref()
+        .unwrap()
+        .unwrap();
+        assert_eq!(selected.authority, "example");
+        assert_eq!(selected.identity, "pre-call");
+    }
+
+    /// FR-620-AC-22: supplied null, wrong kinds, empty labels and open label
+    /// sets refuse at the source-observation member.
+    #[trace("FR-620-AC-22")]
+    #[test]
+    fn analyze_source_observation_rejects_malformed_labels() {
+        let invalid = [
+            serde_json::json!({"source_observation": null}),
+            serde_json::json!({"source_observation": []}),
+            serde_json::json!({"source_observation": {}}),
+            serde_json::json!({"source_observation": {
+                "authority":"example", "identity":"pre-call", "extra":"closed"
+            }}),
+            serde_json::json!({"source_observation": {
+                "authority":"", "identity":"pre-call"
+            }}),
+        ];
+        for wire in invalid {
+            let request = serde_json::from_value::<AnalyzeRequest>(wire)
+                .expect("present_json_value retains malformed supplied values");
+            let Err(super::super::RunCause::AnalyzeRequest { member, .. }) =
+                request.source_observation_ref()
+            else {
+                panic!("malformed source observation refuses at its request member");
+            };
+            assert_eq!(member, "source_observation");
             assert!(request.validate().is_err());
         }
     }

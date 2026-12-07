@@ -32,7 +32,10 @@ fn replay(wire: ReplayRequestWire, limits: ReplayLimits) -> Result<ReplayResult,
 
 fn test_output_owner(wire: &ReplayRequestWire) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: wire.accounting_limits.work_units,
+        // Output preparation is funded independently of the replay's kernel
+        // accounting limit. Tests that exercise output exhaustion supply a
+        // deliberately bounded owner at the call site.
+        work_units: u64::MAX,
         output_bytes: u64::MAX,
     })
 }
@@ -541,6 +544,17 @@ fn request(
 ) -> ReplayRequestWire {
     let source_invocation = matches!(&source, ReplaySource::Witness(_) | ReplaySource::Input(_))
         .then(crate::test_invocation_ref);
+    let invocation = crate::test_invocation_ref();
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "execute-test-observation".to_owned(),
+    };
+    let documents = source_invocation
+        .as_ref()
+        .map(|source_invocation| {
+            crate::test_support::function_source_documents(source_invocation, &observation)
+        })
+        .unwrap_or_default();
     ReplayRequestWire {
         certificate: None,
         profile_selections: vec![],
@@ -552,11 +566,8 @@ fn request(
             declaration_key(compiled, &function),
         ),
         source,
-        invocation: Some(crate::test_invocation_ref()),
-        observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "execute-test-observation".to_owned(),
-        }),
+        invocation: Some(invocation),
+        observation: Some(observation),
         source_invocation,
         obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
         backend: "kani-backend-1".to_owned(),
@@ -567,7 +578,7 @@ fn request(
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision: vec![(AUTHORITY.to_owned(), IDENTITY.to_owned(), bytes.to_vec())],
-        documents: vec![],
+        documents,
     }
 }
 
@@ -854,7 +865,10 @@ fn static_subject_is_stable_across_replay_runtime_variants() {
     for wire in [first, make_wire(3, 5, 4, "backend-b")] {
         let before = static_subject_after_recompile(wire.clone());
         assert_eq!(initial, before);
-        assert_public_replay_refuses_before_parse(|| replay(wire.clone(), ReplayLimits::default()));
+        assert_public_replay_refuses_before_parse(
+            |wire| replay(wire, ReplayLimits::default()),
+            wire.clone(),
+        );
         let after = static_subject_after_recompile(wire);
         assert_eq!(initial, after);
         assert!(initial.differences(&after).is_empty());
@@ -892,8 +906,11 @@ fn small(x: i64) -> ReplayRequestWire {
 }
 
 fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -> ReplayRefusal {
-    let refusal = replay(wire, ReplayLimits::default())
-        .expect_err("the source does not select an observation identity");
+    let refusal = replay(
+        without_source_observation_documents(wire),
+        ReplayLimits::default(),
+    )
+    .expect_err("the source does not select an observation identity");
     assert!(matches!(
         &refusal,
         ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
@@ -905,6 +922,24 @@ fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -
     assert_eq!(refusal.cause(), Some("invalid-value"));
     assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
     refusal
+}
+
+fn without_source_observation_documents(mut wire: ReplayRequestWire) -> ReplayRequestWire {
+    wire.documents.retain(|document| {
+        let format = serde_json::from_slice::<serde_json::Value>(document)
+            .ok()
+            .and_then(|document| {
+                document
+                    .get("format")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            });
+        !matches!(
+            format.as_deref(),
+            Some("filament.state.invocation/v1" | "filament.state.snapshot/v1")
+        )
+    });
+    wire
 }
 
 fn recompile_wire(wire: ReplayRequestWire) -> Result<(), ReplayRefusal> {
@@ -990,10 +1025,12 @@ fn joined_arguments(control: &FunctionControl) -> Result<Vec<WitnessValue>, Repl
 }
 
 fn assert_public_replay_refuses_before_parse(
-    replay: impl FnOnce() -> Result<ReplayResult, ReplayRefusal>,
+    replay: impl FnOnce(ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal>,
+    wire: ReplayRequestWire,
 ) {
     reset_noop_parse_calls();
-    let refusal = replay().expect_err("the public entry point must fail closed");
+    let refusal = replay(without_source_observation_documents(wire))
+        .expect_err("the public entry point must fail closed");
     assert!(matches!(
         &refusal,
         ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
@@ -1011,21 +1048,26 @@ fn assert_public_replay_refuses_before_parse(
 fn public_non_counter_replay_entries_use_the_zero_sized_noop_counter() {
     let wire = small(1);
     let limits = ReplayLimits::default();
-    assert_public_replay_refuses_before_parse(|| replay(wire.clone(), limits));
-    assert_public_replay_refuses_before_parse(|| {
-        replay_with_temporal_selections(wire.clone(), &[], limits)
-    });
-    assert_public_replay_refuses_before_parse(|| {
-        replay_with_cancel(wire.clone(), limits, &filament_exact::Cancel::new())
-    });
-    assert_public_replay_refuses_before_parse(|| {
-        replay_with_cancel_and_temporal_selections(
-            wire.clone(),
-            &[],
-            limits,
-            &filament_exact::Cancel::new(),
-        )
-    });
+    assert_public_replay_refuses_before_parse(|wire| replay(wire, limits), wire.clone());
+    assert_public_replay_refuses_before_parse(
+        |wire| replay_with_temporal_selections(wire, &[], limits),
+        wire.clone(),
+    );
+    assert_public_replay_refuses_before_parse(
+        |wire| replay_with_cancel(wire, limits, &filament_exact::Cancel::new()),
+        wire.clone(),
+    );
+    assert_public_replay_refuses_before_parse(
+        |wire| {
+            replay_with_cancel_and_temporal_selections(
+                wire,
+                &[],
+                limits,
+                &filament_exact::Cancel::new(),
+            )
+        },
+        wire,
+    );
 }
 
 /// A claim-free function target has no source-selected observation and is
@@ -1328,12 +1370,13 @@ fn tc_444_disagreement_inputs_refuse_without_source_observation() {
 #[trace("TC-444", "FR-098-AC-2")]
 #[test]
 fn tc_444_nested_function_request_joins_input_then_refuses() {
-    let control = function_control(p(1)).expect("function source and target select");
+    let wire = p(1);
+    let control = function_control(wire.clone()).expect("function source and target select");
     assert_eq!(
         joined_arguments(&control).expect("parameter node id joins"),
         vec![WitnessValue::Integer(1)]
     );
-    assert_public_replay_refuses_before_parse(|| replay(p(1), ReplayLimits::default()));
+    assert_public_replay_refuses_before_parse(|wire| replay(wire, ReplayLimits::default()), wire);
 }
 
 /// The result-settlement helper retains disagreement semantics; public

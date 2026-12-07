@@ -115,6 +115,7 @@ pub(super) fn invariant_item<'a>(
                     timed: None,
                     stutter_closure: false,
                     invocation: None,
+                    source_observation: None,
                 },
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
@@ -179,6 +180,8 @@ pub struct PackageItemInputs<'a> {
     pub limits: AnalyzeLimits,
     /// The caller-selected invocation identity, when this package request has one.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// The caller-selected source observation identity for function replay.
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> PackageInvariantSubject<'a> {
@@ -313,6 +316,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 byte_provision: Vec::new(),
                 backend: en1::BACKEND_ID,
                 invocation: None,
+                source_observation: None,
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),

@@ -163,6 +163,7 @@ pub(crate) struct KernelState<'a> {
     pub(crate) values: Vec<Value>,
     builders: Vec<Vec<Value>>,
     call_arguments: Vec<Vec<Value>>,
+    call_argument_occurrences: Vec<Vec<Integer>>,
     call_slots: Vec<Vec<i64>>,
     call_frames: Vec<(usize, u64)>,
     continuations: Vec<Box<ContinuationRecord>>,
@@ -197,6 +198,7 @@ impl<'a> KernelState<'a> {
             values: Vec::new(),
             builders: Vec::new(),
             call_arguments: Vec::new(),
+            call_argument_occurrences: Vec::new(),
             call_slots: Vec::new(),
             call_frames: Vec::new(),
             continuations: Vec::new(),
@@ -224,6 +226,10 @@ impl<'a> KernelState<'a> {
                 .get_mut(index)
                 .ok_or("jit-call-frame-index")?
                 .clear();
+            self.call_argument_occurrences
+                .get_mut(index)
+                .ok_or("jit-call-frame-index")?
+                .clear();
             self.call_slots
                 .get_mut(index)
                 .ok_or("jit-call-frame-index")?
@@ -245,6 +251,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         values,
         builders,
         call_arguments,
+        call_argument_occurrences,
         call_slots,
         call_frames,
         continuations,
@@ -282,6 +289,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         OpKind::FrameStart => {
             let index = call_arguments.len();
             call_arguments.push(Vec::new());
+            call_argument_occurrences.push(Vec::new());
             call_slots.push(Vec::new());
             Ok(i64::try_from(index).unwrap_or(i64::MAX))
         }
@@ -290,6 +298,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             integer: is_integer,
             target_boolean,
             target_integer,
+            count_occurrence,
         } => {
             let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
             let argument = if *boolean {
@@ -319,6 +328,17 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .get_mut(index)
                 .ok_or(Halt::Fault("jit-call-frame-index"))?
                 .push(argument);
+            call_argument_occurrences
+                .get_mut(index)
+                .ok_or(Halt::Fault("jit-call-frame-index"))?
+                .push(if *count_occurrence {
+                    call_arguments[index]
+                        .last()
+                        .ok_or(Halt::Fault("jit-call-argument-present"))?
+                        .occ()
+                } else {
+                    Integer::zero()
+                });
             call_slots
                 .get_mut(index)
                 .ok_or(Halt::Fault("jit-call-frame-index"))?
@@ -327,12 +347,12 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         }
         OpKind::FrameEnter => {
             let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-            let arguments = call_arguments
+            let occurrences = call_argument_occurrences
                 .get(index)
                 .ok_or(Halt::Fault("jit-call-frame-index"))?;
-            let occurrences = arguments
+            let occurrences = occurrences
                 .iter()
-                .fold(Integer::one(), |sum, argument| sum.add(&argument.occ()))
+                .fold(Integer::one(), |sum, occurrences| sum.add(occurrences))
                 .to_u64()
                 .ok_or(Halt::Fault("jit-call-frame-occurrences-fit"))?;
             *live_occurrences = (*live_occurrences)
@@ -369,7 +389,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
             let continuation = continuations
                 .iter_mut()
-                .find(|continuation| {
+                .rfind(|continuation| {
                     continuation.as_ref() as *const ContinuationRecord as usize == address
                 })
                 .ok_or(Halt::Fault("jit-continuation-is-live"))?;
@@ -385,7 +405,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
             let continuation = continuations
                 .iter()
-                .find(|continuation| {
+                .rfind(|continuation| {
                     continuation.as_ref() as *const ContinuationRecord as usize == address
                 })
                 .ok_or(Halt::Fault("jit-continuation-is-live"))?;
@@ -400,7 +420,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
             let position = continuations
                 .iter()
-                .position(|continuation| {
+                .rposition(|continuation| {
                     continuation.as_ref() as *const ContinuationRecord as usize == address
                 })
                 .ok_or(Halt::Fault("jit-continuation-is-live"))?;
@@ -419,6 +439,10 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                     .checked_sub(occurrences)
                     .ok_or(Halt::Fault("jit-live-occurrences-do-not-underflow"))?;
                 call_arguments
+                    .get_mut(opened_index)
+                    .ok_or(Halt::Fault("jit-call-frame-index"))?
+                    .clear();
+                call_argument_occurrences
                     .get_mut(opened_index)
                     .ok_or(Halt::Fault("jit-call-frame-index"))?
                     .clear();
@@ -445,6 +469,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .checked_sub(occurrences)
                 .ok_or(Halt::Fault("jit-live-occurrences-do-not-underflow"))?;
             call_arguments[index].clear();
+            call_argument_occurrences[index].clear();
             call_slots[index].clear();
             Ok(0)
         }

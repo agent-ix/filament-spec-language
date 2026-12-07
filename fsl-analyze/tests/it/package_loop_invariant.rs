@@ -33,6 +33,7 @@ fn request(
         &snapshots,
         json!({"invocation": {"authority": "test", "identity": "loop-analysis",
         "revision_namespace": "test", "revision": "1"},
+        "source_observation": {"authority": "test", "identity": "s0"},
         "subject": {"protocol": {"protocol": "P",
         "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}},
         "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}},

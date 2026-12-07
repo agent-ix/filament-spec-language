@@ -375,6 +375,7 @@ fn package_release_backing_admits_task_product_candidates() {
             budget,
             certification: Default::default(),
             invocation: None,
+            source_observation: None,
         },
         &capture,
         &filament_exact::Cancel::new(),

@@ -4269,6 +4269,7 @@ impl<'a> Typer<'a> {
 
     /// Check a declared type: its named declarations, reference targets, keyed
     /// element types and enum declarations.
+    #[implements("FR-534-AC-1")]
     pub(crate) fn check_declared_type(
         &self,
         value_type: &ValueType,
@@ -4300,6 +4301,58 @@ impl<'a> Typer<'a> {
             .try_reserve(1)
             .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
         pending.push(value_type);
+        if matches!(
+            &original_check,
+            Err(filament_semantic_value::declaration::TypeCheckError::Refused(_))
+        ) {
+            // The owner walk preserves the first kernel-level refusal, but
+            // its compact IllTyped result does not distinguish an unresolved
+            // declaration from other type mismatches. Preserve FSL's
+            // existing missing-name diagnostic before rechecking collection
+            // eligibility, which can otherwise mask that declaration.
+            while let Some(value_type) = pending.pop() {
+                match value_type {
+                    ValueType::Composite(key)
+                        if crate::check::step_read::identity_of_key(key).is_none()
+                            && self.scope.types.composite(key.clone()).is_none() =>
+                    {
+                        return Err(refuse(location, CheckCause::MissingName(key.to_string())));
+                    }
+                    ValueType::Reference(key)
+                        if self.scope.types.object_type(key.clone()).is_none() =>
+                    {
+                        return Err(refuse(
+                            location,
+                            CheckCause::MissingName(key.original().node().to_owned()),
+                        ));
+                    }
+                    ValueType::Option(payload) => {
+                        pending.try_reserve(1).map_err(|_| {
+                            refuse(location, CheckCause::TypeCheckAllocation(request))
+                        })?;
+                        pending.push(payload);
+                    }
+                    ValueType::Collection(collection) => {
+                        pending.try_reserve(1).map_err(|_| {
+                            refuse(location, CheckCause::TypeCheckAllocation(request))
+                        })?;
+                        pending.push(collection.element());
+                    }
+                    ValueType::Map(map) => {
+                        pending.try_reserve(2).map_err(|_| {
+                            refuse(location, CheckCause::TypeCheckAllocation(request))
+                        })?;
+                        pending.push(map.key());
+                        pending.push(map.values());
+                    }
+                    _ => {}
+                }
+            }
+            pending
+                .try_reserve(1)
+                .map_err(|_| refuse(location, CheckCause::TypeCheckAllocation(request)))?;
+            pending.push(value_type);
+        }
         while let Some(value_type) = pending.pop() {
             match value_type {
                 ValueType::Enum(shape) => {

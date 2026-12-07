@@ -1083,6 +1083,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         });
         settle_run(
             AnalyzeRun {
+                source_observation: None,
                 selections: &[],
                 package: &world.package,
                 binding: world.binding(&["c"]),

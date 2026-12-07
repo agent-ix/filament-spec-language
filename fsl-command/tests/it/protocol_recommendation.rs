@@ -35,6 +35,18 @@ fn run_with_model(source: &str, snapshot: &[u8], model: &[u8]) -> crate::cli_con
     case.write("workflow.native", source.as_bytes());
     case.write("start.json", snapshot);
     case.write("counter.json", model);
+    case.write(
+        "source-invocation.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-invocation.json"),
+    );
+    case.write(
+        "source-pre.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+    );
+    case.write(
+        "source-post.json",
+        include_bytes!("../../../examples/protocol-recommendation/source-post.json"),
+    );
     let mut request: Value = serde_json::from_str(REQUEST).expect("example request");
     request["request"]["models"][0]["source"]["file"] = json!("counter.json");
     analyze(&case.json("analyze.json", &request))

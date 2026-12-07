@@ -21,6 +21,7 @@ use fsl_eval::simulation::protocol::{classify_accesses, ProtocolTransition, Reso
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
+    replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_with_temporal_selections, DeclineCode, ModelCheckItem,
     ModelTraceReplayResult, ModelTraceSubject, ProofRefusalCause, ProtocolTraceSubject,
     ReplayRefusal, ReplayTargetMembers, RequestTargetWire, TemporalCounterexample,
@@ -224,13 +225,14 @@ pub(super) fn protocol_clause_item<'a>(
     }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
-    let (binding, form, protocol, claim, input, invocation) = (
+    let (binding, form, protocol, claim, input, invocation, source_observation) = (
         binding.clone(),
         form.clone(),
         protocol.clone(),
         claim.clone(),
         input.clone(),
         analysis.invocation.clone(),
+        analysis.source_observation.clone(),
     );
     Some(
         AnalyzeItem::new_with_output_admission(
@@ -347,9 +349,18 @@ pub(super) fn protocol_clause_item<'a>(
                     timed: None,
                     stutter_closure: false,
                     invocation: invocation.as_ref(),
+                    source_observation: source_observation.as_ref(),
                 };
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
-                    replay_protocol(&inputs, &trace, node, &claim, payload, output_owner)
+                    replay_protocol(
+                        &inputs,
+                        &trace,
+                        &protocol.protocol,
+                        node,
+                        &claim,
+                        payload,
+                        output_owner,
+                    )
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(
                     certificate_subject,
@@ -408,49 +419,120 @@ fn claim_for(node: Option<&TemporalClauseNode>, claim: &OccurrenceKey) -> Occurr
 /// FR-217's replay of `payload` over the same source and protocol subject,
 /// in the envelope that names the authored clause, or the derived item by its
 /// protocol anchor.
+#[implements("FR-620-AC-22", "FR-730-AC-1", "FR-730-AC-2")]
 fn replay_protocol(
     inputs: &ReplayInputs<'_, '_>,
     trace: &ProtocolTraceSubject,
+    protocol_name: &str,
     node: Option<&TemporalClauseNode>,
     claim: &OccurrenceKey,
     payload: &TemporalCounterexample<ProtocolTransition>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-    let shape = match node {
-        Some(node) => {
-            let name = clause_name(node).map_err(|_| fault("clause-name"))?;
-            ReplayShape {
-                target: RequestTargetWire::state_clause(name.clone()),
-                members: ReplayTargetMembers::state_clause(name),
-                node: node.identity(),
-                occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
-                transcript: CLAUSE_TRANSCRIPT,
-            }
+    let replay_occurrence = match &payload.kind {
+        fsl_replay::CounterexampleKind::LoopProof(proof) => {
+            let protocol_node = inputs
+                .package
+                .graph()
+                .protocol_node_keys(protocol_name)
+                .and_then(|keys| keys.clause.clone())
+                .ok_or_else(|| fault("loop-proof-protocol-identity"))?;
+            OccurrenceKey::new(
+                protocol_node,
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("repeat"),
+                    u64::try_from(proof.repeat).map_err(|_| fault("loop-proof-repeat-ordinal"))?,
+                ),
+            )
         }
-        None => {
-            let target = derived_target().ok_or_else(|| fault("derived-target"))?;
-            ReplayShape {
-                target: RequestTargetWire::function(target.clone(), claim.clone()),
-                members: ReplayTargetMembers::function(target),
-                node: claim.node().clone(),
-                occurrence: claim.clone(),
-                transcript: if matches!(payload.kind, fsl_replay::CounterexampleKind::Race(_)) {
-                    RACE_TRANSCRIPT
-                } else {
-                    DEADLOCK_TRANSCRIPT
-                },
-            }
-        }
+        _ => claim.clone(),
     };
-    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
-    replay_protocol_trace_with_temporal_selections(
-        wire,
-        inputs.binding.packages,
-        trace,
-        &envelope,
-        inputs.reference_budget.clone(),
-        &super::clause_item::clock_selections(inputs.package, inputs.provision),
-        inputs.limits.replay,
-    )
+    let result = if matches!(payload.kind, fsl_replay::CounterexampleKind::LoopProof(_)) {
+        let model_root = inputs
+            .package
+            .graph()
+            .model_roots()
+            .map(|(_, root)| root)
+            .find(|root| {
+                inputs
+                    .binding
+                    .universes
+                    .iter()
+                    .any(|universe| universe.population.package.as_str() == root.package())
+            })
+            .ok_or_else(|| fault("loop-proof-model-root"))?;
+        let model_occurrence = OccurrenceKey::generated(model_root.clone());
+        let emission = crate::provider::emit_selected(
+            inputs.package,
+            &super::clause_item::clock_selections(inputs.package, inputs.provision),
+            inputs.limits.emit,
+        )
+        .map_err(|_| fault("package-emission"))?;
+        let package = super::clause_item::read_package(emission.package().bytes(), inputs.limits)?;
+        let (wire, target, envelope) = super::clause_item::request_and_envelope_model_subject(
+            super::clause_item::WireParts {
+                package,
+                dependencies: super::request::dependency_wires(inputs.package),
+                binding: inputs.binding,
+                limits: inputs.limits,
+                byte_provision: inputs.provision.wire_entries(),
+                backend: inputs.backend,
+                invocation: inputs.invocation,
+                source_observation: inputs.source_observation,
+            },
+            &model_occurrence,
+            payload,
+            output_owner,
+        )?;
+        replay_protocol_model_subject_with_temporal_selections(
+            wire,
+            inputs.binding.packages,
+            target,
+            &replay_occurrence,
+            trace,
+            &envelope,
+            inputs.reference_budget.clone(),
+            &super::clause_item::clock_selections(inputs.package, inputs.provision),
+            inputs.limits.replay,
+        )
+    } else {
+        let shape = match node {
+            Some(node) => {
+                let name = clause_name(node).map_err(|_| fault("clause-name"))?;
+                ReplayShape {
+                    target: RequestTargetWire::state_clause(name.clone()),
+                    members: ReplayTargetMembers::state_clause(name),
+                    node: node.identity(),
+                    occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
+                    transcript: CLAUSE_TRANSCRIPT,
+                }
+            }
+            None => {
+                let target = derived_target().ok_or_else(|| fault("derived-target"))?;
+                ReplayShape {
+                    target: RequestTargetWire::function(target.clone(), replay_occurrence.clone()),
+                    members: ReplayTargetMembers::function(target),
+                    node: replay_occurrence.node().clone(),
+                    occurrence: replay_occurrence,
+                    transcript: if matches!(payload.kind, fsl_replay::CounterexampleKind::Race(_)) {
+                        RACE_TRANSCRIPT
+                    } else {
+                        DEADLOCK_TRANSCRIPT
+                    },
+                }
+            }
+        };
+        let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
+        replay_protocol_trace_with_temporal_selections(
+            wire,
+            inputs.binding.packages,
+            trace,
+            &envelope,
+            inputs.reference_budget.clone(),
+            &super::clause_item::clock_selections(inputs.package, inputs.provision),
+            inputs.limits.replay,
+        )
+    };
+    result
 }

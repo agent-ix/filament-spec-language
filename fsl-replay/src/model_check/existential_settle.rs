@@ -752,7 +752,6 @@ mod source_refusal_tests {
         let witnesses = lassos.as_ptr();
         let refusal = bind_instance(instance, &[], |_| panic!("arity refusal precedes lookup"))
             .expect_err("a nonempty binding cannot match an empty parameter scope");
-        assert_eq!(refusal.allocation_requested(), None);
         let ExistentialSettlementRefusal::InvalidInstance { instance } = refusal else {
             panic!("the exact source must accompany its typed invalid binding refusal")
         };

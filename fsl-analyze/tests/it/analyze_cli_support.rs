@@ -658,6 +658,7 @@ pub(crate) fn native_with_search_controls(
     );
     settle_run(
         AnalyzeRun {
+            source_observation: input.source_observation,
             package,
             binding,
             provision: compiled.sources().clone(),

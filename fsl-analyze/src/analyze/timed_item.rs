@@ -189,6 +189,7 @@ fn run(
         }),
         stutter_closure: false,
         invocation,
+        source_observation: None,
     };
     let reductions = form.reductions.clone();
     let Some(certificate_subject) = fsl_replay::checked_subject(
@@ -410,10 +411,11 @@ pub(super) fn zone_derived_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
-    let (package, input, invocation) = (
+    let (package, input, invocation, source_observation) = (
         analysis.package,
         &analysis.model,
         analysis.invocation.clone(),
+        analysis.source_observation.clone(),
     );
     let model = timed_model(package)?;
     let kind = form.item_kind;
@@ -460,6 +462,7 @@ pub(super) fn zone_derived_item<'a>(
                     }),
                     stutter_closure: false,
                     invocation: invocation.as_ref(),
+                    source_observation: source_observation.as_ref(),
                 };
                 let reductions = form.reductions.clone();
                 let (zone_item, certified, obligation) = match kind {

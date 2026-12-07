@@ -699,6 +699,8 @@ pub struct RunInput<'a> {
     /// Caller-selected function invocation identity used by analyzer-generated
     /// function-target replay requests (FSL FR-620).
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// Caller-selected source observation identity for function-target replay.
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'a> RunInput<'a> {
@@ -709,6 +711,7 @@ impl<'a> RunInput<'a> {
             package,
             model: fsl_eval::simulation::model::ModelCheckInput::source(package),
             invocation: None,
+            source_observation: None,
         }
     }
 
@@ -720,6 +723,18 @@ impl<'a> RunInput<'a> {
         invocation: filament_semantic_value::value_path::InvocationDocumentRef,
     ) -> Self {
         self.invocation = Some(invocation);
+        self
+    }
+
+    /// Bind the caller-selected source observation without deriving it from
+    /// the invocation, package, object environment or function target.
+    #[must_use]
+    #[implements("FR-620-AC-22")]
+    pub fn with_source_observation(
+        mut self,
+        source_observation: fsl_semantics::model::observation::DocumentRef,
+    ) -> Self {
+        self.source_observation = Some(source_observation);
         self
     }
 }
@@ -2077,6 +2092,13 @@ pub enum AnalyzeRefusal {
     /// supply its exact invocation document identity (FSL FR-620).
     #[error("function-target replay requires the caller-selected invocation document")]
     InvocationRequired,
+    /// A selected item can emit function-target replay but the caller did not
+    /// supply its independent source observation identity (FSL FR-620).
+    #[error("function-target replay requires the caller-selected source observation identity")]
+    SourceObservationRequired,
+    /// The caller-supplied source observation reference has an empty label.
+    #[error("the caller-selected source observation identity is malformed")]
+    SourceObservationInvalid,
     /// A selected native diagnostic route has no explicit request grant.
     #[error("request {request_index:?} requires diagnostics.load_buffering")]
     DiagnosticGrantRequired {
@@ -2546,7 +2568,9 @@ impl AnalyzeRefusal {
             | Self::EngineConflict { .. }
             | Self::CallerBound { .. }
             | Self::InvocationInvalid
-            | Self::InvocationRequired => OutcomeDocument::new(
+            | Self::InvocationRequired
+            | Self::SourceObservationInvalid
+            | Self::SourceObservationRequired => OutcomeDocument::new(
                 operation,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),
@@ -5679,6 +5703,57 @@ fn terminal(record: TerminalRecord) -> Settlement {
     Settlement::Terminal(Box::new(record))
 }
 
+#[implements("FR-281-AC-11")]
+fn settle_reference_output_error(
+    index: RequestIndex,
+    backend: BackendId,
+    error: Box<fsl_replay::ReferenceOutputError>,
+) -> AnalyzeRecord {
+    use fsl_eval::simulation::model::ModelKeyError;
+    use fsl_replay::{ReferenceCodecError, ReferenceOutputError};
+
+    let code = error.catalog_code();
+    let classified = if let Some(source) = error.cancellation() {
+        TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
+    } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
+        source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)), ..
+    }) = error.as_ref()
+    {
+        TerminalRecord::incomplete(
+            index,
+            backend,
+            IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
+                value: limit.configured_bound(),
+                required: None,
+            },
+        )
+    } else {
+        match fsl_foundation::Code::from_code(code.code()).map(|code| code.category()) {
+            Some(filament_semantic_value::catalog::Category::Incomplete) => {
+                TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
+            }
+            Some(filament_semantic_value::catalog::Category::InternalFailure) => {
+                TerminalRecord::failed(index, backend)
+            }
+            _ => TerminalRecord::declined_with(
+                index,
+                backend,
+                ProofRefusalCause::InvalidInput,
+                DeclineCode::Fsl(
+                    fsl_foundation::Code::from_code(code.code())
+                        .unwrap_or(fsl_foundation::Code::InvalidRuntimeInput),
+                ),
+                code,
+            ),
+        }
+    }
+    .with_reference_output_error(&error);
+    let mut settled = AnalyzeRecord::of(index, terminal(classified));
+    settled.reference_output_error = Some(error);
+    settled
+}
+
 enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
     Metadata {
         original: Box<ModelCheckRecord<T>>,
@@ -5875,6 +5950,10 @@ fn settle(
             Option<fsl_replay::NonZeno>,
             Option<fsl_replay::ReferenceOutput>,
         ),
+        ConsumingUse(
+            Box<fsl_package::occurrence_source::UseSourceRefusal>,
+            OccurrenceKey,
+        ),
         Refinement(
             Option<serde_json::Value>,
             Option<fsl_replay::ReferenceOutput>,
@@ -5894,6 +5973,14 @@ fn settle(
             }
             EngineReport::RecordingIdentity { original, identity } => {
                 overlays.push(Overlay::RecordingIdentity(identity));
+                pending_report = *original;
+            }
+            EngineReport::ConsumingUse {
+                original,
+                failure,
+                claim,
+            } => {
+                overlays.push(Overlay::ConsumingUse(failure, claim));
                 pending_report = *original;
             }
             EngineReport::Clause(model, over, non_zeno, wire) => {
@@ -5922,6 +6009,7 @@ fn settle(
             None,
         )
     };
+    let overlay_backend = backend.clone();
     let mut settled = match report {
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
@@ -5929,26 +6017,8 @@ fn settle(
         | EngineReport::Refinement(..) => {
             unreachable!("report decorators are unwrapped before settlement")
         }
-        EngineReport::ConsumingUse {
-            original,
-            failure,
-            claim,
-        } => {
-            let mut original = settle(index, kind, engine, *original, output_admission)?;
-            let refused = settle(
-                index,
-                kind,
-                engine,
-                EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
-                    fsl_replay::ReferenceOutputError::UseSource(failure),
-                ))),
-                output_admission,
-            )?;
-            original.settlement = refused.settlement;
-            original.reference_output_error = refused.reference_output_error;
-            original.backend_counterexample = None;
-            original.claim = Some(claim);
-            original
+        EngineReport::ConsumingUse { .. } => {
+            unreachable!("consuming-use reports are unwrapped before settlement")
         }
         EngineReport::Hyper(hyper, wire) => {
             let (terminal_record, hyper) =
@@ -6457,34 +6527,7 @@ fn settle(
             settled
         }
         EngineReport::Refused(Refusal::ReferenceOutput(error)) => {
-            use fsl_eval::simulation::model::ModelKeyError;
-            use fsl_replay::{ReferenceCodecError, ReferenceOutputError};
-            let code = error.catalog_code();
-            let classified = if let Some(source) = error.cancellation() {
-                TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
-            } else if let ReferenceOutputError::Codec(ReferenceCodecError::Key {
-                source: ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Limit(limit)), ..
-            }) = error.as_ref() {
-                TerminalRecord::incomplete(index, backend, IncompleteCause::LimitReached {
-                    limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
-                    value: limit.configured_bound(),
-                    required: None,
-                })
-            } else {
-                match fsl_foundation::Code::from_code(code.code()).map(|code| code.category()) {
-                    Some(filament_semantic_value::catalog::Category::Incomplete) => {
-                        TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
-                    }
-                    Some(filament_semantic_value::catalog::Category::InternalFailure) => {
-                        TerminalRecord::failed(index, backend)
-                    }
-                    _ => TerminalRecord::declined_with(index, backend, ProofRefusalCause::InvalidInput,
-                        DeclineCode::Fsl(fsl_foundation::Code::from_code(code.code()).unwrap_or(fsl_foundation::Code::InvalidRuntimeInput)), code),
-                }
-            }.with_reference_output_error(&error);
-            let mut settled = record(terminal(classified), None);
-            settled.reference_output_error = Some(error);
-            settled
+            settle_reference_output_error(index, backend, error)
         }
         EngineReport::Refused(Refusal::ReplayMaterialization(original)) => {
             return Err(AnalyzeRefusal::ReplayMaterialization(original))
@@ -6698,6 +6741,15 @@ fn settle(
                 if !matches!(&settled.settlement, Settlement::Disposed(_)) {
                     settled.recording_identity = Some(identity);
                 }
+            }
+            Overlay::ConsumingUse(failure, claim) => {
+                let error = Box::new(fsl_replay::ReferenceOutputError::UseSource(failure));
+                let refusal =
+                    settle_reference_output_error(index, overlay_backend.clone(), error);
+                settled.settlement = refusal.settlement;
+                settled.reference_output_error = refusal.reference_output_error;
+                settled.backend_counterexample = None;
+                settled.claim = Some(claim);
             }
             Overlay::Clause(over, non_zeno, wire) => {
                 settled.over_reference = over;

@@ -3933,8 +3933,14 @@ fn normalization_refusals_and_limits_stop_intake_at_the_declaration() {
             node["supertypes"] = json!(["ix://acme/orders/Gadget"]);
         }
     }
-    let cyclic = crate::emit::tests::wire_bytes(&cyclic).unwrap();
-    let packages = fsl_model_intake::package_input([cyclic.as_slice()]).unwrap();
+    let mut packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    packages
+        .insert(
+            "acme/orders".to_owned(),
+            fsl_semantics::model::intake::ModelPackageDocument::from_value(cyclic),
+            u64::try_from(SPINE_MODEL_DOCUMENT.len()).unwrap(),
+        )
+        .unwrap();
     let text = spine_model::unit();
     let refused = fsl_semantics::model::intake::admit_unit(
         &unit_selections(&text),
@@ -5342,7 +5348,6 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         domain \"acme/flow\";\n\
         dimension Time;\n\
         unit s: Time = rational(1, 1);\n\
-        unit ms: Time = rational(1, 1);\n\
         object Flow identity (id) { id: Int[0, 1]; }\n";
     const CLOCK: &str = "language \"ix:native\" edition \"1-draft\";\n\
         domain \"acme/clock\";\n\
@@ -5357,12 +5362,20 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         .expect("the compiled flow model is present")
         .tree()
         .clone();
+    let flow_units = flow["units"]
+        .as_array_mut()
+        .expect("the flow's declared units");
+    let mut flow_ms = flow_units[0].clone();
+    flow_ms["identity"] = json!("ix://acme/flow/unit/ms");
+    flow_ms["name"] = json!("ms");
+    flow_ms["origin"]["source"]["startLine"] = json!(5);
+    flow_units.push(flow_ms);
     let flow_ms = flow["units"]
         .as_array_mut()
         .expect("the flow's declared units")
         .iter_mut()
         .find(|unit| unit["name"] == "ms")
-        .expect("the source-derived ms unit carries its own origin");
+        .expect("the fixture's equivalent ms unit");
     flow_ms["target"] = json!("ix://acme/flow/unit/s");
     flow_ms["scale"] = json!("1/1000");
     assert_eq!(flow_ms["target"], "ix://acme/flow/unit/s");
