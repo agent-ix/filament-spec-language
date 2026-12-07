@@ -582,8 +582,12 @@ fn with_strict_package_input<Output>(
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    let emission = fsl_package::emit_checked(case.checked(), EmitLimits::fixture())
-        .expect("fixture package emits");
+    let emission = case
+        .checked()
+        .original_source_operation()
+        .expect("fixture retains its original source owner")
+        .emit_checked(EmitLimits::fixture())
+        .expect("fixture package emits under its original source owner");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &case.documents.packages,

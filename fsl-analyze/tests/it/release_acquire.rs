@@ -1636,7 +1636,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
 /// first candidate charge stops construction; a sufficient bound owns it in
 /// the successfully constructed system instead. Both routes retain the SAME
 /// generated first precheck state and reuse it for repeated classification.
-#[trace("FR-226-AC-13", "FR-940-AC-6", "FR-220-AC-11")]
+#[trace("FR-226-AC-13", "FR-940-AC-6", "FR-220-AC-11", "FSpec-FR-322-AC-666")]
 #[test]
 fn native_protocol_construction_retains_its_model_on_both_routes() {
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
@@ -1648,8 +1648,12 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
     let selected = ra_both();
     let source = case.subject(&selected);
-    let emission = fsl_package::emit_checked(case.checked(), EmitLimits::fixture())
-        .expect("the actual checked package emits");
+    let emission = case
+        .checked()
+        .original_source_operation()
+        .expect("the actual checked package retains its source owner")
+        .emit_checked(EmitLimits::fixture())
+        .expect("the actual checked package emits under its source owner");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &case.documents.packages,
