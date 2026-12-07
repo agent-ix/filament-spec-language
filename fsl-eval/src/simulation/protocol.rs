@@ -4335,7 +4335,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         };
         let instance = match transition.kind() {
             StepKind::Activate => transition.started_instance(),
-            _ => transition.thread().map(|thread| thread.instance()),
+            _ => transition.thread().map(|thread| thread.instance),
         };
         if let Some(instance) = instance {
             position = position.in_instance(
