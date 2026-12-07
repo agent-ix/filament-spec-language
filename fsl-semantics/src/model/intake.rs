@@ -5178,7 +5178,7 @@ pub fn read_domain_package(
     if !reader_stopping_refusals.is_empty() {
         return Err(reader_stopping_refusals);
     }
-    intake_refusals.sort_by(|left, right| refusal_node(left).cmp(&refusal_node(right)));
+    sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
     let refused_nodes: std::collections::BTreeSet<String> = intake_refusals
         .iter()
         .filter_map(refusal_node)
@@ -5368,7 +5368,7 @@ pub fn read_domain_package(
             }
         }
     }
-    intake_refusals.sort_by(|left, right| refusal_node(left).cmp(&refusal_node(right)));
+    sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
     let declared_dimensions = document.tree.get("dimensions").and_then(Value::as_array);
     if let Some(dimensions) = declared_dimensions {
         if let Err(refusal) = refuse_repeated_identity(
@@ -5444,6 +5444,43 @@ pub fn read_domain_package(
         intake_refusals,
         declared_record_count: Some(source_record_count(&document.tree)),
     })
+}
+
+/// Order a package of constraint refusals by the type and constraint positions
+/// in the reader document. Other refusal groups retain canonical node order.
+#[implements("FR-056-AC-2")]
+fn sort_constraint_refusals_in_document_order(document: &Value, refusals: &mut Vec<ModelRefusal>) {
+    let type_positions: HashMap<&str, usize> = document
+        .get("types")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(position, value)| Some((value.get("identity")?.as_str()?, position)))
+        .collect();
+    let order = |refusal: &ModelRefusal| {
+        let ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. } = &refusal.cause
+        else {
+            return None;
+        };
+        let constraint_position = member
+            .to_string()
+            .strip_prefix("TypeDefinition.constraints[")?
+            .split("]")
+            .next()?
+            .parse::<usize>()
+            .ok()?;
+        let owner = node.rsplit_once("/constraints/")?.0;
+        Some((*type_positions.get(owner)?, constraint_position))
+    };
+    let positions: Option<Vec<_>> = refusals.iter().map(&order).collect();
+    if let Some(positions) = positions {
+        let mut ordered: Vec<_> = refusals.drain(..).zip(positions).collect();
+        ordered.sort_by_key(|(_, position)| *position);
+        refusals.extend(ordered.into_iter().map(|(refusal, _)| refusal));
+    } else {
+        refusals.sort_by(|left, right| refusal_node(left).cmp(&refusal_node(right)));
+    }
 }
 
 pub(crate) fn refusal_node(refusal: &ModelRefusal) -> Option<&str> {

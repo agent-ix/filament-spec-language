@@ -4525,7 +4525,7 @@ fn a_clock_reference_native_pseudo_name_is_refused_at_the_field() {
 
 /// Native-target constraints preserve their keyword locus and catalog code.
 #[trace("TC-3084", "FR-1040-AC-8", "FSpec-FR-154-AC-51")]
-#[trace("TC-145", "FR-056-AC-2")]
+#[trace("TC-145", "FR-056-AC-2", "FR-230-AC-25")]
 #[test]
 fn native_target_constraint_refusals_name_the_keyword() {
     let mut documents = Vec::new();
