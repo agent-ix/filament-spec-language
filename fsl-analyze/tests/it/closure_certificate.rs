@@ -66,7 +66,7 @@ fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     })
 }
 
-struct SettledModelCheckForTest(fsl_replay::ModelCheckRecord);
+struct SettledModelCheckForTest(fsl_replay::SettledModelCheck);
 
 impl SettledModelCheckForTest {
     fn record(&self) -> &fsl_replay::ModelCheckRecord {

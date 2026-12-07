@@ -6796,6 +6796,7 @@ mod plugin_tests;
 #[cfg(test)]
 mod diagnostic_transport_tests {
     use super::*;
+    use crate::NativeProtocolPrefixRefusal;
     use fsl_foundation::budget::{
         DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
         VerdictCancellation,
