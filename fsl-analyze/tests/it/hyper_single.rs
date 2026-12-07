@@ -1785,6 +1785,7 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                 .into_iter()
                 .nth(1)
                 .expect("second binding");
+            let expected_instance = instance.clone();
             outcome.instance = instance;
             let subjects = [world.subject()];
             let request = ProductClosureRequest {
@@ -1821,7 +1822,8 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                     &mut fixture_output_admission(),
                     &Cancel::new()
                 ),
-                Err(fsl_replay::ProductClosureRefusal::Input("HP-5-instance"))
+                Err(fsl_replay::ExistentialSettlementRefusal::InvalidInstance { instance })
+                    if instance.instance == expected_instance
             ));
         }
     }
