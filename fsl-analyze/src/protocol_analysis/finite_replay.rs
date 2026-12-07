@@ -1593,6 +1593,7 @@ impl<'a> PackageFiniteReplay<'a> {
                             byte_provision: Vec::new(),
                             backend: BACKEND_ID,
                             invocation: self.invocation.as_ref(),
+                            source_observation: None,
                         },
                         shape,
                         payload,

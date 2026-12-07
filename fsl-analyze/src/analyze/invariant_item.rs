@@ -314,6 +314,7 @@ impl<'a> PackageInvariantSubject<'a> {
                 byte_provision: Vec::new(),
                 backend: en1::BACKEND_ID,
                 invocation: None,
+                source_observation: None,
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),
