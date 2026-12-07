@@ -2034,6 +2034,55 @@ impl<'a> PackageProtocolWork<'a> {
                     output_owner,
                     cancel,
                 )?;
+                let report = match report {
+                    EngineReport::Accounted {
+                        original,
+                        accounting,
+                    } => {
+                        let original = match *original {
+                            EngineReport::Protocol(record, _) if matches!(
+                                &record.value,
+                                fsl_replay::TerminalValue::Failed
+                            ) => {
+                                let mut detail = serde_json::Map::new();
+                                detail.insert(
+                                    "qsl3899_protocol_record".to_owned(),
+                                    serde_json::Value::String(format!(
+                                        "value={:?}; label={:?}; basis={:?}; execution={:?}; truth={:?}; method={}; depth={:?}",
+                                        record.value,
+                                        record.label,
+                                        record.basis,
+                                        record.execution,
+                                        record.truth,
+                                        record.method,
+                                        record.depth,
+                                    )),
+                                );
+                                EngineReport::Refused(Refusal::FailedWithDetail(
+                                    BROKEN,
+                                    Box::new(detail),
+                                ))
+                            }
+                            EngineReport::Refused(Refusal::Failed(code)) => {
+                                let mut detail = serde_json::Map::new();
+                                detail.insert(
+                                    "qsl3899_protocol_report".to_owned(),
+                                    serde_json::Value::String(format!("failed({code:?})")),
+                                );
+                                EngineReport::Refused(Refusal::FailedWithDetail(
+                                    code,
+                                    Box::new(detail),
+                                ))
+                            }
+                            report => report,
+                        };
+                        EngineReport::Accounted {
+                            original: Box::new(original),
+                            accounting,
+                        }
+                    }
+                    report => report,
+                };
 Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) {
                     Some(failure) => super::reference_output::consuming_use(report, failure, &self.occurrence),
                     None => report,
