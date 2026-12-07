@@ -60,9 +60,9 @@ fn checked() -> ring_queue::Checked {
     operation["post"] = json!(["EnsuresOrigins"]);
     call["operations"] = json!([operation]);
     call["clauses"] = json!([
-        {"identity":node(CLOCKS,"Call/RequiresOrigins"),"clauseId":"RequiresOrigins","language":"quire",
+        {"identity":node(CLOCKS,"Call/RequiresOrigins"),"clauseId":"RequiresOrigins","language":"filament",
          "text":"ref(self.x) = ref(peer.x)","origin":ring_queue::origin(CLOCKS,"Call/RequiresOrigins")},
-        {"identity":node(CLOCKS,"Call/EnsuresOrigins"),"clauseId":"EnsuresOrigins","language":"quire",
+        {"identity":node(CLOCKS,"Call/EnsuresOrigins"),"clauseId":"EnsuresOrigins","language":"filament",
          "text":"ref(result.x) = ref(peer.x)","origin":ring_queue::origin(CLOCKS,"Call/EnsuresOrigins")}
     ]);
     // This fixture consumes imported operation contracts, unlike the
