@@ -8214,7 +8214,7 @@ impl<'c> Builder<'_, '_, 'c> {
             .ok_or_else(|| fault("a-digital-not-stochastic-refusal-has-a-product-key"))?;
         Err(ProductRefusal::NotStochastic {
             state,
-            identity: transition.clone(),
+            identity: Box::new(transition.clone()),
         }
         .into())
     }

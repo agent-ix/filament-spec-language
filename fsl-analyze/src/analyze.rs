@@ -7200,6 +7200,8 @@ mod tests {
         });
         let shared = fsl_replay::outcome::SharedRecordingOutput::try_new(original.clone()).unwrap();
         let engine = engine("conformance", Capability::GlobalConformance);
+        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(limits);
         let record = settle(
             index,
             Capability::GlobalConformance,
@@ -7214,7 +7216,9 @@ mod tests {
                     stats: None,
                 },
             )),
-        );
+            &mut output_admission,
+        )
+        .expect("the conformance report settles");
         assert!(record.protocol_conformance.is_none());
         assert!(std::ptr::eq(
             original.as_ref(),
@@ -7226,20 +7230,22 @@ mod tests {
         )]
         .into_iter()
         .collect();
-        let document = analyze_document_routed_with_conformance(
-            &[record.terminal().unwrap().clone()],
-            &[],
-            std::collections::BTreeMap::new(),
-            std::collections::BTreeMap::new(),
-            &shared,
-            &std::collections::BTreeMap::new(),
-        )
-        .unwrap();
         assert_eq!(
             std::sync::Arc::strong_count(&original),
             4,
             "every owner shares the original row allocation"
         );
+        let mut records = [into_terminal(record)];
+        let document = analyze_document_routed_with_conformance(
+            &mut records,
+            &[],
+            &std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+            &shared,
+            &std::collections::BTreeMap::new(),
+            &mut output_admission,
+        )
+        .unwrap();
         let wire = serde_json::to_value(document).unwrap();
         assert_eq!(
             wire["items"][0]["obligations"][0]["witness"],

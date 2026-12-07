@@ -933,7 +933,7 @@ pub enum ProductRefusal {
     NotMarkov(Box<NotMarkov>),
     /// The original NotMarkov cause with its actual runtime's backend spelling.
     #[error("not a Markov chain: {0:?}")]
-    NotMarkovOutput(Box<NotMarkov>, fsl_replay::ReferenceOutput),
+    NotMarkovOutput(Box<NotMarkov>, Box<fsl_replay::ReferenceOutput>),
     /// The original typed refusal while preparing backend reference evidence.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
@@ -952,7 +952,7 @@ pub enum ProductRefusal {
     PredicateShared(std::sync::Arc<ClauseOutcome>),
     /// The original build issue whose physical failure prevented settlement.
     #[error("the native product build failed: {0:?}")]
-    BuildIssue(fsl_replay::ExactProbBuildIssue),
+    BuildIssue(Box<fsl_replay::ExactProbBuildIssue>),
     /// The claim's event does not translate to a monitor.
     #[error("the event has no monitor: {0}")]
     Translation(AutomatonError),
@@ -996,7 +996,7 @@ pub enum ProductRefusal {
         /// The canonical digital product key of the state (FR-203-AC-17).
         state: fsl_replay::ProbabilityProductKey,
         /// The typed transition whose scheduler-chosen delay affects the value.
-        identity: filament_semantic_value::model_transition::ModelTransition,
+        identity: Box<filament_semantic_value::model_transition::ModelTransition>,
     },
     /// A time-window fraction whose complete window weighs 0 in total, at a
     /// reachable state: it has no value (FSpec FR-407-AC-28) and the claim
