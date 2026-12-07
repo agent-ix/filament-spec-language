@@ -1188,6 +1188,7 @@ pub(crate) fn protocol_send_record_wire_with_budget(
     protocol_wire_from_native(&native, identity, budget, cancel)
 }
 
+#[implements("FR-286-AC-41")]
 pub(crate) fn protocol_wire_from_native(
     native: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,

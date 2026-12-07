@@ -82,7 +82,7 @@ relative to `fsl-replay/src` unless they name a crate.
 
 | Class | Members |
 | --- | --- |
-| Checker code | `probability_certificate.rs`, `probability_certificate/**`, `probability_certificate_wire.rs`; `certificate.rs`, `certificate/**`; `smt/independent_query/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `timed/explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_evidence_read.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/hyper_replay/**`, `model_check/finite_hyper_replay.rs`, `model_check/finite_hyper_replay/**`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`; `contract_check.rs`, `contract_check/**`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the method `HybridPlanAnswer::check_exact_certificate` and functions `check_exact_hybrid_plan_certificate`, `exact_hybrid_plan_initial_state`, `certificate_refusal`, `point`, `mode_at_boundary`, `contains_unsupported_boundary_logic` and `comparison_at_boundary` in `hybrid/provider.rs`; the function `replay_task_product_trace` and the type `TaskProductTraceReplayRefusal` in `outcome/counterexample.rs`; the functions `clock_constraints`, `clock_constraints_with_budget`, `follow_carries`, `follow_carries_with_budget` and `model_constants` in `timed.rs`; the crate `tools/fsl-probability-check` |
+| Checker code | `probability_certificate.rs`, `probability_certificate/**`, `probability_certificate_wire.rs`; `certificate.rs`, `certificate/**`; `smt/independent_query/**`; `hybrid_replay.rs`, `hybrid_replay/**`; `model_check/replay.rs`, `model_check/replay/**`, `model_check/race_replay.rs`, `timed/explore.rs`; `model_check/graph_replay.rs`, `model_check/graph_evidence_read.rs`, `model_check/graph_hyper.rs`; `model_check/hyper_replay.rs`, `model_check/hyper_replay/**`, `model_check/finite_hyper_replay.rs`, `model_check/finite_hyper_replay/**`; `refinement.rs`, `refinement/**`, `model_check/refinement_replay.rs`; `contract_check.rs`, `contract_check/**`; the method `RefinementQueryRequest::check_smt_proof` in `refinement_query.rs`; the method `HybridPlanAnswer::check_exact_certificate` and functions `check_exact_hybrid_plan_certificate`, `exact_hybrid_plan_initial_state`, `certificate_refusal`, `point`, `mode_at_boundary`, `contains_unsupported_boundary_logic` and `comparison_at_boundary` in `hybrid/provider.rs`; the function `replay_task_product_trace` and the type `TaskProductTraceReplayRefusal` in `outcome/counterexample.rs`; the functions `clock_constraints`, `clock_constraints_with_budget`, `follow_carries`, `follow_carries_with_budget` and `model_constants` in `timed.rs`; the method `ProtocolWitnessWire::recording_funded` in `result/wire.rs`; the crate `tools/fsl-probability-check` |
 | Settling code | `model_check/settle.rs`, `model_check/graph_settle.rs`, `model_check/hyper_settle.rs`, `model_check/existential_settle.rs`, `model_check/refinement_settle.rs`, `model_check/step_settle.rs`, `model_check/step_safety.rs`, `hybrid.rs`, `proof_result.rs`, `proof_result/**` |
 | Trusted-base crates | the workspace crates `fsl-foundation`, `fsl-cst`, `fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-package`, `fsl-route` and `fsl-eval` (what checker code may name of `fsl-eval` is set by the Trusted base table) |
 | Out of scope | `statistical/**`, `protocol_analysis/**` |
@@ -117,6 +117,13 @@ Classes are by file, except the items of checker code listed under Checker code 
   (`state_graph_item.rs`) and a hybrid claim (`hybrid.rs`). The require-certified policy (QSL-3503) is what keeps these
   from a caller who asks for certified results; this requirement adds no
   checker for them.
+
+`result/wire.rs` otherwise remains Producer code. Its one Checker-code item,
+`ProtocolWitnessWire::recording_funded`, is called only from
+`model_check/replay/native_wire.rs`. It projects and validates the checker's
+own typed protocol witness under the original native scope; it neither returns a
+verdict nor serves producer calls. Classifying this exact method as checker code
+keeps the checker-owned witness validation out of the shared-codec exception.
 
 ### Names and detection
 
@@ -436,6 +443,19 @@ and payloads, not category derivation, constraint evaluation or loop-proof
 validation. Finite false tuples retain only supplied trace identities and position;
 they admit no quantification or replay operation.
 The exact C-4 functions `fsl_replay::fault::contract`, `malformed_probability_certificate`, `malformed_probability_document`, `malformed_probability_document_member` and `smt_proof` only build a typed refusal or fault value (a stable fault identity, a malformed-member rejection or error variant) from the stage and member name the caller supplies; they decide no acceptance and derive no member. The C-4 functions `fsl_replay::fault::identity` and `fsl_replay::refinement::step::refinement_step` build a stable fault identity or a refinement-step fault from the stage and invariant name the caller supplies and decide nothing. The C-1 functions `fsl_replay::outcome::counterexample::temporal_wire`, `protocol_temporal_wire` and `binding_wire` and `fsl_replay::shared_wire::transition::protocol_transition_wire` and `protocol_send_record_wire` only place members in canonical wire form: each is copied from the counterexample, transition, send record or reference passed in, and the members a document derives (`trace_position`, the written position of an undefined evaluation, the state a terminal stutter repeats) are supplied by the caller. The checker derives them itself from the payload it holds in `model_check::replay::native_wire`, and compares the document it writes with the supplied one; the writers derive nothing and decide no judgement. The C-1 function `fsl_replay::hybrid_replay::HybridCounterexample::from_wire` reads a formula-kind hybrid counterexample wire value to its typed members, applying the FR-193 `admit` well-formedness refusals (inverted intervals, a loop before the last position, the initial mode); it resolves no locus and decides no judgement. The C-4 function `fsl_replay::outcome::accounting::AccountingCount::new` only admits a counter at or below the RFC 8785 exact-integer bound, its C-3 `get` returns the stored count and its C-1 `deserialize` reads a canonical integer through `new`. The C-2 function `fsl_replay::shared_wire::transition::TransitionIdentity::borrowed` wraps a supplied transition for writing and its C-3 `into_model` returns the held transition. The C-1 function `fsl_replay::spine::native_result::temporal::fairness_wire` writes a supplied fairness constraint to its canonical member bytes. None derives a fairness constraint, a transition identity or a judgement.
+The exact C-1 functions
+`fsl_replay::shared_wire::transition::protocol_transition_wire_with_budget`,
+`fsl_replay::shared_wire::transition::protocol_send_record_wire_with_budget`
+and `fsl_replay::shared_wire::transition::protocol_wire_from_native` share
+only canonical wire conversion. The first two invoke the existing native
+budgeted writers for a typed `ProtocolTransition` or `SendRecord`;
+`protocol_wire_from_native` canonical-reads those native bytes and writes the
+existing protocol wire shape under the caller's identity limits, budget and
+cancellation handle. The producer enumerates its native transitions and the
+checker independently enumerates and matches successors; these functions
+choose no transition, occurrence, replay result or verdict. No other
+`shared_wire::transition` function is included by this classification.
+
 Any shared field-only wire encoding must be separately recorded as C-1;
 producer and checker derive the encoded fields independently.
 A stored-member
