@@ -5835,6 +5835,7 @@ fn unresolved_package_references(document: &Value) -> Vec<ModelRefusal> {
                                 && !reference.starts_with("ix://filament/unit/")
                                 && type_prefix.is_some_and(|prefix| reference.starts_with(prefix))
                                 && !types.contains(reference)
+                                && node_span(declaration).1.is_some()
                             {
                                 refusals.push(missing_reference(
                                     declaration,
