@@ -351,7 +351,15 @@ pub(super) fn protocol_clause_item<'a>(
                     source_observation: source_observation.as_ref(),
                 };
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
-                    replay_protocol(&inputs, &trace, node, &claim, payload, output_owner)
+                    replay_protocol(
+                        &inputs,
+                        &trace,
+                        &protocol.protocol,
+                        node,
+                        &claim,
+                        payload,
+                        output_owner,
+                    )
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(
                     certificate_subject,
@@ -410,16 +418,36 @@ fn claim_for(node: Option<&TemporalClauseNode>, claim: &OccurrenceKey) -> Occurr
 /// FR-217's replay of `payload` over the same source and protocol subject,
 /// in the envelope that names the authored clause, or the derived item by its
 /// protocol anchor.
-#[implements("FR-620-AC-22")]
+#[implements("FR-620-AC-22", "FR-730-AC-1")]
 fn replay_protocol(
     inputs: &ReplayInputs<'_, '_>,
     trace: &ProtocolTraceSubject,
+    protocol_name: &str,
     node: Option<&TemporalClauseNode>,
     claim: &OccurrenceKey,
     payload: &TemporalCounterexample<ProtocolTransition>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
+    let replay_occurrence = match &payload.kind {
+        fsl_replay::CounterexampleKind::LoopProof(proof) => {
+            let protocol_node = inputs
+                .package
+                .graph()
+                .protocol_node_keys(protocol_name)
+                .and_then(|keys| keys.clause.clone())
+                .ok_or_else(|| fault("loop-proof-protocol-identity"))?;
+            OccurrenceKey::new(
+                protocol_node,
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("repeat"),
+                    u64::try_from(proof.repeat)
+                        .map_err(|_| fault("loop-proof-repeat-ordinal"))?,
+                ),
+            )
+        }
+        _ => claim.clone(),
+    };
     let shape = match node {
         Some(node) => {
             let name = clause_name(node).map_err(|_| fault("clause-name"))?;
@@ -434,10 +462,10 @@ fn replay_protocol(
         None => {
             let target = derived_target().ok_or_else(|| fault("derived-target"))?;
             ReplayShape {
-                target: RequestTargetWire::function(target.clone(), claim.clone()),
+                target: RequestTargetWire::function(target.clone(), replay_occurrence.clone()),
                 members: ReplayTargetMembers::function(target),
-                node: claim.node().clone(),
-                occurrence: claim.clone(),
+                node: replay_occurrence.node().clone(),
+                occurrence: replay_occurrence,
                 transcript: if matches!(payload.kind, fsl_replay::CounterexampleKind::Race(_)) {
                     RACE_TRANSCRIPT
                 } else {
