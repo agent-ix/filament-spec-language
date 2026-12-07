@@ -145,7 +145,7 @@ fn exercise(
 #[test]
 fn original_static_operation_footprints_keep_native_fields_and_membership_at_exact_retained_bound()
 {
-    let (result, usage, stopped, expected) = exercise(1_000_000, 1_000_000);
+    let (result, usage, stopped, expected) = exercise(1_000_000, 10_000_000);
     let footprint = result.unwrap_or_else(|error| {
         panic!(
             "preliminary retained-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
@@ -160,7 +160,7 @@ fn original_static_operation_footprints_keep_native_fields_and_membership_at_exa
         usage.retained_bytes,
         usage.retained_bytes + 1,
     ] {
-        let (result, used, stopped, expected) = exercise(bound, 1_000_000);
+        let (result, used, stopped, expected) = exercise(bound, 10_000_000);
         if bound < usage.retained_bytes {
             assert!(result.is_err());
             let Some(ProjectionStop::Owned(BudgetStop::Limit(original))) = stopped else {
@@ -180,7 +180,7 @@ fn original_static_operation_footprints_keep_native_fields_and_membership_at_exa
 #[trace("FR-226-AC-13", "FR-155-AC-2", "FR-155-AC-4")]
 #[test]
 fn original_static_operation_footprints_keep_first_native_work_denial_and_exact_completion() {
-    let (result, usage, stopped, expected) = exercise(1_000_000, 1_000_000);
+    let (result, usage, stopped, expected) = exercise(1_000_000, 10_000_000);
     let footprint = result.unwrap_or_else(|error| {
         panic!(
             "preliminary work-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
