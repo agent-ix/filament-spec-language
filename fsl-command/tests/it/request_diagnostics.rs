@@ -589,7 +589,7 @@ fn example_inputs() -> Vec<(&'static str, Option<ExportSelection>, Entry)> {
 /// FR-1047-AC-7: every example is read back by its entry, and each member of
 /// it is required.
 #[test]
-#[trace("TC-3170", "FR-1047-AC-7", "FR-071-AC-33")]
+#[trace("TC-3170", "FR-1047-AC-7", "FR-071-AC-33", "FR-862-AC-9")]
 fn every_request_example_is_read_back_and_each_member_is_required() {
     for (format, selection, entry) in example_inputs() {
         let text = command::request_example(format, selection).unwrap();
@@ -649,6 +649,18 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
             ("native-replay/1", _) => {
                 // Over an empty directory the request's own byte provision
                 // is read while decoding: the missing file is refused.
+                std::fs::write(
+                    directory.path().join("source-invocation.json"),
+                    include_bytes!(
+                        "../../../examples/protocol-recommendation/source-invocation.json"
+                    ),
+                )
+                .unwrap();
+                std::fs::write(
+                    directory.path().join("source-pre.json"),
+                    include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+                )
+                .unwrap();
                 let (value, exit) = call(entry, &path).expect("entry.fsl is missing");
                 assert_eq!(exit, 20, "{value}");
                 assert_eq!(value["stage"], "request", "{value}");
@@ -716,7 +728,9 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         for (name, _) in document["request"].as_object().unwrap() {
             let mut reduced = document.clone();
             reduced["request"].as_object_mut().unwrap().remove(name);
-            let (value, exit) = if format == "native-replay/1" && name == "invocation" {
+            let (value, exit) = if format == "native-replay/1"
+                && matches!(name.as_str(), "invocation" | "observation")
+            {
                 // The request reads its byte provision before it checks the
                 // invocation, so the provided file exists.
                 let directory = tempfile::tempdir().unwrap();
@@ -728,17 +742,20 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 refusal(entry, &reduced)
             };
             assert_eq!(exit, 20, "{format} without {name}: {value}");
-            if format == "native-replay/1" && name == "invocation" {
+            if format == "native-replay/1" && matches!(name.as_str(), "invocation" | "observation")
+            {
                 // Required only of a function-target replay, so the request
                 // reader (FR-071-AC-33) names it, not the shape check.
                 assert_eq!(value["stage"], "request", "{value}");
                 assert_eq!(value["code"], "invalid_runtime_input", "{value}");
                 assert_eq!(value["cause"], "missing-member", "{value}");
+                let pointer = if name == "invocation" {
+                    "/replay/invocation"
+                } else {
+                    "/observation"
+                };
                 assert!(
-                    value["message"]
-                        .as_str()
-                        .unwrap()
-                        .contains("/replay/invocation"),
+                    value["message"].as_str().unwrap().contains(pointer),
                     "{value}"
                 );
                 continue;

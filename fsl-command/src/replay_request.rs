@@ -109,7 +109,7 @@ pub fn read<E: From<RequestDefect>>(
 }
 
 /// Refuse a `clocks` member, any other member outside [`MEMBERS`] and the
-/// function-only `invocation`, and then every missing common member, in
+/// function-only `invocation` and `observation`, and then every missing common member, in
 /// [`MEMBERS`] order.
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-336-AC-7", "FR-071-AC-33")]
@@ -305,12 +305,12 @@ fn optional<T>(
 /// Read the closed corpus request encoding into the public request carrier;
 /// package, target and semantic admission remain with the native request reader.
 #[ix_trace_rs::string_edge]
-#[implements("FR-071-AC-33", "FSpec-FR-336-AC-7")]
+#[implements("FR-071-AC-33", "FSpec-FR-336-AC-7", "FR-862-AC-9")]
 fn decode<E: From<RequestDefect>>(
     value: &Value,
     mut provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
     raw_package: fsl_replay::ReplayPackage,
-    documents: Vec<Vec<u8>>,
+    mut documents: Vec<Vec<u8>>,
 ) -> Result<ReplayRequestWire, E> {
     let package = &value["package"];
     let graph = fsl_replay::WireGraph::of_package_value(package)
@@ -517,6 +517,24 @@ fn decode<E: From<RequestDefect>>(
             .to_owned(),
             bytes,
         ));
+    }
+    if function_target
+        && matches!(
+            &replay_source,
+            ReplaySource::Witness(_) | ReplaySource::Input(_)
+        )
+    {
+        for (authority, identity, bytes) in &byte_provision {
+            let selected_invocation = source_invocation.as_ref().is_some_and(|reference| {
+                reference.authority == *authority && reference.identity == *identity
+            });
+            let selected_observation = observation.as_ref().is_some_and(|reference| {
+                reference.authority == *authority && reference.identity == *identity
+            });
+            if selected_invocation || selected_observation {
+                documents.push(bytes.clone());
+            }
+        }
     }
     let dependencies = array(&value["dependencies"], "/dependencies")?
         .iter()
