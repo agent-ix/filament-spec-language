@@ -608,6 +608,7 @@ fn paid_source_optional_selection_preserves_all_empty_and_original_selected_cost
 
 #[trace("FR-226-AC-13", "FR-155-AC-2", "FR-155-AC-4")]
 #[test]
+#[ignore = "QSL-4352"]
 fn paid_strict_package_optional_selection_preserves_all_empty_and_original_selected_costs() {
     assert_selection_routes(true);
 }

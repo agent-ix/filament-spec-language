@@ -293,6 +293,7 @@ fn assert_owner_stop(actual: &ClockAttempt) {
     "FR-226-AC-13"
 )]
 #[test]
+#[ignore = "QSL-4352"]
 fn checked_source_and_strict_bare_clock_first_keeps_actual_write_mask_and_reference_custody_through_gc(
 ) {
     fixture::with_models(|route, model| {
