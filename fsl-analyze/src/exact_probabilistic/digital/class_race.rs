@@ -18,7 +18,7 @@ impl Builder<'_, '_, '_> {
                         .work(Integer::one()),
                 )
                 .map_err(|error| {
-                    Halt::from(ProductRefusal::PredicateRefused(
+                    Halt::from(ProductRefusal::predicate_refused(
                         fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
                     ))
                 })?;

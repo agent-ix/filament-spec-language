@@ -117,7 +117,7 @@ impl From<SubjectRefusal> for ProtocolSystemsRefusal {
 /// Dependency admission spends the concrete invocation's original ledger and
 /// releases its lock before evaluation or the callback can acquire it again.
 #[implements("FR-630-AC-13")]
-pub fn with_refinement_abstract_world<R>(
+pub(crate) fn with_refinement_abstract_world<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     root: &dyn RefinementWorld,

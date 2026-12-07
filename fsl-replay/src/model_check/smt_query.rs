@@ -91,7 +91,7 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
         match item {
             CheckItem::Clause { claim } => {
                 let unlisted = || {
-                    SmtEncodingRefusal::from(Refusal::ItemForm {
+                    SmtEncodingRefusal::Refused(Refusal::ItemForm {
                         form: "a clause its package does not list",
                     })
                 };

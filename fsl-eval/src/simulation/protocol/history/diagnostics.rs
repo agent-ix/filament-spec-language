@@ -1110,14 +1110,16 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
         visit_program_rows(owner, || keys.compensations.values(), &mut |node| {
             self.node(node, producers)
         })?;
-        visit_program_rows::<_, _, super::native::Stop>(
-            owner,
-            || keys.binders.iter(),
-            &mut |binder: &fsl_semantics::check::CheckedProtocolBinderKey| {
-                self.node(&binder.node, producers)?;
-                self.node(&binder.semantic_type, producers)
-            },
-        )?;
+        super::driver::work(owner, 1)?;
+        let mut binders = keys.binders.iter();
+        loop {
+            super::driver::work(owner, 1)?;
+            let Some(binder) = binders.next() else {
+                break;
+            };
+            self.node(&binder.node, producers)?;
+            self.node(&binder.semantic_type, producers)?;
+        }
         super::driver::work(owner, 1)?;
         let mut expressions = keys.expressions.iter();
         loop {
@@ -1125,14 +1127,16 @@ impl<'data, 'owner> PreparedDataRoots<'data, 'owner> {
             let Some(expression) = expressions.next() else {
                 return Ok(());
             };
-            visit_program_rows::<_, _, super::native::Stop>(
-                owner,
-                || expression.binders.iter(),
-                &mut |binder: &fsl_semantics::check::CheckedProtocolBinderKey| {
-                    self.node(&binder.node, producers)?;
-                    self.node(&binder.semantic_type, producers)
-                },
-            )?;
+            super::driver::work(owner, 1)?;
+            let mut binders = expression.binders.iter();
+            loop {
+                super::driver::work(owner, 1)?;
+                let Some(binder) = binders.next() else {
+                    break;
+                };
+                self.node(&binder.node, producers)?;
+                self.node(&binder.semantic_type, producers)?;
+            }
         }
     }
 

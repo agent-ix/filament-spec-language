@@ -2931,11 +2931,11 @@ fn snapshot_window_report(
     match view {
         FiniteWindowReportView::Owned(report) => report.clone(),
         FiniteWindowReportView::Shared(report) => {
-            let premises = &report.evaluation.premises;
+            let evaluation = report.evaluation.as_inner();
+            let premises = &evaluation.premises;
             crate::spine::FiniteWindowReport {
                 basis: view.basis(),
-                support: report
-                    .evaluation
+                support: evaluation
                     .support
                     .iter()
                     .map(|pair| {
@@ -2976,7 +2976,7 @@ fn snapshot_window_report(
                     },
                     unit: premises.unit.clone(),
                 },
-                identity: report.evaluation.identity.0.clone(),
+                identity: report.evaluation.identity().to_owned(),
                 late: report.late.clone(),
                 admitted_late: report.admitted_late.clone(),
                 unmatched_admissions: report.unmatched_admissions.clone(),

@@ -387,10 +387,7 @@ pub(super) fn read_refusal_cause(refusal: &fsl_package::ImportViewRefusal) -> Ru
 
 /// A package form the package route does not read yet is the typed
 /// `unsupported_construct/not-yet-implemented` refusal at `pointer`.
-pub(super) fn pending_form_cause(
-    refusal: &fsl_eval::simulation::model::PendingPackageForm,
-    pointer: &str,
-) -> RunCause {
+pub(super) fn pending_form_cause(refusal: &impl std::fmt::Display, pointer: &str) -> RunCause {
     RunCause::AnalyzePackage {
         code: fsl_foundation::Code::UnsupportedConstruct,
         cause: Some("not-yet-implemented".to_owned()),

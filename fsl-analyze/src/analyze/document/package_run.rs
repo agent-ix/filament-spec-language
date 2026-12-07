@@ -587,6 +587,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-1044-AC-16")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 #[implements("FR-621-AC-42")]
+#[implements("FR-940-AC-28")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -1220,7 +1221,11 @@ fn with_package_settlement<R>(
                             "original requirement extent is unreadable",
                         )
                     })?;
-                    super::native_requirement_extent(&extent)
+                    if item.kind == Capability::OperationContract {
+                        super::native_operation_contract_extent(&extent)
+                    } else {
+                        super::native_requirement_extent(&extent)
+                    }
                 })
                 .transpose()
             },

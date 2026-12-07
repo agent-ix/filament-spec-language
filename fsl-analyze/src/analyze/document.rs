@@ -6415,6 +6415,8 @@ mod composition_gate_tests {
 /// The original checked requirement's extent, without deriving a new request.
 #[implements("FSpec-FR-491-AC-11")]
 #[implements("FR-940-AC-54")]
+#[implements("FR-940-AC-28")]
+#[implements("FR-335-AC-2")]
 fn source_request_extent(
     package: &CheckedPackage,
     item: &ClaimItem,
@@ -6455,6 +6457,23 @@ fn operation_contract_extent_summary(extent: &fsl_semantics::family::ClaimExtent
             "classification": "unbounded",
             "finite_bound_available": finite_bound_available
         }),
+    }
+}
+
+/// The operation-contract request carries the bound-availability decision,
+/// while its source-owned domain roots remain in the admitted requirement
+/// record rather than being duplicated in the request extent.
+#[implements("FR-335-AC-2", "FR-940-AC-28")]
+fn native_operation_contract_extent(
+    extent: &fsl_semantics::family::ClaimExtent,
+) -> Result<Value, serde_json::Error> {
+    use fsl_semantics::family::ClaimExtent;
+    match extent {
+        ClaimExtent::Bounded => Ok(json!({"classification": "bounded", "bounds": []})),
+        ClaimExtent::Unbounded(domains) => Ok(json!({
+            "classification": "unbounded",
+            "finite_bound_available": domains.all_boundable(),
+        })),
     }
 }
 
@@ -7657,7 +7676,9 @@ fn generic_finite_replay_disposition(
                 .undefined_cause
                 .as_ref()
                 .ok_or(AnalyzeDocumentError::Fault)?;
-            return fsl_replay::spine::undefined_item_disposition_value(cause)
+            return fsl_replay::spine::undefined_item_disposition_value(
+                fsl_replay::undefined_reason(cause),
+            )
                 .map(Some)
                 .map_err(|_| AnalyzeDocumentError::Fault);
         }

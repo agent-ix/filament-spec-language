@@ -4095,13 +4095,19 @@ fn a_quantity_literal_refuses_with_the_first_violated_condition_in_order() {
     );
 }
 
-/// FR-091-AC-44: the unit namespace is its own: a unit and a record both
-/// named `ms` check, duplicate units without a type use refuse at their
-/// declarations, and `Quantity<ms>` reports duplicate units at the use.
+/// FR-091-AC-44 and FR-505-AC-12: a source unit and a record both named `ms`
+/// check, duplicate source units refuse at their declarations, and a bare
+/// name supplied only by selected model packages remains unresolved.
 /// The strict checked-package reader refuses the emitted package of a unit
 /// and a record that share a name (`AmbiguousDeclaration`); that is
 /// Remaining work: QSL-950, so this test asserts `check` only.
-#[trace("FR-091-AC-44", "TC-483", "FSpec-TC-187", "FSpec-FR-142-AC-13")]
+#[trace(
+    "FR-091-AC-44",
+    "FR-505-AC-12",
+    "TC-483",
+    "FSpec-TC-187",
+    "FSpec-FR-142-AC-13"
+)]
 #[test]
 fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
     let both = format!(
@@ -4229,12 +4235,16 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
         local_unit
     );
     let error = crate::check::type_form::quantity_unit(&linked_names, &target)
-        .expect_err("linked packages with the same unit member are ambiguous");
+        .expect_err("a source unit name does not resolve to selected model units");
     assert_eq!(error.span, type_use_span);
     assert!(matches!(
         error.fault,
-        TypeFormFault::AmbiguousUnitName { name, candidates }
-            if name == "ms" && candidates.is_empty()
+        TypeFormFault::UnresolvedUnitName { name, packages }
+            if name == "ms"
+                && packages == [
+                    "bundle.qsl3834-first".to_owned(),
+                    "bundle.qsl3834-second".to_owned(),
+                ]
     ));
 }
 

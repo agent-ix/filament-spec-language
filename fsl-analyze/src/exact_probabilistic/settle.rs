@@ -27,8 +27,8 @@ pub fn settle_product_refusal(
                 ExactProbBuildIssue::NotMarkov(cause),
                 subject,
             )
-            .map_err(ProductRefusal::BuildIssue)?
-            .with_backend_transition(output));
+            .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))?
+            .with_backend_transition(*output));
         }
         request @ ProductRefusal::ReferenceOutput(_) => return Err(request),
         request @ ProductRefusal::BuildIssue(_) => return Err(request),
@@ -69,7 +69,7 @@ pub fn settle_product_refusal(
             // underlying model-state key.
             ExactProbBuildIssue::Unsupported(UnavailabilityCause::NotStochastic {
                 state: NotStochasticState::Product(state),
-                identity,
+                identity: *identity,
             })
         }
         request @ ProductRefusal::ZeroWeightWindow { .. } => return Err(request),
@@ -94,7 +94,7 @@ pub fn settle_product_refusal(
         ProductRefusal::Expansion(stop) => ExactProbBuildIssue::Expansion(stop),
         ProductRefusal::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
         ProductRefusal::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
-        ProductRefusal::PredicateRefused(outcome) => ExactProbBuildIssue::Predicate(outcome),
+        ProductRefusal::PredicateRefused(outcome) => ExactProbBuildIssue::Predicate(*outcome),
         ProductRefusal::PredicateShared(outcome) => ExactProbBuildIssue::PredicateShared(outcome),
         ProductRefusal::Translation(_) | ProductRefusal::Internal(_) => {
             ExactProbBuildIssue::BrokenInvariant
@@ -109,7 +109,8 @@ pub fn settle_product_refusal(
             ExactProbBuildIssue::Cancelled(source)
         }
     };
-    settle_exact_prob_build_issue(issue, subject).map_err(ProductRefusal::BuildIssue)
+    settle_exact_prob_build_issue(issue, subject)
+        .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))
 }
 
 #[cfg(test)]

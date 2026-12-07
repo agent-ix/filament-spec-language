@@ -323,6 +323,21 @@ pub struct UnbuildableCase {
     pub expected_refusal: bool,
 }
 
+/// A selected native request outcome checked against its corpus oracle before
+/// backend execution because the native runtime cannot prepare a call case.
+#[derive(Clone, Debug)]
+pub struct NativeOutcomeReport {
+    /// Corpus vector identifier.
+    pub id: String,
+    /// Whether the typed native outcome matches the expected category,
+    /// diagnostic code/cause/details and source locus.
+    pub matched: bool,
+    /// Expected native outcome value from the corpus.
+    pub expected: serde_json::Value,
+    /// Typed native outcome projected into those corpus members.
+    pub actual: serde_json::Value,
+}
+
 /// The report of [`run_parity`].
 #[derive(Debug)]
 pub struct ParityReport {
@@ -337,6 +352,8 @@ pub struct ParityReport {
     /// Every selected corpus vector that could not be built into a parity
     /// case, in corpus order.
     pub unbuildable: Vec<UnbuildableCase>,
+    /// Native outcomes oracle-checked before backend execution.
+    pub native_outcomes: Vec<NativeOutcomeReport>,
     /// One report per supplied backend, preserving caller order.
     pub backends: Vec<BackendReport>,
 }
@@ -348,7 +365,8 @@ impl ParityReport {
         u8::from(
             self.backends
                 .iter()
-                .any(|backend| backend.total_findings != 0),
+                .any(|backend| backend.total_findings != 0)
+                || self.native_outcomes.iter().any(|outcome| !outcome.matched),
         )
     }
 }
@@ -485,6 +503,11 @@ fn run_with_reference(
     let not_selected = corpus.not_selected;
     #[allow(unused_mut)]
     let mut units = corpus.units;
+    let native_outcomes = corpus
+        .native_outcomes
+        .into_iter()
+        .map(native_outcome_report)
+        .collect::<Vec<_>>();
     #[cfg(feature = "test-support")]
     units.extend(inputs.clauses.iter().map(|clause| ParityUnit {
         id: clause.id.clone(),
@@ -537,7 +560,7 @@ fn run_with_reference(
         }
         unbuildable.push(case);
     }
-    let mut unit_count = 0_u64;
+    let mut unit_count = native_outcomes.len() as u64;
     for unit in units {
         check_cancel(cancel)?;
         unit_count = unit_count.saturating_add(1);
@@ -640,6 +663,7 @@ fn run_with_reference(
         not_selected,
         discarded,
         unbuildable,
+        native_outcomes,
         backends: reports,
     })
 }
@@ -649,6 +673,36 @@ fn check_cancel(cancel: &Cancel) -> Result<(), ParityRefusal> {
         Err(ParityRefusal::Cancelled)
     } else {
         Ok(())
+    }
+}
+
+#[implements("FR-563-AC-17")]
+fn native_outcome_report(case: native_request::NativeOutcome) -> NativeOutcomeReport {
+    let expected = case
+        .expected
+        .get("value")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let actual = match case.outcome {
+        Ok(mut outcome) => match fsl_replay::OutcomeDocument::from_call(&mut outcome, None) {
+            Ok(document) => document
+                .to_bytes()
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_else(|| serde_json::json!({"outcome_projection": "unavailable"})),
+            Err(_) => serde_json::json!({"outcome_projection": "unavailable"}),
+        },
+        Err(refusal) => serde_json::json!({
+            "run_refusal": format!("{}:{}", refusal.code().as_str(), refusal.stage().unwrap_or("call")),
+            "category": refusal.category().as_str(),
+            "details": refusal.details(),
+        }),
+    };
+    NativeOutcomeReport {
+        id: case.id,
+        matched: expected == actual,
+        expected,
+        actual,
     }
 }
 
@@ -1146,7 +1200,15 @@ fn call(
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
         .map_err(CallFailure::Supplied)?;
     let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
-    prepared.call(entry, arguments, environment, limits, &mut meter, &mut run, cancel)
+    prepared.call(
+        entry,
+        arguments,
+        environment,
+        limits,
+        &mut meter,
+        &mut run,
+        cancel,
+    )
 }
 
 fn evaluate_clause(
@@ -1339,6 +1401,7 @@ fn record_finding(report: &mut BackendReport, limit: usize, finding: Finding) {
 
 struct CorpusUnits {
     units: Vec<ParityUnit>,
+    native_outcomes: Vec<native_request::NativeOutcome>,
     unbuildable: Vec<(UnbuildableCase, CaseInputs)>,
     not_selected: u64,
 }
@@ -1378,6 +1441,11 @@ struct BuiltCase {
     arguments: Vec<Value>,
 }
 
+enum CorpusCase {
+    Backend(BuiltCase),
+    NativeOutcome(native_request::NativeOutcome),
+}
+
 /// The parity cases of the corpus at `path`. Only the corpus document itself
 /// refuses the run, its vector ids included: a selected vector that cannot be
 /// built is listed.
@@ -1404,6 +1472,7 @@ fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefus
         identified.push((id, vector));
     }
     let mut units = Vec::new();
+    let mut native_outcomes = Vec::new();
     let mut unbuildable = Vec::new();
     let mut not_selected = 0_u64;
     let schemas = CallSchemas::published();
@@ -1428,7 +1497,7 @@ fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefus
         let id = id.to_owned();
         let mut inputs = CaseInputs::default();
         match build_corpus_case(path, schemas.as_ref(), vector, &mut inputs, cancel) {
-            Ok(Some(case)) => units.push(ParityUnit {
+            Ok(Some(CorpusCase::Backend(case))) => units.push(ParityUnit {
                 id,
                 source: inputs.source(),
                 functions: vec![ParityFunction {
@@ -1440,6 +1509,7 @@ fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefus
                 environment: case.environment,
                 clauses: Vec::new(),
             }),
+            Ok(Some(CorpusCase::NativeOutcome(outcome))) => native_outcomes.push(outcome),
             Ok(None) => not_selected = not_selected.saturating_add(1),
             Err(cause) => {
                 // A build the caller cancelled says nothing about the vector.
@@ -1459,6 +1529,7 @@ fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefus
     check_cancel(cancel)?;
     Ok(CorpusUnits {
         units,
+        native_outcomes,
         unbuildable,
         not_selected,
     })
@@ -1536,18 +1607,26 @@ fn build_corpus_case(
     vector: &serde_json::Value,
     inputs: &mut CaseInputs,
     cancel: &Cancel,
-) -> Result<Option<BuiltCase>, UnbuildableCause> {
+) -> Result<Option<CorpusCase>, UnbuildableCause> {
     use UnbuildableCause::{DuplicateFile, MissingMember};
     let files = vector
         .pointer("/input/files")
         .and_then(serde_json::Value::as_array)
         .ok_or(MissingMember("/input/files"))?;
-    match native_request::build(root, files, schemas, inputs, cancel)? {
+    let id = vector
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(MissingMember("/id"))?;
+    let expected = vector.get("expected").ok_or(MissingMember("/expected"))?;
+    match native_request::build(root, files, id, expected, schemas, inputs, cancel)? {
         native_request::NativeCase::Absent => {}
         native_request::NativeCase::Clause | native_request::NativeCase::NotSelected => {
             return Ok(None)
         }
-        native_request::NativeCase::Function(case) => return Ok(Some(*case)),
+        native_request::NativeCase::Function(case) => return Ok(Some(CorpusCase::Backend(*case))),
+        native_request::NativeCase::IncompleteOutcome(outcome) => {
+            return Ok(Some(CorpusCase::NativeOutcome(*outcome)))
+        }
     }
     if names_a_clause(root, files) {
         return Ok(None);
@@ -1586,6 +1665,7 @@ fn build_corpus_case(
     }
     let several_sources = inputs.sources.len() > 1;
     build_call(schemas, call, &models, &observations, inputs, cancel)
+        .map(CorpusCase::Backend)
         .map(Some)
         .map_err(|cause| {
             if several_sources {
@@ -1657,7 +1737,8 @@ fn build_call(
     "FR-563-AC-11",
     "FR-563-AC-12",
     "FR-563-AC-15",
-    "FR-563-AC-17"
+    "FR-563-AC-17",
+    "FR-563-AC-20"
 )]
 fn finish_call(
     compiled: CompiledSources,
@@ -1928,6 +2009,7 @@ impl ArgumentStop {
 /// Decode one corpus `CallInput` argument by its tag, as the FR-350 adapter
 /// does. A value of another type than the parameter's is left to call
 /// admission.
+#[implements("FR-563-AC-20")]
 fn corpus_input_value(
     value: &serde_json::Value,
     value_type: &filament_exact::ValueType,
@@ -1986,7 +2068,8 @@ fn corpus_input_value(
                 .ok_or(Undecodable)?;
             for reference in environment.references() {
                 if reference.universe().root_type() != &universe
-                    || reference.object().as_str() != identity
+                    || fsl_semantics::model::key::hex(reference.object().as_str().as_bytes())
+                        != identity
                 {
                     continue;
                 }
@@ -2010,6 +2093,7 @@ fn corpus_input_value(
 
 /// Bind the admitted population `name` as the argument of a parameter with
 /// the member bound `maximum`.
+#[implements("FR-563-AC-20")]
 fn admit_population(
     name: &str,
     maximum: Option<u64>,
@@ -2336,8 +2420,14 @@ mod generator_tests {
             meter: &mut filament_exact::Meter,
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
-            self.inner
-                .evaluate_expression(expression, arguments, environment, limits, meter, cancel)
+            self.inner.evaluate_expression(
+                expression,
+                arguments,
+                environment,
+                limits,
+                meter,
+                cancel,
+            )
         }
     }
 
