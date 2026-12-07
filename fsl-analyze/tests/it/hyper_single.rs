@@ -1821,7 +1821,7 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                     &mut fixture_output_admission(),
                     &Cancel::new()
                 ),
-                Err(fsl_replay::ProductClosureRefusal::Input("HP-5-instance"))
+                Err(fsl_replay::ExistentialSettlementRefusal::InvalidInstance { .. })
             ));
         }
     }
