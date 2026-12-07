@@ -5342,7 +5342,7 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
         domain \"acme/flow\";\n\
         dimension Time;\n\
         unit s: Time = rational(1, 1);\n\
-        unit ms: Time = rational(1, 1);\n\
+        unit ms: Time = rational(1, 1000) * s;\n\
         object Flow identity (id) { id: Int[0, 1]; }\n";
     const CLOCK: &str = "language \"ix:native\" edition \"1-draft\";\n\
         domain \"acme/clock\";\n\
