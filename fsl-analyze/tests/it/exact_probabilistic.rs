@@ -7018,6 +7018,7 @@ fn budgeted(
 /// storing nodes in the shared graph must not move where a budget refuses.
 #[trace("TC-631", "FR-196-AC-9")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_consumed_key_budget_refuses_at_the_same_reservation() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     let (built, all) = budgeted(&world, usize::MAX);

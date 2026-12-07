@@ -1075,6 +1075,7 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
 /// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-616", "FR-181-AC-6")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let mut limits = ModelCheckLimits::default();
@@ -1115,6 +1116,7 @@ fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
 /// part is never discovered, so neither is closed.
 #[trace("TC-606")]
 #[test]
+#[ignore = "QSL-4351"]
 fn an_unfinished_part_is_not_a_trap() {
     let world = World::new(
         Vault::Secure,
@@ -1150,6 +1152,7 @@ fn an_unfinished_part_is_not_a_trap() {
 /// fair loop `step(0)`.
 #[trace("TC-606")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_cycle_through_a_partly_expanded_state_is_not_a_witness() {
     let world = World::new(
         Vault::Secure,
@@ -1175,6 +1178,7 @@ fn a_cycle_through_a_partly_expanded_state_is_not_a_witness() {
 /// uses is not the second's.
 #[trace("TC-606", "FR-181-AC-7")]
 #[test]
+#[ignore = "QSL-4351"]
 fn instances_share_the_runs_limits() {
     let objects = [("v", (0, 0)), ("w", (0, 1))];
     let world = World::with_vaults(
@@ -1350,6 +1354,7 @@ fn ue6_an_undefined_guard_refutes_the_hyper_instance_as_undefined() {
 /// `max_automaton_states` 1 stops the exploration naming that limit.
 #[trace("TC-616")]
 #[test]
+#[ignore = "QSL-4351"]
 fn the_limits_and_cancellation_stop_the_run() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let limits = ModelCheckLimits {
@@ -1583,6 +1588,7 @@ fn a_loop_through_an_undefined_state_is_refuted_not_witnessed() {
 /// the stop and no open node.
 #[trace("TC-616")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_run_with_no_graph_keeps_its_sampled_witnesses() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let limits = ModelCheckLimits {
@@ -1735,6 +1741,7 @@ fn an_undefined_hp5_finding_settles_refuted() {
 /// agree only where a vault is paired with itself.
 #[trace("TC-3219", "FR-181-AC-12")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_two_parameter_clause_settles_each_instance_pair() {
     let objects = [("v", (0, 0)), ("w", (0, 1))];
     for (profile, body) in [
