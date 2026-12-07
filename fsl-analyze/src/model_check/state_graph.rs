@@ -1219,7 +1219,7 @@ fn check_and_settle_state_graph_until(
                     let result = replay(instance, loan);
                     if let Err(ReplayRefusal::Admission(failure)) = &result {
                         if failure.allocation_requested().is_some() {
-                            replay_admission = Some(match failure.as_ref() {
+                            replay_admission = Some(match failure {
                                 AdmissionFailure::Refused(record) => ModelCheckRefusal::Admission(
                                     Box::new(AdmissionFailure::Refused(record.clone())),
                                 ),
