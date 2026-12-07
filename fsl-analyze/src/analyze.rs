@@ -6800,6 +6800,70 @@ mod tests {
         )
     }
 
+    /// FR-620 preflight selects the node-less model-subject route even when
+    /// its checked model-root occurrence is unavailable; replay reports that
+    /// missing root at the model-subject boundary.
+    #[trace("FR-620-AC-17", "FR-620-AC-22")]
+    #[test]
+    fn missing_model_subject_root_does_not_require_function_documents() {
+        let checked = crate::native_allocation_location_fixture::checked(
+            "function marker using v(): Boolean pure { true }",
+        );
+        let packages = checked.packages;
+        let package = fsl_package::CheckedPackage::link(checked.graph);
+        let mut model = fsl_eval::simulation::model::ModelCheckInput::source(&package);
+        model.model_selections = &[];
+
+        let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
+        let binding = SubjectBinding {
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: Vec::new(),
+            universes: Vec::new(),
+        };
+        let protocol = request::ProtocolBinding {
+            protocol: "P".to_owned(),
+            over: None,
+            roles: Vec::new(),
+            quire_assignments: Vec::new(),
+            capacities: Vec::new(),
+            memory: Vec::new(),
+            effective: Vec::new(),
+        };
+        let claim = filament_semantic_value::provenance::OccurrenceKey::declaration(
+            package
+                .graph()
+                .function_identity("marker")
+                .expect("fixture function identity"),
+        );
+        let mut temporal = request::TemporalItem::default();
+        temporal.item_kind = fsl_route::request::ItemKind::RaceFreedom;
+        temporal.protocol = Some(protocol.clone());
+        let item = request::ClaimItem {
+            request_index: fsl_foundation::RequestIndex::new(0),
+            claim,
+            kind: fsl_semantics::check::Capability::TemporalSatisfaction,
+            extent: fsl_route::request::ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+            backend: None,
+            candidates: Vec::new(),
+            options: request::ItemOptions::default(),
+            form: Some(request::ItemForm::Temporal(temporal)),
+        };
+
+        assert!(matches!(
+            protocol_item::model_subject_replay_route(
+                &model,
+                &binding,
+                fsl_route::request::ItemKind::RaceFreedom,
+                Some(&protocol),
+            ),
+            Some(None)
+        ));
+        assert!(!claim_requires_function_invocation(&model, &binding, &item));
+    }
+
     #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]
     #[test]
     #[trace("FR-128-AC-20")]

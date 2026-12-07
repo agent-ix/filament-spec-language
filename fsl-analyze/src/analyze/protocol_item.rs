@@ -127,8 +127,7 @@ pub(crate) fn uses_model_subject_replay(
     let Some(super::request::ItemForm::Temporal(form)) = item.form.as_ref() else {
         return false;
     };
-    model_subject_replay_route(input, binding, form.item_kind, form.protocol.as_ref())
-        .is_some_and(|occurrence| occurrence.is_some())
+    model_subject_replay_route(input, binding, form.item_kind, form.protocol.as_ref()).is_some()
 }
 
 fn simulation<'a>(
