@@ -1074,7 +1074,7 @@ mod tests {
     #[test]
     fn producer_wire_match_uses_the_written_native_value() {
         let original = (
-            Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(256, 256))),
+            Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(4096, 4096))),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let cancel = filament_exact::Cancel::new();
