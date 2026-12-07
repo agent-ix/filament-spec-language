@@ -21,6 +21,7 @@ use fsl_eval::simulation::protocol::{classify_accesses, ProtocolTransition, Reso
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
+    replay_protocol_trace_from_model_subject,
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_with_temporal_selections, DeclineCode, ModelCheckItem,
     ModelTraceReplayResult, ModelTraceSubject, ProofRefusalCause, ProtocolTraceSubject,
@@ -30,7 +31,10 @@ use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
 
-use super::clause_item::{clause_name, replay_wire, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
+use super::clause_item::{
+    clause_name, replay_wire, request_and_envelope_model_subject,
+    selected_model_subject_occurrence, ReplayInputs, ReplayShape, WireParts, CLAUSE_TRANSCRIPT,
+};
 use super::derived_item::{derived_target, NoLetters};
 use super::items::{admission, settle_protocol_item, ProtocolItem, BROKEN};
 use super::request::ProtocolBinding;
@@ -225,6 +229,15 @@ pub(super) fn protocol_clause_item<'a>(
     }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
+    let model_subject_occurrence = if node.is_none() {
+        protocol
+            .over
+            .as_ref()
+            .map(|over| over_instance(binding, over))
+            .and_then(|over| selected_model_subject_occurrence(input, &over.population.package))
+    } else {
+        None
+    };
     let (binding, form, protocol, claim, input, invocation, source_observation) = (
         binding.clone(),
         form.clone(),
@@ -358,6 +371,7 @@ pub(super) fn protocol_clause_item<'a>(
                         &protocol.protocol,
                         node,
                         &claim,
+                        model_subject_occurrence.as_ref(),
                         payload,
                         output_owner,
                     )

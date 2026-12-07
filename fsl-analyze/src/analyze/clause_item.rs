@@ -31,11 +31,12 @@ use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
     replay_model_subject, replay_model_trace_with_temporal_selections,
-    replay_protocol_trace_from_package, CertificateRequest, EnvelopeSource, ModelCheckItem,
-    ModelCheckLimits, ModelSubjectTarget, ModelTraceReplayResult, ModelTraceSubject,
-    PackageReadRefusal, ProtocolTraceSubject, QualifiedName, ReplayPackage, ReplayRefusal,
-    ReplayRequestWire, ReplaySource, ReplayTargetMembers, RequestTargetWire, StateEnvironment,
-    TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
+    replay_protocol_trace_from_model_subject_package, replay_protocol_trace_from_package,
+    CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelSubjectTarget,
+    ModelTraceReplayResult, ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject,
+    QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
+    ReplayTargetMembers, RequestTargetWire, StateEnvironment, TemporalCounterexample, Witness,
+    WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
@@ -716,6 +717,25 @@ pub(super) fn model_selections(
     package: &CheckedPackage,
 ) -> Vec<fsl_package::TemporalClockSelection> {
     fsl_replay::spine::RequestClocks::model_selections(package).unwrap_or_default()
+}
+
+/// Select the generated model-root occurrence for an internal model-derived replay.
+#[implements("FR-071-AC-34")]
+pub(crate) fn selected_model_subject_occurrence(
+    input: &ModelCheckInput<'_>,
+    package: &str,
+) -> Option<OccurrenceKey> {
+    input
+        .model_selections
+        .iter()
+        .find(|selection| selection.identity == package)
+        .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
+        .map(|root| {
+            OccurrenceKey::new(
+                root,
+                filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
+            )
+        })
 }
 
 /// Preserve the checked acquisition's selections, deriving only model-owned rows
@@ -2082,6 +2102,39 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
+        let package = read_package(self.package_bytes, &self.limits)?;
+        if self.clause.is_none()
+            && !matches!(payload.kind, fsl_replay::CounterexampleKind::LoopProof(_))
+        {
+            let occurrence =
+                selected_model_subject_occurrence(&self.input, &trace.over.population.package)
+                    .ok_or_else(|| fault("model-subject-root"))?;
+            let (wire, target, envelope) = request_and_envelope_model_subject(
+                WireParts {
+                    package,
+                    dependencies: Vec::new(),
+                    binding: &self.binding,
+                    limits: &self.limits,
+                    byte_provision: Vec::new(),
+                    backend: en1::BACKEND_ID,
+                    invocation: self.invocation.as_ref(),
+                    source_observation: None,
+                },
+                &occurrence,
+                payload,
+                output_owner,
+            )?;
+            return replay_protocol_trace_from_model_subject_package(
+                wire,
+                self.binding.packages,
+                target,
+                self.supply,
+                trace,
+                &envelope,
+                replay_budget(&self.input),
+                self.limits.replay,
+            );
+        }
         let replay_occurrence = match loop_repeat {
             Some(repeat) => OccurrenceKey::new(
                 self.key.clone(),
@@ -2120,7 +2173,6 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                 }
             }
         };
-        let package = read_package(self.package_bytes, &self.limits)?;
         if matches!(payload.kind, fsl_replay::CounterexampleKind::LoopProof(_)) {
             let model_root = self
                 .input
