@@ -1671,7 +1671,7 @@ fn assert_scoped_native_incomplete<'scope>(
         record,
         Some(Ok(prepared)),
         previous,
-        output.map(Ok),
+        output,
     ))
     .unwrap_or_else(|_| panic!("actual original retained-byte stop has its preserving codec"));
     let (record, outcome, previous, output) =
@@ -1910,7 +1910,7 @@ fn assert_scoped_native_storage_token<'scope>(
     drop(diagnostics);
     drop(owner);
     let native = fsl_analyze::analyze::try_project_native_protocol_record((
-        record, outcome, previous, output.map(Ok),
+        record, outcome, previous, output,
     ))
     .unwrap_or_else(|_| panic!("true completed native cause phase moves without work"));
     let mut refused = match fsl_analyze::analyze::try_record_native_protocol_record(native) {
@@ -1936,7 +1936,7 @@ fn assert_scoped_native_storage_token<'scope>(
     assert_eq!(cancel.charges(), settled_charges);
     // Restore ONLY that same still-unused original token, by MOVE. No new
     // reservation/allowance/VM is invoked and no consumed token can be reused.
-    refused.3 = withheld.map(Ok);
+    refused.3 = withheld;
     let (mut record, outcome, previous, output) =
         fsl_analyze::analyze::try_record_native_protocol_record(refused)
             .unwrap_or_else(|_| panic!("same original reservation finishes once"));
@@ -2083,7 +2083,7 @@ fn assert_scoped_native_accounting_storage<'scope>(
     drop(diagnostics);
     drop(owner);
     let native = fsl_analyze::analyze::try_project_native_protocol_record((
-        record, outcome, previous, output.map(Ok),
+        record, outcome, previous, output,
     ))
     .unwrap_or_else(|_| panic!("original nonnegative Accounting record projects by move"));
     let native = match fsl_analyze::analyze::try_record_native_protocol_record(native) {
@@ -2239,7 +2239,7 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
     drop(owner);
     drop(case);
     let original = match fsl_analyze::analyze::try_project_native_protocol_record((
-        record, outcome, previous, output.map(Ok),
+        record, outcome, previous, output,
     )) {
         Err(original) => original,
         Ok(_) => {

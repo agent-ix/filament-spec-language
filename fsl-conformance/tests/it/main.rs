@@ -23,6 +23,8 @@ mod parity;
 mod plugin_invariance;
 mod prove_row;
 mod runtime_authority;
+#[path = "../../../tests/support/replay_source_documents.rs"]
+pub(crate) mod replay_source_documents;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod s2_clock_quantity_type_positions;

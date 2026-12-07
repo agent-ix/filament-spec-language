@@ -22,6 +22,9 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+#[path = "../../tests/support/replay_source_documents.rs"]
+mod replay_source_documents;
+
 fn fixture_output_owner() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 1_000_000,
@@ -1621,28 +1624,30 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
         function.identity,
         fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
     );
+    let source_invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "commits".to_owned(),
+        revision: "a1".to_owned(),
+    };
+    let invocation = source_invocation.clone();
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "ix://test/observation".to_owned(),
+    };
+    let source_documents = replay_source_documents::function_source_documents(
+        &source_invocation,
+        &observation,
+    );
     let native_request = fsl_replay::PluginReplayContext::new(
         &checked,
         &emitted,
         &models,
         limits,
-        filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "commits".to_owned(),
-            revision: "a1".to_owned(),
-        },
-        filament_semantic_value::value_path::InvocationDocumentRef {
-            authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
-            revision_namespace: "commits".to_owned(),
-            revision: "a1".to_owned(),
-        },
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "ix://test/observation".to_owned(),
-        },
-        Vec::new(),
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
     )
     .request(
         &declaration,

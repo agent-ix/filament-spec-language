@@ -54,6 +54,16 @@ fn call() -> Call {
 }
 
 fn run(source: &str) -> fsl_replay::RunWithReplayContext {
+    let source_invocation = invocation_ref("source");
+    let invocation = invocation_ref("product");
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: "selected-observation".to_owned(),
+    };
+    let source_documents = crate::replay_source_documents::function_source_documents(
+        &source_invocation,
+        &observation,
+    );
     run_with_replay_context(
         SourceIdentity::new("agent-ix", "fr404:fixture"),
         "fixture".to_owned(),
@@ -62,13 +72,10 @@ fn run(source: &str) -> fsl_replay::RunWithReplayContext {
         &ModelPackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
-        invocation_ref("source"),
-        invocation_ref("product"),
-        filament_semantic_value::value_path::ObservationIdentity {
-            authority: "test".to_owned(),
-            identity: "selected-observation".to_owned(),
-        },
-        Vec::new(),
+        source_invocation,
+        invocation,
+        observation,
+        source_documents,
         &call(),
         &ObjectEnvironment::default(),
         &Cancel::new(),
