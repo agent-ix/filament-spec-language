@@ -297,8 +297,9 @@ fn selection_run(
                     )
                     .unwrap_or_else(|error| {
                         panic!(
-                            "actual owner-funded admitted projection failed: {error:?}; usage={:?}",
-                            owner.usage()
+                            "actual owner-funded admitted projection failed: {error:?}; usage={:?}; original projection stop={:?}",
+                            owner.usage(),
+                            first.borrow()
                         )
                     });
                 let bytes = std::mem::size_of::<crate::value::ProjectedClause>();
