@@ -39,6 +39,7 @@ mod false_claim_hyper;
 mod false_claim_routes;
 mod false_claim_timed;
 mod fill;
+mod finite_hyper_proof_certification;
 mod fixture_ids;
 mod fr114_process_attempt;
 mod graph_world;

@@ -5,7 +5,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, counter_request_with, label, package_selection, request_members, Workspace,
+    analyze, counter_request_with, label, request_members, Workspace,
 };
 
 const POPULATION: &str = "population";
@@ -18,17 +18,6 @@ fn run_items(
     items: Value,
     traces: Value,
 ) -> crate::analyze_cli_support::Run {
-    run_items_with_policy(ws, source, items, traces, None, false)
-}
-
-fn run_items_with_policy(
-    ws: &Workspace,
-    source: &str,
-    items: Value,
-    traces: Value,
-    require_certified: Option<bool>,
-    package_route: bool,
-) -> crate::analyze_cli_support::Run {
     let mut request = request_members(Some(items));
     request["documents"] = json!([
         {"file": "start.json"},
@@ -37,26 +26,10 @@ fn run_items_with_policy(
     request["clocks"] = json!({
         "t": {"kind": "event_position", "sequence_authority": "obs"}
     });
-    if let Some(required) = require_certified {
-        request["require_certified"] = json!(required);
-    }
     let path = counter_request_with(ws, "", request.clone());
     ws.write("program.fsl", source.as_bytes());
     ws.write("population.json", traces.to_string().as_bytes());
-    let run = if package_route {
-        let (package_request, _) = package_selection(ws, &request);
-        let package_document = json!({
-            "format": "native-analyze/1",
-            "request": package_request,
-        });
-        let package_path = ws.write(
-            "analyze-package.json",
-            package_document.to_string().as_bytes(),
-        );
-        analyze(&package_path)
-    } else {
-        analyze(&path)
-    };
+    let run = analyze(&path);
     assert!(
         run.item(0).is_object(),
         "a finite hyper request returns an item: {}",
@@ -447,84 +420,4 @@ fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() 
         population("closed", json!([canonical_trace("a", vec![])])),
     );
     assert_invalid_at(&empty, "/traces/0/states");
-}
-
-fn assert_exhaustive_finite_hyper_disposition(
-    proved: &crate::analyze_cli_support::Run,
-    required: &crate::analyze_cli_support::Run,
-) {
-    let proved_item = proved.item(0);
-    assert_eq!(label(&proved_item), "proved", "{}", proved.document());
-    assert_eq!(proved_item["record"]["basis"]["type"], "exhaustive");
-    assert_eq!(proved_item["record"]["certification"], "uncertified");
-
-    let withheld = required.item(0);
-    assert_eq!(label(&withheld), "inconclusive", "{}", required.document());
-    assert_eq!(withheld["record"]["cause"]["kind"], "proof-not-certified");
-    assert_eq!(withheld["record"]["cause"]["certification"], "uncertified");
-    assert_eq!(
-        withheld["record"]["cause"]["basis"],
-        proved_item["record"]["basis"]
-    );
-    assert!(withheld["record"].get("certification").is_none());
-}
-
-/// FSpec FR-191-AC-7: a finite-hyper proof by direct evaluation is exhaustive
-/// and uncertified; a certified-required request withholds it.
-#[trace("TC-1417", "FR-191-AC-7")]
-#[test]
-fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
-    let source = unit(&format!(
-        "record Obs {{ inp: Int[0, 3]; res: Int[0, 3]; }}\n{DET}"
-    ));
-    let traces = population(
-        "closed",
-        json!([trace("a", &[(0, 0)]), trace("b", &[(0, 0)])]),
-    );
-    let item = json!([{
-        "claim": "Det",
-        "kind": "temporal-satisfaction",
-        "traces": {"authority": "test", "identity": POPULATION}
-    }]);
-    let ws = Workspace::new("finite-hyper-proof-source");
-    let proved = run_items_with_policy(
-        &ws,
-        &source,
-        item.clone(),
-        traces.clone(),
-        Some(false),
-        false,
-    );
-    let required = run_items_with_policy(&ws, &source, item, traces, Some(true), false);
-    assert_exhaustive_finite_hyper_disposition(&proved, &required);
-}
-
-/// FSpec FR-191-AC-7: the admitted checked-package route preserves the same
-/// exhaustive/uncertified proof and FR-331 certification gate.
-#[trace("TC-1417", "FR-191-AC-7")]
-#[test]
-fn finite_hyper_exhaustive_proof_is_uncertified_on_package_route() {
-    let source = unit(&format!(
-        "record Obs {{ inp: Int[0, 3]; res: Int[0, 3]; }}\n{DET}"
-    ));
-    let traces = population(
-        "closed",
-        json!([trace("a", &[(0, 0)]), trace("b", &[(0, 0)])]),
-    );
-    let item = json!([{
-        "claim": "Det",
-        "kind": "temporal-satisfaction",
-        "traces": {"authority": "test", "identity": POPULATION}
-    }]);
-    let ws = Workspace::new("finite-hyper-proof-package");
-    let proved = run_items_with_policy(
-        &ws,
-        &source,
-        item.clone(),
-        traces.clone(),
-        Some(false),
-        true,
-    );
-    let required = run_items_with_policy(&ws, &source, item, traces, Some(true), true);
-    assert_exhaustive_finite_hyper_disposition(&proved, &required);
 }
