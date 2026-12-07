@@ -167,6 +167,7 @@ pub(super) fn has_non_atomic_access(
 #[implements("FR-128-AC-20")]
 #[implements("FR-621-AC-37")]
 #[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
+#[implements("FSpec-FR-520-AC-11")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -178,6 +179,11 @@ pub(super) fn protocol_clause_item<'a>(
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let protocol = form.protocol.as_ref()?;
+    let diagnostic_grant_required = package
+        .graph()
+        .protocol(&protocol.protocol)
+        .and_then(|definition| ResolvedMemory::resolve(definition, &protocol.memory).ok())
+        .is_some_and(|memory| super::diagnostics::uses_ra(&memory));
     let node: Option<&'a TemporalClauseNode> =
         match form.item_kind {
             ItemKind::Formula => {
@@ -391,7 +397,8 @@ pub(super) fn protocol_clause_item<'a>(
                 )?)
             },
         )
-        .claimed(anchored),
+        .claimed(anchored)
+        .with_diagnostic_grant_requirement(diagnostic_grant_required),
     )
 }
 
