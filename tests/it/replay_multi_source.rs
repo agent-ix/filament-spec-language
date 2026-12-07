@@ -16,7 +16,7 @@ use fsl_replay::{
     ReplaySource, ReplayTargetMembers, RequestTargetWire, StateClauseCounterexample,
     StateEnvironment, SuppliedLibrary, Verdict, WitnessEnvelope, WitnessPacket,
 };
-use fsl_semantic_value::catalog::Category;
+use filament_semantic_value::catalog::Category;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
