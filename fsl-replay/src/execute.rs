@@ -1542,10 +1542,8 @@ pub enum DependencySelectionsCause {
 /// #   declared_domains: Vec::new(),
 /// #   byte_provision: vec![
 /// #       ("a".to_owned(), "u".to_owned(), unit.as_bytes().to_vec()),
-/// #       ("test".to_owned(), "ix://test/invocation".to_owned(), invocation_document),
-/// #       ("test".to_owned(), "ix://test/pre".to_owned(), pre_snapshot),
 /// #   ],
-/// #   documents: vec![],
+/// #   documents: vec![invocation_document, pre_snapshot],
 ///     // ...every other member names the proved package and its input.
 /// };
 /// # let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
@@ -1630,10 +1628,8 @@ pub enum DependencySelectionsCause {
 /// #   declared_domains: Vec::new(),
 /// #   byte_provision: vec![
 /// #       ("a".to_owned(), "u".to_owned(), unit.as_bytes().to_vec()),
-/// #       ("test".to_owned(), "ix://test/invocation".to_owned(), invocation_document),
-/// #       ("test".to_owned(), "ix://test/pre".to_owned(), pre_snapshot),
 /// #   ],
-/// #   documents: vec![],
+/// #   documents: vec![invocation_document, pre_snapshot],
 ///     // ...every other member names the proved package and its input.
 /// };
 /// # let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
