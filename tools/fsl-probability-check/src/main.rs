@@ -12,7 +12,6 @@ use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
-use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::shared_wire::{ProbabilisticBound, RationalObject};
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SourceComponent};
@@ -24,6 +23,8 @@ use fsl_replay::{
     ProbabilitySourceRequest, ProbabilitySubjectInput,
 };
 use fsl_semantics::check::{Bound, ProbForm};
+use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -101,6 +102,43 @@ struct Request {
     limits: Limits,
 }
 
+fn checker_package_input<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<ModelPackageInput, ModelRefusal> {
+    let mut input = ModelPackageInput::new();
+    for bytes in documents {
+        if fsl_semantics::model::observation::document_reference(bytes).is_some() {
+            continue;
+        }
+        let document = fsl_model_intake::parse_neutral_document(bytes)?;
+        document.check_collection_maxima(u32::MAX)?;
+        let source_bytes = u64::try_from(bytes.len()).map_err(|_| ModelRefusal {
+            code: fsl_foundation::Code::InvalidModelBinding,
+            cause: ModelRefusalCause::MalformedDeclaration,
+            detail: "package document byte length exceeds the native count type".to_owned(),
+        })?;
+        let identity = document
+            .tree()
+            .get("package")
+            .and_then(|package| package.get("identity"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| ModelRefusal {
+                code: fsl_foundation::Code::InvalidModelBinding,
+                cause: ModelRefusalCause::MalformedDeclaration,
+                detail: "package document has no package.identity".to_owned(),
+            })?
+            .to_owned();
+        input
+            .insert(identity.clone(), document, source_bytes)
+            .map_err(|_| ModelRefusal {
+                code: fsl_foundation::Code::InvalidPackage,
+                cause: ModelRefusalCause::ConflictingPackage { identity },
+                detail: "two supplied domain packages declare the same identity".to_owned(),
+            })?;
+    }
+    Ok(input)
+}
+
 #[implements("FR-201-AC-90")]
 fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
     if request.undefined_witness {
@@ -110,11 +148,10 @@ fn check(request: Request, cancel: &Cancel) -> Result<Value, String> {
     let named = request.source.as_ref().map(|source| {
         DefinitionSourceRef::from_wire((source.authority.clone(), source.identity.clone()))
     });
-    let model_packages =
-        fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
-            .map_err(|refusal| {
-                fsl_replay::ReplayRefusal::DomainPackages(Box::new(refusal)).to_string()
-            })?;
+    let model_packages = checker_package_input(request.documents.iter().map(Vec::as_slice))
+        .map_err(|refusal| {
+            fsl_replay::ReplayRefusal::DomainPackages(Box::new(refusal)).to_string()
+        })?;
     let provision = ByteProvision::admit(
         request.byte_provision,
         request.documents,
@@ -329,12 +366,8 @@ fn check_undefined(request: Request, cancel: &Cancel) -> Result<Value, String> {
         spine::parse_with_context(&source_input, spine_limits.source, cancel, &parser_context)
             .map_err(|error| format!("source parse refused: {error:?}"))?
             .into_value();
-    let packages = fsl_model_intake::package_input(document_bytes.iter().filter_map(|bytes| {
-        fsl_semantics::model::observation::document_reference(bytes)
-            .is_none()
-            .then_some(bytes.as_slice())
-    }))
-    .map_err(|error| format!("domain package refused: {error:?}"))?;
+    let packages = checker_package_input(document_bytes.iter().map(Vec::as_slice))
+        .map_err(|error| format!("domain package refused: {error:?}"))?;
     let models = spine::select(&parsed, &packages, spine_limits.model, cancel)
         .map_err(|error| format!("model selection refused: {error:?}"))?
         .into_value();
@@ -809,6 +842,56 @@ mod tests {
     use filament_exact::Integer;
     use fsl_replay::{ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-056-AC-13")]
+    fn neutral_package_reader_preserves_numeric_and_fsl_semantic_refusals() {
+        let inexact = serde_json::json!({
+            "package": {"identity": "test/link", "count": 9007199254740993_u64}
+        });
+        let bytes = serde_json::to_vec(&inexact).unwrap();
+        let refusal = match fsl_model_intake::parse_neutral_document(&bytes) {
+            Ok(_) => panic!("the inexact integer must be refused"),
+            Err(refusal) => refusal,
+        };
+        assert!(matches!(
+            refusal.cause,
+            ModelRefusalCause::NoncanonicalNumber {
+                inexact: fsl_semantics::model::refusal::Inexact::Integer,
+                ref document_pointer,
+            } if document_pointer.as_str() == "/package/count"
+        ));
+
+        let mut domain: Value =
+            serde_json::from_slice(include_bytes!("../tests/fixtures/link.semantic-ir.json"))
+                .unwrap();
+        domain["package"]["identity"] = Value::String("not a valid identity".to_owned());
+        let domain_bytes = serde_json::to_vec(&domain).unwrap();
+        let packages = checker_package_input([domain_bytes.as_slice()]).unwrap();
+        assert!(packages.get("not a valid identity").is_some());
+
+        let identity = fsl_foundation::SourceIdentity::new("test", "checker-package-input");
+        let cancel = Cancel::new();
+        let limits = fsl_replay::SpineLimits::default();
+        let parser_context = ParserContext::new();
+        let source = include_bytes!("../tests/fixtures/link.native");
+        let parsed = fsl_replay::spine::parse_with_context(
+            &fsl_replay::spine::ParseRequest {
+                source: &identity,
+                path: "checker-package-input.native",
+                bytes: source,
+            },
+            limits.source,
+            &cancel,
+            &parser_context,
+        )
+        .unwrap()
+        .into_value();
+        assert!(
+            fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel).is_err(),
+            "FSL package selection must reject the semantically inconsistent neutral input"
+        );
+    }
 
     #[test]
     #[trace("FR-201-AC-86")]

@@ -78,7 +78,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-6", "fsl_eval::temporal::evaluate_open_prefix", 3),
     shared("S-6", "fsl_eval::temporal::evaluate_with_enabledness", 3),
     shared("S-6", "fsl_eval::temporal::input::TemporalTrace", 5),
-    shared("S-6", "fsl_eval::temporal::letters::CaptureReading", 10),
+    shared("S-6", "fsl_eval::temporal::letters::CaptureReading", 11),
     shared("S-6", "fsl_eval::temporal::letters::LetterStop", 21),
     shared("S-6", "fsl_eval::temporal::letters::TemporalLetters", 2),
     shared("S-6", "fsl_eval::temporal::position::TemporalPosition", 15),
@@ -145,7 +145,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::product_action::ProductAction::to_bytes",
         1,
     ),
-    shared("S-12", "fsl_replay::product_action::Schedule::of", 23),
+    shared("S-12", "fsl_replay::product_action::Schedule::of", 26),
     shared(
         "S-12",
         "fsl_replay::product_action::Schedule::read_transition",

@@ -865,139 +865,16 @@ impl ProtocolWitnessWire {
     /// Representation-only recording projection. The caller retains the actual
     /// typed witness and native facts; no shape or supplied root grants authority.
     #[implements("FR-896-AC-12", "FR-895-AC-58", "FR-895-AC-60", "FR-895-AC-61")]
-    pub(crate) fn recording_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
-        record: &SeparatingWitnessRecord,
-        system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
-        original: &fsl_eval::simulation::model::ReferenceBudget,
-        cancel: &filament_exact::Cancel,
-        locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, crate::NativeProtocolPrefixRefusal> {
-        use crate::NativeProtocolPrefixRefusal as P;
-        use filament_contract_model::NativeJoinChargeKind as K;
-        crate::protocol_analysis::admit_native_protocol_charge(
-            system,
-            original,
-            cancel,
-            K::Work,
-            1,
-            locus,
-        )?;
-        if record.quantifier.is_some()
-            || record.index.is_some()
-            || record.deciding_comparison.is_some()
-            || record.operands.is_some()
-            || record.decision_path.is_some()
-            || !record.value_path.steps.is_empty()
-        {
-            return Err(P::Fault("recording witness has a foreign family member"));
-        }
-        let DecidingElement::Protocol(node) = &record.deciding_element else {
-            return Err(P::Fault(
-                "recording witness lost its original checked deciding node",
-            ));
-        };
-        let ValuePathSubject::Object(object) = &record.value_path.subject else {
-            return Err(P::Fault("recording witness lost its caller object root"));
-        };
-        crate::read_native_protocol_node_key(system, original, cancel, node, locus)?;
-        if let Some(position) = &record.trace_position {
-            crate::protocol_analysis::admit_native_protocol_charge(
-                system,
-                original,
-                cancel,
-                K::Work,
-                position.as_str().len() as u128,
-                locus,
-            )?;
-            if canonical_decimal(position.as_str()).is_none() {
-                return Err(P::Fault(
-                    "recording witness has a noncanonical trace position",
-                ));
-            }
-        }
-        let mut copy = |value: &str| {
-            crate::protocol_analysis::admit_native_protocol_charge(
-                system,
-                original,
-                cancel,
-                K::Work,
-                value.len() as u128,
-                locus,
-            )?;
-            crate::protocol_analysis::admit_native_protocol_charge(
-                system,
-                original,
-                cancel,
-                K::Storage,
-                value.len() as u128,
-                locus,
-            )?;
-            let mut text = String::new();
-            text.try_reserve_exact(value.len()).map_err(|_| {
-                P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation {
-                        requested: value.len(),
-                    },
-                ))
-            })?;
-            text.push_str(value);
-            Ok::<_, P>(text)
-        };
-        let deciding_element = copy(node)?;
-        let mut path_funding = |request: filament_exact::ValueFundingRequest| {
-            let (kind, amount) = match request {
-                filament_exact::ValueFundingRequest::Work { units } => (K::Work, units as u128),
-                filament_exact::ValueFundingRequest::Reserve { bytes }
-                | filament_exact::ValueFundingRequest::InitializePayload {
-                    initialized_bytes: bytes,
-                } => (K::Storage, bytes as u128),
-                filament_exact::ValueFundingRequest::InitializeInteger {
-                    initialized_limbs32,
-                    ..
-                } => (
-                    K::Storage,
-                    (initialized_limbs32 as u128)
-                        .checked_mul(4)
-                        .ok_or(P::Fault("recording witness path storage bound overflowed"))?,
-                ),
-            };
-            crate::protocol_analysis::admit_native_protocol_charge(
-                system, original, cancel, kind, amount, locus,
-            )
-        };
-        let value_path = RuntimeValuePathWire::project(&record.value_path, &mut path_funding)
-            .map_err(|error| match error {
-                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
-                    filament_exact::ValueFundingError::Policy(error),
-                ) => error,
-                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
-                    filament_exact::ValueFundingError::Allocation { requested },
-                ) => P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                    fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-                )),
-                fsl_foundation::runtime_value_path_wire::PathProjectionError::Funding(
-                    filament_exact::ValueFundingError::Capacity { requested },
-                ) => {
-                    let _ = requested;
-                    P::Fault("recording witness path exceeds representable capacity")
-                }
-                fsl_foundation::runtime_value_path_wire::PathProjectionError::Wire(_) => {
-                    P::Fault("recording witness path has no wire spelling")
-                }
-            })?;
-        if !value_path.is_object_root_without_steps() {
-            return Err(P::Fault("recording witness path is not an object root"));
-        }
-        let trace_position = record
-            .trace_position
-            .as_ref()
-            .map(|position| copy(position.as_str()))
-            .transpose()?;
-        Ok(Self {
+    pub(crate) fn recording(
+        deciding_element: String,
+        value_path: RuntimeValuePathWire,
+        trace_position: Option<String>,
+    ) -> Self {
+        Self {
             deciding_element,
             value_path,
             trace_position,
-        })
+        }
     }
 
     /// Encode the same existing protocol witness field table without a Serde

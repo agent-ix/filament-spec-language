@@ -65,6 +65,34 @@ pub fn parse_document(
     read_document(bytes, limits).map_err(|(summary, _)| summary)
 }
 
+/// Reads duplicate-free JSON into the existing neutral package value without
+/// applying FCD schema or model-unit rules. The checker applies its own FSL
+/// package reader to the returned value.
+#[implements("FR-056-AC-13", "FR-056-AC-14")]
+pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, ModelRefusal> {
+    let text = std::str::from_utf8(bytes).map_err(|error| refusal(error.to_string()))?;
+    let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
+        text,
+        agent_ix_semantic_ir::json::ReadLimits {
+            max_bytes: bytes.len(),
+            max_depth: None,
+        },
+    )
+    .map_err(|error| {
+        refusal(format!(
+            "package document is malformed JSON at byte {}: {}",
+            error.offset, error.message
+        ))
+    })?;
+    if let Some((pointer, inexact, lexeme)) = first_inexact_number(&parsed) {
+        return Err(noncanonical_number(pointer, inexact, lexeme));
+    }
+    let canonical = agent_ix_semantic_ir::json::try_to_canonical_string(&parsed)
+        .map_err(|error| refusal(error.to_string()))?;
+    let value = serde_json::from_str(&canonical).map_err(|error| refusal(error.to_string()))?;
+    Ok(ModelPackageDocument::from_value(value))
+}
+
 /// Parses a package while retaining every typed reader refusal in source order.
 /// Diagnostics on a member with a duplicate identity remain detail of that
 /// member's one conflicting-binding refusal (FR-056).

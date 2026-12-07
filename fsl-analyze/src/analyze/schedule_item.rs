@@ -112,19 +112,18 @@ pub(super) fn subject_item<'a>(
             let outcome =
                 schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
             let miss = miss_wire(&name, &unit, &subject, &outcome);
-            let (value, outcome) =
-                match fsl_replay::settle_retaining(&subject, outcome, output_owner, cancel) {
-                    Ok(pair) => pair,
-                    Err((original, failure)) => {
-                        return Err(super::AnalyzeRefusal::ClosedFormRetention {
-                            subject,
-                            original,
-                            miss,
-                            accounting,
-                            failure,
-                        })
-                    }
-                };
+            let (value, outcome) = match settle_analyzed(&subject, outcome, output_owner) {
+                Ok(pair) => pair,
+                Err((original, failure)) => {
+                    return Err(super::AnalyzeRefusal::ClosedFormRetention {
+                        subject,
+                        original,
+                        miss,
+                        accounting,
+                        failure,
+                    })
+                }
+            };
             super::accounting::update(&mut accounting, |record| {
                 super::accounting::value_stop(record, &value)
             });
@@ -136,6 +135,54 @@ pub(super) fn subject_item<'a>(
             .with_accounting(accounting))
         },
     )
+}
+
+#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
+fn settle_analyzed(
+    subject: &ScheduleSubject,
+    outcome: fsl_replay::ClosedFormOutcome,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<
+    (TerminalValue, fsl_replay::ClosedFormOutcome),
+    (
+        fsl_replay::ClosedFormOutcome,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    ),
+> {
+    use fsl_replay::{Certification, InconclusiveCause, ProofBasis};
+
+    match outcome {
+        fsl_replay::ClosedFormOutcome::Stopped(cause) => {
+            match TerminalValue::Incomplete(cause).try_split_for_retention(owner) {
+                Ok((terminal, TerminalValue::Incomplete(original))) => {
+                    Ok((terminal, fsl_replay::ClosedFormOutcome::Stopped(original)))
+                }
+                Ok(_) => unreachable!("incomplete retention preserves the terminal variant"),
+                Err((TerminalValue::Incomplete(original), failure)) => {
+                    Err((fsl_replay::ClosedFormOutcome::Stopped(original), failure))
+                }
+                Err(_) => unreachable!("incomplete retention preserves the terminal variant"),
+            }
+        }
+        fsl_replay::ClosedFormOutcome::StoppedShared(cause) => Ok((
+            TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause)),
+            fsl_replay::ClosedFormOutcome::StoppedShared(cause),
+        )),
+        outcome @ fsl_replay::ClosedFormOutcome::Schedulable(_) => Ok((
+            TerminalValue::Proved {
+                basis: ProofBasis::ClosedForm {
+                    analysis: subject.analysis(),
+                },
+                certification: Certification::Certified,
+            },
+            outcome,
+        )),
+        outcome @ fsl_replay::ClosedFormOutcome::Miss(_) => Ok((TerminalValue::Refuted, outcome)),
+        outcome @ fsl_replay::ClosedFormOutcome::SufficientTestFailed(_) => Ok((
+            TerminalValue::Inconclusive(InconclusiveCause::SufficientTestFailed),
+            outcome,
+        )),
+    }
 }
 
 fn item<'a>(

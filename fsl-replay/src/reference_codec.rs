@@ -4341,7 +4341,9 @@ pub(crate) fn written_native_json_with_budget(
     admission.finish(result)
 }
 
-/// Clone an already-owned original result through the same admitted JSON walker.
+pub(crate) use json::RecordingJsonBuildError;
+
+/// Copy the original JSON result through the admitted representation walker.
 #[implements("FR-895-AC-57", "FR-895-AC-58")]
 pub(crate) fn clone_recording_json_with_budget(
     value: &Value,
@@ -4352,8 +4354,6 @@ pub(crate) fn clone_recording_json_with_budget(
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }
-
-pub(crate) use json::RecordingJsonBuildError;
 
 /// Materialize one already-admitted canonical document with privately held
 /// original number ownership hints. Hints confer no result/native authority.
@@ -4472,18 +4472,11 @@ mod ordinary_item_number_tests {
                 output_bytes: u64::MAX,
             },
         );
-        let item = crate::OutcomeItem::from_state_graph_using(
-            &mut terminal,
-            &record,
-            &mut output_owner,
-        )
-        .expect("the test owner admits the ordinary state-graph item");
-        let document = crate::OutcomeDocument::settled(
-            crate::Operation::Analyze,
-            None,
-            vec![item],
-        )
-        .with_empty_analyze_members();
+        let item =
+            crate::OutcomeItem::from_state_graph_using(&mut terminal, &record, &mut output_owner)
+                .expect("the test owner admits the ordinary state-graph item");
+        let document = crate::OutcomeDocument::settled(crate::Operation::Analyze, None, vec![item])
+            .with_empty_analyze_members();
         let original: Value = serde_json::from_slice(&document.to_bytes().unwrap()).unwrap();
         let mut candidate = original.clone();
         candidate["items"][0]["ordinary_detail"] =

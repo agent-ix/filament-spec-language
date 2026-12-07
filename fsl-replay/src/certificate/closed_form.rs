@@ -11,5 +11,3 @@ pub mod outcome;
 pub mod recompute;
 pub mod settle;
 pub mod task_set;
-
-pub use settle::settle_retaining;
