@@ -103,7 +103,7 @@ pub struct RetainedRefinementTraceSettlement {
 impl RetainedRefinementTraceSettlement {
     /// Retain the original result, charging shared storage to the request's
     /// existing output owner before allocating it.
-    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     #[allow(
         clippy::result_large_err,
         reason = "Admission denial must return the original native replay result"
@@ -127,7 +127,7 @@ impl RetainedRefinementTraceSettlement {
     }
 
     /// Borrow the original native settlement without projecting or rebuilding it.
-    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     pub fn borrowed_settlement(&self) -> &RefinementTraceSettlement {
         match &self.storage {
             RetainedRefinementTraceStorage::Inline(settlement) => settlement,
@@ -136,7 +136,7 @@ impl RetainedRefinementTraceSettlement {
     }
 
     /// Share the already-admitted original source with its terminal cause.
-    #[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     pub fn replay_parity_handle(&self) -> Option<RetainedRefinementReplayParity> {
         let RetainedRefinementTraceStorage::Shared(source) = &self.storage else {
             return None;
@@ -3081,7 +3081,7 @@ mod tests {
     use crate::{ProtocolPathNode, ProtocolPathRef, ProtocolTrace};
 
     #[test]
-    #[trace("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     fn retained_refinement_replay_shares_only_admitted_original_inconclusive_source() {
         let original = RefinementTraceSettlement::Inconclusive(disagreement(Category::Success));
         let requested = u64::try_from(RetainedRefinementTraceSettlement::retained_bytes()).unwrap();

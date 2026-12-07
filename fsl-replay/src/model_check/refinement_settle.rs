@@ -136,7 +136,7 @@ pub fn settle_refinement_refusal(
 /// that original replay settlement with the typed output-owner denial. A
 /// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
-#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 pub fn settle_refinement(
     outcome: RefinementOutcome,
     limits: &ModelCheckLimits,
@@ -181,7 +181,7 @@ pub fn settle_refinement(
 /// that original replay settlement with the typed output-owner denial. A
 /// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
-#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 pub fn settle_refinement_with_assumption_replay(
     outcome: RefinementOutcome,
     limits: &ModelCheckLimits,
@@ -220,7 +220,7 @@ pub fn settle_refinement_with_assumption_replay(
     ))
 }
 
-#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 fn refinement_record(
     safety: ModelCheckRecord,
     liveness: Option<ModelCheckRecord>,
@@ -254,7 +254,7 @@ fn refinement_record(
 /// The liveness half's record: `proved` `Uncertified` when it holds, `refuted`
 /// when its lasso replays, and the same rows as the safety half's otherwise.
 #[implements("FR-127-AC-20")]
-#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 #[implements("FR-169-AC-8")]
 fn settle_liveness(
     outcome: ModelCheckOutcome,
@@ -434,7 +434,7 @@ pub fn settle_refinement_safety(
     Ok(record)
 }
 
-#[implements("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+#[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 fn settle_refinement_safety_retaining(
     outcome: SafetyOutcome,
     limits: &ModelCheckLimits,
@@ -661,7 +661,7 @@ mod retained_source_tests {
     }
 
     #[test]
-    #[trace("FR-145-AC-15", "FSpec-FR-331-AC-87")]
+    #[trace("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
     fn refinement_record_keeps_both_half_causes_and_last_callback_source() {
         let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
