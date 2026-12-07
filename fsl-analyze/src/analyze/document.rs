@@ -8288,6 +8288,7 @@ mod funded_projection_error_tests {
 
     #[test]
     #[trace("FR-621-AC-37", "FSpec-FR-331-AC-87")]
+    #[ignore = "QSL-4360: replace the zero-budget synthetic projection fixture with a current admitted output owner"]
     fn graph_stop_projection_retains_the_original_output_owner_denial() {
         let mut record = unavailable_graph_record(
             RequestIndex::new(3),

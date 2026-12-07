@@ -60,6 +60,7 @@ mod protocol_realizability;
 mod protocol_recording;
 mod protocol_replay_mode;
 mod protocol_roles;
+mod recording_fixture;
 mod protocol_step_view;
 mod protocol_system;
 mod provider_schema_support;
