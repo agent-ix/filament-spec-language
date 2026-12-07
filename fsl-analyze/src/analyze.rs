@@ -5668,6 +5668,22 @@ enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
     Terminal(fsl_replay::ModelCheckTerminalRetentionError<T>),
 }
 
+/// Settle a model-check record without re-entering the large report dispatcher.
+#[implements("FR-531-AC-30")]
+fn settle_model_record(
+    model: Box<ModelCheckRecord<ModelTransition>>,
+    index: RequestIndex,
+    backend: BackendId,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<AnalyzeRecord, AnalyzeRefusal> {
+    let (terminal_record, model) =
+        retain_model_record(model, index, backend, owner).map_err(model_retention_refusal)?;
+    Ok(AnalyzeRecord {
+        model_check: Some(model),
+        ..AnalyzeRecord::of(index, terminal(terminal_record))
+    })
+}
+
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
 fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     model: Box<ModelCheckRecord<T>>,
@@ -5888,31 +5904,19 @@ fn settle(
             }
         }
         EngineReport::Model(model) => {
-            let (settled, model) = retain_model_record(model, index, backend, output_admission)
-                .map_err(model_retention_refusal)?;
-            record(terminal(settled), Some(model))
+            settle_model_record(model, index, backend, output_admission)?
         }
         EngineReport::Clause(model, over, non_zeno, wire) => {
-            let mut settled = settle(
-                index,
-                kind,
-                engine,
-                EngineReport::Model(model),
-                output_admission,
-            )?;
+            let mut settled =
+                settle_model_record(model, index, backend, output_admission)?;
             settled.over_reference = over;
             settled.non_zeno = non_zeno;
             settled.backend_counterexample = wire;
             settled
         }
         EngineReport::Refinement(model, steps, wire, replay) => {
-            let mut settled = settle(
-                index,
-                kind,
-                engine,
-                EngineReport::Model(model),
-                output_admission,
-            )?;
+            let mut settled =
+                settle_model_record(model, index, backend, output_admission)?;
             settled.refinement_steps = steps;
             settled.refinement_replay = replay;
             settled.backend_counterexample = wire;
