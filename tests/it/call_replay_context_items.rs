@@ -62,6 +62,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
             authority: "test".to_owned(),
             identity: "call-replay-context-items".to_owned(),
         },
+        Vec::new(),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),

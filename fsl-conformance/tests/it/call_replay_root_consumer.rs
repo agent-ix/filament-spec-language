@@ -60,6 +60,7 @@ fn public_root_consumer_runs_builds_and_settles() {
             authority: "fixture".to_owned(),
             identity: "selected-observation".to_owned(),
         },
+        Vec::new(),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
