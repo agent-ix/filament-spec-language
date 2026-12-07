@@ -1115,6 +1115,14 @@ mod tests {
         terminal: &mut crate::TerminalRecord,
         diagnostics: Vec<crate::OutcomeDiagnostic>,
     ) -> Value {
+        typed_item(terminal, diagnostics, true)
+    }
+
+    fn typed_item(
+        terminal: &mut crate::TerminalRecord,
+        diagnostics: Vec<crate::OutcomeDiagnostic>,
+        nest_terminal_members: bool,
+    ) -> Value {
         use crate::outcome::{
             ConformanceClosureOutput, ConformanceRecordingIdentity, OutcomeItem,
             ProtocolConformanceOutput,
@@ -1140,17 +1148,19 @@ mod tests {
                 prefixes: None,
             });
         let mut value = serde_json::to_value(item).expect("original typed item writes");
-        // FR-621's native writer places these same terminal members in record.
-        let mut record = value["record"]
-            .as_object()
-            .expect("typed settlement")
-            .clone();
-        for member in ["result", "cause", "diagnostic", "backend"] {
-            if let Some(value) = value.as_object_mut().expect("typed item").remove(member) {
-                record.insert(member.into(), value);
+        if nest_terminal_members {
+            // FR-621's native writer places these same terminal members in record.
+            let mut record = value["record"]
+                .as_object()
+                .expect("typed settlement")
+                .clone();
+            for member in ["result", "cause", "diagnostic", "backend"] {
+                if let Some(value) = value.as_object_mut().expect("typed item").remove(member) {
+                    record.insert(member.into(), value);
+                }
             }
+            value["record"] = Value::Object(record);
         }
-        value["record"] = Value::Object(record);
         value
     }
 
@@ -1436,6 +1446,46 @@ mod tests {
                 error => panic!("typed recording error expected: {error}"),
             }
         }
+    }
+
+    #[trace("FR-990-AC-20", "FR-621-AC-42")]
+    #[test]
+    fn recording_disposition_serializes_its_diagnostic_in_the_record_and_reads_back() {
+        use crate::OutcomeLocus;
+        let pointer = "/request/items/0/recording/selection";
+        let mut terminal = crate::TerminalRecord::disposition_invalid_request(
+            crate::RequestIndex::new(0),
+            fsl_foundation::diagnostic::CatalogCode::new("invalid-request", "invalid-value"),
+            [("member".to_owned(), json!(pointer))]
+                .into_iter()
+                .collect(),
+        );
+        let diagnostic = crate::OutcomeDiagnostic::new(
+            Some("invalid-value"),
+            "invalid-request",
+            Some(OutcomeLocus::Document {
+                document: None,
+                path: Some("invocation.json".into()),
+                pointer: pointer.into(),
+                object: None,
+                member: None,
+            }),
+            "recording selection refused",
+        )
+        .with_details(Some(
+            json!({"member":pointer})
+                .as_object()
+                .expect("diagnostic details")
+                .clone(),
+        ));
+        let mut item = typed_item(&mut terminal, vec![diagnostic], false);
+        assert_eq!(
+            item.pointer("/record/diagnostic/code"),
+            Some(&json!("invalid-request")),
+            "the record's terminal diagnostic must match the item projection"
+        );
+        read_recording_result_entry(&item)
+            .expect("the exact producer-shaped recording disposition parses");
     }
 
     #[trace("FR-990-AC-19", "FR-990-AC-20", "FR-621-AC-38")]

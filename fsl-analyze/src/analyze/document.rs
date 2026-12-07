@@ -7708,7 +7708,7 @@ fn generic_finite_replay_disposition(
 #[ix_trace_rs::string_edge]
 #[implements("FR-191-AC-3", "FR-191-AC-4", "FR-621-AC-24", "FR-621-AC-29")]
 #[implements("FR-621-AC-37", "FR-628-AC-3", "FR-286-AC-32")]
-#[implements("FR-941-AC-8")]
+#[implements("FR-941-AC-8", "FR-621-AC-42", "FR-990-AC-20")]
 fn item_document(
     written: Value,
     members: ItemMembers,
@@ -7733,6 +7733,9 @@ fn item_document(
     };
     record.remove("accounting");
     let terminal_record = record.remove("record");
+    let record_diagnostic = terminal_record
+        .as_ref()
+        .and_then(|record| record.get("diagnostic").cloned());
     if let Some(Value::Object(terminal_record)) = terminal_record {
         for (name, value) in terminal_record {
             if matches!(name.as_str(), "seed" | "witness_samples") {
@@ -8011,6 +8014,9 @@ fn item_document(
         "settled_by".to_owned(),
         json!(if disposed { "disposition" } else { "result" }),
     );
+    if let Some(diagnostic) = record_diagnostic {
+        record.insert("diagnostic".to_owned(), diagnostic);
+    }
     if let Some(backend) = producer {
         record.insert("backend".to_owned(), json!(backend));
     }
