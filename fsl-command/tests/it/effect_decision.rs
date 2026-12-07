@@ -34,6 +34,18 @@ impl Fixture {
         case.write("workflow.native", source.as_bytes());
         case.write("counter.json", model);
         case.write("start.json", SNAPSHOT);
+        case.write(
+            "source-invocation.json",
+            include_bytes!("../../../examples/protocol-recommendation/source-invocation.json"),
+        );
+        case.write(
+            "source-pre.json",
+            include_bytes!("../../../examples/protocol-recommendation/source-pre.json"),
+        );
+        case.write(
+            "source-post.json",
+            include_bytes!("../../../examples/protocol-recommendation/source-post.json"),
+        );
         let mut request: Value = serde_json::from_str(include_str!(
             "../../../examples/protocol-recommendation/analyze.json"
         ))
@@ -297,12 +309,7 @@ fn derived_global_conformance_requires_the_caller_invocation_before_running_item
 }
 
 #[test]
-#[trace(
-    "FR-1046-AC-1",
-    "FR-1046-AC-7",
-    "FR-1046-AC-9",
-    "FR-1046-AC-12"
-)]
+#[trace("FR-1046-AC-1", "FR-1046-AC-7", "FR-1046-AC-9", "FR-1046-AC-12")]
 
 fn a_deep_opaque_grant_uses_the_shared_arena_on_a_small_stack() {
     let mut fixture = Fixture::new();

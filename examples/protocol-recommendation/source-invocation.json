@@ -1,0 +1,19 @@
+{
+  "format": "filament.state.invocation/v1",
+  "identity": {
+    "authority": "example",
+    "identity": "recommendation",
+    "revision_namespace": "example",
+    "revision": "1"
+  },
+  "model": {"identity": "test/counter"},
+  "context": "ix://test/counter/Counter",
+  "operation": "inc",
+  "self": {"population": "ix://test/counter/counters", "key": "counter"},
+  "pre": {"identity": {"authority": "example", "identity": "recommendation-source-pre"}},
+  "post": {"identity": {"authority": "example", "identity": "recommendation-source-post"}},
+  "parameters": {},
+  "result": null,
+  "created": [],
+  "deleted": []
+}

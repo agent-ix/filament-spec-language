@@ -4,7 +4,12 @@
     "invocation": {"authority": "example", "identity": "recommendation", "revision_namespace": "example", "revision": "1"},
     "program": {"source": {"file": "workflow.native", "authority": "example", "identity": "recommendation", "document": "Recommendation", "formal_revision": 1}},
     "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "../../fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json", "authority": "example", "identity": "counter-model", "document": "Counter", "formal_revision": 1}}],
-    "documents": [{"file": "start.json"}],
+    "documents": [
+      {"file": "start.json"},
+      {"file": "source-invocation.json"},
+      {"file": "source-pre.json"},
+      {"file": "source-post.json"}
+    ],
     "subject": {
       "initial_states": [{"authority": "example", "identity": "recommendation-start"}],
       "universes": [{"authority": "example", "identity": "recommendation-start"}],
