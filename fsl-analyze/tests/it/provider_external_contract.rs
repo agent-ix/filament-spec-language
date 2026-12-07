@@ -1510,19 +1510,35 @@ fn a_required_certification_withholds_provider_proofs_at_both_entries() {
         (ProviderOrigin::Process, Certification::Trusted),
     ] {
         let (engines, _) = engines(ProviderVerdict::Proved, true, origin, false);
-        let (analyzed, _) = both_entries_under(
+        let (mut analyzed, mut served) = both_entries_under(
             &fixture,
             &engines,
             false,
             CertificationPolicy::RequireCertified,
             vec![fixture.item(&engines, ExtentClassification::Bounded)],
         );
-        assert!(matches!(
-            analyzed.records[0].value(),
-            TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
-                basis: Some(basis),
-                certification: actual,
-            }) if matches!(basis.as_ref(), ProofBasis::Inductive { depth: 0 }) && *actual == certification
-        ));
+        let analyzed_document = serde_json::to_value(
+            analyzed.document().expect("the analyze outcome projects"),
+        )
+        .expect("the analyze document is JSON");
+        let served_document = serde_json::to_value(
+            served.document().expect("the provider outcome projects"),
+        )
+        .expect("the provider document is JSON");
+        assert_eq!(analyzed_document["items"], served_document["items"]);
+        for item in [
+            &analyzed_document["items"][0],
+            &served_document["items"][0],
+        ] {
+            assert_eq!(item["result"], "inconclusive", "{item}");
+            assert!(item["record"].get("certification").is_none(), "{item}");
+            assert_eq!(item["cause"]["kind"], "proof-not-certified", "{item}");
+            assert_eq!(
+                item["cause"]["basis"],
+                serde_json::json!({"type": "inductive", "depth": 0}),
+                "{item}"
+            );
+            assert_eq!(item["cause"]["certification"], certification.as_str());
+        }
     }
 }

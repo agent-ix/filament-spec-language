@@ -149,6 +149,25 @@ fn assert_hyper_outcomes(actual: &fsl_replay::HyperOutcome, expected: &fsl_repla
             assert_eq!(stats, expected_stats);
         }
         (
+            HyperOutcome::HoldsReduced {
+                certificates,
+                scope,
+                reductions,
+                stats,
+            },
+            HyperOutcome::HoldsReduced {
+                certificates: expected_certificates,
+                scope: expected_scope,
+                reductions: expected_reductions,
+                stats: expected_stats,
+            },
+        ) => {
+            assert_eq!(certificates, expected_certificates);
+            assert_eq!(scope, expected_scope);
+            assert_eq!(reductions, expected_reductions);
+            assert_eq!(stats, expected_stats);
+        }
+        (
             HyperOutcome::Violated {
                 counterexample,
                 stats,
