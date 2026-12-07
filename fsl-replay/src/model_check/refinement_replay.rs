@@ -3081,8 +3081,8 @@ mod tests {
         )
         .expect("a reproduced result stays inline without output admission");
         assert!(matches!(
-            &reproduced.storage,
-            RetainedRefinementTraceStorage::Inline(RefinementTraceSettlement::Reproduced { .. })
+            reproduced.borrowed_settlement(),
+            RefinementTraceSettlement::Reproduced { .. }
         ));
         assert!(reproduced.replay_parity_handle().is_none());
 
@@ -3095,8 +3095,8 @@ mod tests {
         )
         .expect("a stopped result stays inline without output admission");
         assert!(matches!(
-            &inline.storage,
-            RetainedRefinementTraceStorage::Inline(RefinementTraceSettlement::Stopped(_))
+            inline.borrowed_settlement(),
+            RefinementTraceSettlement::Stopped(_)
         ));
         assert!(inline.replay_parity_handle().is_none());
         assert_eq!(inline_owner.output_bytes(), 0);
