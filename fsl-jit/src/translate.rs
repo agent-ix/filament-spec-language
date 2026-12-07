@@ -961,6 +961,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             .map_err(|_| fault("jit-declare-function"))
     }
 
+    #[implements("FR-560-AC-3")]
     fn define_stub(&mut self, id: FuncId, recursive: bool) -> Result<(), Failure> {
         let module = &mut *self.module;
         let pointer = module.target_config().pointer_type();
@@ -980,6 +981,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         {
             let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
             let block = builder.create_block();
+            builder.append_block_params_for_function_params(block);
             builder.switch_to_block(block);
             let zero = builder.ins().iconst(types::I64, 0);
             builder.ins().return_(&[zero]);
