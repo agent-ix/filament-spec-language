@@ -658,6 +658,17 @@ fn a_recording_conformance_proof_is_withheld_when_certification_is_required() {
         ws.write("recording.json", recording.to_string().as_bytes());
         let mut item = json!({"claim": "Flow", "kind": "global-conformance"});
         item["recording"] = recording_member()["recording"].clone();
+        item = crate::recording_fixture::complete_item(
+            item,
+            crate::recording_fixture::litmus_root(
+                &order_protocol(true),
+                "Flow",
+                "Core",
+                "cores",
+                "core",
+            ),
+            crate::recording_fixture::workflow_instance(),
+        );
         let extra = json!({"items": [item], "documents": [{"file": "recording.json"}],
             "require_certified": required});
         analyze(&litmus_request(&ws, &order_protocol(true), extra)).item(0)

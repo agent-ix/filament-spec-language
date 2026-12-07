@@ -34,9 +34,40 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
     for (key, value) in members.as_object().expect("item members") {
         item[key] = value.clone();
     }
+    if item["recording"].is_object() {
+        let object_type = if unit.contains("over (k: M::Cell)") {
+            ("Cell", "cells", "x")
+        } else {
+            ("Core", "cores", "core")
+        };
+        let root = crate::recording_fixture::litmus_root(
+            unit,
+            "Flow",
+            object_type.0,
+            object_type.1,
+            object_type.2,
+        );
+        item = crate::recording_fixture::complete_item(
+            item,
+            root,
+            crate::recording_fixture::workflow_instance(),
+        );
+    }
     let files: Vec<Value> = documents
         .iter()
         .map(|(file, document)| {
+            let document = if item["recording"].is_object()
+                && *file == "recording.json"
+                && document.get("observations").is_some()
+            {
+                crate::recording_fixture::complete_origin_document(
+                    document.clone(),
+                    crate::recording_fixture::workflow_instance(),
+                    &[],
+                )
+            } else {
+                document.clone()
+            };
             ws.write(file, document.to_string().as_bytes());
             json!({"file": file})
         })
@@ -51,26 +82,30 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
 /// A closed-or-not recording of the order fixture: `Placed`, `Got`, `Ship`
 /// and `finish`, with the closure record `closure`.
 pub(crate) fn order_recording(closure: Value) -> Value {
-    json!({
-        "format": "filament.protocol-recording/1",
-        "identity": {"authority": "test", "identity": "recording"},
-        "protocol": "Flow",
-        "observations": [
-            {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
-             "record": {"ok": true}},
-            {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
-             "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
-             "record": {"ok": true}},
-            {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
-             "instance": "w-1", "keys": {}},
-            {"kind": "finish", "node": "Flow::Done", "role": "Seller",
-             "instance": "w-1", "keys": {}, "record": {"zz": true}}
-        ],
-        "local_order": {"Buyer": [0], "Seller": [1, 2, 3]},
-        "correlations": [{"send": 0, "receive": 1}],
-        "closure": closure
-    })
+    crate::recording_fixture::complete_origin_document(
+        json!({
+            "format": "filament.protocol-recording/1",
+            "identity": crate::recording_fixture::recording_identity(),
+            "protocol": "Flow",
+            "observations": [
+                {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
+                 "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+                 "record": {"ok": true}},
+                {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
+                 "instance": "w-1", "keys": {"message": "m-1", "delivery": "d-1"},
+                 "record": {"ok": true}},
+                {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
+                 "instance": "w-1", "keys": {}},
+                {"kind": "finish", "node": "Flow::Done", "role": "Seller",
+                 "instance": "w-1", "keys": {}, "record": {"zz": true}}
+            ],
+            "local_order": {"Buyer": [0], "Seller": [1, 2, 3]},
+            "correlations": [{"send": 0, "receive": 1}],
+            "closure": closure
+        }),
+        crate::recording_fixture::workflow_instance(),
+        &[],
+    )
 }
 
 /// The required premises of instance `w-1` of the order fixture.

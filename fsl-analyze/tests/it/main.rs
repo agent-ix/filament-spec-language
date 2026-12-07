@@ -91,6 +91,7 @@ mod provider_test_support;
 mod provision_contract;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+mod recording_fixture;
 mod recording_public_refusals;
 mod recording_root_input;
 mod reference_literal_binding;

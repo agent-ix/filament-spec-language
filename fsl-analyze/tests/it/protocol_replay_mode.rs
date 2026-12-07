@@ -350,7 +350,38 @@ fn documents_with(snapshots: usize, entry: Value) -> Value {
 /// `recording`, supplied as `entry` among the litmus snapshots.
 fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, items: Value) -> Run {
     let ws = Workspace::new(name);
+    let execution_instance = serde_json::to_value(workflow_key()).expect("typed workflow key");
+    let recording = crate::recording_fixture::complete_origin_document(
+        recording.clone(),
+        execution_instance.clone(),
+        &[],
+    );
     ws.write("recording.json", recording.to_string().as_bytes());
+    let mut items = items;
+    if let Some(entries) = items.as_array_mut() {
+        for item in entries {
+            if item["kind"] != "global-conformance" || item.get("recording").is_none() {
+                continue;
+            }
+            let over = if protocol.contains("over (k: M::Cell)") {
+                ("Cell", "cells", "x")
+            } else {
+                ("Core", "cores", "core")
+            };
+            let root = crate::recording_fixture::litmus_root(
+                protocol,
+                item["claim"].as_str().unwrap_or("Flow"),
+                over.0,
+                over.1,
+                over.2,
+            );
+            *item = crate::recording_fixture::complete_item(
+                item.clone(),
+                root,
+                execution_instance.clone(),
+            );
+        }
+    }
     let snapshots = crate::litmus::Documents::new().snapshots.len();
     analyze(&litmus_request(
         &ws,

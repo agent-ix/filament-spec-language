@@ -473,6 +473,11 @@ fn global_pay_item(name: &str, body: &str, mut recording: Value) -> Value {
 
     let identity = json!({"authority":"test", "identity":"recording"});
     recording["identity"] = identity.clone();
+    recording = crate::recording_fixture::complete_origin_document(
+        recording,
+        serde_json::to_value(workflow_key()).expect("typed workflow key"),
+        &[],
+    );
     let ws = Workspace::new(name);
     ws.write("recording.json", recording.to_string().as_bytes());
     let mut documents = crate::fill::Documents::new();
@@ -487,8 +492,11 @@ fn global_pay_item(name: &str, body: &str, mut recording: Value) -> Value {
         &crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, body),
         &crate::fill::document(),
         &snapshots,
-        json!({"items":[{"claim":"Pay", "kind":"global-conformance",
-                       "execution_instance": workflow_key(), "recording":{"authority":"test","identity":"recording"}}],
+        json!({"items":[crate::recording_fixture::complete_item(
+                       json!({"claim":"Pay", "kind":"global-conformance",
+                       "recording":{"authority":"test","identity":"recording"}}),
+                       crate::recording_fixture::fill_root(body, "Pay", "c"),
+                       serde_json::to_value(workflow_key()).expect("typed workflow key"))],
               "clocks":{"c":{"kind":"timed", "unit":"s"}},
               "documents":entries}),
     );
@@ -2498,11 +2506,19 @@ fn repeated_same_case_checks_each_guard_observation() {
     let ws = crate::analyze_cli_support::Workspace::new("native-repeated-constraint-order");
     let mut run = run;
     run["identity"] = json!({"authority":"test","identity":"recording"});
+    run = crate::recording_fixture::complete_origin_document(
+        run,
+        serde_json::to_value(workflow_key()).expect("typed workflow key"),
+        &[],
+    );
     ws.write("recording.json", run.to_string().as_bytes());
     let path = crate::analyze_cli_support::litmus_request(
         &ws,
         &source,
-        json!({"items":[{"claim":"Flow","kind":"global-conformance","execution_instance": workflow_key(), "recording":{"authority":"test","identity":"recording"}}],"documents":[{"file":"recording.json"}]}),
+        json!({"items":[crate::recording_fixture::complete_item(
+            json!({"claim":"Flow","kind":"global-conformance","recording":{"authority":"test","identity":"recording"}}),
+            crate::recording_fixture::litmus_root(&source, "Flow", "Core", "cores", "core"),
+            serde_json::to_value(workflow_key()).expect("typed workflow key"))],"documents":[{"file":"recording.json"}]}),
     );
     let result = crate::analyze_cli_support::analyze(&path);
     let item = result.item(0);
@@ -2826,6 +2842,11 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
         effect_a
     ]));
     recording["identity"] = json!({"authority":"test", "identity":"recording"});
+    recording = crate::recording_fixture::complete_origin_document(
+        recording,
+        serde_json::to_value(workflow_key()).expect("typed workflow key"),
+        &[],
+    );
     let ws = Workspace::new("native-compensation-publication-order");
     ws.write("recording.json", recording.to_string().as_bytes());
     let body =
@@ -2838,7 +2859,10 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
         &crate::fill::unit_text(&body),
         &crate::fill::document(),
         &snapshots,
-        json!({"items":[{"claim":"Pay", "kind":"global-conformance", "execution_instance": workflow_key(), "recording":{"authority":"test","identity":"recording"}}], "documents":[{"file":"recording.json"}]}),
+        json!({"items":[crate::recording_fixture::complete_item(
+            json!({"claim":"Pay", "kind":"global-conformance", "recording":{"authority":"test","identity":"recording"}}),
+            crate::recording_fixture::fill_root(&body, "Pay", "c"),
+            serde_json::to_value(workflow_key()).expect("typed workflow key"))], "documents":[{"file":"recording.json"}]}),
     );
     let run = analyze(&path);
     let item = run.item(0);
@@ -2904,6 +2928,11 @@ fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
     ]);
     recording["closure"] = json!({"state":"open","premises":[]});
     recording["identity"] = json!({"authority":"test","identity":"recording"});
+    recording = crate::recording_fixture::complete_origin_document(
+        recording,
+        serde_json::to_value(workflow_key()).expect("typed workflow key"),
+        &[],
+    );
     recording["observations"][1]["clocks"] = json!({"c":0});
     recording["observations"][2]["clocks"] = json!({"c":2});
     let ws = Workspace::new("native-await-publication-order");
@@ -2916,7 +2945,10 @@ fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
         &crate::fill::unit_text(&body),
         &crate::fill::document(),
         &snapshots,
-        json!({"items":[{"claim":"P","kind":"global-conformance","execution_instance": workflow_key(), "recording":{"authority":"test","identity":"recording"}}],"documents":[{"file":"recording.json"}]}),
+        json!({"items":[crate::recording_fixture::complete_item(
+            json!({"claim":"P","kind":"global-conformance","recording":{"authority":"test","identity":"recording"}}),
+            crate::recording_fixture::fill_root(&body, "P", "c"),
+            serde_json::to_value(workflow_key()).expect("typed workflow key"))],"documents":[{"file":"recording.json"}]}),
     );
     let result = analyze(&path);
     let item = result.item(0);
