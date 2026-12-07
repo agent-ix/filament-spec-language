@@ -193,6 +193,7 @@ pub(crate) enum OpKind {
         integer: bool,
         target_boolean: bool,
         target_integer: bool,
+        count_occurrence: bool,
     },
     FrameEnter,
     FrameAddress,
@@ -1154,6 +1155,7 @@ impl Emitter<'_, '_, '_> {
             integer: matches!(source_ty, Ty::Int(..)),
             target_boolean: target_ty == Ty::Boolean,
             target_integer: matches!(target_ty, Ty::Int(..)),
+            count_occurrence: true,
         })
     }
 
@@ -1363,6 +1365,7 @@ impl Emitter<'_, '_, '_> {
                     integer: matches!(ty, Ty::Int(..)),
                     target_boolean: *ty == Ty::Boolean,
                     target_integer: matches!(ty, Ty::Int(..)),
+                    count_occurrence: false,
                 },
                 (arguments_builder, Ty::Opaque),
                 (*value, *ty),
@@ -2817,6 +2820,7 @@ impl Emitter<'_, '_, '_> {
                     integer: matches!(left_result_ty, Ty::Int(..)),
                     target_boolean: left_result_ty == Ty::Boolean,
                     target_integer: matches!(left_result_ty, Ty::Int(..)),
+                    count_occurrence: false,
                 },
                 (frame, Ty::Opaque),
                 (left_result, left_result_ty),
@@ -3094,6 +3098,7 @@ impl Emitter<'_, '_, '_> {
                 integer: matches!(pending_ty, Ty::Int(..)),
                 target_boolean: false,
                 target_integer: matches!(pending_ty, Ty::Int(..)),
+                count_occurrence: false,
             },
             (record, Ty::Opaque),
             (pending, pending_ty),
