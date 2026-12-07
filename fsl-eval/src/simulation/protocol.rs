@@ -3072,6 +3072,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Build the same fairness set from the admitted package protocol form.
     /// Package controls use checked-package node identities, so source
     /// `ProtocolNodeId` targets cannot be resolved against them directly.
+    #[implements("FR-212-AC-3", "FR-940-AC-74")]
     fn package_fairness_set(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
@@ -3082,12 +3083,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 name: self.protocol_name.clone(),
             });
         };
-        if let Some(target) = authored_targets.first() {
-            return Err(ProtocolFairnessError::UnknownProtocolTarget {
-                name: target.protocol().to_owned(),
-            });
-        }
-
         let mut members = Vec::new();
         for constraint in authored {
             let operation = constraint.operation();
@@ -3106,6 +3101,73 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 FairnessOrigin::Authored,
             ));
         }
+        for target in authored_targets {
+            if target.protocol() != package.name {
+                return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                    name: target.protocol().to_owned(),
+                });
+            }
+            let target_kind = match target.target() {
+                filament_checked::model::protocol::CheckedProtocolTarget::Root => {
+                    ProtocolTarget::Root
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
+                    let package_node =
+                        fsl_package::protocol_view::ProtocolNodeId(node.index());
+                    let control = package.controls.get(&package_node).filter(|control| {
+                        control.operation
+                            == fsl_package::protocol_view::ControlOperation::Attempt
+                    });
+                    let Some(control) = control else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::AttemptNode {
+                        node: control.path.join("/"),
+                    }
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::Branch {
+                    parallel,
+                    branch,
+                } => {
+                    let package_node =
+                        fsl_package::protocol_view::ProtocolNodeId(parallel.index());
+                    let control = package.controls.get(&package_node).filter(|control| {
+                        control.operation
+                            == fsl_package::protocol_view::ControlOperation::Parallel
+                            && control
+                                .branches
+                                .iter()
+                                .any(|(label, _)| label == branch)
+                    });
+                    let Some(control) = control else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::branch(control.path.join("/"), branch.clone())
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate {
+                    index,
+                } => {
+                    let Some(template) = package.templates.get(*index) else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::CompensationTemplate {
+                        template: template.name.clone(),
+                    }
+                }
+            };
+            members.push(ProtocolFairness::new(
+                target.kind(),
+                target_kind,
+                target.granularity(),
+                FairnessOrigin::Authored,
+            ));
+        }
 
         if package.form.protocol.scheduling()
             != Some(fsl_package::protocol_view::Scheduling::Adversarial)
@@ -3121,6 +3183,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         branch.clone(),
                     )));
                 }
+            }
+            for template in &package.templates {
+                members.push(ProtocolFairness::scheduler(
+                    ProtocolTarget::CompensationTemplate {
+                        template: template.name.clone(),
+                    },
+                ));
             }
         }
 
@@ -4278,6 +4347,100 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
 
     fn atom_state<'s>(&self, state: &'s Self::State) -> Cow<'s, ModelSimState> {
         self.memory.atom_values(&state.memory, &state.model)
+    }
+
+    /// The checked protocol step at the position a temporal atom reads it
+    /// (FSpec FR-828): the step into this state supplies its message,
+    /// delivery or effect identity. The initial position and terminal
+    /// stutter carry no identity.
+    #[implements("FSpec-FR-828-AC-3")]
+    fn step_position(
+        &self,
+        transition: Option<&Self::TransitionId>,
+    ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
+        let input = self.model.input();
+        let protocol_index = if let Some(package) = input.source_package() {
+            package
+                .graph()
+                .protocols()
+                .iter()
+                .position(|protocol| protocol.name == self.protocol_name)?
+        } else {
+            fsl_package::protocol_view::protocol_index(
+                input.admitted_package()?,
+                &self.protocol_name,
+            )?
+        };
+        let mut position =
+            fsl_semantics::model::object_environment::StepPosition::none(protocol_index);
+        let Some(step) = transition else {
+            return Some(position);
+        };
+        let instance = match step.kind() {
+            StepKind::Activate => step.started_instance(),
+            _ => step.thread().map(|thread| thread.instance),
+        };
+        if let Some(instance) = instance {
+            position = position.in_instance(
+                instance,
+                step.kind() == StepKind::Finish,
+                step.kind() == StepKind::Activate,
+            );
+        }
+        let identity = self.model.identity_limits();
+        let node = |text: &str| {
+            if let Some(protocol) = self.protocol {
+                protocol
+                    .controls
+                    .controls
+                    .iter()
+                    .find(|control| control.path.join("/") == text)
+                    .map(|control| control.node.0)
+            } else {
+                self.package_program
+                    .as_ref()?
+                    .controls
+                    .values()
+                    .find(|control| control.path.join("/") == text)
+                    .map(|control| control.id.0)
+            }
+        };
+        match step.kind() {
+            StepKind::Event => match step.business_effect() {
+                Some(effect) => Some(position.carrying(
+                    filament_checked::node::StepIdentityField::Effect,
+                    node(effect.node())?,
+                    key::canonical_bytes(effect, identity).ok()?,
+                )),
+                None => Some(position),
+            },
+            StepKind::Send => match step.message() {
+                Some(message) => Some(position.carrying(
+                    filament_checked::node::StepIdentityField::Message,
+                    node(step.node()?)?,
+                    key::canonical_bytes(message, identity).ok()?,
+                )),
+                None => Some(position),
+            },
+            StepKind::Receive => {
+                let delivery = step.delivery()?;
+                let at = node(step.node()?)?;
+                Some(
+                    position
+                        .carrying(
+                            filament_checked::node::StepIdentityField::Message,
+                            at,
+                            key::canonical_bytes(delivery.message(), identity).ok()?,
+                        )
+                        .carrying(
+                            filament_checked::node::StepIdentityField::Delivery,
+                            at,
+                            key::canonical_bytes(delivery, identity).ok()?,
+                        ),
+                )
+            }
+            _ => Some(position),
+        }
     }
 
     fn blocked(

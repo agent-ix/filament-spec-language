@@ -1386,17 +1386,12 @@ impl TypeNames for UnitNames<'_> {
         }
     }
 
-    #[implements("FR-091-AC-44")]
+    #[implements("FR-091-AC-44", "FR-505-AC-12")]
     fn ambiguous_unit_name(&self, name: &str) -> Option<&[Span]> {
         if let Some(spans) = self.names.ambiguous_units.get(name) {
             return Some(spans);
         }
-        if self.names.units.contains_key(name) {
-            return None;
-        }
-        self.spellings
-            .has_ambiguous_unit_member(self.unit, name)
-            .then_some(&[])
+        None
     }
 
     fn unit_packages(&self, name: &str) -> Vec<String> {

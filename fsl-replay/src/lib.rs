@@ -108,6 +108,7 @@ mod limits;
 mod model_check;
 mod replay_model_input;
 pub use replay_model_input::{PackageEvaluator, PackageModelCheckInput, PackageWindowEvaluation};
+mod scalar_smt;
 mod solver_status;
 pub use solver_status::SolverStatus;
 mod task_transition;
@@ -273,6 +274,7 @@ pub use certificate::closure::{
     check_protocol_components, CertificateRejection, CertificateRequest, ClosureCertificate,
     ClosureRefusal, ProductStateRef, ProtocolCertificateRequest, TemporalCertificateCheck,
 };
+pub use certificate::settlement::ModelCheckSettlementError;
 pub use certificate::product::{
     check_model_relation_closure, check_package_hyper_closure, check_product_closure,
     product_state_key, HyperExecutionEdges, HyperProductMember, HyperSubjectClosure,
@@ -405,6 +407,7 @@ pub use model_check::counterexample::{
 pub use model_check::existential_outcome::{ExistentialInstanceOutcome, ExistentialOutcome};
 pub use model_check::existential_settle::{
     settle_existential, settle_package_existential, ExistentialRecord,
+    ExistentialSettlementRefusal,
 };
 pub use model_check::finite_hyper_replay::{
     replay_finite_hyper_refutation, reproduce_finite_hyper_refutation, FiniteHyperReplayFailure,
@@ -446,7 +449,7 @@ pub mod replay {
         encode_hyper_query, HyperProductIdentity, HyperQuery, HyperQueryRequest, SubjectIdentity,
     };
 }
-pub use certificate::smt::{
+pub use scalar_smt::{
     encode_scalar_smt_query, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
 };
 pub use model_check::identity::{
@@ -472,17 +475,15 @@ pub use model_check::refinement_replay::{
     replay_free_delay_refinement_trace, replay_protocol_assumption_witness,
     replay_refinement_trace, replay_refinement_trace_accounted, replay_timed_refinement_trace,
     ProtocolAssumptionReplaySettlement, RefinementTraceSettlement, RetainedRefinementReplayParity,
-    RetainedRefinementTraceSettlement,
 };
 pub use model_check::refinement_settle::{
     settle_refinement, settle_refinement_refusal, settle_refinement_safety,
     settle_refinement_safety_with_assumption_replay, settle_refinement_with_assumption_replay,
-    RefinementHalfValue, RefinementRecord,
+    RefinementHalfValue, RefinementRecord, RetainedRefinementTraceSettlement,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
-pub(crate) use model_check::replay::{handoff_identities_refusal, handoff_join_refusal};
 pub use model_check::replay::{
     admit_native_protocol_charge, admit_recording_read_charge,
     admit_native_protocol_json_ownership, project_native_protocol_output,
@@ -493,6 +494,7 @@ pub use model_check::replay::{
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_model_wire, replay_protocol_trace,
+    replay_protocol_trace_from_model_subject, replay_protocol_trace_from_model_subject_package,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
     BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply, ModelTraceEnd,
@@ -504,7 +506,7 @@ pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
     settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
     settle_smt_proof_with_evidence, smt_query_digest, subject_binding, subject_run_limits,
-    CertificateChecker, Execution, ModelCheckRecord, ModelCheckSettlementError,
+    CertificateChecker, Execution, ModelCheckRecord,
     ModelCheckTerminalRetentionError, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
     EXPLICIT_STATE, K_INDUCTION,
 };

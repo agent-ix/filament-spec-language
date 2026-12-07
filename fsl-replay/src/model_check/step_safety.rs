@@ -435,7 +435,7 @@ pub fn settle_step_records(
     certification: StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepRecordsSettlement, super::settle::ModelCheckSettlementError> {
+) -> Result<StepRecordsSettlement, crate::certificate::settlement::ModelCheckSettlementError> {
     let records: Vec<_> = verdicts
         .into_iter()
         .enumerate()
@@ -516,7 +516,7 @@ fn safety_of(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepSafety, super::settle::ModelCheckSettlementError> {
+) -> Result<StepSafety, crate::certificate::settlement::ModelCheckSettlementError> {
     if let Some(row) = decisive_row(records, certification, hypotheses, replay_initial)? {
         return Ok(StepSafety::Settlement(settled(row)));
     }
@@ -540,7 +540,7 @@ fn decisive_row(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<Option<Row>, super::settle::ModelCheckSettlementError> {
+) -> Result<Option<Row>, crate::certificate::settlement::ModelCheckSettlementError> {
     if records
         .first()
         .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Refuted))

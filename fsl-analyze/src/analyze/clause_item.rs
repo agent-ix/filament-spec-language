@@ -30,12 +30,12 @@ use fsl_eval::simulation::Limits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
-    replay_model_trace_with_temporal_selections, replay_protocol_trace_from_package,
-    CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelSubjectTarget,
-    ModelTraceReplayResult, ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject,
-    QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
-    ReplayTargetMembers, RequestTargetWire, StateEnvironment, TemporalCounterexample, Witness,
-    WitnessEnvelope, WitnessPacket,
+    replay_model_subject, replay_model_trace_with_temporal_selections,
+    replay_protocol_trace_from_package, CertificateRequest, EnvelopeSource, ModelCheckItem,
+    ModelCheckLimits, ModelSubjectTarget, ModelTraceReplayResult, ModelTraceSubject,
+    PackageReadRefusal, ProtocolTraceSubject, QualifiedName, ReplayPackage, ReplayRefusal,
+    ReplayRequestWire, ReplaySource, ReplayTargetMembers, RequestTargetWire, StateEnvironment,
+    TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
@@ -588,7 +588,7 @@ pub(crate) struct ReplayShape {
 /// FR-128's replay of `payload` over the same source and subject, for the
 /// item `shape` names.
 #[implements("FR-128-AC-13")]
-#[implements("FR-128-AC-20")]
+#[implements("FR-128-AC-20", "FR-071-AC-34")]
 pub(super) fn replay_over(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
@@ -596,6 +596,51 @@ pub(super) fn replay_over(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     poll_replay_cancel(inputs.cancel)?;
+    if shape.members.function.is_some()
+        && ModelSubjectTarget::from_occurrence(&shape.occurrence).is_some()
+    {
+        let fault =
+            |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
+        let emission = crate::provider::emit_selected(
+            inputs.package,
+            &clock_selections(inputs.package, inputs.provision),
+            inputs.limits.emit,
+        )
+        .map_err(|_| fault("package-emission"))?;
+        let package = read_package(emission.package().bytes(), inputs.limits)?;
+        let (wire, target, envelope) = request_and_envelope_model_subject(
+            WireParts {
+                package,
+                dependencies: super::request::dependency_wires(inputs.package),
+                binding: inputs.binding,
+                limits: inputs.limits,
+                byte_provision: inputs.provision.wire_entries(),
+                backend: inputs.backend,
+                invocation: inputs.invocation,
+            },
+            &shape.occurrence,
+            payload,
+            output_owner,
+        )?;
+        return replay_model_subject(
+            wire,
+            inputs.binding.packages,
+            target,
+            &ModelTraceSubject {
+                timed: inputs.timed.clone(),
+                initial: inputs.binding.initial.clone(),
+                universes: inputs.binding.universes.clone(),
+                expansion: ExpansionLimits {
+                    max_candidates: inputs.max_candidates,
+                },
+                stutter_closure: inputs.stutter_closure,
+            },
+            &envelope,
+            inputs.reference_budget.clone(),
+            inputs.limits.replay,
+            inputs.cancel,
+        );
+    }
     let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
     replay_model_trace_with_temporal_selections(
         wire,
@@ -748,7 +793,8 @@ pub(crate) struct WireParts<'r, 'a> {
     "FR-128-AC-18",
     "FR-620-AC-17",
     "FSpec-FR-323-AC-50",
-    "FSpec-FR-207-AC-13"
+    "FSpec-FR-207-AC-13",
+    "FR-071-AC-33"
 )]
 pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
     parts: WireParts<'_, '_>,
@@ -786,9 +832,8 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .is_some()
             .then(|| invocation.cloned())
             .flatten(),
-        // The source wire arm carries no independently selected observation.
-        // Leave this absent so decode refuses function replay before evaluation;
-        // invocation identity cannot stand in for observation identity.
+        // FR-071-AC-33: the Witness source has no independently selected
+        // observation metadata, so the strict reader refuses function replay.
         observation: None,
         source_invocation: shape
             .members
@@ -815,7 +860,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
 /// model-derived item, preserving its model-owned obligation identity and
 /// occurrence without creating an FR-323 target or invocation.
 #[implements("FR-071-AC-34", "FR-128-AC-19")]
-pub(super) fn request_and_envelope_model_subject<
+pub(crate) fn request_and_envelope_model_subject<
     T: Clone + fsl_eval::simulation::SubjectTransition,
 >(
     parts: WireParts<'_, '_>,
@@ -970,7 +1015,7 @@ pub(crate) struct ProtocolReplayInputs<'r, 'a> {
 /// FR-217's replay of the protocol counterexample `payload` over the same
 /// source and subject, for the item `shape` names: the protocol analogue of
 /// [`replay_over`].
-#[implements("FR-217-AC-10")]
+#[implements("FR-217-AC-10", "FR-071-AC-34", "FR-941-AC-8")]
 #[implements("FR-620-AC-17", "FSpec-FR-323-AC-50", "FSpec-FR-207-AC-13")]
 pub(crate) fn replay_protocol_over(
     inputs: &ProtocolReplayInputs<'_, '_>,
@@ -993,6 +1038,31 @@ pub(crate) fn replay_protocol_over(
     )
     .map_err(|_| fault("package-emission"))?;
     let package = read_package(emission.package().bytes(), inputs.limits)?;
+    if members.function.is_some() && ModelSubjectTarget::from_occurrence(&occurrence).is_some() {
+        let (wire, target, envelope) = request_and_envelope_model_subject(
+            WireParts {
+                package,
+                dependencies: super::request::dependency_wires(inputs.package),
+                binding: inputs.binding,
+                limits: inputs.limits,
+                byte_provision: inputs.provision.wire_entries(),
+                backend: inputs.backend,
+                invocation: inputs.invocation,
+            },
+            &occurrence,
+            payload,
+            output_owner,
+        )?;
+        return fsl_replay::replay_protocol_trace_from_model_subject(
+            wire,
+            inputs.binding.packages,
+            target,
+            &inputs.subject,
+            &envelope,
+            inputs.reference_budget.clone(),
+            inputs.limits.replay,
+        );
+    }
     let transcript = || Witness::parse(text).map_err(|_| fault("transcript"));
     let wire = ReplayRequestWire {
         certificate: None,
@@ -1647,8 +1717,10 @@ impl<'a> PackageProtocolWork<'a> {
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-621-AC-37")]
+    #[implements("FSpec-FR-520-AC-11")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
+        let diagnostic_grant_required = super::diagnostics::protocol_requires_grant(&self.protocol);
         let family = match self.form.item_kind {
             fsl_route::request::ItemKind::Formula => CLAUSE_FAMILY,
             fsl_route::request::ItemKind::DeadlockFreedom
@@ -1925,6 +1997,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
             },
         )
         .claimed(claim)
+        .with_diagnostic_grant_requirement(diagnostic_grant_required)
     }
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {

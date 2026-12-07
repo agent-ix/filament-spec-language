@@ -122,6 +122,7 @@ function echoBoolean using v(item: Boolean): Boolean pure { item }
 protocol Lazy using p over (input: Boolean) on origin {
   capture safe: Boolean = echoBoolean(true) or input;
   capture required: Boolean = echoBoolean(false) or input;
+  role Observer on M::ConfigVersion;
   run sequence Main { check Ready using v { true }; }
   finish End as (finished: Boolean) { true };
 }

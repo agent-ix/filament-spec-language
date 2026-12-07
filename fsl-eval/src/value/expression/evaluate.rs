@@ -46,7 +46,7 @@ use filament_eval::FamilyOutcome;
 use filament_eval::FamilyResult;
 use filament_eval::{
     LiveContext, PreconditionFailure, ProtocolReferenceUnsupported, ReferenceUnresolved,
-    SessionLimits, StateModelUndefined,
+    SessionLimits, StateModelUndefined, StepReadNoProtocolPosition,
 };
 use filament_exact::NodeKey;
 use filament_exact::PathSegmentView;
@@ -4422,7 +4422,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Tuple and indexed reads, text conversion, union and option
     /// construction, and the `reaches` family.
     #[implements("FR-063-AC-7", "FSpec-FR-144-AC-35")]
-    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9")]
+    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3", "FSpec-FR-828-AC-9")]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();
@@ -4431,6 +4431,37 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let operand = self.pop()?;
                 filament_eval::project_step_identity(&operand, *member, node.value_type())
                     .map_err(|cause| Halt::Family(FamilyResult::Refused(Box::new(cause))))?
+            }
+            NodeKind::StepRead {
+                field,
+                protocol,
+                node: protocol_node,
+            } => {
+                let Some(position) = self.objects.step_position() else {
+                    return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                        StepReadNoProtocolPosition,
+                    ))));
+                };
+                if position.protocol() != *protocol {
+                    return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                        StepReadNoProtocolPosition,
+                    ))));
+                }
+                let ValueType::Option(payload) = node.value_type() else {
+                    return Err(invariant("step-identity-read-is-optional"));
+                };
+                let ValueType::Composite(identity_type) = payload.as_ref() else {
+                    return Err(invariant("step-identity-read-has-a-composite-payload"));
+                };
+                let identity = position
+                    .identity(*field, protocol_node.index())
+                    .map(|bytes| {
+                        filament_exact::from_admitted_slots(
+                            identity_type.clone(),
+                            Box::new([FieldValue::Present(Value::Bytes(bytes.to_vec()))]),
+                        )
+                    });
+                OptionValue::from_admitted((**payload).clone(), identity)
             }
             NodeKind::TupleProject {
                 operand,
@@ -4617,7 +4648,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             // FR-308: the value of a protocol reference is the value of its
             // protocol clause, which nothing evaluates.
-            NodeKind::ProtocolReference { .. } | NodeKind::StepRead { .. } => {
+            NodeKind::ProtocolReference { .. } => {
                 return Err(Halt::Family(FamilyResult::Refused(Box::new(
                     ProtocolReferenceUnsupported,
                 ))));

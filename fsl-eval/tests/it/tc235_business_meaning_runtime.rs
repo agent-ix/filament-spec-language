@@ -2172,13 +2172,34 @@ fn a_context_collection_read_under_pre_call_has_no_path() {
     )
     .expect("the invocation admits");
     let located = evaluate(&by_invocation);
+    assert!(path_equal(
+        located.receiver_path().expect("receiver path"),
+        &invocation_path("p1", InvocationBinding::Receiver, vec![]),
+    ));
+    let items_path = vec![ValuePathStep::Field("items".to_owned())];
+    let placed_path = vec![
+        ValuePathStep::Field("items".to_owned()),
+        ValuePathStep::Field("placed".to_owned()),
+    ];
     assert_paths_equal(
         &reads_of(&located),
-        &[Some(invocation_path(
-            "p1",
-            InvocationBinding::Receiver,
-            vec![ValuePathStep::Field("items".to_owned())],
-        ))],
+        &[
+            Some(invocation_path(
+                "p1",
+                InvocationBinding::Receiver,
+                items_path.clone(),
+            )),
+            Some(invocation_path(
+                "p1",
+                InvocationBinding::Receiver,
+                placed_path.clone(),
+            )),
+            Some(invocation_path(
+                "p1",
+                InvocationBinding::Receiver,
+                placed_path,
+            )),
+        ],
     );
 
     let pre_ref = snapshots

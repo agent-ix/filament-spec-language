@@ -1195,6 +1195,9 @@ fn with_package_settlement<R>(
         &ItemReads {
             admit: &admit,
             extent: &|item| {
+                if matches!(routes.get(&item.request_index), Some(Route::OperationContract(_))) {
+                    return Ok(None);
+                }
                 let owner = if package.package().name() == item.claim.node().package() {
                     Some(package)
                 } else {

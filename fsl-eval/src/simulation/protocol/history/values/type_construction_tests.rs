@@ -5,7 +5,7 @@
 use super::super::admission::ProjectionStop;
 use super::super::origins::LogicalOriginRetention;
 use super::{BaselineRoots, NativeValues};
-use filament_exact::{Cancel, NodeKey, ReservationDenied, ValueType};
+use filament_exact::{Cancel, NodeKey, PathSegment, ReservationDenied, ValueType};
 use fsl_foundation::budget::{admit_exact_type_copy, BudgetStop, DiagnosticBudget};
 use ix_trace_rs::trace;
 use std::sync::Arc;
@@ -180,7 +180,12 @@ fn controlled_descriptor_refuses_unknown_child_and_rolls_back_new_parent_pin() {
         &Cancel::new(),
     );
     let mut native = NativeValues::new(&owner);
-    let node = NodeKey::new("descriptor-input", Vec::new(), 0).expect("original native input");
+    let node = NodeKey::new(
+        "descriptor-input",
+        vec![PathSegment::Text("leaf".into())],
+        0,
+    )
+    .expect("original native input");
     let mut probe = None;
     let result = native.with_copy_inputs(|budget| {
         budget.construct_type_input(&mut |budget| {

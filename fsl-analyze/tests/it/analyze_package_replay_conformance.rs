@@ -14,6 +14,37 @@ use crate::analyze_cli_support::{
 };
 use crate::protocol_composition::{order_steps, order_steps_with_roles, trace_document};
 
+fn selected_recording_root(source: &str, protocol: &str) -> Value {
+    use crate::protocol_recording_fixture_handoffs::{with_fixture_routes_for, FixtureModel};
+
+    let selected = std::cell::RefCell::new(None);
+    with_fixture_routes_for(
+        source,
+        protocol,
+        FixtureModel::Litmus,
+        None,
+        |route, _, system, _, _, _| {
+            if route == "source" {
+                *selected.borrow_mut() = Some(crate::recording_root_input::caller_root(
+                    system.model(),
+                    &crate::litmus::key("Core"),
+                    &fsl_eval::model_subject::ModelInstance {
+                        population: crate::litmus::key("cores"),
+                        key: "core".to_owned(),
+                    },
+                    fsl_replay::ObservationIdentity {
+                        authority: "test".to_owned(),
+                        identity: "selected-origin-claim".to_owned(),
+                    },
+                ));
+            }
+        },
+    );
+    selected
+        .into_inner()
+        .expect("the source route exposes the selected model owner")
+}
+
 fn selected_recording_routes(name: &str, protocol: &str, item: Value) -> (Run, Run) {
     let ws = Workspace::new(name);
     let path = litmus_request(&ws, protocol, json!({"items":[item]}));
@@ -33,25 +64,7 @@ fn selected_recording_routes(name: &str, protocol: &str, item: Value) -> (Run, R
     if request["request"]["items"][0].get("recording").is_some()
         && request["request"]["items"][0]["kind"] == "global-conformance"
     {
-        let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
-            .expect("the original public compiler handoff");
-        let mut documents = crate::litmus::Documents::new();
-        documents.packages = compiled.packages().clone();
-        let subject = documents.subject(compiled.checked(), "Flow", &[]);
-        let system = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation)
-            .expect("the original selected model owner");
-        let root = crate::recording_root_input::caller_root(
-            &system,
-            &crate::litmus::key("Core"),
-            &fsl_eval::model_subject::ModelInstance {
-                population: crate::litmus::key("cores"),
-                key: "core".to_owned(),
-            },
-            fsl_replay::ObservationIdentity {
-                authority: "test".to_owned(),
-                identity: "selected-origin-claim".to_owned(),
-            },
-        );
+        let root = selected_recording_root(&crate::litmus::unit_text(protocol), "Flow");
         request["request"]["items"][0]["assessed_root"] = root.clone();
         members["items"][0]["assessed_root"] = root;
     }
@@ -79,7 +92,8 @@ fn workflow_key() -> Value {
 fn selected_origin_key_echoes_exactly_on_source_and_admitted_package_routes() {
     let item = json!({"claim":"Flow","kind":"global-conformance",
         "recording":{"authority":"test","identity":"recording"},
-        "execution_instance":workflow_key()});
+        "execution_instance":workflow_key(),
+        "temporal":{"subject":bound_protocol_subject("core")}});
     let (source, package) =
         selected_recording_routes("origin-selection-echo", &order_protocol(true), item);
     for run in [&source, &package] {
@@ -217,6 +231,25 @@ fn both_routes_with_protocol_expect(
             .as_array_mut()
             .expect("documents")
             .push(json!({"file": file}));
+    }
+    if documents
+        .iter()
+        .any(|(_, document)| document["format"] == "filament.protocol-recording/1")
+    {
+        for item in request["request"]["items"]
+            .as_array_mut()
+            .expect("request items")
+        {
+            if item["kind"] == "global-conformance"
+                && item.get("execution_instance").is_some()
+                && item.get("recording").is_some()
+            {
+                let protocol = item["claim"].as_str().expect("protocol claim");
+                let source = std::fs::read_to_string(ws.path("program.fsl"))
+                    .expect("the original program is available");
+                item["assessed_root"] = selected_recording_root(&source, protocol);
+            }
+        }
     }
     ws.write("analyze.json", request.to_string().as_bytes());
     let source = analyze(&path);
@@ -967,7 +1000,8 @@ fn a_conformance_recording_settles_as_the_source_route() {
     let (source, package) = both_routes(
         "package-conformance-recording",
         json!([{"claim": "Flow", "kind": "global-conformance",
-            "recording": {"authority": "test", "identity": "recording"}}]),
+            "recording": {"authority": "test", "identity": "recording"},
+            "execution_instance": workflow_key()}]),
         &[("recording.json", recording)],
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
@@ -1429,7 +1463,7 @@ fn missing_protocol_role_declines_on_source_and_package_routes() {
 }
 
 fn recording_document(protocol: &str) -> Value {
-    json!({
+    let mut document = json!({
         "format": "filament.protocol-recording/1",
         "protocol": protocol,
         "observations": [
@@ -1452,7 +1486,12 @@ fn recording_document(protocol: &str) -> Value {
             {"kind": "branch", "node": format!("{protocol}::Main::Decide::no")},
             {"kind": "branch", "node": format!("{protocol}::Main::Decide::yes")}
         ]}
-    })
+    });
+    document["execution_instance"] = workflow_key();
+    for observation in document["observations"].as_array_mut().unwrap() {
+        observation["instance"] = workflow_key();
+    }
+    document
 }
 
 /// Admission: an admitted recording of another declared protocol
@@ -1468,10 +1507,13 @@ fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
         &ws,
         &body,
         json!({"items": [{"claim": "Other", "kind": "global-conformance",
-            "recording": {"authority": "test", "identity": "recording"}}]}),
+            "recording": {"authority": "test", "identity": "recording"},
+            "execution_instance": workflow_key()}]}),
     );
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+    request["request"]["items"][0]["assessed_root"] =
+        selected_recording_root(&crate::litmus::unit_text(&body), "Other");
     ws.write(
         "recording.json",
         recording_document("Other").to_string().as_bytes(),
@@ -1613,16 +1655,20 @@ fn a_predicate_join_over_a_package_settles_unsupported() {
     );
     let recording = json!({
         "format": "filament.protocol-recording/1", "protocol": "Flow",
+        "execution_instance": workflow_key(),
         "observations": [], "local_order": {}, "correlations": [],
         "identity": {"authority": "test", "identity": "recording"},
         "closure": {"state": "open", "premises": []}
     });
     let ws = Workspace::new("package-predicate-join");
     let items = json!([{"claim": "Flow", "kind": "global-conformance",
-        "recording": {"authority": "test", "identity": "recording"}}]);
+        "recording": {"authority": "test", "identity": "recording"},
+        "execution_instance": workflow_key()}]);
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
+    request["request"]["items"][0]["assessed_root"] =
+        selected_recording_root(&crate::litmus::unit_text(&order_protocol(true)), "Flow");
     ws.write("recording.json", recording.to_string().as_bytes());
     request["request"]["documents"]
         .as_array_mut()
@@ -1667,16 +1713,20 @@ fn a_repeat_over_a_package_recording_has_no_partial_obligation_verdicts() {
 
     let recording = json!({
         "format": "filament.protocol-recording/1", "protocol": "Flow",
+        "execution_instance": workflow_key(),
         "identity": {"authority": "test", "identity": "recording"},
         "observations": [], "local_order": {}, "correlations": [],
         "closure": {"state": "open", "premises": []}
     });
     let ws = Workspace::new("package-repeat-recording-assessment");
     let items = json!([{"claim": "Flow", "kind": "global-conformance",
-        "recording": {"authority": "test", "identity": "recording"}}]);
+        "recording": {"authority": "test", "identity": "recording"},
+        "execution_instance": workflow_key()}]);
     let path = litmus_request(&ws, &protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+    request["request"]["items"][0]["assessed_root"] =
+        selected_recording_root(&crate::litmus::unit_text(&protocol), "Flow");
     ws.write("recording.json", recording.to_string().as_bytes());
     request["request"]["documents"]
         .as_array_mut()
