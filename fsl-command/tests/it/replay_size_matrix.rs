@@ -16,6 +16,35 @@ use std::time::Instant;
 const WIDE: u64 = 1 << 42;
 const AUTHORITY: &str = "agent-ix";
 const SOURCE_ID: &str = "test:qsl-3570-replay-matrix";
+const INVOCATION_IDENTITY: &str = "ix://test/replay-size-matrix-invocation";
+const OBSERVATION_IDENTITY: &str = "ix://test/replay-size-matrix-observation";
+
+fn source_documents() -> Vec<Vec<u8>> {
+    let invocation = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {
+            "authority": "test", "identity": INVOCATION_IDENTITY,
+            "revision_namespace": "commits", "revision": "fixture"
+        },
+        "context": "ix://test/fixture/Context",
+        "operation": "run",
+        "self": {"population": "ix://test/fixture/items", "key": "item"},
+        "pre": {"identity": {"authority": "test", "identity": OBSERVATION_IDENTITY}},
+        "post": {"identity": {"authority": "test", "identity": "ix://test/replay-size-matrix-post"}},
+        "parameters": {}, "result": null, "created": [], "deleted": []
+    });
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": OBSERVATION_IDENTITY},
+        "observation": "pre",
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": []
+    });
+    vec![
+        serde_json::to_vec(&invocation).expect("the invocation fixture serializes"),
+        serde_json::to_vec(&snapshot).expect("the pre-snapshot fixture serializes"),
+    ]
+}
 
 #[derive(Clone, Copy, Debug)]
 struct CompilePhaseTimes {
@@ -196,18 +225,23 @@ fn request_wire(
         package: ReplayPackage::read(package, u64::MAX).expect("the checked package reads"),
         dependencies: vec![],
         replay_target: RequestTargetWire::function(name, site.declaration.clone()),
-        source: ReplaySource::ClaimFree,
+        source: ReplaySource::Input(Vec::new()),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
-            identity: "ix://test/invocation".to_owned(),
+            identity: INVOCATION_IDENTITY.to_owned(),
             revision_namespace: "commits".to_owned(),
             revision: "fixture".to_owned(),
         }),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
-            identity: "ix://test/replay-size-matrix-observation".to_owned(),
+            identity: OBSERVATION_IDENTITY.to_owned(),
         }),
-        source_invocation: None,
+        source_invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: INVOCATION_IDENTITY.to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "fixture".to_owned(),
+        }),
         obligation_identity: site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -255,7 +289,7 @@ fn request_wire(
             SOURCE_ID.to_owned(),
             source_text.as_bytes().to_vec(),
         )],
-        documents: vec![],
+        documents: source_documents(),
     }
 }
 
