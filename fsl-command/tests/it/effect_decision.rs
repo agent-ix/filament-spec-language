@@ -365,6 +365,54 @@ fn derived_global_conformance_replays_with_selected_source_observation() {
     );
 }
 
+/// FR-620-AC-22: malformed or open source-observation selectors refuse the
+/// request before any item runs.
+#[trace("FR-620-AC-22")]
+#[test]
+fn derived_global_conformance_rejects_malformed_source_observation() {
+    let fixture = Fixture::new();
+    for (name, selection) in [
+        ("null", Value::Null),
+        ("wrong-kind", json!([])),
+        ("missing-label", json!({"authority": "example"})),
+        (
+            "unknown-label",
+            json!({"authority": "example", "identity": "pre", "extra": "closed"}),
+        ),
+        ("empty-label", json!({"authority": "", "identity": "pre"})),
+    ] {
+        let mut request = fixture.request.clone();
+        request["request"]["source_observation"] = selection;
+        let outcome = analyze(
+            &fixture
+                .case
+                .json(&format!("{name}-source-observation.json"), &request),
+        );
+        assert_eq!(
+            outcome.document["last_stage"],
+            Value::Null,
+            "{}",
+            outcome.document
+        );
+        assert_eq!(
+            outcome.document["category"], "refusal",
+            "{}",
+            outcome.document
+        );
+        assert_eq!(
+            outcome.document["diagnostics"][0]["code"],
+            "invalid-request"
+        );
+        assert!(outcome.document["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("source_observation"));
+        assert!(outcome.document["items"]
+            .as_array()
+            .is_none_or(Vec::is_empty));
+    }
+}
+
 #[test]
 #[trace("FR-1046-AC-1", "FR-1046-AC-7", "FR-1046-AC-9", "FR-1046-AC-12")]
 

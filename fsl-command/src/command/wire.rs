@@ -1410,7 +1410,7 @@ mod monitor_target_tests {
 mod analyze_invocation_tests {
     use ix_trace_rs::trace;
 
-    use super::AnalyzeRequest;
+    use super::{AnalyzeRequest, RequestKind};
 
     const INVOCATION: &str = r#"{
         "authority":"agent-ix",
