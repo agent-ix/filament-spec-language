@@ -193,6 +193,7 @@ fn native_premise_presence_reaches_structural_keys() {
     );
     let settled = settle_run(
         AnalyzeRun {
+            source_observation: None,
             package,
             binding,
             provision: compiled.sources().clone(),

@@ -222,13 +222,14 @@ pub(super) fn protocol_clause_item<'a>(
     }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
-    let (binding, form, protocol, claim, input, invocation) = (
+    let (binding, form, protocol, claim, input, invocation, source_observation) = (
         binding.clone(),
         form.clone(),
         protocol.clone(),
         claim.clone(),
         input.clone(),
         analysis.invocation.clone(),
+        analysis.source_observation.clone(),
     );
     Some(
         AnalyzeItem::new_with_output_admission(
@@ -345,6 +346,7 @@ pub(super) fn protocol_clause_item<'a>(
                     timed: None,
                     stutter_closure: false,
                     invocation: invocation.as_ref(),
+                    source_observation: source_observation.as_ref(),
                 };
                 let replay = |payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
                     replay_protocol(&inputs, &trace, node, &claim, payload, output_owner)
@@ -405,6 +407,7 @@ fn claim_for(node: Option<&TemporalClauseNode>, claim: &OccurrenceKey) -> Occurr
 /// FR-217's replay of `payload` over the same source and protocol subject,
 /// in the envelope that names the authored clause, or the derived item by its
 /// protocol anchor.
+#[implements("FR-620-AC-22")]
 fn replay_protocol(
     inputs: &ReplayInputs<'_, '_>,
     trace: &ProtocolTraceSubject,

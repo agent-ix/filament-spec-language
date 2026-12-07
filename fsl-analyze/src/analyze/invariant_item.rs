@@ -115,6 +115,7 @@ pub(super) fn invariant_item<'a>(
                     timed: None,
                     stutter_closure: false,
                     invocation: None,
+                    source_observation: None,
                 },
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),

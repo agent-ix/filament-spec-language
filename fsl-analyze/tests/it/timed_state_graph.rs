@@ -1078,6 +1078,7 @@ fn settle_over_base_with(
     );
     analyze_document(
         AnalyzeRun {
+            source_observation: None,
             selections: if stated { &selections } else { &[] },
             package: &world.package,
             binding,

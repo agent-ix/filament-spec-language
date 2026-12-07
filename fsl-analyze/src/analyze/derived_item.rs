@@ -184,6 +184,7 @@ pub fn deadlock_model_item<'a>(
                     timed: None,
                     stutter_closure: false,
                     invocation: None,
+                    source_observation: None,
                 },
                 &claim,
                 payload,

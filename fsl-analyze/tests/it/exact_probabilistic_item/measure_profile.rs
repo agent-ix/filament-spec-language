@@ -988,6 +988,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
     );
     let run = settle_run(
         AnalyzeRun {
+            source_observation: None,
             selections: &[],
             package: &world.package,
             binding,

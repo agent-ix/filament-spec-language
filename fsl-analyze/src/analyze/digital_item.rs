@@ -59,11 +59,12 @@ pub(super) fn digital_clause_item<'a>(
         .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     clause_name(node).ok()?;
-    let (binding, form, input, invocation) = (
+    let (binding, form, input, invocation, source_observation) = (
         binding.clone(),
         form.clone(),
         analysis.model.clone(),
         analysis.invocation.clone(),
+        analysis.source_observation.clone(),
     );
     let output_claim = key.clone();
     Some(
@@ -129,6 +130,7 @@ pub(super) fn digital_clause_item<'a>(
                     }),
                     stutter_closure: false,
                     invocation: invocation.as_ref(),
+                    source_observation: source_observation.as_ref(),
                 };
                 // The closure checker reads no digital-clock product: the
                 // proof settles `uncertified` with no certificate (FR-625).

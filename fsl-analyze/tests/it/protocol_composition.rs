@@ -737,6 +737,7 @@ fn kernel_replay_items_without(
         fsl_analyze::analyze::document::SubjectSelection::default_over(&documents.snapshots);
     let settled = settle_run(
         AnalyzeRun {
+            source_observation: None,
             selections: &[],
             package: &package,
             binding: SubjectBinding {

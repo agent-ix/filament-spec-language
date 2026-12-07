@@ -308,6 +308,63 @@ fn derived_global_conformance_requires_the_caller_invocation_before_running_item
     );
 }
 
+/// FR-620-AC-22: function-target replay requires an independent source
+/// observation selection before any item runs.
+#[trace("FR-620-AC-22")]
+#[test]
+fn derived_global_conformance_requires_caller_source_observation() {
+    let mut fixture = Fixture::new();
+    fixture.request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source_observation");
+
+    let outcome = analyze(
+        &fixture
+            .case
+            .json("missing-source-observation.json", &fixture.request),
+    );
+    assert_eq!(
+        outcome.document["last_stage"],
+        Value::Null,
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["category"], "refusal",
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["diagnostics"][0]["code"],
+        "invalid-request"
+    );
+    assert!(outcome.document["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("caller-selected source observation identity"));
+    assert!(outcome.document["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+}
+
+/// FR-620-AC-22: the caller-selected two-label source observation reaches a
+/// function-target replay independently of the four-label invocation.
+#[trace("FR-620-AC-22", "FR-071-AC-33")]
+#[test]
+fn derived_global_conformance_replays_with_selected_source_observation() {
+    let fixture = Fixture::new();
+    assert_eq!(
+        fixture.request["request"]["source_observation"],
+        json!({"authority": "example", "identity": "recommendation-source-pre"})
+    );
+    assert_eq!(fixture.baseline.exit, 10, "{}", fixture.baseline.document);
+    assert_eq!(
+        fixture.baseline.document["items"][0]["replay"]["reproduced"], true,
+        "the function-target Witness replay uses the selected source metadata"
+    );
+}
+
 #[test]
 #[trace("FR-1046-AC-1", "FR-1046-AC-7", "FR-1046-AC-9", "FR-1046-AC-12")]
 

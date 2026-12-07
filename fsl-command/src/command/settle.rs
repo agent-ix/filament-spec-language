@@ -455,6 +455,7 @@ fn settle_source_call(
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     let run = AnalyzeRun {
+        source_observation: None,
         selections: &[],
         package,
         binding: subject.binding(packages, &documents),

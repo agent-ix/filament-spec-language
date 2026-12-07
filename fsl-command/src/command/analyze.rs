@@ -359,6 +359,8 @@ pub struct AnalyzeInput {
     /// The caller-selected identity for function-target replay, when the
     /// selected items can produce one (FSL FR-620).
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// The caller-selected source observation for function-target replay.
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
     /// FSpec FR-822's run-wide protocol observation boundary.
     boundary: Option<String>,
     /// Request-wide independent diagnostic grants.
@@ -565,6 +567,7 @@ fn run_package_with<R>(
         mut subject,
         limits,
         invocation,
+        source_observation: _,
     } = *members;
     check_memory_using(&memory, |protocol, entries| {
         use fsl_package::AnalysisView;
@@ -1144,6 +1147,7 @@ fn read<'d>(
         mut subject,
         limits,
         invocation,
+        source_observation,
     } = read_run_members(&request, &mut intake, caller)?;
     subject.memory.clone_from(&memory);
     let compile = wire::CompileRequest {
@@ -1176,6 +1180,7 @@ fn read<'d>(
             certification_override: certification,
             integer_division,
             invocation,
+            source_observation,
             boundary: request.boundary,
             diagnostics: request.diagnostics,
         }),
@@ -2074,6 +2079,7 @@ fn run_input_with<R>(
         certification_override,
         integer_division,
         invocation,
+        source_observation,
         boundary: _,
         diagnostics: _,
     } = input;
@@ -2086,6 +2092,7 @@ fn run_input_with<R>(
         deadline_ms,
         certification: certification_override,
         invocation,
+        source_observation,
     };
     let sources = std::slice::from_ref(&source);
     check_sources(
@@ -2150,6 +2157,8 @@ pub(super) struct RoutedItems {
     pub certification: Option<CertificationPolicy>,
     /// The caller-selected function invocation identity, when required.
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    /// The caller-selected source observation identity for function replay.
+    pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// The FR-620 settlement of `routed` over the compiled `package`: each item
@@ -2649,6 +2658,7 @@ fn settle_over_admitted_package<R>(
 )]
 #[implements("FR-620-AC-19")]
 #[implements("FR-620-AC-17")]
+#[implements("FR-620-AC-22")]
 #[implements("FR-940-AC-65")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
@@ -2751,6 +2761,20 @@ fn with_settled_items<'u, R>(
             "a selected function-target replay requires the caller-selected invocation DocumentRef",
         ));
     }
+    if resolved.iter().any(|resolved| match resolved {
+        ResolvedItem::Claim(claim) => {
+            fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
+        }
+        ResolvedItem::Simulation(_)
+        | ResolvedItem::Composition(_)
+        | ResolvedItem::Settled { .. } => false,
+    }) && routed.source_observation.is_none()
+    {
+        return Err(invalid(
+            "source_observation",
+            "a selected function-target replay requires the caller-selected source observation identity",
+        ));
+    }
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
@@ -2764,6 +2788,7 @@ fn with_settled_items<'u, R>(
             package.graph().assurance_profile_selected(),
         ),
         invocation: routed.invocation.clone(),
+        source_observation: routed.source_observation.clone(),
     };
     if operation != fsl_replay::Operation::Analyze {
         let mut settled = with_deadline(settle.cancel, deadline_ms, || {
@@ -3141,6 +3166,7 @@ struct RunMembers {
     subject: SubjectSelection,
     limits: AnalyzeLimits,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// Read `request`'s [`RunMembers`] through `intake`, refusing a malformed
@@ -3149,6 +3175,7 @@ struct RunMembers {
 #[implements("FR-1050-AC-9")]
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FR-620-AC-17")]
+#[implements("FR-620-AC-22")]
 fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
@@ -3172,6 +3199,7 @@ fn read_run_members(
         subject,
         limits,
         invocation: request.invocation_document_ref()?,
+        source_observation: request.source_observation_ref()?,
     })
 }
 
