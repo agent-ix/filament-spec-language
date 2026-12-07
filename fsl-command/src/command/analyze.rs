@@ -3315,7 +3315,10 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
 
 /// Read the supplied `documents` through `intake`, each under its declared
 /// or stated identity (FR-821), and refuse an item `trace` or `recording`
-/// naming no provisioned document (FR-636).
+/// naming no provisioned document (FR-636). Invocation documents retain
+/// their four-label identity in the bytes while the document provision uses
+/// its authority/identity key.
+#[implements("FR-620-AC-17", "FR-071-AC-33")]
 pub(super) fn read_documents(
     intake: &mut super::Intake<'_>,
     selections: &[wire::DocumentFileSelection],
@@ -3383,9 +3386,19 @@ pub(super) fn read_documents(
             let identity = parsed
                 .get("identity")
                 .map(|value| {
-                    serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(
-                        value.clone(),
-                    )
+                    if format.as_deref() == Some("filament.state.invocation/v1") {
+                        let reference = serde_json::from_value::<
+                            filament_semantic_value::value_path::InvocationDocumentRef,
+                        >(value.clone())?;
+                        Ok(fsl_analyze::analyze::document::DocumentSelection {
+                            authority: reference.authority,
+                            identity: reference.identity,
+                        })
+                    } else {
+                        serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(
+                            value.clone(),
+                        )
+                    }
                 })
                 .transpose()
                 .map_err(|error| {
