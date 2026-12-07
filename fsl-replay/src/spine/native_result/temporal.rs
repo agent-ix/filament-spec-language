@@ -671,7 +671,8 @@ pub(super) fn item_counterexample(
         TemporalVerdict::Undefined { .. } if counterexample.is_none() => return Ok(None),
         TemporalVerdict::Undefined { at, cause } => (*at, Some(undefined_reason(cause))),
         TemporalVerdict::SharedWindowUndefined(evaluation) => {
-            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
+                &evaluation.as_inner().verdict
             else {
                 return Err(NativeRunResultError::Counterexample);
             };
@@ -795,7 +796,8 @@ pub(super) fn verdict_wire(
             None,
         ),
         TemporalVerdict::SharedWindowFamilyIncomplete(evaluation) => {
-            let fsl_eval::temporal::WindowVerdict::FamilyIncomplete(cause) = &evaluation.verdict
+            let fsl_eval::temporal::WindowVerdict::FamilyIncomplete(cause) =
+                &evaluation.as_inner().verdict
             else {
                 return Err(NativeRunResultError::Counterexample);
             };
@@ -805,7 +807,8 @@ pub(super) fn verdict_wire(
             )
         }
         TemporalVerdict::SharedWindowUndefined(evaluation) => {
-            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
+                &evaluation.as_inner().verdict
             else {
                 return Err(NativeRunResultError::Counterexample);
             };

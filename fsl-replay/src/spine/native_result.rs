@@ -3463,7 +3463,8 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
             ..base
         },
         TemporalVerdict::SharedWindowUndefined(evaluation) => {
-            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) = &evaluation.verdict
+            let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
+                &evaluation.as_inner().verdict
             else {
                 return Err(NativeRunResultError::Counterexample);
             };
@@ -3738,14 +3739,14 @@ pub fn item_run_disposition_value(
 /// # Errors
 /// Returns a disposition-validation error for a temporal-only reason, or a
 /// serialization error.
-#[implements("FR-941-AC-8")]
+#[implements("FR-941-AC-8", "FR-100-AC-8")]
 pub fn undefined_item_disposition_value(
-    cause: &fsl_eval::temporal::UndefinedCause,
+    reason: &str,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let mut disposition =
         Disposition::new(super::ClauseRunStage::Evaluate, Category::Violation, None);
     disposition.truth = Some(false);
-    disposition.outcome = Some(Outcome::undefined(crate::undefined_reason(cause)));
+    disposition.outcome = Some(Outcome::undefined(reason));
     validate_disposition(&disposition)?;
     let mut value = serde_json::to_value(disposition)?;
     value["basis"] = serde_json::to_value(SettlementBasis::DecisiveCounterexample)?;
@@ -4009,8 +4010,8 @@ fn write_document(
                         let owner = output_owner
                             .as_deref_mut()
                             .ok_or(crate::CauseCodecError::OutputAdmissionUnavailable)?;
-                        let bytes = window
-                            .evaluation
+                        let evaluation = window.evaluation.as_inner();
+                        let bytes = evaluation
                             .support
                             .len()
                             .checked_mul(std::mem::size_of::<SupportWire>())
@@ -4018,8 +4019,8 @@ fn write_document(
                         owner
                             .admit_output_materialization(bytes)
                             .map_err(crate::CauseCodecError::OutputAdmission)?;
-                        let mut support = Vec::with_capacity(window.evaluation.support.len());
-                        for pair in &window.evaluation.support {
+                        let mut support = Vec::with_capacity(evaluation.support.len());
+                        for pair in &evaluation.support {
                             owner
                                 .admit_work(1)
                                 .map_err(crate::CauseCodecError::OutputAdmission)?;

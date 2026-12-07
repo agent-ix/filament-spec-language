@@ -32,6 +32,35 @@ pub type RefinementSystems<'a> = fsl_replay::refinement_data::RefinementSystemsD
     super::protocol_system::AbstractProtocolSystem<'a>,
 >;
 
+/// Select the source route's abstract protocol dependency from the source
+/// refinement and visit that world without using the certificate reader's
+/// package-derived selection.
+#[implements("FR-630-AC-13")]
+pub(crate) fn with_source_abstract_world<R>(
+    refinement: &dyn RefinementRead,
+    concrete: &ModelSimulationRequest<'_>,
+    root: &dyn RefinementWorld,
+    visit: impl FnOnce(&dyn RefinementWorld) -> R,
+) -> Result<R, ProtocolSystemsRefusal> {
+    let AbstractSide::Protocol {
+        dependency: Some(identity),
+        ..
+    } = refinement.abstract_side()
+    else {
+        return Ok(visit(root));
+    };
+    let package = concrete
+        .input
+        .reference_source_owner()
+        .or_else(|| root.source_package())
+        .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+    let dependency = package
+        .dependencies()
+        .get(identity)
+        .ok_or(SubjectRefusal::ProtocolAbstractSide)?;
+    Ok(visit(dependency.as_ref()))
+}
+
 /// Build both systems of `refinement`: the concrete one from `concrete`, the
 /// abstract one over `abstract_package` from `abstract_initial` and the
 /// derived universes.

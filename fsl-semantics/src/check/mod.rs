@@ -657,6 +657,17 @@ pub use protocol_clause::{
     CheckedProtocol, CheckedProtocolBinderKey, CheckedProtocolNodeKeys, CheckedRole, CheckedVia,
     ControlStep, EdgeKind, Port, PortRef, ProtocolNodeId,
 };
+
+/// Convert a checker-owned protocol control identity to the checked-term
+/// identity used by package projection.
+#[must_use]
+#[implements("FR-400-AC-3")]
+pub fn checked_protocol_node_id(
+    node: ProtocolNodeId,
+) -> filament_checked::model::protocol::ProtocolNodeId {
+    filament_checked::construct::protocol_node_id(node.0)
+}
+
 pub use protocol_controls::{CheckedChannel, CheckedOrdering};
 pub use protocol_memory::{
     AccessClass, CheckedAccess, CheckedFence, CheckedMemory, CheckedParallelMemory,

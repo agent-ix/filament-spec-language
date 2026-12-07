@@ -237,6 +237,59 @@ pub enum PackageReadRefusal {
     Allocation,
 }
 
+/// FR-531 producer-side handoff mapping for identity-row admission.
+#[implements("FR-531-AC-61")]
+fn producer_handoff_identities_refusal(
+    refusal: fsl_package::IdentityFileRefusal,
+    budget: &filament_contract_model::NativeJoinBudget,
+) -> ReplayRefusal {
+    match refusal {
+        fsl_package::IdentityFileRefusal::Native(error) => producer_native_join_refusal(
+            fsl_package::NativeJoinFailure::from(error),
+            budget,
+            "handoff-identities-admit",
+        ),
+        fsl_package::IdentityFileRefusal::Rows(error) => producer_native_join_refusal(
+            fsl_package::NativeJoinFailure::Rows(error),
+            budget,
+            "handoff-identities-admit",
+        ),
+        _ => crate::fault::fault("handoff-identities-admit"),
+    }
+}
+
+/// FR-531 producer-side handoff mapping for dependency joins.
+#[implements("FR-531-AC-61")]
+fn producer_handoff_join_refusal(
+    refusal: fsl_package::DependencyJoinRefusal,
+    budget: &filament_contract_model::NativeJoinBudget,
+) -> ReplayRefusal {
+    match refusal {
+        fsl_package::DependencyJoinRefusal::Name { .. } => {
+            ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)
+        }
+        fsl_package::DependencyJoinRefusal::Native(failure) => producer_native_join_refusal(
+            failure,
+            budget,
+            "handoff-supply-joins",
+        ),
+    }
+}
+
+fn producer_native_join_refusal(
+    failure: fsl_package::NativeJoinFailure,
+    budget: &filament_contract_model::NativeJoinBudget,
+    invariant: &'static str,
+) -> ReplayRefusal {
+    match failure.with_budget(budget).limit() {
+        Some(limit) => ReplayRefusal::Recompile {
+            refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
+            pointer: None,
+        },
+        None => crate::fault::fault(invariant),
+    }
+}
+
 /// Why [`replay`] settled no verdict. Each variant is one ADR-013 O-26
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
@@ -2035,7 +2088,7 @@ pub fn replay_checked_package(
     )?;
     let root_identities =
         fsl_package::ReadIdentityRows::read(supply.identities, &admitted, &mut budget)
-            .map_err(|refusal| crate::handoff_identities_refusal(refusal, &budget))?;
+        .map_err(|refusal| producer_handoff_identities_refusal(refusal, &budget))?;
     let root_equality = supply
         .equality
         .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted))
@@ -2089,7 +2142,7 @@ pub fn replay_checked_package(
     let bare = fsl_package::BarePackage::new(selected_package)
         .with_canonical_bytes(selected_bytes)
         .with_dependency_artifacts(&selected_closure, &mut budget)
-        .map_err(|refusal| crate::handoff_join_refusal(refusal, &budget))?
+        .map_err(|refusal| producer_handoff_join_refusal(refusal, &budget))?
         .with_supply(
             fsl_package::BareSupply {
                 identities: selected_identities,
@@ -2098,7 +2151,10 @@ pub fn replay_checked_package(
             &mut budget,
         )
         .map_err(|failure| {
-            crate::handoff_join_refusal(fsl_package::DependencyJoinRefusal::from(failure), &budget)
+            producer_handoff_join_refusal(
+                fsl_package::DependencyJoinRefusal::from(failure),
+                &budget,
+            )
         })?;
 
     let projection = bare
@@ -2293,7 +2349,10 @@ fn strict_projection_refusal(
 ) -> ReplayRefusal {
     match failure {
         fsl_package::BareSelectionFailure::NativeJoin(failure) => {
-            crate::handoff_join_refusal(fsl_package::DependencyJoinRefusal::from(failure), budget)
+            producer_handoff_join_refusal(
+                fsl_package::DependencyJoinRefusal::from(failure),
+                budget,
+            )
         }
         fsl_package::BareSelectionFailure::Identity(_)
         | fsl_package::BareSelectionFailure::Equality(_)

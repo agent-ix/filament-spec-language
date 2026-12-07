@@ -1071,10 +1071,7 @@ pub(crate) fn verdict_of(
                 MonitorVerdict::FamilyIncomplete
             }
             V::SharedWindowFamilyIncomplete(window) => {
-                if !matches!(
-                    &window.verdict,
-                    fsl_eval::temporal::WindowVerdict::FamilyIncomplete(_)
-                ) {
+                if !window.is_family_incomplete() {
                     return Err(StageFailure::Fault(InternalFault::new(
                         "monitor",
                         "shared-window-family-verdict",
@@ -1083,10 +1080,7 @@ pub(crate) fn verdict_of(
                 MonitorVerdict::FamilyIncomplete
             }
             V::SharedWindowUndefined(window) => {
-                if !matches!(
-                    &window.verdict,
-                    fsl_eval::temporal::WindowVerdict::Undefined(_)
-                ) {
+                if window.undefined_position().is_none() {
                     return Err(StageFailure::Fault(InternalFault::new(
                         "monitor",
                         "shared-window-undefined-verdict",

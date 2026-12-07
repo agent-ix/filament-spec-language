@@ -51,6 +51,9 @@ pub(super) const B9_NATIVE_STATE: &[&str] = &[
     "fsl_eval::automaton::key_state::PastOperator",
     "fsl_eval::automaton::key_state::Polarity",
     "fsl_eval::automaton::key_state::Window",
+    "fsl_eval::automaton::capture_vector::CaptureBound",
+    "fsl_eval::automaton::capture_vector::CaptureVector",
+    "fsl_eval::automaton::capture_vector::CapturedLane",
 ];
 pub(super) const B10: &[&str] = &["fsl_eval::probabilistic::MonitorVerdict"];
 pub(super) const B11: &[&str] = &[
@@ -220,6 +223,7 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::not_digitisable::NotDigitisable::of_state_graph",
     "fsl_replay::outcome::counterexample::state_key_wire",
     "fsl_replay::outcome::counterexample::task_source_transition_wire",
+    "fsl_replay::outcome::counterexample::protocol_step_members_with",
     "fsl_replay::outcome::OutcomeDocumentRead",
     "fsl_replay::outcome::OutcomeReadError",
     "fsl_replay::probability_certificate::document::ProbabilityDocumentError",
@@ -233,6 +237,10 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::result::Verdict::from_category",
     "fsl_replay::result::wire::ProtocolWitnessWire::of",
     "fsl_replay::reference_codec::output::with_model_output_context",
+    "fsl_replay::reference_codec::clone_recording_json_with_budget",
+    "fsl_replay::reference_codec::materialize_recording_document_with_budget",
+    "fsl_replay::reference_codec::materialize_recording_document_with_ordinary_items",
+    "fsl_replay::reference_codec::written_native_json_with_budget",
     "fsl_replay::shared_wire::dbm::DbmBound::MEMBERS",
     "fsl_replay::shared_wire::dbm::DbmBound::read",
     "fsl_replay::shared_wire::dbm::DbmBound::read_with",
@@ -248,7 +256,9 @@ pub(super) const B12: &[&str] = &[
     "fsl_replay::shared_wire::state::StateLocus::into_key",
     "fsl_replay::shared_wire::state::StateLocus::read",
     "fsl_replay::shared_wire::state::StateLocus::read_with",
+    "fsl_replay::shared_wire::state::StateLocus::read_with_budget",
     "fsl_replay::shared_wire::state::StateLocus::value_with",
+    "fsl_replay::shared_wire::join_pointer_with",
     "fsl_replay::shared_wire::transition::TransitionIdentity::owned",
     "fsl_replay::shared_wire::transition::TransitionIdentity::read_within",
     "fsl_replay::written_operation::WrittenOperation::from_wire",
@@ -375,6 +385,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ),
     (
         "fsl_replay::certificate::closed_form::settle::settle",
+        &["R-45"],
+    ),
+    (
+        "fsl_replay::certificate::closed_form::settle::settle_retaining",
         &["R-45"],
     ),
     (
