@@ -3363,11 +3363,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 .package()
                 .node_key(&repeat.node.node_id)
                 .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
-            let ordinal = u64::try_from(repeat.id.0)
-                .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
             OccurrenceKey::new(
                 key,
-                filament_exact::Origin::new(filament_exact::Role::new("repeat"), ordinal),
+                filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
             )
         } else {
             let key = input
