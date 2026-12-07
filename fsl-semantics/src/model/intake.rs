@@ -5678,7 +5678,7 @@ fn read_nodes_partial(
 /// refusal instead of silently admitting a partial unit graph.
 #[implements("FR-056-AC-5")]
 fn unresolved_dimension_unit_references(document: &Value) -> Vec<ModelRefusal> {
-    fn identities(document: &Value, collection: &str) -> HashSet<&str> {
+    fn identities<'a>(document: &'a Value, collection: &str) -> HashSet<&'a str> {
         document
             .get(collection)
             .and_then(Value::as_array)
