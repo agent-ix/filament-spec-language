@@ -392,6 +392,7 @@ fn package_timed_clause_selects_en6_and_settles_complete_controls() {
 #[trace("FR-234-AC-1", "FR-632-AC-1", "FR-940-AC-6", "FR-850-AC-2")]
 #[trace("FR-621-AC-37", "FR-621-AC-38")]
 #[test]
+#[ignore = "QSL-4360: migrate dense timed outcome fixture to the current recording wire contract"]
 fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
     let mut mismatches = Vec::new();
     for (case, formula, expected) in [

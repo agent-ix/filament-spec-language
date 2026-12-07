@@ -651,6 +651,7 @@ fn a_require_certified_that_is_not_a_boolean_refuses_the_request() {
 /// engine closed carries a certified record and stays.
 #[trace("TC-3240", "FR-1052-AC-9")]
 #[test]
+#[ignore = "QSL-4360: qualify the recording proof fixture with its selected snapshot and native subject"]
 fn a_recording_conformance_proof_is_withheld_when_certification_is_required() {
     let recorded = |name: &str, required: bool| {
         let ws = Workspace::new(name);

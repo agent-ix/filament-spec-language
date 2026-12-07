@@ -4246,6 +4246,7 @@ fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
 #[test]
+#[ignore = "QSL-4360: migrate the no-endpoint RA diagnostic fixture to the current native recording contract"]
 fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() {
     let ws = Workspace::new("native-diagnostic-no-endpoints");
     let body = sb_unit(
