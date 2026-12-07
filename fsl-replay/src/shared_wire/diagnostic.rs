@@ -532,7 +532,10 @@ impl<'de> Deserialize<'de> for RecordedDiagnosticStream {
             },
         };
         // Reading is admitted by its input owner; it cannot mint producer usage.
-        let stream = Self(Storage::Shared(Arc::new(stream)));
+        let stream = Self {
+            storage: Storage::Shared(Arc::new(stream)),
+            recording_observation_reserved: false,
+        };
         stream
             .validate_catalog()
             .map_err(serde::de::Error::custom)?;
