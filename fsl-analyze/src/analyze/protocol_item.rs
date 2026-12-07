@@ -448,37 +448,62 @@ fn replay_protocol(
         }
         _ => claim.clone(),
     };
-    let shape = match node {
-        Some(node) => {
-            let name = clause_name(node).map_err(|_| fault("clause-name"))?;
-            ReplayShape {
-                target: RequestTargetWire::state_clause(name.clone()),
-                members: ReplayTargetMembers::state_clause(name),
-                node: node.identity(),
-                occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
-                transcript: CLAUSE_TRANSCRIPT,
+    let (wire, envelope) = if matches!(
+        payload.kind,
+        fsl_replay::CounterexampleKind::LoopProof(_)
+    ) {
+        let emission = crate::provider::emit_selected(
+            inputs.package,
+            &super::clause_item::clock_selections(inputs.package, inputs.provision),
+            inputs.limits.emit,
+        )
+        .map_err(|_| fault("package-emission"))?;
+        let package = super::clause_item::read_package(emission.package().bytes(), inputs.limits)?;
+        let (wire, _target, envelope) = super::clause_item::request_and_envelope_model_subject(
+            super::clause_item::WireParts {
+                package,
+                dependencies: super::request::dependency_wires(inputs.package),
+                binding: inputs.binding,
+                limits: inputs.limits,
+                byte_provision: inputs.provision.wire_entries(),
+                backend: inputs.backend,
+                invocation: inputs.invocation,
+            },
+            &replay_occurrence,
+            payload,
+            output_owner,
+        )?;
+        (wire, envelope)
+    } else {
+        let shape = match node {
+            Some(node) => {
+                let name = clause_name(node).map_err(|_| fault("clause-name"))?;
+                ReplayShape {
+                    target: RequestTargetWire::state_clause(name.clone()),
+                    members: ReplayTargetMembers::state_clause(name),
+                    node: node.identity(),
+                    occurrence: OccurrenceKey::new(node.identity(), node.claim().clone()),
+                    transcript: CLAUSE_TRANSCRIPT,
+                }
             }
-        }
-        None => {
-            let target = derived_target().ok_or_else(|| fault("derived-target"))?;
-            ReplayShape {
-                target: RequestTargetWire::function(target.clone(), replay_occurrence.clone()),
-                members: ReplayTargetMembers::function(target),
-                node: replay_occurrence.node().clone(),
-                occurrence: replay_occurrence,
-                transcript: if matches!(payload.kind, fsl_replay::CounterexampleKind::Race(_)) {
-                    RACE_TRANSCRIPT
-                } else {
-                    DEADLOCK_TRANSCRIPT
-                },
+            None => {
+                let target = derived_target().ok_or_else(|| fault("derived-target"))?;
+                ReplayShape {
+                    target: RequestTargetWire::function(target.clone(), replay_occurrence.clone()),
+                    members: ReplayTargetMembers::function(target),
+                    node: replay_occurrence.node().clone(),
+                    occurrence: replay_occurrence,
+                    transcript: if matches!(payload.kind, fsl_replay::CounterexampleKind::Race(_)) {
+                        RACE_TRANSCRIPT
+                    } else {
+                        DEADLOCK_TRANSCRIPT
+                    },
+                }
             }
-        }
+        };
+        replay_wire(inputs, shape, payload, output_owner)?
     };
-    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner).map_err(|error| {
-        eprintln!("qsl3899 source loop replay wire refusal: {error:?}");
-        error
-    })?;
-    let result = replay_protocol_trace_with_temporal_selections(
+    replay_protocol_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,
         trace,
@@ -486,9 +511,5 @@ fn replay_protocol(
         inputs.reference_budget.clone(),
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
-    );
-    if let Err(error) = &result {
-        eprintln!("qsl3899 source loop replay execution refusal: {error:?}");
-    }
-    result
+    )
 }
