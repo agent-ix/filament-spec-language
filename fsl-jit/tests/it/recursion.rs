@@ -218,7 +218,7 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
         .expect("non-tail recursion completes on the limited native stack");
 }
 
-#[trace("FR-1056-AC-3")]
+#[trace("FR-1056-AC-3", "FR-098-AC-27", "FR-100-AC-20")]
 #[test]
 fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     let package = package_of(
@@ -229,6 +229,26 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     let prepared = prepare(&package, &["recursive_total"]);
     let arguments = [int(32)];
     let work = interpreted_work_units(&package, "recursive_total", &arguments);
+    let mut limits = UNLIMITED;
+    limits.work_units = work - 1;
+    let mut meter = Meter::new(limits);
+    let cancel = Cancel::new();
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
+    let stopped = prepared
+        .call_metered(
+            &crate::common::name("recursive_total"),
+            &arguments,
+            &ObjectEnvironment::default(),
+            &mut meter,
+            &mut run,
+            &cancel,
+        )
+        .expect("a metered recursion stop is an evaluation");
+    assert!(
+        stopped.frame_depth > 0,
+        "a recursive stop retains its open frame depth after cleanup"
+    );
+
     for budget in [work, work - 1] {
         let mut limits = UNLIMITED;
         limits.work_units = budget;
