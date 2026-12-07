@@ -2283,6 +2283,7 @@ fn decimal_coefficient(text: &str, scale: u64) -> Option<Integer> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-5")]
 fn read_field_member(
     package: &str,
     owner_identity: &str,
@@ -2291,6 +2292,9 @@ fn read_field_member(
     position: usize,
 ) -> Result<FieldMemberRecord, ModelRefusal> {
     let ctx = NodeCtx::new(field, at);
+    if field.get("origin").is_none() {
+        return Err(ctx.malformed_in("origin", "missing (FR-056-AC-5)"));
+    }
     let node = ctx.str_field("identity")?;
     if member_identity_name(owner_identity, node).is_none() {
         return Err(ctx.malformed_in(
