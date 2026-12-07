@@ -11,7 +11,7 @@ use crate::analyze_cli_support::{
 const POPULATION: &str = "population";
 const OBS_RUN_NAME: &str = r#"{"node":"Obs","package":"analyze-unit"}"#;
 const DET: &str = "hyper Det using ep over t in Obs bounded 3 \
-  where forall x in t: x.res = x.inp";
+    forall trace a forall trace b { (a.inp = b.inp) implies (a.res = b.res) }";
 
 fn unit(body: &str) -> String {
     let header = crate::counter::unit_text("");
@@ -106,9 +106,9 @@ fn assert_exhaustive_uncertified(proved: &Run, required: &Run) {
     assert!(withheld["record"].get("certification").is_none());
 }
 
-/// FR-191-AC-7: direct finite-hyper evaluation is exhaustive and uncertified;
+/// FSpec FR-191-AC-7: direct finite-hyper evaluation is exhaustive and uncertified;
 /// FR-331 withholds that proof when certification is required.
-#[trace("TC-1417", "FR-191-AC-7")]
+#[trace("FSpec-FR-191-AC-7")]
 #[test]
 fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
     let proved = analyze_route(false, false);
@@ -116,9 +116,9 @@ fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
     assert_exhaustive_uncertified(&proved, &required);
 }
 
-/// FR-191-AC-7: the checked-package route preserves the same proof disposition
+/// FSpec FR-191-AC-7: the checked-package route preserves the same proof disposition
 /// and FR-331 certification gate.
-#[trace("TC-1417", "FR-191-AC-7")]
+#[trace("FSpec-FR-191-AC-7")]
 #[test]
 fn finite_hyper_exhaustive_proof_is_uncertified_on_package_route() {
     let proved = analyze_route(true, false);
