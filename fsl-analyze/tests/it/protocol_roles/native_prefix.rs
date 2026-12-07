@@ -2009,7 +2009,10 @@ fn recording_root_witness_codec_preserves_actual_source_package_caller_root() {
                             assert_eq!(wire["deciding_element"], *node);
                         }
                         original_node = Some(wire["deciding_element"].clone());
-                        assert_eq!(path_json(&record.value_path), path_json(&expected_path));
+                        assert_eq!(record.value_path.observation, expected_path.observation);
+                        assert_eq!(record.value_path.subject, expected_path.subject);
+                        assert!(record.value_path.steps.is_empty());
+                        assert!(expected_path.steps.is_empty());
                         assert_eq!(
                             record.deciding_element,
                             fsl_replay::DecidingElement::Protocol(expected_node.clone())

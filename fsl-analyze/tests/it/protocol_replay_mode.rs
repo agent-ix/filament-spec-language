@@ -8,9 +8,20 @@
 use ix_trace_rs::{implements, trace};
 use serde_json::{json, Value};
 
+use fsl_analyze::protocol_analysis::recording::RecordingAssessment;
+
 use crate::analyze_cli_support::{
     analyze, label, litmus_request, order_protocol, request_over, Run, Workspace,
 };
+
+fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessment) {
+    assert_eq!(left.obligations, right.obligations);
+    assert_eq!(left.closure, right.closure);
+    assert_eq!(left.facts, right.facts);
+    assert_eq!(left.global, right.global);
+    assert_eq!(left.trace_position, right.trace_position);
+    assert_eq!(left.native_facts(), right.native_facts());
+}
 
 fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
     fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
@@ -677,11 +688,7 @@ fn incremental_assessment_of_a_conforming_recording_ends_at_the_batch_verdict() 
     assert_violations_persist(&incremental);
     let batch =
         assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None).expect("batch");
-    assert_eq!(
-        serde_json::to_value(incremental.last().expect("one final prefix"))
-            .expect("the incremental assessment serializes"),
-        serde_json::to_value(&batch).expect("the batch assessment serializes")
-    );
+    assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
 }
 
 /// FR-895-AC-11, FR-895-AC-10: `Seller`'s local order puts `Note` before
@@ -724,11 +731,7 @@ fn incremental_assessment_reports_a_violation_from_the_prefix_that_shows_it() {
     assert_eq!(note.cause, Some(RecordingCause::Unexpected));
     let batch =
         assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None).expect("batch");
-    assert_eq!(
-        serde_json::to_value(incremental.last().expect("one final prefix"))
-            .expect("the incremental assessment serializes"),
-        serde_json::to_value(&batch).expect("the batch assessment serializes")
-    );
+    assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
 }
 
 /// One `Flow` replay item with `assessment` set to `assessment`.
@@ -2469,11 +2472,7 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
             .expect("source incremental assessment");
     let batch = assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None)
         .expect("source batch assessment");
-    assert_eq!(
-        serde_json::to_value(incremental.last().expect("one final prefix"))
-            .expect("the incremental assessment serializes"),
-        serde_json::to_value(&batch).expect("the batch assessment serializes")
-    );
+    assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
     let item_prefixes = item["prefixes"]
         .as_array()
         .expect("incremental item prefixes");

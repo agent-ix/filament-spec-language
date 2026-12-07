@@ -2,7 +2,7 @@
 //! FR-895: replay-mode reading and obligation assessment of protocol recordings.
 
 use fsl_analyze::protocol_analysis::recording::{
-    assess_recording, RecordingFact, RecordingGlobalResult, RecordingVerdict,
+    assess_recording, RecordingAssessment, RecordingFact, RecordingGlobalResult, RecordingVerdict,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -10,6 +10,15 @@ use serde_json::{json, Value};
 use crate::analyze_cli_support::order_protocol;
 
 mod package;
+
+fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessment) {
+    assert_eq!(left.obligations, right.obligations);
+    assert_eq!(left.closure, right.closure);
+    assert_eq!(left.facts, right.facts);
+    assert_eq!(left.global, right.global);
+    assert_eq!(left.trace_position, right.trace_position);
+    assert_eq!(left.native_facts(), right.native_facts());
+}
 
 fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
     fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
@@ -1108,11 +1117,7 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
                 .expect("incremental assessment"),
             );
         }
-        assert_eq!(
-            serde_json::to_value(incremental.expect("one recorded attempt"))
-                .expect("the incremental assessment serializes"),
-            serde_json::to_value(&batch).expect("the batch assessment serializes")
-        );
+        assert_assessment_parity(&incremental.expect("one recorded attempt"), &batch);
     };
     assert_batch_incremental_parity(json!({"c": 130}));
     assert_batch_incremental_parity(json!({}));
