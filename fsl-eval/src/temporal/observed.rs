@@ -462,6 +462,7 @@ fn evaluate_package_timed_with_context(
         clause,
         key,
         positions,
+        timestamped_trace: None,
         trace: shape,
         empty: ObjectEnvironment::default(),
         stopped: None,
@@ -2094,6 +2095,9 @@ struct PackageLetters<'a> {
     clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
     key: &'a filament_exact::NodeKey,
     positions: PackagePositions<'a>,
+    /// Timestamped sample trace used to build duration aggregate windows.
+    /// Position windows continue to use their position count directly.
+    timestamped_trace: Option<&'a TimestampedTrace>,
     activated: bool,
     trace: TemporalTrace,
     /// The environment a sample position reads: it holds no object.
@@ -2211,7 +2215,13 @@ impl PackageLetters<'_> {
         }
     }
 
-    #[implements("FR-531-AC-76", "FR-531-AC-78")]
+    #[implements(
+        "FR-531-AC-76",
+        "FR-531-AC-78",
+        "FR-531-AC-81",
+        "FR-531-AC-82",
+        "FR-531-AC-83"
+    )]
     fn aggregate_valuation(
         &mut self,
         atom: FormulaNodeId,
@@ -2244,10 +2254,18 @@ impl PackageLetters<'_> {
         let TemporalTrace::Finite { len } = self.trace else {
             return Err(fault("aggregate-reads-finite-samples"));
         };
+        let window_trace = match &checked.window {
+            AggregateWindow::Positions { .. } => WindowTrace::positions(len),
+            AggregateWindow::Duration(_) => self
+                .timestamped_trace
+                .ok_or_else(|| fault("duration-aggregate-has-timestamped-trace"))?
+                .timed_window_trace()
+                .map_err(|_| fault("duration-aggregate-timestamps-are-ordered"))?,
+        };
         let aggregate = AggregateAtom::of_checked(checked, threshold)
             .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
         let reading = aggregate.evaluate_valuation_with_visits(
-            &WindowTrace::positions(len),
+            &window_trace,
             &mut PackageAggregateSource {
                 letters: self,
                 formula_ordinal,
@@ -2756,6 +2774,7 @@ fn evaluate_package_finite_window_with_context(
             clause,
             key,
             positions,
+            timestamped_trace: Some(trace),
             trace: TemporalTrace::Finite {
                 len: u64::try_from(trace.len()).unwrap_or(u64::MAX),
             },
@@ -2950,6 +2969,7 @@ fn package_observed_valuation_with_context(
         clause,
         key,
         positions: PackagePositions::Samples(samples),
+        timestamped_trace: None,
         trace,
         empty: ObjectEnvironment::default(),
         stopped: None,
@@ -3140,6 +3160,7 @@ fn package_positions_run(
         clause,
         key,
         positions,
+        timestamped_trace: None,
         trace,
         empty: ObjectEnvironment::default(),
         stopped: None,
