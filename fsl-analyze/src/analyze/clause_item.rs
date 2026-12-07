@@ -722,6 +722,7 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
             byte_provision: inputs.provision.wire_entries(),
             backend: inputs.backend,
             invocation: inputs.invocation,
+            source_observation: inputs.source_observation,
         },
         shape,
         payload,
@@ -740,6 +741,8 @@ pub(crate) struct WireParts<'r, 'a> {
     pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
     pub(crate) backend: &'static str,
     pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation:
+        Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -774,6 +777,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         byte_provision,
         backend,
         invocation,
+        source_observation,
     } = parts;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let transcript = || Witness::parse(shape.transcript).map_err(|_| fault("transcript"));
@@ -794,7 +798,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
             .members
             .function
             .as_ref()
-            .and_then(|_| inputs.source_observation)
+            .and_then(|_| source_observation)
             .map(
                 |source| filament_semantic_value::value_path::ObservationIdentity {
                     authority: source.authority.clone(),
@@ -849,6 +853,7 @@ pub(super) fn request_and_envelope_model_subject<
         byte_provision,
         backend,
         invocation: _,
+        source_observation: _,
     } = parts;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let target = ModelSubjectTarget::from_occurrence(occurrence)
@@ -1569,6 +1574,7 @@ impl<'a> PackageClauseSubject<'a> {
                 } else {
                     None
                 },
+                source_observation: None,
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),
@@ -2015,6 +2021,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                 byte_provision: Vec::new(),
                 backend: en1::BACKEND_ID,
                 invocation: self.invocation.as_ref(),
+                source_observation: None,
             },
             shape,
             payload,
