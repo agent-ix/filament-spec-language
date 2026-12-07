@@ -2072,6 +2072,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
         }
     }
 
+    #[implements("FR-1048-AC-4", "FR-730-AC-2")]
     fn replay(
         &self,
         trace: &ProtocolTraceSubject,
@@ -2086,7 +2087,8 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                 self.key.clone(),
                 filament_exact::Origin::new(
                     filament_exact::Role::new("repeat"),
-                    u64::try_from(repeat.0).map_err(|_| fault("package-loop-proof-repeat-ordinal"))?,
+                    u64::try_from(repeat.0)
+                        .map_err(|_| fault("package-loop-proof-repeat-ordinal"))?,
                 ),
             ),
             None => self.occurrence.clone(),
@@ -2108,7 +2110,7 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                     target: RequestTargetWire::function(target.clone(), replay_occurrence.clone()),
                     members: ReplayTargetMembers::function(target),
                     node: self.key.clone(),
-                    occurrence: replay_occurrence,
+                    occurrence: replay_occurrence.clone(),
                     transcript: if self.form.item_kind == fsl_route::request::ItemKind::RaceFreedom
                     {
                         "<<<assertion|model_check|race|>>>"
@@ -2119,6 +2121,54 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
             }
         };
         let package = read_package(self.package_bytes, &self.limits)?;
+        if matches!(payload.kind, fsl_replay::CounterexampleKind::LoopProof(_)) {
+            let model_root = self
+                .input
+                .package_owner()
+                .and_then(|owner| {
+                    owner
+                        .package()
+                        .model_selections()
+                        .iter()
+                        .find_map(|selection| {
+                            let root = fsl_semantics::check::model_root_key(selection).ok()?;
+                            self.binding
+                                .universes
+                                .iter()
+                                .any(|universe| {
+                                    universe.population.package.as_str() == root.package()
+                                })
+                                .then_some(root)
+                        })
+                })
+                .ok_or_else(|| fault("package-loop-proof-model-root"))?;
+            let model_occurrence = OccurrenceKey::generated(model_root);
+            let (wire, target, envelope) = request_and_envelope_model_subject(
+                WireParts {
+                    package,
+                    dependencies: Vec::new(),
+                    binding: &self.binding,
+                    limits: &self.limits,
+                    byte_provision: Vec::new(),
+                    backend: en1::BACKEND_ID,
+                    invocation: self.invocation.as_ref(),
+                },
+                &model_occurrence,
+                payload,
+                output_owner,
+            )?;
+            return fsl_replay::replay_protocol_model_subject_from_package(
+                wire,
+                self.binding.packages,
+                target,
+                &replay_occurrence,
+                self.supply,
+                trace,
+                &envelope,
+                replay_budget(&self.input),
+                self.limits.replay,
+            );
+        }
         let (wire, envelope) = request_and_envelope(
             WireParts {
                 package,

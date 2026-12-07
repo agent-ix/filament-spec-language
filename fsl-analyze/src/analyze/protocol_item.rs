@@ -21,6 +21,7 @@ use fsl_eval::simulation::protocol::{classify_accesses, ProtocolTransition, Reso
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
+    replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_with_temporal_selections, DeclineCode, ModelCheckItem,
     ModelTraceReplayResult, ModelTraceSubject, ProofRefusalCause, ProtocolTraceSubject,
     ReplayRefusal, ReplayTargetMembers, RequestTargetWire, TemporalCounterexample,
@@ -418,7 +419,7 @@ fn claim_for(node: Option<&TemporalClauseNode>, claim: &OccurrenceKey) -> Occurr
 /// FR-217's replay of `payload` over the same source and protocol subject,
 /// in the envelope that names the authored clause, or the derived item by its
 /// protocol anchor.
-#[implements("FR-620-AC-22", "FR-730-AC-1")]
+#[implements("FR-620-AC-22", "FR-730-AC-1", "FR-730-AC-2")]
 fn replay_protocol(
     inputs: &ReplayInputs<'_, '_>,
     trace: &ProtocolTraceSubject,
@@ -441,17 +442,27 @@ fn replay_protocol(
                 protocol_node,
                 filament_exact::Origin::new(
                     filament_exact::Role::new("repeat"),
-                    u64::try_from(proof.repeat)
-                        .map_err(|_| fault("loop-proof-repeat-ordinal"))?,
+                    u64::try_from(proof.repeat).map_err(|_| fault("loop-proof-repeat-ordinal"))?,
                 ),
             )
         }
         _ => claim.clone(),
     };
-    let (wire, envelope) = if matches!(
-        payload.kind,
-        fsl_replay::CounterexampleKind::LoopProof(_)
-    ) {
+    let result = if matches!(payload.kind, fsl_replay::CounterexampleKind::LoopProof(_)) {
+        let model_root = inputs
+            .package
+            .graph()
+            .model_roots()
+            .map(|(_, root)| root)
+            .find(|root| {
+                inputs
+                    .binding
+                    .universes
+                    .iter()
+                    .any(|universe| universe.population.package.as_str() == root.package())
+            })
+            .ok_or_else(|| fault("loop-proof-model-root"))?;
+        let model_occurrence = OccurrenceKey::generated(model_root.clone());
         let emission = crate::provider::emit_selected(
             inputs.package,
             &super::clause_item::clock_selections(inputs.package, inputs.provision),
@@ -459,7 +470,7 @@ fn replay_protocol(
         )
         .map_err(|_| fault("package-emission"))?;
         let package = super::clause_item::read_package(emission.package().bytes(), inputs.limits)?;
-        let (wire, _target, envelope) = super::clause_item::request_and_envelope_model_subject(
+        let (wire, target, envelope) = super::clause_item::request_and_envelope_model_subject(
             super::clause_item::WireParts {
                 package,
                 dependencies: super::request::dependency_wires(inputs.package),
@@ -469,15 +480,21 @@ fn replay_protocol(
                 backend: inputs.backend,
                 invocation: inputs.invocation,
             },
-            &replay_occurrence,
+            &model_occurrence,
             payload,
             output_owner,
+        )?;
+        replay_protocol_model_subject_with_temporal_selections(
+            wire,
+            inputs.binding.packages,
+            target,
+            &replay_occurrence,
+            trace,
+            &envelope,
+            inputs.reference_budget.clone(),
+            &super::clause_item::clock_selections(inputs.package, inputs.provision),
+            inputs.limits.replay,
         )
-        .map_err(|error| {
-            eprintln!("qsl3899 model-subject envelope refusal: {error:?}");
-            error
-        })?;
-        (wire, envelope)
     } else {
         let shape = match node {
             Some(node) => {
@@ -505,19 +522,16 @@ fn replay_protocol(
                 }
             }
         };
-        replay_wire(inputs, shape, payload, output_owner)?
+        let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
+        replay_protocol_trace_with_temporal_selections(
+            wire,
+            inputs.binding.packages,
+            trace,
+            &envelope,
+            inputs.reference_budget.clone(),
+            &super::clause_item::clock_selections(inputs.package, inputs.provision),
+            inputs.limits.replay,
+        )
     };
-    let result = replay_protocol_trace_with_temporal_selections(
-        wire,
-        inputs.binding.packages,
-        trace,
-        &envelope,
-        inputs.reference_budget.clone(),
-        &super::clause_item::clock_selections(inputs.package, inputs.provision),
-        inputs.limits.replay,
-    );
-    if let Err(error) = &result {
-        eprintln!("qsl3899 model-subject protocol replay refusal: {error:?}");
-    }
     result
 }
