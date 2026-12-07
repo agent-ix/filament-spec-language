@@ -259,6 +259,7 @@ fn a_provider_unknown_value_item_over_a_package_equals_the_source() {
 fn package_run_preserves_provider_diagnostic_once_at_document_level() {
     let ws = Workspace::new("pkg-provider-diagnostic");
     let requested = item("Even");
+    let _ = counter_request(&ws, EVEN, requested.clone());
     let (members, _) = package_selection(&ws, &request_members(Some(requested)));
     let package = json!({"format": "native-analyze/1", "request": members});
     let diagnostic = fsl_replay::OutcomeDiagnostic::new(
