@@ -22,9 +22,13 @@ pub(crate) fn uses_ra(memory: &ResolvedMemory) -> bool {
 #[implements("FSpec-FR-520-AC-11")]
 pub(crate) fn protocol_requires_grant(protocol: &super::request::ProtocolBinding) -> bool {
     protocol
-        .effective
+        .memory
         .iter()
-        .any(|(_, model)| *model == MemoryModelName::Ra)
+        .any(|selection| selection.model == MemoryModelName::Ra)
+        || protocol
+            .effective
+            .iter()
+            .any(|(_, model)| *model == MemoryModelName::Ra)
 }
 
 /// Resolve a protocol's default or explicit memory over the selected route.
