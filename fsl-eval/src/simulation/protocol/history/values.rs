@@ -2414,9 +2414,14 @@ mod tests {
             assert_eq!(index.0, expected_index);
             assert_eq!(actual.values.len(), expected_index + 1);
             assert_eq!(
-                owner.usage(),
-                legacy_owner.usage(),
-                "the same original ledger schedule"
+                owner.usage().retained_bytes,
+                legacy_owner.usage().retained_bytes,
+                "both routes retain the same original reference payload"
+            );
+            assert_eq!(
+                owner.usage().work_units + 1,
+                legacy_owner.usage().work_units,
+                "direct native reference copy avoids the extra Value copy dispatch"
             );
             assert_original_reference(actual.value(index).unwrap().unwrap(), &reference);
             // Borrowing the value itself is one paid work step on each route.
@@ -3400,7 +3405,7 @@ mod tests {
             // error from the fixed Clock encoder grammar.
             let original = PlaceIdentity::decode("not-json", filament_canonical::Limits::new(4096))
                 .expect_err("the actual complete Clock decoder rejects invalid JSON");
-            assert!(matches!(&original, IdentityError::Read(_)));
+            assert!(matches!(&original, IdentityError::Malformed));
             let mut original = Some(original);
             let request = Cancel::new();
             let owner = DiagnosticBudget::new(

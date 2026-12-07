@@ -110,7 +110,7 @@ fn original_budget(result: &Production<()>) -> Option<&BudgetStop> {
     }
 }
 fn complete(result: Production<()>) {
-    let Ok((completion, point)) = result else {
+    let Ok((completion, point)) = &result else {
         let cause = match &result {
             Err((SetupStop::Native(Stop::Invariant(cause)), _, _)) => {
                 format!("native invariant: {cause:?}")
@@ -150,10 +150,32 @@ fn complete(result: Production<()>) {
         };
         panic!("the real supplied Source/Bare factory must reach H completion: {cause}");
     };
-    assert!(
-        completion.stop.is_none(),
-        "complete is the real native stop=None"
-    );
+    if let Some(stop) = &completion.stop {
+        let cause = match stop {
+            driver::Stop::Invariant(cause) => format!("driver invariant: {cause:?}"),
+            driver::Stop::Native(Stop::Invariant(cause)) => {
+                format!("native invariant: {cause:?}")
+            }
+            driver::Stop::Native(Stop::Source(super::super::source::SourceStop::Invariant(
+                cause,
+            ))) => format!("native source invariant: {cause:?}"),
+            driver::Stop::Native(Stop::Package(super::super::package::Stop::Invariant(cause))) => {
+                format!("native package invariant: {cause:?}")
+            }
+            driver::Stop::Native(Stop::Evaluation(DiagnosticEvaluation::Stopped {
+                cause, ..
+            })) => format!("native diagnostic evaluation: {cause:?}"),
+            driver::Stop::Native(Stop::Projection(ProjectionStop::Owned(budget))) => {
+                format!("native projection budget: {budget:?}")
+            }
+            driver::Stop::Native(_) => "other native stop".to_owned(),
+            driver::Stop::Projection(_) => "driver projection stop".to_owned(),
+            driver::Stop::Control(_) => "driver control stop".to_owned(),
+            driver::Stop::Witness(_) => "driver witness stop".to_owned(),
+            driver::Stop::Queue(_) => "driver queue stop".to_owned(),
+        };
+        panic!("complete is the real native stop=None; got {cause}");
+    }
     assert!(
         completion.warnings.is_empty(),
         "one attempt has no load/store pair"
