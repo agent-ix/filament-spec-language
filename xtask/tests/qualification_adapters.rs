@@ -1532,6 +1532,11 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
 }
 
 fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayRequestWire) -> Fixture {
+    let mut native_request = native_request;
+    native_request.observation = Some(filament_semantic_value::value_path::ObservationIdentity {
+        authority: "agent-ix".to_owned(),
+        identity: "inputs/observation.native".to_owned(),
+    });
     let mut fixture = Fixture::new(
         "runtime",
         "replay",
@@ -1602,7 +1607,6 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         "observation":{"authority":observation.authority,"identity":observation.identity},
         "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"accounting_limits":limits,"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"},{"authority":source_invocation.authority,"identity":source_invocation.identity,"bytes_path":"inputs/invocation.native"},{"authority":observation.authority,"identity":observation.identity,"bytes_path":"inputs/observation.native"}]
     });
-    let mut native_request = native_request;
     native_request.byte_provision.push((
         source_invocation.authority.clone(),
         source_invocation.identity.clone(),
