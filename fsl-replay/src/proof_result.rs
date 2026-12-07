@@ -2477,8 +2477,8 @@ impl<D> TerminalRecord<D> {
     }
 }
 
-/// Pre-funded duplicate backend text for the public observation copy of a native
-/// recording terminal. It contains no terminal, proof, context or native fact.
+/// Pre-funded storage for the public observation copy of a native recording
+/// terminal. It contains no terminal, proof, context or native fact.
 #[derive(Debug)]
 pub struct RecordingObservationStorage {
     backend: Option<BackendId>,
@@ -3997,14 +3997,26 @@ impl TerminalRecord {
                 "recording observation retains an unprepared nested owner",
             ));
         }
-        if self.backend.as_ref().map(BackendId::as_str)
-            != prepared.backend.as_ref().map(BackendId::as_str)
+        let RecordingObservationStorage {
+            backend,
+            uncertified_basis,
+        } = prepared;
+        if self.backend.as_ref().map(BackendId::as_str) != backend.as_ref().map(BackendId::as_str)
         {
             return Err(P::Fault(
                 "recording observation backend differs from its original prepared selection",
             ));
         }
-        let backend = prepared.backend;
+        let load_buffering_diagnostics = match self.load_buffering_diagnostics.as_mut() {
+            Some(stream) => Some(
+                stream
+                    .share_for_recording_observation()
+                    .ok_or(P::Fault(
+                        "recording observation diagnostic lacks a funded shared reservation",
+                    ))?,
+            ),
+            None => None,
+        };
         let value = if proof_box {
             let TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
                 certification,
@@ -4014,7 +4026,7 @@ impl TerminalRecord {
                 unreachable!("closed matched terminal");
             };
             TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
-                basis: Some(prepared.uncertified_basis),
+                basis: Some(uncertified_basis),
                 certification: *certification,
             })
         } else {
@@ -4044,10 +4056,7 @@ impl TerminalRecord {
             disposed: self.disposed,
             cross_check: self.cross_check.clone(),
             warnings: Vec::new().into(),
-            load_buffering_diagnostics: self
-                .load_buffering_diagnostics
-                .as_mut()
-                .map(crate::RecordedDiagnosticStream::share_for_recording_observation),
+            load_buffering_diagnostics,
             verdict_cancellation: self.verdict_cancellation,
         })
     }
@@ -6831,6 +6840,134 @@ mod diagnostic_transport_tests {
             },
         )
         .with_load_buffering_diagnostics(stream)
+    }
+
+    fn zero_grant_inline_stream() -> crate::RecordedDiagnosticStream {
+        let mut grant = grant();
+        grant.retained_bytes = 0;
+        let owner = grant.budget(&filament_exact::Cancel::new());
+        let cause = DiagnosticCause::from_native(
+            DiagnosticStop::Budget(fsl_foundation::budget::BudgetStop::Cancelled(
+                CancelCause::Deadline,
+            )),
+            None,
+            &grant,
+        )
+        .expect("fixed cancellation has no source payload");
+        crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
+            warnings: Vec::new(),
+            cause,
+            usage: owner.usage(),
+        })
+        .expect("zero-grant fixed cause stays inline")
+    }
+
+    fn recording_reference_budget(storage: u64) -> fsl_eval::simulation::model::ReferenceBudget {
+        use std::sync::{Arc, Mutex};
+
+        (
+            Arc::new(Mutex::new(fsl_package::NativeJoinBudget::new(
+                u64::MAX,
+                storage,
+            ))),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+    }
+
+    #[trace("FR-621-AC-36", "FR-895-AC-58")]
+    #[test]
+    fn zero_grant_inline_recording_observation_refuses_without_diagnostic_reservation() {
+        let cancel = filament_exact::Cancel::new();
+        let locus = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "recording_result_observation",
+        };
+        let original = recording_reference_budget(u64::MAX);
+        let prepared = RecordingObservationStorage::prepare(&original, &cancel, None, locus)
+            .expect("the original read owner funds terminal observation metadata");
+        let mut terminal = TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Certified,
+            },
+        )
+        .with_load_buffering_diagnostics(zero_grant_inline_stream());
+        let original_stream = terminal
+            .load_buffering_diagnostics()
+            .expect("the zero-grant diagnostic is retained inline")
+            .native() as *const _;
+
+        assert!(matches!(
+            terminal.clone_recording_observation(prepared),
+            Err(NativeProtocolPrefixRefusal::Fault(_))
+        ));
+        let retained_stream = terminal
+            .load_buffering_diagnostics()
+            .expect("a refused observation leaves the original diagnostic")
+            .native() as *const _;
+        assert!(std::ptr::eq(original_stream, retained_stream));
+    }
+
+    #[trace("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
+    #[test]
+    fn diagnostic_budget_reservation_funds_one_shared_recording_observation() {
+        let cancel = filament_exact::Cancel::new();
+        let locus = filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "recording_result_observation",
+        };
+        let reference_budget = recording_reference_budget(u64::MAX);
+        let prepared = RecordingObservationStorage::prepare(
+            &reference_budget,
+            &cancel,
+            None,
+            locus,
+        )
+        .expect("the original read owner funds terminal observation metadata");
+
+        let grant = grant();
+        let diagnostics = grant.budget(&cancel);
+        let reservation = crate::DiagnosticStreamReservation::new_for_recording_observation(
+            &diagnostics,
+        )
+        .expect("the diagnostic owner funds the shared envelope and observation handle");
+        let stream = reservation.finish(DiagnosticWarningStream::Complete {
+            warnings: Vec::new(),
+            usage: diagnostics.usage(),
+        });
+        let mut terminal = TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Certified,
+            },
+        )
+        .with_load_buffering_diagnostics(stream);
+        let original_stream = terminal
+            .load_buffering_diagnostics()
+            .expect("the marked diagnostic remains in the original terminal")
+            .native() as *const _;
+
+        let observation = terminal
+            .clone_recording_observation(prepared)
+            .expect("the pre-funded observation shares the original diagnostic");
+        let observed_stream = observation
+            .load_buffering_diagnostics()
+            .expect("the observation retains the diagnostic")
+            .native() as *const _;
+        assert!(std::ptr::eq(original_stream, observed_stream));
+        let second_prepared = RecordingObservationStorage::prepare(
+            &reference_budget,
+            &cancel,
+            None,
+            locus,
+        )
+        .expect("the original read owner can prepare a second metadata holder");
+        assert!(matches!(
+            terminal.clone_recording_observation(second_prepared),
+            Err(NativeProtocolPrefixRefusal::Fault(_))
+        ));
     }
 
     fn source(record: TerminalRecord) -> BackendProviderSource {

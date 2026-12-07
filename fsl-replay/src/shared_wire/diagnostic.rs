@@ -262,7 +262,10 @@ fn registered_native_pair(code: &str, cause: &str) -> bool {
 /// Empty completion and fixed-data stops need no heap envelope, including when
 /// retained_bytes is zero. Nonempty evidence uses a reservation made before work.
 #[derive(Debug)]
-pub struct RecordedDiagnosticStream(Storage);
+pub struct RecordedDiagnosticStream {
+    storage: Storage,
+    recording_observation_reserved: bool,
+}
 
 #[derive(Debug)]
 #[allow(
@@ -279,6 +282,7 @@ enum Storage {
 #[derive(Debug)]
 pub struct DiagnosticStreamReservation {
     _private: (),
+    recording_observation: bool,
 }
 
 impl DiagnosticStreamReservation {
@@ -303,37 +307,61 @@ impl DiagnosticStreamReservation {
     #[implements("FR-226-AC-13")]
     pub fn new(owner: &DiagnosticBudget) -> Result<Self, BudgetStop> {
         owner.retain(Self::retained_bytes())?;
-        Ok(Self { _private: () })
+        Ok(Self {
+            _private: (),
+            recording_observation: false,
+        })
+    }
+
+    /// Reserve the ordinary shared stream plus one additional Arc handle for
+    /// the original recording observation, from the same diagnostic owner.
+    #[implements("FR-226-AC-13", "FR-621-AC-36", "FR-621-AC-42")]
+    pub fn new_for_recording_observation(
+        owner: &DiagnosticBudget,
+    ) -> Result<Self, BudgetStop> {
+        let observation_handle = u64::try_from(std::mem::size_of::<Arc<NativeStream>>())
+            .unwrap_or(u64::MAX);
+        owner.retain(Self::retained_bytes().saturating_add(observation_handle))?;
+        Ok(Self {
+            _private: (),
+            recording_observation: true,
+        })
+    }
+
+    /// Whether this reservation covers the extra recording observation handle.
+    #[implements("FR-621-AC-36", "FR-621-AC-42")]
+    pub fn is_for_recording_observation(&self) -> bool {
+        self.recording_observation
     }
 
     /// Move an original completed or stopped stream into the admitted envelope.
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79")]
     pub fn finish(self, stream: NativeStream) -> RecordedDiagnosticStream {
-        RecordedDiagnosticStream(Storage::Shared(Arc::new(stream)))
+        RecordedDiagnosticStream {
+            storage: Storage::Shared(Arc::new(stream)),
+            recording_observation_reserved: self.recording_observation,
+        }
     }
 }
 
 impl RecordedDiagnosticStream {
-    /// Share this stream for the pre-funded native recording observation.
-    /// Promote inline storage once so the original and observation retain the
-    /// same typed cause without cloning it.
+    /// Share this stream when its pre-work reservation funded the observation.
+    /// Inline storage is never promoted here; it has no funded shared owner.
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
-    pub(crate) fn share_for_recording_observation(&mut self) -> Self {
-        if let Storage::Shared(stream) = &self.0 {
-            return Self(Storage::Shared(Arc::clone(stream)));
+    pub(crate) fn share_for_recording_observation(&mut self) -> Option<Self> {
+        if !self.recording_observation_reserved {
+            return None;
         }
 
-        let usage = self.usage();
-        let placeholder = Storage::Inline(DiagnosticWarningStream::Complete {
-            warnings: Vec::new(),
-            usage,
-        });
-        let Storage::Inline(stream) = std::mem::replace(&mut self.0, placeholder) else {
-            unreachable!("inline storage was checked before promotion")
-        };
-        let shared = Arc::new(stream);
-        self.0 = Storage::Shared(Arc::clone(&shared));
-        Self(Storage::Shared(shared))
+        if let Storage::Shared(stream) = &self.storage {
+            let shared = Arc::clone(stream);
+            self.recording_observation_reserved = false;
+            return Some(Self {
+                storage: Storage::Shared(shared),
+                recording_observation_reserved: false,
+            });
+        }
+        None
     }
 
     /// Retain an empty completion or a fixed-data empty stop without allocation.
@@ -353,7 +381,10 @@ impl RecordedDiagnosticStream {
             } => warnings.is_empty() && cause.is_fixed_storage(),
         };
         if admissible {
-            Ok(Self(Storage::Inline(stream)))
+            Ok(Self {
+                storage: Storage::Inline(stream),
+                recording_observation_reserved: false,
+            })
         } else {
             Err(stream)
         }
@@ -362,7 +393,7 @@ impl RecordedDiagnosticStream {
     /// The original stream, with its native transition identities and typed stop.
     #[implements("FSpec-FR-331-AC-80")]
     pub fn native(&self) -> &NativeStream {
-        match &self.0 {
+        match &self.storage {
             Storage::Inline(stream) => stream,
             Storage::Shared(stream) => stream,
         }
