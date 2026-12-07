@@ -77,14 +77,6 @@ pub fn simulation_facts(
     let mut extents = vec![ClaimExtent::from_domains(shared.clone())];
     for (identity, open) in operations.iter().zip(&open) {
         let mut domains = shared.clone();
-        add_covering_population(model, identity.declaring.clone(), &mut domains)?;
-        for clause in input.state_clauses() {
-            if clause.operation.as_ref()
-                == Some(&(identity.declaring.clone(), identity.name.clone()))
-            {
-                add_clause_populations(package, clause, model, &mut domains)?;
-            }
-        }
         operation_type_domains(input, identity, open, position_limit, &mut domains)?;
         extents.push(ClaimExtent::from_domains(domains));
     }
@@ -243,20 +235,39 @@ fn shared_domains(
     let region = view
         .declaration_region()
         .ok_or("refinement declaration source")?;
-    let concrete_types: BTreeSet<_> = model
-        .object_type_identities_for_package(refinement.concrete_model())
-        .ok_or("simulation concrete model object types")?
-        .into_iter()
-        .collect();
+    let mut mapped_types = BTreeSet::new();
+    let mut projection_types = BTreeSet::new();
+    for object in crate::model_check::refinement_kernel::object_mappings(refinement) {
+        let abstract_type = model
+            .type_identity(object.abstract_type())
+            .ok_or("simulation abstract object identity")?;
+        let concrete_type = model
+            .type_identity(object.concrete_type())
+            .ok_or("simulation concrete object identity")?;
+        mapped_types.insert(concrete_type.clone());
+        projection_types.extend([abstract_type, concrete_type]);
+    }
     let mut shared = Domains::new();
+    for concrete_type in &mapped_types {
+        add_covering_population(model, concrete_type.clone(), &mut shared)?;
+    }
     for field in view.objects().iter().flat_map(|object| &object.fields) {
         let projection = package
             .project_refinement_row(&field.expression, region, input.refinement_world())
             .map_err(|_| "simulation mapping projection")?;
-        add_projection_populations(&projection, model, &mut shared)?;
+        add_projection_populations(&projection, model, &projection_types, &mut shared)?;
     }
     for clause in input.state_clauses() {
-        if clause.invariant && concrete_types.contains(&clause.context) {
+        let Some(context) = model.type_key(clause.context.clone()) else {
+            continue;
+        };
+        let context_identity = model
+            .type_identity(context)
+            .ok_or("simulation invariant context identity")?;
+        if clause.invariant
+            && context.package == refinement.concrete_model()
+            && !mapped_types.contains(&context_identity)
+        {
             add_clause_populations(package, clause, model, &mut shared)?;
         }
     }
@@ -270,7 +281,7 @@ fn add_covering_population(
     domains: &mut Domains,
 ) -> Result<(), &'static str> {
     let population = model
-        .covering_population(object)
+        .covering_population(object.clone())
         .map_err(|_| "ambiguous simulation population")?;
     let Some(population) = population else {
         return Ok(());
@@ -289,6 +300,7 @@ fn add_covering_population(
 fn add_projection_populations(
     projection: &ReaderProtocolProjection,
     model: &StateModel,
+    excluded: &BTreeSet<EffectiveId>,
     domains: &mut Domains,
 ) -> Result<(), &'static str> {
     let mut pending = vec![projection.root()];
@@ -299,7 +311,9 @@ fn add_projection_populations(
         }
         match projection.kind(index).ok_or("simulation projection node")? {
             NodeKind::Reaches { edge, .. } => {
-                add_covering_population(model, edge.owner.clone(), domains)?;
+                if !excluded.contains(&edge.owner) {
+                    add_covering_population(model, edge.owner.clone(), domains)?;
+                }
             }
             NodeKind::ReachesEnd {
                 relationship, near, ..
@@ -307,7 +321,9 @@ fn add_projection_populations(
                 let object = model
                     .relationship_end_object(relationship, *near)
                     .ok_or("simulation relationship end identity")?;
-                add_covering_population(model, object, domains)?;
+                if !excluded.contains(&object) {
+                    add_covering_population(model, object, domains)?;
+                }
             }
             _ => {}
         }
@@ -333,7 +349,12 @@ fn add_clause_populations(
     let projected = package
         .project_state_clause(&clause.identity, &clause.name)
         .map_err(|_| "simulation clause projection")?;
-    add_projection_populations(projected.projection(), model, domains)
+    add_projection_populations(
+        projected.projection(),
+        model,
+        &BTreeSet::<EffectiveId>::new(),
+        domains,
+    )
 }
 
 #[implements("FR-940-AC-54")]
@@ -346,7 +367,7 @@ fn operation_type_domains(
 ) -> Result<(), &'static str> {
     let model_input = input.input();
     let OperationLookup::Declared {
-        declaring,
+        declaring: _,
         operation,
     } = model_input.operations.resolve(
         model_input.types,
@@ -356,7 +377,7 @@ fn operation_type_domains(
     else {
         return Err("simulation operation signature");
     };
-    let mut types = vec![ValueType::Reference(declaring)];
+    let mut types = Vec::new();
     if let Some(result) = operation.result() {
         types.push(result.clone());
     }
