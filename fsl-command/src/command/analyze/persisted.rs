@@ -277,11 +277,12 @@ impl<'a> AnalyzeCompute<'a> {
         // Copy only native recording terminals using their pre-execution-funded
         // duplicate text/capacity. Ordinary records and origins move unchanged.
         for slot in &owner.recording_settlements {
-            let record = owner
+            let at_record = owner
                 .records
                 .iter()
-                .find(|record| record.request_index() == slot.request_index())
+                .position(|record| record.request_index() == slot.request_index())
                 .expect("the original settlement belongs to its recorded terminal");
+            let record = owner.records.swap_remove(at_record);
             let at = owner
                 .observation_storage
                 .iter()
@@ -303,7 +304,9 @@ impl<'a> AnalyzeCompute<'a> {
                 }
             }
         }
-        let records = std::mem::take(&mut owner.records);
+        let mut records = std::mem::take(&mut owner.records);
+        records.extend(std::mem::take(&mut owner.observation_records));
+        records.sort_by_key(|record| record.request_index());
         owner.records = std::mem::take(&mut owner.observation_records);
         let origins = std::mem::take(&mut owner.origins);
         let category = owner.category;

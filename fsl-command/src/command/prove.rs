@@ -146,12 +146,14 @@ pub fn prove_with_providers_and_limits_and_certification(
     )?;
     let bytes = run.to_bytes().map_err(|_| {
         Box::new(RunError {
+            recording_retained: None,
             cause: super::RunCause::AnalyzeFault,
             sources: sources.clone(),
         })
     })?;
     let outcome = run.read_outcome(&bytes).map_err(|_| {
         Box::new(RunError {
+            recording_retained: None,
             cause: super::RunCause::AnalyzeFault,
             sources: sources.clone(),
         })

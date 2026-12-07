@@ -1869,6 +1869,7 @@ pub(super) fn run_prove(
         .require(super::limits::LimitedOperation::Prove)
         .map_err(|mismatch| {
             Box::new(RunError {
+                recording_retained: None,
                 cause: invalid("limits", mismatch.to_string()),
                 sources: crate::Sources::default(),
             })
@@ -3679,6 +3680,9 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
             RunCause::AnalyzeFault
         }
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
+        AnalyzeDocumentError::RecordingPreparation(failure) => {
+            RunCause::RecordingResultRead(AnalyzeReadError::RecordingPreparation(failure))
+        }
     }
 }
 

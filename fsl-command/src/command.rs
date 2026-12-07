@@ -1717,7 +1717,8 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             | fsl_replay::OutcomeReadError::SchemaDefinition(_) => Code::RuntimeInvariant,
             fsl_replay::OutcomeReadError::Recording { .. }
             | fsl_replay::OutcomeReadError::Schema { .. }
-            | fsl_replay::OutcomeReadError::Member { .. } => Code::InvalidResult,
+            | fsl_replay::OutcomeReadError::Member { .. }
+            | fsl_replay::OutcomeReadError::Diagnostics(_) => Code::InvalidResult,
         },
         Read::Record(error) => Code::from_code(error.cause.code()).unwrap_or(Code::InvalidResult),
         Read::Assignments(error) => {
@@ -1833,7 +1834,8 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
         ) => Some("established-invariant-broken"),
         Read::Outcome(
             fsl_replay::OutcomeReadError::Schema { .. }
-            | fsl_replay::OutcomeReadError::Member { .. },
+            | fsl_replay::OutcomeReadError::Member { .. }
+            | fsl_replay::OutcomeReadError::Diagnostics(_),
         )
         | Read::Json(_)
         | Read::Context(_)
