@@ -1210,10 +1210,10 @@ impl ReplayRequest {
         Self::decode_with(wire, limits, Provision::Sources)
     }
 
-    /// FR-850, FR-940: [`Self::decode`] for a replay over the package bytes
-    /// alone. The package is the replay's whole input, so no source the
-    /// package names needs an entry: the request's documents are admitted
-    /// and its source entries, if any, are never read.
+    /// FR-850, FR-940: [`Self::decode`] for a replay over checked package
+    /// bytes. The request's documents supply package inputs; source entries do
+    /// not resolve or compile package sources, but remain available for the
+    /// function-source observation admission selected by FR-197.
     pub fn decode_package_route(
         wire: ReplayRequestWire,
         limits: ReplayLimits,
@@ -1488,7 +1488,7 @@ impl ReplayRequest {
         let byte_provision = match provision {
             Provision::Sources => ByteProvision::admit(wire.byte_provision, wire.documents, named)?,
             Provision::Documents => {
-                ByteProvision::admit(Vec::new(), wire.documents, std::iter::empty())?
+                ByteProvision::admit(wire.byte_provision, wire.documents, std::iter::empty())?
             }
         };
 

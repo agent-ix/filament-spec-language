@@ -2186,6 +2186,24 @@ fn replay_request_maps_a_closed_object_environment_and_rejects_extra_identity_me
         decoded.observation.as_ref(),
         fixture.native_replay.as_ref().unwrap().observation.as_ref()
     );
+    let native = fixture.native_replay.as_ref().unwrap();
+    assert_eq!(decoded.byte_provision.len(), 3);
+    assert_eq!(
+        decoded.byte_provision[1].0,
+        native.source_invocation.as_ref().unwrap().authority
+    );
+    assert_eq!(
+        decoded.byte_provision[1].1,
+        native.source_invocation.as_ref().unwrap().identity
+    );
+    assert_eq!(
+        decoded.byte_provision[2].0,
+        native.observation.as_ref().unwrap().authority
+    );
+    assert_eq!(
+        decoded.byte_provision[2].1,
+        native.observation.as_ref().unwrap().identity
+    );
     assert_eq!(
         decoded
             .object_environment
