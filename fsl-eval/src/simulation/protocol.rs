@@ -2085,6 +2085,11 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 }
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
+    #[cfg(test)]
+    pub(super) fn set_empty_over_values_for_test(&mut self) {
+        self.over_values = crate::simulation::model::BoundedDomain::empty_for_test();
+    }
+
     /// Capture the compact data needed to restore a protocol state without
     /// evaluating its successors again.
     #[implements("FR-126-AC-32")]

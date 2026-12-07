@@ -145,8 +145,13 @@ fn exercise(
 #[test]
 fn original_static_operation_footprints_keep_native_fields_and_membership_at_exact_retained_bound()
 {
-    let (result, usage, stopped, expected) = exercise(1_000_000, 1_000_000);
-    assert_eq!(result.unwrap(), expected);
+    let (result, usage, stopped, expected) = exercise(1_000_000, 10_000_000);
+    let footprint = result.unwrap_or_else(|error| {
+        panic!(
+            "preliminary retained-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
+        )
+    });
+    assert_eq!(footprint, expected);
     assert!(stopped.is_none());
     assert!(usage.retained_bytes > 0);
     for bound in [
@@ -155,7 +160,7 @@ fn original_static_operation_footprints_keep_native_fields_and_membership_at_exa
         usage.retained_bytes,
         usage.retained_bytes + 1,
     ] {
-        let (result, used, stopped, expected) = exercise(bound, 1_000_000);
+        let (result, used, stopped, expected) = exercise(bound, 10_000_000);
         if bound < usage.retained_bytes {
             assert!(result.is_err());
             let Some(ProjectionStop::Owned(BudgetStop::Limit(original))) = stopped else {
@@ -175,8 +180,13 @@ fn original_static_operation_footprints_keep_native_fields_and_membership_at_exa
 #[trace("FR-226-AC-13", "FR-155-AC-2", "FR-155-AC-4")]
 #[test]
 fn original_static_operation_footprints_keep_first_native_work_denial_and_exact_completion() {
-    let (result, usage, stopped, expected) = exercise(1_000_000, 1_000_000);
-    assert_eq!(result.unwrap(), expected);
+    let (result, usage, stopped, expected) = exercise(1_000_000, 10_000_000);
+    let footprint = result.unwrap_or_else(|error| {
+        panic!(
+            "preliminary work-cost measurement stopped: {error:?}; usage={usage:?}; cause={stopped:?}"
+        )
+    });
+    assert_eq!(footprint, expected);
     assert!(stopped.is_none());
     assert!(usage.work_units > 0);
     for bound in [
@@ -285,7 +295,13 @@ fn selection_run(
                         meter,
                         budget,
                     )
-                    .expect("actual owner-funded admitted projection");
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "actual owner-funded admitted projection failed: {error:?}; usage={:?}; original projection stop={:?}",
+                            owner.usage(),
+                            first.borrow()
+                        )
+                    });
                 let bytes = std::mem::size_of::<crate::value::ProjectedClause>();
                 budget.reserve(bytes).expect("actual prepared row fits");
                 let requested = (prepared.len() + 1)

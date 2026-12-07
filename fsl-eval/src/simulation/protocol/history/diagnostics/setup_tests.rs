@@ -198,49 +198,61 @@ fn native_input_preparation_preserves_zero_exact_preconsumed_work_storage_and_ow
 /// It deliberately has no prepared first O and no diagnostic grant to spend.
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn actual_source_factory_proves_empty_endpoints_without_missing_o_or_owner_work() {
-    super::super::over_domain_tests::fixture("Boolean", |source, _package| {
-        assert!(!super::super::entry::has_endpoints(&source.program));
-        assert!(source.model.prepared_precheck_state().is_none());
-        assert!(source.model.prepared_precheck_context().is_none());
-        assert!(source.over_values.len() > 0);
-        let mut limits = super::super::source_tests::LIMITS;
-        limits.work_units = 0;
-        let grant = fsl_foundation::budget::DiagnosticGrant {
-            retained_bytes: 0,
-            scalar_limits: limits,
-            max_candidates: 0,
-        };
-        let request = Cancel::new();
-        let owner = grant.budget(&request);
-        owner.cancel(CancelCause::Requested);
-        let diagnostics = super::LoadBufferingDiagnostics::new(&owner, &grant);
-        let produced = diagnostics.run_source_system::<(), _>(
-            source,
-            filament_semantic_value::identity_limits::IdentityLimits {
-                input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
-            },
-            super::super::source_tests::SESSION,
-            &mut |_, _, _| panic!("proven empty endpoints prepare no report point"),
-        );
-        let Ok((completion, at)) = produced else {
-            panic!("the original endpoint owner proves a real empty relation")
-        };
-        assert!(completion.warnings.is_empty());
-        assert!(completion.stop.is_none());
-        assert!(at.is_none());
-        assert_eq!(
-            owner.usage(),
-            DiagnosticUsage {
+fn actual_source_and_bare_factories_prove_empty_endpoints_without_missing_o_or_owner_work() {
+    super::super::over_domain_tests::fixture("Boolean", |source, package| {
+        for system in [source, package] {
+            assert!(!super::super::entry::has_endpoints(&system.program));
+            assert!(system.model.prepared_precheck_state().is_none());
+            assert!(system.model.prepared_precheck_context().is_none());
+            assert!(system.over_values.len() > 0);
+            let mut limits = super::super::source_tests::LIMITS;
+            limits.work_units = 0;
+            let grant = fsl_foundation::budget::DiagnosticGrant {
                 retained_bytes: 0,
-                work_units: 0
-            }
-        );
-        assert_eq!(
-            request.tripped(),
-            None,
-            "diagnostic cancellation never trips verdict owner"
-        );
+                scalar_limits: limits,
+                max_candidates: 0,
+            };
+            let request = Cancel::new();
+            let owner = grant.budget(&request);
+            owner.cancel(CancelCause::Requested);
+            let diagnostics = super::LoadBufferingDiagnostics::new(&owner, &grant);
+            let identity = filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
+            };
+            let produced = if system.protocol.is_some() {
+                diagnostics.run_source_system::<(), _>(
+                    system,
+                    identity,
+                    super::super::source_tests::SESSION,
+                    &mut |_, _, _| panic!("proven empty endpoints prepare no report point"),
+                )
+            } else {
+                diagnostics.run_package_system::<(), _>(
+                    system,
+                    identity,
+                    super::super::source_tests::SESSION,
+                    &mut |_, _, _| panic!("proven empty endpoints prepare no report point"),
+                )
+            };
+            let Ok((completion, at)) = produced else {
+                panic!("the original endpoint owner proves a real empty relation")
+            };
+            assert!(completion.warnings.is_empty());
+            assert!(completion.stop.is_none());
+            assert!(at.is_none());
+            assert_eq!(
+                owner.usage(),
+                DiagnosticUsage {
+                    retained_bytes: 0,
+                    work_units: 0
+                }
+            );
+            assert_eq!(
+                request.tripped(),
+                None,
+                "diagnostic cancellation never trips verdict owner"
+            );
+        }
     });
 }
 

@@ -55,14 +55,18 @@ fn run(
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn public_owned_entry_preserves_real_source_and_bare_complete_and_context_exhaustion() {
-    super::super::factory_tests::with_systems(|source, bare| {
+    // The completion claim needs a finite native frontier, not the example's
+    // entire 0..1000 VersionNumber universe.
+    super::super::factory_tests::with_boolean_order_systems("true", |source, bare| {
         for system in [source, bare] {
             assert!(super::super::super::entry::has_endpoints(&system.program));
             assert!(system.over_values.len() > 0);
             let (stream, calls) = run(system, 100_000_000, 100_000_000, false);
             assert!(
                 stream.is_complete(),
-                "actual real native frontier completion"
+                "actual real native frontier completion; budget={:?}, native={:?}",
+                stream.budget_stop(),
+                stream.native_evaluation()
             );
             assert!(stream.warnings().is_empty());
             assert!(stream.point().is_none());
@@ -229,40 +233,55 @@ fn real_native_availability_survives_a_later_point_projection_denial() {
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
-    for bytes in [0, 100_000_000] {
-        super::super::factory_tests::with_systems(|source, bare| {
-            for system in [source, bare] {
-                let (stream, calls) = run(system, bytes, 100_000_000, false);
-                let usage = stream.usage();
-                match stream.try_into_complete::<core::convert::Infallible>() {
-                    Ok(DiagnosticWarningStream::Complete {
-                        warnings,
-                        usage: moved,
-                    }) => {
-                        assert_ne!(bytes, 0);
-                        assert!(warnings.is_empty());
-                        assert_eq!(moved, usage);
-                        assert_eq!(calls, 1);
-                    }
-                    Ok(DiagnosticWarningStream::Incomplete { cause, .. }) => match cause {},
-                    Err(original) => {
-                        assert_eq!(bytes, 0);
-                        assert_eq!(calls, 0);
-                        assert_eq!(original.usage(), usage);
-                        assert!(matches!(
-                            original.stream,
-                            DiagnosticWarningStream::Incomplete {
-                                cause: SetupStop::Native(native::Stop::Projection(
-                                    super::super::super::admission::ProjectionStop::Owned(
-                                        BudgetStop::Limit(_)
-                                    )
-                                )),
-                                ..
-                            }
-                        ));
-                    }
+    fn check<'a>(
+        bytes: u64,
+        source: crate::simulation::protocol::ProtocolSystem<'a, Sc>,
+        bare: crate::simulation::protocol::ProtocolSystem<'a, Sc>,
+    ) {
+        for system in [source, bare] {
+            let (stream, calls) = run(system, bytes, 100_000_000, false);
+            let usage = stream.usage();
+            match stream.try_into_complete::<core::convert::Infallible>() {
+                Ok(DiagnosticWarningStream::Complete { warnings, usage: moved }) => {
+                    assert_ne!(bytes, 0);
+                    assert!(warnings.is_empty());
+                    assert_eq!(moved, usage);
+                    assert_eq!(calls, 1);
+                }
+                Ok(DiagnosticWarningStream::Incomplete { cause, .. }) => match cause {},
+                Err(original) => {
+                    assert_eq!(
+                        bytes,
+                        0,
+                        "unexpected incomplete stream: budget={:?}, native={:?}",
+                        original.budget_stop(),
+                        original.native_evaluation()
+                    );
+                    assert_eq!(calls, 0);
+                    assert_eq!(original.usage(), usage);
+                    assert!(matches!(
+                        original.stream,
+                        DiagnosticWarningStream::Incomplete {
+                            cause: SetupStop::Native(native::Stop::Projection(
+                                super::super::super::admission::ProjectionStop::Owned(
+                                    BudgetStop::Limit(_)
+                                )
+                            )),
+                            ..
+                        }
+                    ));
                 }
             }
-        });
+        }
+    }
+
+    for bytes in [0, 100_000_000] {
+        if bytes == 0 {
+            super::super::factory_tests::with_systems(|source, bare| check(bytes, source, bare));
+        } else {
+            super::super::factory_tests::with_boolean_order_systems("true", |source, bare| {
+                check(bytes, source, bare)
+            });
+        }
     }
 }
