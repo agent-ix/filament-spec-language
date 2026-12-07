@@ -1672,9 +1672,10 @@ pub(super) fn read_persistence_interface(
     pending: &mut Vec<PendingFrame>,
 ) -> Result<(), ModelRefusal> {
     if !ctx.array_field("supertypes")?.is_empty() {
-        return Err(unsupported_at(
+        return Err(unsupported_member(
             ctx.value,
             &ctx.at,
+            MemberPath::from_document_location(&ctx.at).child("supertypes"),
             format!("{}:supertypes", meaning::PERSISTENCE_INTERFACE),
         ));
     }
@@ -2572,9 +2573,10 @@ pub(super) fn read_namespace(
     records: &mut Vec<DomainPackageRecord>,
 ) -> Result<(), ModelRefusal> {
     if !ctx.array_field("supertypes")?.is_empty() {
-        return Err(unsupported_at(
+        return Err(unsupported_member(
             ctx.value,
             &ctx.at,
+            MemberPath::from_document_location(&ctx.at).child("supertypes"),
             format!("{}:supertypes", meaning::NAMESPACE),
         ));
     }
@@ -5465,6 +5467,11 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
     match &refusal.cause {
         ModelRefusalCause::IntakeMissingDeclaration { .. }
         | ModelRefusalCause::ConflictingBinding { .. } => true,
+        ModelRefusalCause::UnsupportedDeclarationForm { what, .. }
+            if what.ends_with(":supertypes") =>
+        {
+            true
+        }
         ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
             if member.to_string().starts_with("TypeDefinition.supertypes[") =>
         {
@@ -5646,7 +5653,13 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
                                     .expect("member path is valid"),
                                 "supertypes: an event subtype must inherit an event type",
                             ));
-                            if event.occurrence_field.is_some() {
+                            if event.occurrence_field.is_some()
+                                && matches!(
+                                    record_for(&supertype.node),
+                                    Some(DomainPackageRecord::EventType(parent))
+                                        if parent.occurrence_field.is_none()
+                                )
+                            {
                                 refusals.push(malformed_member(
                                     value,
                                     &format!("$.types[{position}]"),
@@ -5679,6 +5692,25 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             }
             DomainPackageRecord::StateMachine(machine) => {
                 if let Some((position, value)) = type_value_at(&machine.key.node) {
+                    let mut seen_states = HashSet::new();
+                    for (index, state) in machine.states.iter().enumerate() {
+                        if !seen_states.insert(&state.key) {
+                            refusals.push(ModelRefusal {
+                                code: Code::InvalidModelBinding,
+                                cause: ModelRefusalCause::ConflictingBinding {
+                                    key: state.key.clone(),
+                                    member: Some(
+                                        format!("TypeDefinition.states[{index}]")
+                                            .parse()
+                                            .expect("member path is valid"),
+                                    ),
+                                },
+                                detail: format!(
+                                    "$.types[{position}].states[{index}]: state identity is already declared"
+                                ),
+                            });
+                        }
+                    }
                     for (index, supertype) in machine.supertypes.iter().enumerate() {
                         if !matches!(
                             record_for(&supertype.node),
