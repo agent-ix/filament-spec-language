@@ -1957,7 +1957,11 @@ impl OutcomeItemRecord {
             backend: None,
             seed: None,
             witness_samples: None,
-            diagnostic,
+            diagnostic: if record.settled_by_disposition() {
+                diagnostic
+            } else {
+                None
+            },
         }
     }
 }
