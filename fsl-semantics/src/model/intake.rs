@@ -5641,32 +5641,29 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
                 }
                 if let Some((position, value)) = type_value_at(&event.key.node) {
                     for (index, supertype) in event.supertypes.iter().enumerate() {
-                        if !matches!(
-                            record_for(&supertype.node),
-                            Some(DomainPackageRecord::EventType(_))
-                        ) {
-                            refusals.push(malformed_member(
+                        match record_for(&supertype.node) {
+                            Some(DomainPackageRecord::EventType(parent)) => {
+                                if event.occurrence_field.is_some()
+                                    && parent.occurrence_field.is_none()
+                                {
+                                    refusals.push(malformed_member(
+                                        value,
+                                        &format!("$.types[{position}]"),
+                                        "TypeDefinition.occurrenceField"
+                                            .parse()
+                                            .expect("member path is valid"),
+                                        "occurrenceField: the event parent does not provide an event occurrence",
+                                    ));
+                                }
+                            }
+                            _ => refusals.push(malformed_member(
                                 value,
                                 &format!("$.types[{position}]"),
                                 format!("TypeDefinition.supertypes[{index}]")
                                     .parse()
                                     .expect("member path is valid"),
                                 "supertypes: an event subtype must inherit an event type",
-                            ));
-                            if event.occurrence_field.is_some()
-                                && matches!(
-                                    record_for(&supertype.node),
-                                    Some(DomainPackageRecord::EventType(parent))
-                                        if parent.occurrence_field.is_none()
-                                )
-                            {
-                                refusals.push(malformed_member(
-                                    value,
-                                    &format!("$.types[{position}]"),
-                                    "TypeDefinition.occurrenceField".parse().expect("member path is valid"),
-                                    "occurrenceField: the event parent does not provide an event occurrence",
-                                ));
-                            }
+                            )),
                         }
                     }
                 }
@@ -5831,6 +5828,62 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             .then_with(|| left.detail.cmp(&right.detail))
     });
     refusals
+}
+
+#[cfg(test)]
+mod semantic_ir_preflight_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-208-AC-12")]
+    #[test]
+    fn event_subtype_requires_parent_occurrence() {
+        let package = "test/events";
+        let parent = DeclarationKey {
+            package: package.to_owned(),
+            node: "ix://test/events/Parent".to_owned(),
+        };
+        let child = DeclarationKey {
+            package: package.to_owned(),
+            node: "ix://test/events/Child".to_owned(),
+        };
+        let document = serde_json::json!({
+            "types": [
+                {"identity": parent.node.clone()},
+                {"identity": child.node.clone()},
+            ]
+        });
+        let records = [
+            DomainPackageRecord::EventType(crate::model::domain_package::EventTypeRecord {
+                key: parent.clone(),
+                identity_fields: Vec::new(),
+                occurrence_field: None,
+                supertypes: Vec::new(),
+            }),
+            DomainPackageRecord::EventType(crate::model::domain_package::EventTypeRecord {
+                key: child.clone(),
+                identity_fields: Vec::new(),
+                occurrence_field: Some(DeclarationKey {
+                    package: package.to_owned(),
+                    node: "ix://test/events/Parent/occurred_at".to_owned(),
+                }),
+                supertypes: vec![parent],
+            }),
+        ];
+
+        let refusals = semantic_ir_preflight(&document, &records);
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_eq!(refusals[0].code, Code::InvalidModelBinding);
+        let ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. } = &refusals[0].cause
+        else {
+            panic!(
+                "expected typed malformed occurrence refusal: {:?}",
+                refusals[0]
+            );
+        };
+        assert_eq!(node, &child.node);
+        assert_eq!(member, &"TypeDefinition.occurrenceField".parse().unwrap());
+    }
 }
 
 /// The declaration records FR-506 normalization charges, including source
