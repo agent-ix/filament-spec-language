@@ -256,52 +256,54 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
     }
 }
 
-/// Prove the actual stored-domain zero case independently of endpoints and O.
+/// A reference input is the subject's one selected object. With no expansion
+/// candidates, both native routes retain that candidate's typed incomplete.
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn actual_source_and_bare_factory_empty_stored_over_needs_no_context_or_allowance() {
+fn actual_source_and_bare_reference_over_preserve_zero_candidate_incomplete() {
     let text = NONEMPTY.replace("input: Boolean", "input: Reference<M::ConfigVersion>");
     super::super::over_domain_tests::fixture_source(&text, |source, bare| {
         for system in [source, bare] {
             assert!(super::super::entry::has_endpoints(&system.program));
-            assert_eq!(system.over_values.len(), 0, "original objects=[] domain");
-            assert!(system.model.prepared_precheck_state().is_none());
-            assert!(system.model.prepared_precheck_context().is_none());
+            assert_eq!(
+                system.over_values.len(),
+                1,
+                "one subject-selected reference"
+            );
             let session = system.model.native_protocol_session_policy();
             let grant = DiagnosticGrant {
-                retained_bytes: 0,
-                scalar_limits: filament_exact::ScalarLimits {
-                    work_units: 0,
-                    ..super::super::source_tests::LIMITS
-                },
+                retained_bytes: 100_000_000,
+                scalar_limits: super::super::source_tests::LIMITS,
                 max_candidates: 0,
             };
             let owner = grant.budget(&Cancel::new());
-            owner.cancel(CancelCause::Requested);
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-            let identity = filament_semantic_value::identity_limits::IdentityLimits {
-                input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
-            };
+            let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
             let result = if system.protocol.is_some() {
                 diagnostics.run_source_system::<(), _>(system, identity, session, &mut |_, _, _| {
-                    panic!("zero stored OVER prepares no point")
+                    Ok(())
                 })
             } else {
                 diagnostics.run_package_system::<(), _>(
                     system,
                     identity,
                     session,
-                    &mut |_, _, _| panic!("zero stored OVER prepares no point"),
+                    &mut |_, _, _| Ok(()),
                 )
             };
-            complete(result);
-            assert_eq!(
-                owner.usage(),
-                DiagnosticUsage {
-                    work_units: 0,
-                    retained_bytes: 0
-                }
-            );
+            assert!(matches!(
+                original_budget(&result),
+                Some(BudgetStop::Limit(limit))
+                    if limit.setting() == fsl_foundation::Setting::ExpansionMaxCandidates
+                        && limit.configured_bound() == 0
+            ));
+            let Ok((completion, point)) = result else {
+                panic!("factory setup fits before the owed candidate charge")
+            };
+            assert!(completion.stop.is_some());
+            assert!(completion.warnings.is_empty());
+            assert!(point.is_none());
+            assert!(owner.usage().retained_bytes > 0);
         }
     });
 }
@@ -373,36 +375,41 @@ fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn original_zero_stored_over_bypasses_output_loan_even_after_cancellation() {
+fn original_reference_over_cancellation_precedes_output_loan() {
     let text = NONEMPTY.replace("input: Boolean", "input: Reference<M::ConfigVersion>");
     super::super::over_domain_tests::fixture_source(&text, |source, bare| {
         for system in [source, bare] {
             assert!(super::super::entry::has_endpoints(&system.program));
-            assert_eq!(system.over_values.len(), 0);
+            assert_eq!(
+                system.over_values.len(),
+                1,
+                "one subject-selected reference"
+            );
             let source = system.protocol.is_some();
             let session = system.model.native_protocol_session_policy();
             let grant = DiagnosticGrant {
-                retained_bytes: 0,
-                scalar_limits: filament_exact::ScalarLimits {
-                    work_units: 0,
-                    ..super::super::source_tests::LIMITS
-                },
-                max_candidates: 0,
+                retained_bytes: 100_000_000,
+                scalar_limits: super::super::source_tests::LIMITS,
+                max_candidates: 10_000,
             };
             let owner = grant.budget(&Cancel::new());
             owner.cancel(CancelCause::Requested);
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
             let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+            let mut point_calls = 0;
+            let mut output_calls = 0;
             let mut point =
                 |_: &filament_exact::NodeKey,
                  _: &filament_exact::Origin,
                  _: &fsl_foundation::budget::DiagnosticBudget|
                  -> Result<(), fsl_foundation::budget::DiagnosticProjectionError> {
-                    panic!("proven empty prepares no point");
+                    point_calls += 1;
+                    panic!("cancellation before output prepares no point");
                 };
             let mut prepare =
                 |_: &fsl_foundation::budget::DiagnosticBudget| -> Result<(), BudgetStop> {
-                    panic!("proven empty has no shared output loan");
+                    output_calls += 1;
+                    panic!("cancellation before output takes no shared output loan");
                 };
             let (result, token) = if source {
                 diagnostics.run_source_system_with_output(
@@ -422,14 +429,14 @@ fn original_zero_stored_over_bypasses_output_loan_even_after_cancellation() {
                 )
             };
             assert!(token.is_none());
-            complete(result);
-            assert_eq!(
-                owner.usage(),
-                DiagnosticUsage {
-                    work_units: 0,
-                    retained_bytes: 0
-                }
-            );
+            assert_eq!(point_calls, 0);
+            assert_eq!(output_calls, 0);
+            assert!(matches!(
+                original_budget(&result),
+                Some(BudgetStop::Cancelled(CancelCause::Requested))
+            ));
+            assert_eq!(owner.usage().retained_bytes, 0);
+            assert_eq!(owner.usage().work_units, 0);
         }
     });
 }
