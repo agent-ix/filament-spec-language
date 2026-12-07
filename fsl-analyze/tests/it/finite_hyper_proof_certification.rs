@@ -70,19 +70,21 @@ fn analyze_route(package_route: bool, require_certified: bool) -> Run {
     let mut source_document: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("source request"))
             .expect("source request JSON");
-    let request = &mut source_document["request"];
-    request["documents"] = json!([
-        {"file": "snapshot-0.json"},
-        {"file": "population.json", "identity": {"authority": "test", "identity": POPULATION}}
-    ]);
-    request["clocks"] = json!({
-        "t": {"kind": "event_position", "sequence_authority": "obs"}
-    });
-    request["require_certified"] = json!(require_certified);
+    {
+        let request = &mut source_document["request"];
+        request["documents"] = json!([
+            {"file": "snapshot-0.json"},
+            {"file": "population.json", "identity": {"authority": "test", "identity": POPULATION}}
+        ]);
+        request["clocks"] = json!({
+            "t": {"kind": "event_position", "sequence_authority": "obs"}
+        });
+        request["require_certified"] = json!(require_certified);
+    }
     let path = ws.write("analyze.json", source_document.to_string().as_bytes());
     ws.write("population.json", population().to_string().as_bytes());
     if package_route {
-        let (package_request, _) = package_selection(&ws, request);
+        let (package_request, _) = package_selection(&ws, &source_document["request"]);
         let package_document = json!({
             "format": "native-analyze/1",
             "request": package_request,
