@@ -3845,10 +3845,9 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
             row.verdict == super::RecordingVerdict::Violated
                 && row.cause == Some(super::RecordingCause::Unexpected)
                 && row.witness.as_slice() == [*original]
-                && ((row.obligation.kind == "enabledness"
-                    && row.obligation.node.as_deref() == Some(observation.node.as_str())
-                    && row.obligation.instance == observation.instance)
-                    || row.obligation.kind == "channel-premise")
+                && row.obligation.kind == "enabledness"
+                && row.obligation.node.as_deref() == Some(observation.node.as_str())
+                && row.obligation.instance == observation.instance
         })
     });
     let deciding_key = deciding_key(&assessment, protocol, &mut charge)?;
