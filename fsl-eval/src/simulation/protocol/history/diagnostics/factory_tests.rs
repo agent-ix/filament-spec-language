@@ -268,7 +268,9 @@ fn actual_factory_empty_initial_image_is_unavailable_context_not_empty_completio
 #[test]
 fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
     let mut measured = None;
-    with_systems(|source, bare| {
+    // The finite 0..1 model keeps this cost calibration about the diagnostic
+    // grant boundaries, not the example's larger 0..1000 value universe.
+    with_boolean_order_systems("true", |source, bare| {
         let (source_result, source_usage) = produce_with_candidate_limit(
             source,
             CALIBRATION_CEILING,
@@ -289,7 +291,7 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
     });
     let measured = measured.expect("actual two-route production usage");
     for offset in [-1_i64, 0, 1] {
-        with_systems(|source, bare| {
+        with_boolean_order_systems("true", |source, bare| {
             for (system, exact) in [source, bare].into_iter().zip(measured) {
                 let bytes = exact.retained_bytes.checked_add_signed(offset).unwrap();
                 let (result, usage) = produce_with_candidate_limit(
@@ -310,7 +312,7 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
                 }
             }
         });
-        with_systems(|source, bare| {
+        with_boolean_order_systems("true", |source, bare| {
             for (system, exact) in [source, bare].into_iter().zip(measured) {
                 let work = exact.work_units.checked_add_signed(offset).unwrap();
                 let (result, usage) = produce_with_candidate_limit(
@@ -333,7 +335,7 @@ fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
         });
     }
     for cancelled in [false, true] {
-        with_systems(|source, bare| {
+        with_boolean_order_systems("true", |source, bare| {
             for system in [source, bare] {
                 let (result, usage) = produce(system, 0, 0, cancelled);
                 assert_eq!(usage.retained_bytes, 0);
@@ -412,15 +414,17 @@ fn actual_source_and_bare_reference_over_preserve_zero_candidate_incomplete() {
 #[test]
 fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
     for cancel_output in [false, true] {
-        with_systems(|source, bare| {
+        with_boolean_order_systems("true", |source, bare| {
             for system in [source, bare] {
                 let source = system.protocol.is_some();
                 let session = system.model.native_protocol_session_policy();
                 let request = Cancel::new();
                 let _polls = request.count_charges();
+                let mut scalar_limits = super::super::source_tests::LIMITS;
+                scalar_limits.work_units = CALIBRATION_CEILING;
                 let grant = DiagnosticGrant {
                     retained_bytes: CALIBRATION_CEILING,
-                    scalar_limits: super::super::source_tests::LIMITS,
+                    scalar_limits,
                     max_candidates: CALIBRATION_CANDIDATE_LIMIT,
                 };
                 let owner = grant.budget(&request);
