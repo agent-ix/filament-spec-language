@@ -66,7 +66,7 @@ fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     })
 }
 
-struct SettledModelCheckForTest(fsl_replay::SettledModelCheck);
+struct SettledModelCheckForTest(fsl_replay::model_check::settle::SettledModelCheck);
 
 impl SettledModelCheckForTest {
     fn record(&self) -> &fsl_replay::ModelCheckRecord {
@@ -85,7 +85,7 @@ fn settle_without_replay(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &Cancel,
 ) -> SettledModelCheckForTest {
-    SettledModelCheckForTest(fsl_replay::settle_model_check(
+    SettledModelCheckForTest(fsl_replay::model_check::settle::settle_model_check_with_source(
         outcome,
         limits,
         request,
