@@ -580,7 +580,7 @@ fn profile_native_size_replay(count: usize) {
         None,
         &format!(
             "let values: Sequence<Integer>[0, {count}] = sequence[{values}] in \
-             size<Integer>(values) = {count}"
+             size<Integer>(values) != {count}"
         ),
         "Boolean",
     );
@@ -597,8 +597,8 @@ fn profile_native_size_replay(count: usize) {
 
     assert_eq!(result["arm"], "input");
     assert_eq!(result["settlement"], "reproduced-without-witness");
-    assert_eq!(result["category"], "success");
-    assert_eq!(result["value"], true);
+    assert_eq!(result["category"], "violation");
+    assert_eq!(result["value"], false);
     eprintln!(
         "QSL3570_NATIVE_REPLAY_PHASE_PROFILE values={count} source_tokens={source_tokens} source_bytes={} package_bytes={} request_json_bytes={request_json_bytes} s1_input_bytes={s1_input_limit} replay_input_bytes={input_bytes} compile_total_ms={compile_ms} parse_forms_ms={} model_select_ms={} check_ms={} package_emit_ms={} s4_pre_lock_graph_temporal_us={} s4_lock_us={} s4_inspection_us={} s4_index_us={} s4_producer_temporal_claim_term_us={} s4_source_requirement_operand_us={} s4_final_encode_us={} s4_retained_summary_us={} s4_retained_disposition_us={} s4_retained_emission_assembly_us={} s4_retained_identity_selection_us={} s4_retained_post_encode_us={} graph_nodes={} exact_declarations={} exact_fields={} keep_nodes={} document_nodes={} setup_ms={setup_ms} decode_ms={decode_ms} command_exact_ms={exact_ms}",
         source.len(),
@@ -660,7 +660,7 @@ fn command_replays_the_ten_thousand_term_sum_with_exact_input_bytes() {
     let sum = std::iter::repeat_n("1", 10_000)
         .collect::<Vec<_>>()
         .join(" + ");
-    let source = model_function(None, &format!("({sum}) = 10000"), "Boolean");
+    let source = model_function(None, &format!("({sum}) != 10000"), "Boolean");
     let (package, site, _, _) = package_bytes(
         &source,
         &empty_packages(),
@@ -682,7 +682,7 @@ fn enum_declarations() -> String {
 #[trace("TC-3242", "FR-862-AC-6")]
 #[test]
 fn command_replays_one_thousand_enum_declarations() {
-    let source = model_function_with_declarations(None, &enum_declarations(), "true", "Boolean");
+    let source = model_function_with_declarations(None, &enum_declarations(), "false", "Boolean");
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default()
         .with_declaration_records(3_000);
     let (package, site, _, _) = package_bytes(&source, &empty_packages(), limits);
@@ -722,7 +722,7 @@ fn link_declarations(redefines: bool) -> String {
 fn command_replays_both_thousand_link_variants() {
     for redefines in [false, true] {
         let declarations = link_declarations(redefines);
-        let source = model_function_with_declarations(None, &declarations, "true", "Boolean");
+        let source = model_function_with_declarations(None, &declarations, "false", "Boolean");
         let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default()
             .with_ancestor_steps(1_000)
             .with_derivation_facts(1_504_502);
@@ -745,7 +745,7 @@ fn command_replays_one_hundred_thousand_ordered_values() {
         None,
         &format!(
             "let values: Sequence<Integer>[0, {COUNT}] = sequence[{values}] in \
-             size<Integer>(values) = {COUNT}"
+             size<Integer>(values) != {COUNT}"
         ),
         "Boolean",
     );
@@ -755,8 +755,8 @@ fn command_replays_one_hundred_thousand_ordered_values() {
     let result = command_replay_with_exact_input_bound(&request_wire(&package, &source, &site));
     assert_eq!(result["arm"], "input");
     assert_eq!(result["settlement"], "reproduced-without-witness");
-    assert_eq!(result["category"], "success");
-    assert_eq!(result["value"], true);
+    assert_eq!(result["category"], "violation");
+    assert_eq!(result["value"], false);
 }
 
 #[trace("TC-3242", "FR-862-AC-8")]
