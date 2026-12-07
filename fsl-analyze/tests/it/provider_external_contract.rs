@@ -351,12 +351,19 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
         false,
         ProviderOrigin::Process,
     );
-    let (_, served) = both_entries(
+    let (_, served) = both_entries_with_items(
         &fixture,
         &engine,
-        ExtentClassification::Unbounded,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
         false,
-        vec![fixture.item(&engine, ExtentClassification::Unbounded)],
+        vec![fixture.item(
+            &engine,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        )],
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
@@ -384,12 +391,19 @@ fn div14_holding_query_retains_guard_and_emits_checked_package() {
         false,
         ProviderOrigin::Process,
     );
-    let (_, served) = both_entries(
+    let (_, served) = both_entries_with_items(
         &fixture,
         &engine,
-        ExtentClassification::Unbounded,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
         false,
-        vec![fixture.item(&engine, ExtentClassification::Unbounded)],
+        vec![fixture.item(
+            &engine,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        )],
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
