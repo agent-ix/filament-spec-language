@@ -313,12 +313,77 @@ fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, A
         .with_identity_limits(request.limits.identity)
         .with_proof_bounds(&request.subject.proof_bounds))
 }
+
+#[implements("FSpec-FR-828-AC-6")]
+fn unavailable_protocol_step_read(
+    reads: &StepReads,
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    protocol: &str,
+) -> Option<String> {
+    let unknown = match reads {
+        StepReads::Unknown => true,
+        StepReads::Source(reads) => {
+            let controls = match input.protocol_definition(protocol)? {
+                fsl_eval::simulation::model::ProtocolDefinition::Source(definition) => definition
+                    .controls
+                    .controls
+                    .iter()
+                    .map(|control| control.node)
+                    .collect::<BTreeSet<_>>(),
+                fsl_eval::simulation::model::ProtocolDefinition::Package(_) => {
+                    return Some(format!("{reads:?}"))
+                }
+            };
+            reads
+                .message
+                .iter()
+                .chain(&reads.delivery)
+                .chain(&reads.effect)
+                .any(|node| !controls.contains(node))
+        }
+        StepReads::Package {
+            message,
+            delivery,
+            effect,
+            exact,
+        } => {
+            if !exact {
+                return Some(format!("{reads:?}"));
+            }
+            let controls = match input.protocol_definition(protocol)? {
+                fsl_eval::simulation::model::ProtocolDefinition::Package(definition) => definition
+                    .controls
+                    .iter()
+                    .map(|control| &control.node.node_id)
+                    .collect::<BTreeSet<_>>(),
+                fsl_eval::simulation::model::ProtocolDefinition::Source(_) => {
+                    return Some(format!("{reads:?}"))
+                }
+            };
+            message
+                .iter()
+                .chain(delivery)
+                .chain(effect)
+                .any(|node| !controls.contains(node))
+        }
+        StepReads::Unread | StepReads::Explicit(_) => false,
+    };
+    unknown.then(|| format!("{reads:?}"))
+}
 /// Why [`check_model`] explored nothing (FR-126).
 #[derive(Debug, thiserror::Error)]
 pub enum ModelCheckRefusal {
     /// FR-126: the requested worker count is zero.
     #[error("invalid_runtime_input/invalid-value: model-check workers must be nonzero")]
     Workers,
+    /// FSpec FR-828-AC-6: a step read cannot be resolved for this subject.
+    #[error(
+        "invalid_runtime_input/invalid-value: step read `{read}` is unavailable for this subject"
+    )]
+    StepReadUnavailable {
+        /// The checked field and node identity the subject cannot resolve.
+        read: String,
+    },
     /// FR-126-AC-33/35: zero is not a valid spill-memory ceiling.
     #[error("invalid_runtime_input/invalid-value: spill memory ceiling must be positive")]
     SpillMemoryCeiling,
@@ -1120,7 +1185,7 @@ pub(crate) fn check_model_with_stutter_closure_with_accounting(
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
-#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-37", "FSpec-FR-828-AC-6")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -1137,6 +1202,12 @@ fn check_model_with_probe<'a>(
     )?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
+    }
+    let step_reads = super::cycle_reads::of_item(&request.item);
+    if step_reads.reads_any() {
+        return Err(ModelCheckRefusal::StepReadUnavailable {
+            read: format!("{step_reads:?}"),
+        });
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
@@ -1952,7 +2023,7 @@ pub(crate) fn check_protocol_finalizing_with_accounting<F: ProtocolFinalizer>(
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
-#[implements("FR-226-AC-9")]
+#[implements("FR-226-AC-9", "FSpec-FR-828-AC-6")]
 fn check_protocol_prepared<F: ProtocolFinalizer>(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -1971,6 +2042,13 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     )?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
+    }
+    if let Some(read) = unavailable_protocol_step_read(
+        reads,
+        &request.subject.model.simulation.input,
+        &request.subject.protocol,
+    ) {
+        return Err(ModelCheckRefusal::StepReadUnavailable { read });
     }
     if matches!(request.item, ModelCheckItem::Invariant { .. }) {
         return Err(ModelCheckRefusal::InvariantOverProtocol);

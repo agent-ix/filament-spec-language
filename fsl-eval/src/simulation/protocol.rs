@@ -46,6 +46,7 @@ mod recording_view;
 mod roles;
 mod selection;
 mod settle;
+mod step_position;
 mod steps;
 mod tso;
 mod wire;
@@ -83,6 +84,7 @@ use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
 use fsl_semantics::model::observation::Observation;
+pub use step_position::protocol_step_position;
 use steps::ProtocolExpansion;
 
 pub use access::{
@@ -4296,97 +4298,12 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &self,
         transition: Option<&Self::TransitionId>,
     ) -> Option<fsl_semantics::model::object_environment::StepPosition> {
-        use filament_checked::node::StepIdentityField;
-        use crate::simulation::model::ProtocolDefinition;
-        use crate::simulation::protocol::StepKind;
-        use fsl_semantics::model::object_environment::StepPosition;
-
-        let input = self.model.input();
-        let definition = input.protocol_definition(&self.protocol_name)?;
-        let protocol_index = match &definition {
-            ProtocolDefinition::Source(_) => input
-                .source_package()?
-                .graph()
-                .protocols()
-                .iter()
-                .position(|protocol| protocol.name == self.protocol_name)?,
-            ProtocolDefinition::Package(_) => fsl_package::protocol_view::protocol_index(
-                input.admitted_package()?,
-                &self.protocol_name,
-            )?,
-        };
-        let control_index = |path: &str| match &definition {
-            ProtocolDefinition::Source(protocol) => protocol
-                .controls
-                .controls
-                .iter()
-                .find(|control| control.path.join("/") == path)
-                .map(|control| control.node.0),
-            ProtocolDefinition::Package(protocol) => protocol
-                .controls
-                .iter()
-                .find(|control| control.path.join("/") == path)
-                .map(|control| control.id.0),
-        };
-
-        let mut position = StepPosition::none(protocol_index);
-        let Some(transition) = transition else {
-            return Some(position);
-        };
-        let instance = match transition.kind() {
-            StepKind::Activate => transition.started_instance(),
-            _ => transition.thread().map(|thread| thread.instance),
-        };
-        if let Some(instance) = instance {
-            position = position.in_instance(
-                instance,
-                transition.kind() == StepKind::Finish,
-                transition.kind() == StepKind::Activate,
-            );
-        }
-        fn encode_identity<T: filament_canonical::Encode + ?Sized>(
-            value: &T,
-            input_bytes: u64,
-        ) -> Option<Vec<u8>> {
-            filament_canonical::to_vec(value, filament_canonical::Limits::new(input_bytes)).ok()
-        }
-        let input_bytes = self.identity_limits().input_bytes;
-        match transition.kind() {
-            StepKind::Event => match transition.business_effect() {
-                Some(effect) => Some(position.carrying(
-                    StepIdentityField::Effect,
-                    control_index(effect.node())?,
-                    encode_identity(effect, input_bytes)?,
-                )),
-                None => Some(position),
-            },
-            StepKind::Send => match transition.message() {
-                Some(message) => Some(position.carrying(
-                    StepIdentityField::Message,
-                    control_index(transition.node()?)?,
-                    encode_identity(message, input_bytes)?,
-                )),
-                None => Some(position),
-            },
-            StepKind::Receive => {
-                let delivery = transition.delivery()?;
-                let control = control_index(transition.node()?)?;
-                Some(
-                    position
-                        .carrying(
-                            StepIdentityField::Message,
-                            control,
-                            encode_identity(delivery.message(), input_bytes)?,
-                        )
-                        .carrying(
-                            StepIdentityField::Delivery,
-                            control,
-                            encode_identity(delivery, input_bytes)?,
-                        ),
-                )
-            }
-            _ => Some(position),
-        }
+        protocol_step_position(
+            &self.model.input(),
+            &self.protocol_name,
+            transition,
+            self.identity_limits().input_bytes,
+        )
     }
 
     fn loop_state_key(

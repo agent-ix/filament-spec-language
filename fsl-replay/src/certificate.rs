@@ -450,7 +450,6 @@ pub mod scc;
 pub mod simulation;
 pub mod smt;
 pub mod state_graph;
-mod step_position;
 pub mod subject;
 pub mod task_product;
 pub mod zone;

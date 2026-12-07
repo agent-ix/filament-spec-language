@@ -19,7 +19,7 @@ use fsl_analyze::model_check::{
     ProtocolCheckRequest,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ProtocolSubject};
-use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState};
+use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
     CycleReads, EffectReads, PositionAnchor, ProtocolState, ProtocolSystem, ProtocolTransition, Sc,
     StepKind,
@@ -3858,14 +3858,11 @@ fn identity_equality_decides_through_the_production_check() {
     );
 }
 
-/// FSpec FR-828-AC-6 (lazy half): a read of a protocol other than the checked
-/// subject's is never answered `none`. Both protocols are finite runs, so a
-/// read answered `none` closes the search and settles `Holds` (checked by
-/// mutating the evaluator to answer `none`); the check must not prove it.
-/// This is not the typed pre-run refusal that names the read, which main does
-/// not give yet.
+/// FSpec FR-828-AC-6: a read of a protocol other than the checked subject's is
+/// refused before the finite run can settle it as `Holds`, and names the read.
+#[trace("FSpec-FR-828-AC-6")]
 #[test]
-fn a_read_of_another_protocol_is_never_answered_none() {
+fn a_read_of_another_protocol_is_refused_before_exploration() {
     let finite = "sequence Main { attempt Pay by w on M::Cell::touch contracts [TouchPre] \
         as (p: Boolean) { true }; effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
     let unit = contracts("self.v = 0")
@@ -3874,10 +3871,61 @@ fn a_read_of_another_protocol_is_never_answered_none() {
         + &claim("always holds(not present(filament::protocol::effect(Other::Paid)))")
             .replace("using tb over", "using t0 over");
     let case = Case::new(&unit);
-    let outcome = check_charge(&case);
+    let refusal = check_charge(&case).expect_err("the foreign effect read is invalid input");
+    let diagnostic = refusal.to_string();
     assert!(
-        !matches!(outcome, Ok(ModelCheckOutcome::Holds { .. })),
-        "{outcome:?}"
+        diagnostic.contains("invalid_runtime_input/invalid-value"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("effect"),
+        "the refusal names the effect read: {diagnostic}"
+    );
+}
+
+#[trace("FSpec-FR-828-AC-6")]
+#[test]
+fn a_model_subject_step_read_is_refused_before_exploration() {
+    let finite = "sequence Main { attempt Pay by w on M::Cell::touch contracts [TouchPre] \
+        as (p: Boolean) { true }; effect Paid of Main::Pay as (paid: M::Cell) { true }; }";
+    let unit = contracts("self.v = 0")
+        + &protocol("Charge", "", finite, "d")
+        + &claim("always holds(not present(filament::protocol::effect(Charge::Paid)))")
+            .replace("using tb over", "using t0 over");
+    let case = Case::new(&unit);
+    let subject = case.subject("Charge").model;
+    let system = ModelSystem::new(subject.simulation.clone()).expect("the model subject admits");
+    let letters = system
+        .clause_letters(&case.checked.graph().temporal_clauses()[0])
+        .expect("the checked clause has model letters");
+    let refusal = check_model(
+        ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &case.temporal_clock_selections,
+            subject,
+            item: ModelCheckItem::Clause {
+                clause: case.clause(),
+                letters: &letters,
+            },
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            smt_encoding: Default::default(),
+            smt_run: Default::default(),
+            reductions: Default::default(),
+        },
+        &Cancel::new(),
+    )
+    .expect_err("step reads have no position on a model subject");
+    let diagnostic = refusal.to_string();
+    assert!(
+        diagnostic.contains("invalid_runtime_input/invalid-value"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("effect"),
+        "the refusal names the effect read: {diagnostic}"
     );
 }
 
