@@ -62,7 +62,9 @@ fn public_owned_entry_preserves_real_source_and_bare_complete_and_context_exhaus
             let (stream, calls) = run(system, 100_000_000, 100_000_000, false);
             assert!(
                 stream.is_complete(),
-                "actual real native frontier completion"
+                "actual real native frontier completion; budget={:?}, native={:?}",
+                stream.budget_stop(),
+                stream.native_evaluation()
             );
             assert!(stream.warnings().is_empty());
             assert!(stream.point().is_none());
@@ -246,7 +248,13 @@ fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
                     }
                     Ok(DiagnosticWarningStream::Incomplete { cause, .. }) => match cause {},
                     Err(original) => {
-                        assert_eq!(bytes, 0);
+                        assert_eq!(
+                            bytes,
+                            0,
+                            "unexpected incomplete stream: budget={:?}, native={:?}",
+                            original.budget_stop(),
+                            original.native_evaluation()
+                        );
                         assert_eq!(calls, 0);
                         assert_eq!(original.usage(), usage);
                         assert!(matches!(

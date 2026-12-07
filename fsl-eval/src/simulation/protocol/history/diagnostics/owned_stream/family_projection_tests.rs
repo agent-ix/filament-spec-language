@@ -205,7 +205,12 @@ fn public_fixed_and_real_source_bare_complete_paths_do_not_invoke_family_project
                 &mut |_| Ok(()),
             );
             assert!(output.is_some());
-            assert!(stream.is_complete());
+            assert!(
+                stream.is_complete(),
+                "real Source/Bare completion: budget={:?}, native={:?}",
+                stream.budget_stop(),
+                stream.native_evaluation()
+            );
             assert!(!stream.has_family_projection_failure());
             assert!(stream.try_into_complete::<()>().is_ok());
         }
