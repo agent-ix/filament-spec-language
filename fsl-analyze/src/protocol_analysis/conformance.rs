@@ -1122,12 +1122,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic_storage)
     } else {
-        recording_incomplete_input_with_backend(
-            index,
-            diagnostic_storage
-                .take_backend()
-                .expect("original backend was prepared"),
-        )
+        recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };
     let (counterexample, counterexample_wire, counterexample_owner) =
         if facts.instance_recovery_handle().is_some() && assessment.global.label == "refuted" {
@@ -1209,12 +1204,7 @@ fn recording_terminal_for_retained(
     } else if let Some(refusal) = facts.owner_refusal() {
         recording_owner_refusal_terminal(index, refusal, diagnostic)
     } else {
-        recording_incomplete_input_with_backend(
-            index,
-            diagnostic
-                .take_backend()
-                .expect("original prefix backend was prepared"),
-        )
+        recording_incomplete_input_with_diagnostic(index, diagnostic)
     }
 }
 
@@ -1841,18 +1831,24 @@ fn recording_complete_terminal(
     )
 }
 
-#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
-fn recording_incomplete_input_with_backend(
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12", "FR-990-AC-20")]
+fn recording_incomplete_input_with_diagnostic(
     index: fsl_foundation::RequestIndex,
-    backend: fsl_foundation::BackendId,
+    mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
 ) -> TerminalRecord {
+    let backend = prepared
+        .take_backend()
+        .expect("original backend was prepared before recording assessment");
+    let catalog = CatalogCode::new("invalid_runtime_input", "missing-member");
     TerminalRecord::declined_with(
         index,
         backend,
         fsl_replay::ProofRefusalCause::IncompleteInput,
         fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
-        CatalogCode::new("invalid_runtime_input", "missing-member"),
+        catalog,
     )
+    .with_recording_diagnostic(prepared.finish(catalog))
+    .expect("the incomplete-input terminal and diagnostic share their catalog")
 }
 
 /// The recording arm of one global-conformance request.
@@ -2391,7 +2387,7 @@ pub(crate) fn global_behavior_item<'a>(
                     } else {
                         match subject_builder.subject(over) {
                             Ok(subject) => subject,
-                            Err(super::finite_replay::ReplayFault::UnboundCapacity) => {
+                            Err(super::finite_replay::ReplayFault::UnboundCapacity(_)) => {
                                 return Ok(crate::analyze::EngineReport::Refused(
                                     crate::analyze::Refusal::RequiresBound,
                                 ));
