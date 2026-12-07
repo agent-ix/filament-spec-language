@@ -1014,9 +1014,9 @@ fn a_location_named_by_function_survives_a_line_shift() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace("FR-563-AC-17")]
+#[trace("FR-560-AC-3", "FR-563-AC-17")]
 #[test]
-fn native_runtime_parity_admits_reference_and_population_arguments() {
+fn focused_parity_admits_native_values_and_defines_unsupported_callee_stubs() {
     use std::collections::BTreeSet;
     use std::fs;
 
@@ -1037,6 +1037,8 @@ fn native_runtime_parity_admits_reference_and_population_arguments() {
         "V1-RUN-008-refusal",
         "V1-RUN-009-positive",
         "V1-RUN-009-refusal",
+        "V1-EXPR-027-positive",
+        "V1-EXPR-027-lower-boundary",
     ]);
     let vectors = corpus["vectors"]
         .as_array_mut()
@@ -1067,7 +1069,7 @@ fn native_runtime_parity_admits_reference_and_population_arguments() {
         &Cancel::new(),
     )
     .expect("the selected native vectors are readable");
-    assert_eq!(report.units, 4);
+    assert_eq!(report.units, 6);
     assert!(report.unbuildable.is_empty(), "{:#?}", report.unbuildable);
     assert_eq!(
         report.backends[0].total_findings, 0,
