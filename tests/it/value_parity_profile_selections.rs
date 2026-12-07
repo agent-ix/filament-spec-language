@@ -167,6 +167,12 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
     );
     for (generated, agrees) in [(4, true), (5, false)] {
         let packages = crate::support::replay_model_packages(&wire);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: wire.accounting_limits.work_units,
+                output_bytes: u64::MAX,
+            },
+        );
         let report = replay_value_parity(
             wire.clone(),
             &packages,
@@ -174,6 +180,7 @@ fn a_unit_whose_lock_selects_profiles_replays_with_an_empty_selection_list() {
                 generated: integer(generated),
             },
             ReplayLimits::default(),
+            &mut output_owner,
         );
         match (report.result(), agrees) {
             (ValueParityResult::Agrees { .. }, true)

@@ -9,9 +9,10 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::ResolvedMemory;
 use fsl_foundation::diagnostic::Code;
+use fsl_replay::outcome::ProtocolWire;
 use fsl_replay::{
     read_protocol_counterexample, replay_protocol_wire, CheckedItemSource, CounterexampleKind,
-    ModelTraceSettlement, ModelTraceSubject, ProtocolTraceSubject, ProtocolWire, ReplayRefusal,
+    ModelTraceSettlement, ModelTraceSubject, ProtocolTraceSubject, ReplayRefusal,
     TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;

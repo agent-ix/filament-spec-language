@@ -1571,7 +1571,11 @@ impl fsl_analyze::provider::ExternalProvider for Silent {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         panic!("monitor sent the provider {} items", request.items().len())
     }
 }
@@ -2099,7 +2103,11 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         use std::sync::atomic::Ordering;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.events_before
@@ -2108,20 +2116,29 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         self.items
             .fetch_add(request.items().len(), Ordering::SeqCst);
         std::thread::sleep(self.delay);
-        provider_answers(request, &self.verdict)
+        provider_answers(request, &self.verdict, output_admission)
     }
 }
 
 fn provider_answers(
     request: &fsl_analyze::provider::ProviderRequest<'_>,
     verdict: &fsl_analyze::provider::ProviderVerdict,
-) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<
+    Vec<fsl_analyze::provider::ProviderAnswer>,
+    fsl_foundation::budget::OutputAdmissionFailure,
+> {
     request
         .items()
         .iter()
         .map(|item| {
-            fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
-                .expect("a routed fixture index is an FR-331-safe count")
+            output_admission.admit_output_materialization(std::mem::size_of::<
+                fsl_analyze::provider::ProviderAnswer,
+            >())?;
+            Ok(
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
+                    .expect("a routed fixture index is an FR-331-safe count"),
+            )
         })
         .collect()
 }
@@ -2262,7 +2279,11 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
         use std::sync::atomic::Ordering;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.events_before
@@ -2280,7 +2301,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
                 .wait(released)
                 .expect("the provider release lock is not poisoned");
         }
-        provider_answers(request, &self.verdict)
+        provider_answers(request, &self.verdict, output_admission)
     }
 }
 
@@ -2797,7 +2818,7 @@ fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
     let run_cancel = cancel.clone();
     let (finished, completed) = std::sync::mpsc::sync_channel(1);
     let run = std::thread::spawn(move || {
-        let result = monitor_with_members(
+        let (result, seen) = monitor_with_members(
             clauses,
             json!({"items": [{"claim": "Even", "kind": "value-validity", "backend": RECORDING}],
                 "deadline_ms": 600_000}),
@@ -2805,8 +2826,9 @@ fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
             &run_recorded,
             &run_cancel,
         );
+        let result = result.map_err(|error| error.to_string());
         let _ = finished.send(());
-        result
+        (result, seen)
     });
     let items_cancel = match in_flight.recv_timeout(std::time::Duration::from_secs(10)) {
         Ok(cancel) => cancel,
