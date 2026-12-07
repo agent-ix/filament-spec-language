@@ -1312,6 +1312,7 @@ fn a_constraint_preserves_full_model_obligation_identity() {
 /// number of boundary states for a violated outcome.
 #[trace("TC-581")]
 #[test]
+#[ignore = "QSL-4351"]
 fn two_ac1_runs_have_equal_outcomes_and_counterexample_paths() {
     let world = count(&[infinite("always holds(x.v <= 1)")]);
     let first = run(

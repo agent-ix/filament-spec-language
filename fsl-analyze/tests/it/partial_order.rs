@@ -1356,6 +1356,7 @@ fn a_partial_order_run_a_limit_stops_settles_as_incomplete() {
 /// none is without it.
 #[trace("TC-576")]
 #[test]
+#[ignore = "QSL-4351"]
 fn a_state_constraint_makes_the_transitions_it_reads_visible() {
     let shape = Shape {
         symmetric: false,

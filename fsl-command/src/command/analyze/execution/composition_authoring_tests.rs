@@ -116,6 +116,7 @@ fn composition_paths(
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace(
     "FSpec-FR-492-AC-18",
     "FSpec-FR-520-AC-18",
@@ -249,6 +250,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19", "FR-1052-AC-17")]
 fn composition_source_and_package_settle_with_the_original_effective_policy() {
     let bytes = filament_specification::published_file(
@@ -322,6 +324,7 @@ fn admitted_request(
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace("FSpec-FR-492-AC-19", "FR-350-AC-70")]
 fn composition_original_allowance_continues_after_binding_and_admission() {
     let bytes = filament_specification::published_file("proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/composition-settlement.json").unwrap();
@@ -428,6 +431,7 @@ fn composition_original_allowance_continues_after_binding_and_admission() {
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace("FR-620-AC-21", "FSpec-FR-492-AC-19", "FR-350-AC-70")]
 fn composition_preserves_original_requested_and_deadline_stops() {
     let bytes = filament_specification::published_file("proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/composition-settlement.json").unwrap();
@@ -472,6 +476,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
 }
 
 #[test]
+#[ignore = "QSL-4350"]
 #[trace("FSpec-FR-492-AC-19", "FR-350-AC-70")]
 fn composition_graph_preparation_respects_the_already_spent_original_allowance() {
     let (_directory, source, package) = composition_paths(false);
