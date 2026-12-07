@@ -313,6 +313,62 @@ fn the_published_corpus_is_admitted_and_a_copy_without_a_class_is_refused() {
 }
 
 #[test]
+#[trace("FR-350-AC-64", "FR-356-AC-10", "TC-3246")]
+fn qualify_corpus_scope_report_preserves_a_hundred_thousand_deep_oracle_on_a_small_stack() {
+    const DEPTH: usize = 100_000;
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let mut oracle = json!("deepest");
+            for _ in 0..DEPTH {
+                oracle = Value::Array(vec![oracle]);
+            }
+            let mut corpus = json!({
+                "vectors": [{
+                    "id": "deep-vector",
+                    "applicability": {"consumer_types": ["language"]}
+                }]
+            });
+            corpus["arbitrary_json_oracle"] = oracle;
+            let corpus_bytes = fsl_command::unique_json::Deep::text_of(&corpus)
+                .expect("the deep oracle is JSON");
+            drop(fsl_command::unique_json::Deep::new(corpus));
+
+            let files = vec![
+                ("input", "inputs/published.json", corpus_bytes),
+                (
+                    "input",
+                    "inputs/request.json",
+                    request(&json!({
+                        "format": "qualify-corpus/1",
+                        "mode": "scope-report",
+                        "corpus": "inputs/published.json",
+                        "scopes": [{
+                            "name": "language",
+                            "vectors": [{"id": "deep-vector", "status": "passed"}]
+                        }]
+                    })),
+                ),
+            ];
+            let probe = Corpus::new(
+                "qualify-corpus",
+                &files,
+                json!({"disposition": "value", "value": {
+                    "scopes": [{"name": "language", "complete": true, "gaps": []}]
+                }}),
+            );
+            let (outcome, detail) = probe.settle();
+            assert_eq!(outcome, "passed", "{detail}");
+            assert_eq!(detail[0]["actual"], json!({
+                "scopes": [{"name": "language", "complete": true, "gaps": []}]
+            }));
+        })
+        .expect("thread starts")
+        .join()
+        .expect("qualify-corpus handles and releases the deep oracle on a 512 KiB stack");
+}
+
+#[test]
 #[trace("FR-350-AC-65")]
 fn a_gap_in_one_scope_leaves_the_other_scope_complete() {
     let scope = |status: &str| {
