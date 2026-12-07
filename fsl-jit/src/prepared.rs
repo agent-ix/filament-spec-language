@@ -412,7 +412,7 @@ fn stopped(
 fn frame_occurrences(arguments: &[Value]) -> u64 {
     arguments
         .iter()
-        .fold(Integer::one(), |sum, value| sum.add(&value.occ()))
+        .fold(Integer::zero(), |sum, value| sum.add(&value.occ()))
         .to_u64()
         .unwrap_or(u64::MAX)
 }

@@ -332,7 +332,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .ok_or(Halt::Fault("jit-call-frame-index"))?;
             let occurrences = arguments
                 .iter()
-                .fold(Integer::one(), |sum, argument| sum.add(&argument.occ()))
+                .fold(Integer::zero(), |sum, argument| sum.add(&argument.occ()))
                 .to_u64()
                 .ok_or(Halt::Fault("jit-call-frame-occurrences-fit"))?;
             *live_occurrences = (*live_occurrences)
