@@ -1927,7 +1927,12 @@ impl<'a> PackageProtocolWork<'a> {
                         && program.form.controls.iter().any(|control| control.id == *repeat
                             && control.operation == fsl_package::protocol_view::ControlOperation::Repeat)) {
                         Some(repeat) => Some(repeat),
-                        None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        None => return Ok(EngineReport::Refused(Refusal::Failed(
+                            filament_semantic_value::catalog::CatalogCode::new(
+                                "runtime_invariant",
+                                "qsl3899-loop-identity-diagnostic",
+                            ),
+                        ))),
                     }
                 } else { None };
                 drop(program);
@@ -1997,7 +2002,12 @@ impl<'a> PackageProtocolWork<'a> {
                     limits: self.form.limits,
                 };
                 let Some(certificate) = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    return Ok(EngineReport::Refused(Refusal::Failed(
+                        filament_semantic_value::catalog::CatalogCode::new(
+                            "runtime_invariant",
+                            "qsl3899-certificate-diagnostic",
+                        ),
+                    )));
                 };
                 let trace = ProtocolTraceSubject {
                     model: ModelTraceSubject {
