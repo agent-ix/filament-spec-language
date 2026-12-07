@@ -8,6 +8,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use filament_checked::node::{IntegerDivisionOperator, NodeKind};
 use filament_exact::{Cancel, CancelCause, Integer, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -85,13 +86,37 @@ struct Fixture {
 impl Fixture {
     fn new(declaration: &str) -> Self {
         let (package, source) = crate::value_validity_support::package_with_source(declaration);
-        let claims = package
-            .graph()
+        let graph = package.graph();
+        let callable = graph
+            .callable("q")
+            .expect("the checked function is callable");
+        let body = graph
+            .function_by_identity(callable.identity)
+            .expect("the checked callable has an admitted body")
+            .body;
+        let mut pending = vec![body];
+        let mut division_nodes = Vec::new();
+        while let Some(node) = pending.pop() {
+            if matches!(
+                node.kind(),
+                NodeKind::IntegerDivision {
+                    operator: IntegerDivisionOperator::Div,
+                    ..
+                }
+            ) {
+                if let Some(key) = graph.node_key(node) {
+                    division_nodes.push(key.clone());
+                }
+            }
+            pending.extend(node.children_iter());
+        }
+        let claims = graph
             .requirements()
             .iter()
-            .filter(|(_, record)| {
+            .filter(|(key, record)| {
                 record.requirements().kind() == Capability::ValueValidity
                     && record.owner() == Some("q")
+                    && division_nodes.iter().any(|node| node == key.node())
             })
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
