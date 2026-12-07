@@ -1929,8 +1929,8 @@ impl<'a> PackageProtocolWork<'a> {
                         Some(repeat) => Some(repeat),
                         None => return Ok(EngineReport::Refused(Refusal::Failed(
                             filament_semantic_value::catalog::CatalogCode::new(
-                                "runtime_invariant",
                                 "qsl3899-loop-identity-diagnostic",
+                                "established-invariant-broken",
                             ),
                         ))),
                     }
@@ -2004,8 +2004,8 @@ impl<'a> PackageProtocolWork<'a> {
                 let Some(certificate) = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(
                         filament_semantic_value::catalog::CatalogCode::new(
-                            "runtime_invariant",
                             "qsl3899-certificate-diagnostic",
+                            "established-invariant-broken",
                         ),
                     )));
                 };
