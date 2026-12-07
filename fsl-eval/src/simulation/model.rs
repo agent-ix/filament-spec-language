@@ -7714,6 +7714,14 @@ pub(super) struct BoundedDomain {
 }
 
 impl BoundedDomain {
+    #[cfg(test)]
+    pub(super) fn empty_for_test() -> Self {
+        Self {
+            domain: domain::Domain::Listed(Vec::new()),
+            cardinality: 0,
+        }
+    }
+
     pub(super) fn single(value: filament_exact::Value) -> Self {
         Self {
             domain: domain::Domain::Listed(vec![value]),

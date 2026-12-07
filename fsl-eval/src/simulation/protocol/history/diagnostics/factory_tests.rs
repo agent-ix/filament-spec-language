@@ -408,25 +408,22 @@ fn actual_source_and_bare_reference_over_preserve_zero_candidate_incomplete() {
     });
 }
 
-/// An authored nonempty sequence of references has no values when the native
-/// model contains no candidate references. Both real factories short-circuit
-/// this empty OVER before setup, even with endpoints and zero grants.
+/// Exercise the real factory's empty-OVER short circuit on valid Source/Bare
+/// systems while injecting an internal empty domain at the test boundary.
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn actual_source_and_bare_empty_over_with_endpoints_needs_no_context_or_allowance() {
-    let text = NONEMPTY.replace(
-        "input: Boolean",
-        "input: Sequence<Reference<M::ConfigVersion>>[1, 1]",
-    );
-    super::super::over_domain_tests::fixture_source(&text, |source, bare| {
-        for system in [source, bare] {
+fn actual_source_and_bare_factory_empty_stored_over_needs_no_context_or_allowance() {
+    with_systems(|source, bare| {
+        for mut system in [source, bare] {
             assert!(super::super::entry::has_endpoints(&system.program));
-            assert_eq!(system.over_values.len(), 0, "no candidate references");
+            assert!(system.over_values.len() > 0, "valid constructor input");
             assert!(system.model.prepared_precheck_state().is_none());
             assert!(system.model.prepared_precheck_context().is_none());
-            let is_source = system.protocol.is_some();
+            system.set_empty_over_values_for_test();
+            assert_eq!(system.over_values.len(), 0, "synthetic empty OVER");
             let session = system.model.native_protocol_session_policy();
             let request = Cancel::new();
+            let _polls = request.count_charges();
             let grant = DiagnosticGrant {
                 retained_bytes: 0,
                 scalar_limits: filament_exact::ScalarLimits {
@@ -436,9 +433,10 @@ fn actual_source_and_bare_empty_over_with_endpoints_needs_no_context_or_allowanc
                 max_candidates: 0,
             };
             let owner = grant.budget(&request);
+            owner.cancel(CancelCause::Requested);
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
             let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-            let result = if is_source {
+            let result = if system.protocol.is_some() {
                 diagnostics.run_source_system::<(), _>(system, identity, session, &mut |_, _, _| {
                     panic!("empty OVER prepares no point")
                 })
