@@ -34,30 +34,17 @@ const GENERATED_VARIABLES: usize = 200;
 const OBSERVATION_IDENTITY: &str = "ix://test/qualified-core-environment-observation";
 
 fn source_documents() -> Vec<Vec<u8>> {
-    let invocation = json!({
-        "format": "filament.state.invocation/v1",
-        "identity": {
-            "authority": "test", "identity": "ix://test/invocation",
-            "revision_namespace": "test-revisions", "revision": "test-revision-1"
-        },
-        "context": "ix://test/fixture/Context",
-        "operation": "run",
-        "self": {"population": "ix://test/fixture/items", "key": "item"},
-        "pre": {"identity": {"authority": "test", "identity": OBSERVATION_IDENTITY}},
-        "post": {"identity": {"authority": "test", "identity": "ix://test/post-snapshot"}},
-        "parameters": {}, "result": null, "created": [], "deleted": []
-    });
-    let snapshot = json!({
-        "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "test", "identity": OBSERVATION_IDENTITY},
-        "observation": "pre",
-        "anchor": {"kind": "initialization", "name": "start"},
-        "populations": []
-    });
-    vec![
-        serde_json::to_vec(&invocation).expect("the invocation fixture serializes"),
-        serde_json::to_vec(&snapshot).expect("the pre-snapshot fixture serializes"),
-    ]
+    let invocation = InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "test".to_owned(),
+        identity: OBSERVATION_IDENTITY.to_owned(),
+    };
+    fsl_replay::test_support::function_source_documents(&invocation, &observation)
 }
 
 fn lifecycle_outcome() -> JsonValue {

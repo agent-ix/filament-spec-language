@@ -22,7 +22,7 @@ pub(crate) const fn scalar_limits() -> ScalarLimits {
 
 /// The linked invocation and pre-snapshot documents required by function
 /// replay fixtures that select an observed source value.
-pub(crate) fn function_source_documents(
+pub fn function_source_documents(
     invocation: &InvocationDocumentRef,
     observation: &ObservationIdentity,
 ) -> Vec<Vec<u8>> {
