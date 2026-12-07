@@ -66,10 +66,9 @@ pub(super) fn execute(
         .ok_or_else(|| Failure::decode("/corpus", "corpus is not a listed input file"))?;
     let deep = fsl_command::unique_json::read(corpus_bytes)
         .map_err(|message| Failure::decode("/corpus", message))?;
-    let corpus: Value = Value::clone(&deep);
     let actual = match document.get("mode").and_then(Value::as_str) {
-        Some("admit") => admit(&document, corpus, schemas)?,
-        Some("scope-report") => scope_report(&document, &corpus)?,
+        Some("admit") => admit(&document, deep, schemas)?,
+        Some("scope-report") => scope_report(&document, &deep)?,
         _ => {
             return Err(Failure::decode(
                 "/mode",
@@ -87,7 +86,7 @@ pub(super) fn execute(
 /// Remove each named member from a copy of the corpus and ask the runner's
 /// own preflight whether it admits the copy.
 #[implements("FR-350-AC-64")]
-fn admit(document: &Value, mut corpus: Value, schemas: &Schemas) -> Result<Value, Failure> {
+fn admit(document: &Value, mut corpus: Deep, schemas: &Schemas) -> Result<Value, Failure> {
     let removals = document
         .get("remove")
         .and_then(Value::as_array)
@@ -152,7 +151,7 @@ fn remove(document: &mut Value, pointer: &str) -> Result<(), String> {
 /// FR-311: a scope claims complete success only when every required vector in
 /// it passed; any other status is a gap in that scope alone.
 #[implements("FR-350-AC-65")]
-fn scope_report(document: &Value, corpus: &Value) -> Result<Value, Failure> {
+fn scope_report(document: &Value, corpus: &Deep) -> Result<Value, Failure> {
     let scopes = document
         .get("scopes")
         .and_then(Value::as_array)

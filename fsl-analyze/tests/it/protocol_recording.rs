@@ -2,7 +2,7 @@
 //! FR-895: replay-mode reading and obligation assessment of protocol recordings.
 
 use fsl_analyze::protocol_analysis::recording::{
-    assess_recording, RecordingFact, RecordingGlobalResult, RecordingVerdict,
+    assess_recording, RecordingAssessment, RecordingFact, RecordingGlobalResult, RecordingVerdict,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -10,6 +10,246 @@ use serde_json::{json, Value};
 use crate::analyze_cli_support::order_protocol;
 
 mod package;
+
+fn assert_json_parity(
+    left: &serde_json::Value,
+    right: &serde_json::Value,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) {
+    fn equal(
+        left: &serde_json::Value,
+        right: &serde_json::Value,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> bool {
+        owner
+            .admit_work(1)
+            .expect("fixture comparison work is admitted before traversal");
+        match (left, right) {
+            (Value::Null, Value::Null) => true,
+            (Value::Bool(left), Value::Bool(right)) => left == right,
+            (Value::Number(left), Value::Number(right)) => left == right,
+            (Value::String(left), Value::String(right)) => {
+                owner
+                    .admit_work(
+                        u64::try_from(left.len().saturating_add(right.len()))
+                            .expect("bounded fixture text"),
+                    )
+                    .expect("fixture text work is admitted before comparison");
+                left == right
+            }
+            (Value::Array(left), Value::Array(right)) => {
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right)
+                        .all(|(left, right)| equal(left, right, owner))
+            }
+            (Value::Object(left), Value::Object(right)) => {
+                left.len() == right.len()
+                    && left.iter().all(|(key, left)| {
+                        owner
+                            .admit_work(u64::try_from(key.len()).expect("bounded fixture key"))
+                            .expect("fixture key work is admitted before lookup");
+                        right
+                            .get(key)
+                            .is_some_and(|right| equal(left, right, owner))
+                    })
+            }
+            _ => false,
+        }
+    }
+    assert!(equal(left, right, owner), "recording JSON fields differ");
+}
+
+fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessment) {
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        },
+    );
+    assert_eq!(left.obligations.len(), right.obligations.len());
+    for (left, right) in left.obligations.iter().zip(&right.obligations) {
+        assert_eq!(left.obligation, right.obligation);
+        assert_eq!(left.verdict, right.verdict);
+        assert_eq!(left.cause, right.cause);
+        assert_eq!(left.witness.as_slice(), right.witness.as_slice());
+        match (&left.attempt_outcomes, &right.attempt_outcomes) {
+            (Some(left), Some(right)) => {
+                assert_eq!(left.len(), right.len());
+                for (left, right) in left.iter().zip(right) {
+                    assert_eq!(left.observation, right.observation);
+                    assert_eq!(left.outcome, right.outcome);
+                }
+            }
+            (None, None) => {}
+            _ => panic!("attempt outcome parity"),
+        }
+        assert_eq!(left.violations.as_slice(), right.violations.as_slice());
+        assert_eq!(left.awaiting.as_slice(), right.awaiting.as_slice());
+    }
+    assert_eq!(left.closure.state, right.closure.state);
+    assert_eq!(left.closure.producer, right.closure.producer);
+    assert_eq!(left.closure.premises.len(), right.closure.premises.len());
+    for (left, right) in left.closure.premises.iter().zip(&right.closure.premises) {
+        assert_eq!(left.kind, right.kind);
+        assert_eq!(left.instance, right.instance);
+        assert_eq!(left.node, right.node);
+        assert_eq!(left.role_instance, right.role_instance);
+    }
+    assert_eq!(left.facts.len(), right.facts.len());
+    for (left, right) in left.facts.iter().zip(&right.facts) {
+        use fsl_analyze::protocol_analysis::recording::RecordingFact;
+        match (left, right) {
+            (
+                RecordingFact::AttemptOutcome {
+                    attempt: la,
+                    registration: lr,
+                    retry_of: lretry,
+                    outcome: lo,
+                    observation: li,
+                },
+                RecordingFact::AttemptOutcome {
+                    attempt: ra,
+                    registration: rr,
+                    retry_of: rretry,
+                    outcome: ro,
+                    observation: ri,
+                },
+            ) => {
+                assert_json_parity(la, ra, &mut owner);
+                match (lr, rr) {
+                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (None, None) => {}
+                    _ => panic!("registration parity"),
+                }
+                match (lretry, rretry) {
+                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (None, None) => {}
+                    _ => panic!("retry parity"),
+                }
+                assert_eq!(lo, ro);
+                assert_eq!(li, ri);
+            }
+            (
+                RecordingFact::Recovery {
+                    registration: l,
+                    outcome: lo,
+                    observation: li,
+                },
+                RecordingFact::Recovery {
+                    registration: r,
+                    outcome: ro,
+                    observation: ri,
+                },
+            ) => {
+                assert_json_parity(l, r, &mut owner);
+                assert_eq!(lo, ro);
+                assert_eq!(li, ri);
+            }
+            (
+                RecordingFact::DuplicateBusinessEffect {
+                    registration: lr,
+                    occurrence: lo,
+                    business_effect_keys: lk,
+                    value: lv,
+                },
+                RecordingFact::DuplicateBusinessEffect {
+                    registration: rr,
+                    occurrence: ro,
+                    business_effect_keys: rk,
+                    value: rv,
+                },
+            ) => {
+                match (lr, rr) {
+                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (None, None) => {}
+                    _ => panic!("registration parity"),
+                }
+                assert_eq!(lo.instance, ro.instance);
+                assert_eq!(lo.node, ro.node);
+                assert_json_parity(&lo.path, &ro.path, &mut owner);
+                assert_eq!(lo.ordinal, ro.ordinal);
+                assert_eq!(lk.len(), rk.len());
+                for (l, r) in lk.iter().zip(rk) {
+                    assert_json_parity(l, r, &mut owner);
+                }
+                assert_eq!(lv, rv);
+            }
+            (
+                RecordingFact::ReplayedObservation {
+                    subject_kind: ls,
+                    identity: li,
+                    occurrence: lo,
+                    observations: ln,
+                },
+                RecordingFact::ReplayedObservation {
+                    subject_kind: rs,
+                    identity: ri,
+                    occurrence: ro,
+                    observations: rn,
+                },
+            ) => {
+                assert_eq!(ls, rs);
+                assert_json_parity(li, ri, &mut owner);
+                assert_eq!(lo.instance, ro.instance);
+                assert_eq!(lo.node, ro.node);
+                assert_json_parity(&lo.path, &ro.path, &mut owner);
+                assert_eq!(lo.ordinal, ro.ordinal);
+                assert_eq!(ln, rn);
+            }
+            (
+                RecordingFact::DuplicateDelivery {
+                    channel: lc,
+                    message: lm,
+                    delivery_keys: lk,
+                    value: lv,
+                },
+                RecordingFact::DuplicateDelivery {
+                    channel: rc,
+                    message: rm,
+                    delivery_keys: rk,
+                    value: rv,
+                },
+            ) => {
+                assert_eq!(lc, rc);
+                assert_json_parity(lm, rm, &mut owner);
+                assert_eq!(lk.len(), rk.len());
+                for (l, r) in lk.iter().zip(rk) {
+                    assert_json_parity(l, r, &mut owner);
+                }
+                assert_eq!(lv, rv);
+            }
+            _ => panic!("recording fact variant parity"),
+        }
+    }
+    assert_eq!(left.global.label, right.global.label);
+    assert_eq!(left.global.basis, right.global.basis);
+    assert_eq!(left.global.complete, right.global.complete);
+    assert_eq!(left.global.cause, right.global.cause);
+    assert_eq!(left.trace_position, right.trace_position);
+    match (left.native_facts(), right.native_facts()) {
+        (Some(left), Some(right)) => {
+            assert_eq!(left.evidence_refusal(), right.evidence_refusal());
+            assert_eq!(left.prefix_refusal(), right.prefix_refusal());
+            assert_eq!(left.stopped(), right.stopped());
+            assert_eq!(left.owner_refusal(), right.owner_refusal());
+            match (left.instance_recovery(), right.instance_recovery()) {
+                (Some(left), Some(right)) => {
+                    assert_eq!(left.len(), right.len());
+                    for (left, right) in left.iter().zip(right) {
+                        assert_eq!(left.instance, right.instance);
+                        assert_eq!(left.outcome, right.outcome);
+                    }
+                }
+                (None, None) => {}
+                _ => panic!("native recovery parity"),
+            }
+        }
+        (None, None) => {}
+        _ => panic!("native facts parity"),
+    }
+}
 
 fn workflow_key() -> fsl_foundation::WorkflowInstanceKey {
     fsl_foundation::WorkflowInstanceKey::try_new("recording-test".into(), vec![0, 255, 128])
@@ -1108,7 +1348,7 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
                 .expect("incremental assessment"),
             );
         }
-        assert_eq!(incremental.expect("one recorded attempt"), batch);
+        assert_assessment_parity(&incremental.expect("one recorded attempt"), &batch);
     };
     assert_batch_incremental_parity(json!({"c": 130}));
     assert_batch_incremental_parity(json!({}));

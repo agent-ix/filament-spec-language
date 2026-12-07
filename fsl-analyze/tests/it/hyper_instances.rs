@@ -318,7 +318,10 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 &mut output_owner,
                 &Cancel::new()
             ),
-            Err(ProductClosureRefusal::Input("HP-5-instance"))
+            Err(fsl_replay::ExistentialSettlementRefusal::InvalidInstance { instance })
+                if instance.instance == [("v".to_owned(), "m".to_owned())]
+                    && instance.certificate.is_none()
+                    && matches!(instance.outcome, ExistentialOutcome::Witnessed { .. })
         ));
         assert_eq!(
             system

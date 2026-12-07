@@ -168,7 +168,10 @@ fn a_refinement_proves_and_a_wrong_mapping_refutes() {
     }
     assert_eq!(run.item(0)["record"]["certification"], "certified");
     let refuted = run.item(1);
-    assert_eq!(refuted["replay"]["reproduced"], true);
+    assert_eq!(
+        refuted["replay"]["status"],
+        "reproduced-with-evaluated-witness"
+    );
     assert!(refuted["counterexample"]["steps"].is_array(), "{refuted}");
     assert_eq!(
         refuted["counterexample"]["refinement_failure"]["kind"], "AbstractStepRejected",
@@ -197,7 +200,10 @@ fn an_absent_abstract_subject_starts_at_the_mapped_concrete_initial_states() {
     assert_eq!(results(&run, 2), ["proved", "refuted"]);
     assert_eq!(run.item(0)["record"]["certification"], "certified");
     let refuted = run.item(1);
-    assert_eq!(refuted["replay"]["reproduced"], true, "{refuted}");
+    assert_eq!(
+        refuted["replay"]["status"], "reproduced-with-evaluated-witness",
+        "{refuted}"
+    );
     assert_eq!(
         refuted["counterexample"]["refinement_failure"]["kind"], "AbstractStepRejected",
         "{refuted}"
@@ -1684,7 +1690,10 @@ fn an_image_outside_an_abstract_unit_bound_is_initial_not_abstract() {
                 json!({"kind": "InitialNotAbstract", "initial": "0"}),
                 "{item}"
             );
-            assert_eq!(item["replay"]["reproduced"], true, "{item}");
+            assert_eq!(
+                item["replay"]["status"], "reproduced-with-evaluated-witness",
+                "{item}"
+            );
         }
     }
 }

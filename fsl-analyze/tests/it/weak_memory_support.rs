@@ -146,9 +146,9 @@ impl Case {
                 record,
                 outcome,
                 previous,
-                reservation.map(Ok),
+                reservation,
             ))
-                .unwrap_or_else(|_| panic!("actual native Complete cause phase"));
+            .unwrap_or_else(|_| panic!("actual native Complete cause phase"));
             let (record, outcome, previous, _unused_reservation) =
                 fsl_analyze::analyze::try_record_native_protocol_record(native)
                     .unwrap_or_else(|_| panic!("same original inline/reserved output owner"));
@@ -209,7 +209,7 @@ impl Case {
         >,
         Option<Result<fsl_replay::OutcomeItem, fsl_replay::OutcomeItemError>>,
         Option<fsl_replay::RecordedDiagnosticStream>,
-        Option<fsl_replay::DiagnosticStreamReservation>,
+        Option<Result<fsl_replay::DiagnosticStreamReservation, fsl_foundation::budget::BudgetStop>>,
     ) {
         let engine = fsl_analyze::analyze::Engine::model_check().expect("actual EN-1 registry");
         fsl_analyze::analyze::settle_protocol_item_retaining_native(
