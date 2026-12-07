@@ -130,7 +130,20 @@ fn complete(result: Production<()>) {
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn actual_source_and_bare_factory_complete_nonempty_native_attempts_with_one_owner() {
-    with_systems(|source, bare| {
+    with_boolean_order_systems("true", |source, bare| {
+        let checked = source
+            .protocol
+            .expect("source factory keeps the checked source protocol");
+        assert!(
+            source.program.attempts.keys().all(|node| {
+                !checked
+                    .memory
+                    .accesses
+                    .iter()
+                    .any(|access| access.node == *node)
+            }),
+            "the fixture's top-level attempt has no parallel access row"
+        );
         for system in [source, bare] {
             assert!(system.model.prepared_precheck_state().is_none());
             assert!(system.model.prepared_precheck_context().is_none());

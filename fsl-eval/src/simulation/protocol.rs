@@ -3072,6 +3072,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Build the same fairness set from the admitted package protocol form.
     /// Package controls use checked-package node identities, so source
     /// `ProtocolNodeId` targets cannot be resolved against them directly.
+    #[implements("FR-212-AC-3", "FR-940-AC-74")]
     fn package_fairness_set(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
@@ -3082,12 +3083,6 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 name: self.protocol_name.clone(),
             });
         };
-        if let Some(target) = authored_targets.first() {
-            return Err(ProtocolFairnessError::UnknownProtocolTarget {
-                name: target.protocol().to_owned(),
-            });
-        }
-
         let mut members = Vec::new();
         for constraint in authored {
             let operation = constraint.operation();
@@ -3106,6 +3101,73 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 FairnessOrigin::Authored,
             ));
         }
+        for target in authored_targets {
+            if target.protocol() != package.name {
+                return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                    name: target.protocol().to_owned(),
+                });
+            }
+            let target_kind = match target.target() {
+                filament_checked::model::protocol::CheckedProtocolTarget::Root => {
+                    ProtocolTarget::Root
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
+                    let package_node =
+                        fsl_package::protocol_view::ProtocolNodeId(node.index());
+                    let control = package.controls.get(&package_node).filter(|control| {
+                        control.operation
+                            == fsl_package::protocol_view::ControlOperation::Attempt
+                    });
+                    let Some(control) = control else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::AttemptNode {
+                        node: control.path.join("/"),
+                    }
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::Branch {
+                    parallel,
+                    branch,
+                } => {
+                    let package_node =
+                        fsl_package::protocol_view::ProtocolNodeId(parallel.index());
+                    let control = package.controls.get(&package_node).filter(|control| {
+                        control.operation
+                            == fsl_package::protocol_view::ControlOperation::Parallel
+                            && control
+                                .branches
+                                .iter()
+                                .any(|(label, _)| label == branch)
+                    });
+                    let Some(control) = control else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::branch(control.path.join("/"), branch.clone())
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate {
+                    index,
+                } => {
+                    let Some(template) = package.templates.get(*index) else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::CompensationTemplate {
+                        template: template.name.clone(),
+                    }
+                }
+            };
+            members.push(ProtocolFairness::new(
+                target.kind(),
+                target_kind,
+                target.granularity(),
+                FairnessOrigin::Authored,
+            ));
+        }
 
         if package.form.protocol.scheduling()
             != Some(fsl_package::protocol_view::Scheduling::Adversarial)
@@ -3121,6 +3183,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         branch.clone(),
                     )));
                 }
+            }
+            for template in &package.templates {
+                members.push(ProtocolFairness::scheduler(
+                    ProtocolTarget::CompensationTemplate {
+                        template: template.name.clone(),
+                    },
+                ));
             }
         }
 

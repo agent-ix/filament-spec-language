@@ -80,6 +80,7 @@ reused; prose may change without changing classification.
 | --- | --- |
 | io-error | A selected local file could not be opened or read. |
 | invalid-request | A closed command request has invalid JSON or fields. |
+| invalid_result | A supplied result violates its existing result contract. |
 | invalid-identifier | A selected command identifier fails its constructor. |
 | output-failure | A typed command result could not be serialized. |
 | unsupported_projection | The selected producer entry cannot supply a required checked-package/v2 projection, including the shorthand emitter when protocol-local refusals require result-preserving emission. |
@@ -106,6 +107,7 @@ reused; prose may change without changing classification.
 | missing_declaration | A required value, field, type or variant cannot be resolved. |
 | invalid_model_binding | An explicit context binding or clause name is invalid. |
 | invalid_runtime_input | Native runtime input structure is invalid, including a local root/child outside its admitted arena ordering. |
+| identity_content_conflict | One selected source artifact identity was supplied with different bytes. |
 | wrong_snapshot | A native result/pre expression has the wrong observation, or a runtime selection's artifact role, observation or invocation context/name/anchor disagrees with its checked clause. |
 | dangling_reference | A runtime object target is absent from its complete required population. |
 | incomplete_population | A required runtime population is absent or explicitly incomplete; missing targets cannot be inferred as dangling. |
