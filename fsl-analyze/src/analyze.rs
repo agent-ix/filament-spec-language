@@ -1587,7 +1587,7 @@ pub struct AnalyzeOutcome {
     pub item_diagnostics: std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
     /// The FR-990 global-conformance output for each settled conformance item.
     pub protocol_conformance:
-        std::collections::BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
+        std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     /// EN-7's closed-form outcome, with its evidence, for each item it
     /// settled (FR-247, FR-633).
     pub closed_form: std::collections::BTreeMap<RequestIndex, fsl_replay::ClosedFormOutcome>,
@@ -2211,7 +2211,7 @@ pub enum Counterexample {
         /// The counterexample.
         counterexample: Box<TemporalCounterexample<ProtocolTransition>>,
         /// The subject it was found over.
-        subject: Box<fsl_replay::ProtocolWire>,
+        subject: Box<fsl_replay::outcome::ProtocolWire>,
     },
     /// EN-5's replayed probabilistic witness.
     Probabilistic(Box<fsl_replay::ReproducedProbabilityWitness>),
@@ -2702,7 +2702,7 @@ fn analyze_document_routed_with_conformance(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
-    conformance: &std::collections::BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
+    conformance: &std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     shared_recording_outputs: &std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::SharedRecordingOutput,
@@ -3281,7 +3281,7 @@ pub(crate) enum EngineReport {
     /// `settle_protocol_check`.
     Protocol(
         Box<ModelCheckRecord<ProtocolTransition>>,
-        Option<Box<fsl_replay::ProtocolWire>>,
+        Option<Box<fsl_replay::outcome::ProtocolWire>>,
     ),
     /// EN-4's record, settled by FR-192's map.
     Statistical(Box<StatisticalRecord>, reference_output::StatisticalOutput),
@@ -4030,7 +4030,7 @@ impl RecordingSettlement {
     }
     /// The original pre-prefix raw publication, sharing its funded rows.
     #[implements("FR-621-AC-42")]
-    pub fn safe_output(&self) -> Option<&std::sync::Arc<fsl_replay::ProtocolConformanceOutput>> {
+    pub fn safe_output(&self) -> Option<&std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
         self.assessment.safe_output()
     }
 
@@ -4117,12 +4117,12 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
     /// The protocol subject an EN-1 protocol counterexample was found over
     /// (FSpec FR-433's `subject`).
-    pub protocol_subject: Option<fsl_replay::ProtocolWire>,
+    pub protocol_subject: Option<fsl_replay::outcome::ProtocolWire>,
     /// The protocol analysis result: its key, and the witness or the
     /// counterexample with its FR-351 record (ADR-036 PA-24, PA-25).
     pub protocol_analysis: Option<Box<crate::protocol_analysis::ProtocolAnalysisArtifact>>,
     /// The FR-990 per-obligation, closure and global conformance result.
-    pub protocol_conformance: Option<fsl_replay::ProtocolConformanceOutput>,
+    pub protocol_conformance: Option<fsl_replay::outcome::ProtocolConformanceOutput>,
     /// FR-991's replayed protocol or recording counterexample spelling.
     pub protocol_conformance_counterexample: Option<serde_json::Value>,
     /// The state-graph engine's report (FR-628).
@@ -4228,6 +4228,9 @@ impl<Record> AnalyzeRecord<Record> {
         convert: impl FnOnce(Record) -> Result<E, (Record, F)>,
     ) -> Result<AnalyzeRecord<E>, (Self, F)> {
         let Self {
+            recording_owner,
+            shared_recording_output,
+            recording_refusal,
             accounting,
             recording_identity,
             backend_counterexample,
@@ -4277,6 +4280,9 @@ impl<Record> AnalyzeRecord<Record> {
                     let settlement = Settlement::Terminal(original);
                     return Err((
                         Self {
+                            recording_owner,
+                            shared_recording_output,
+                            recording_refusal,
                             accounting,
                             recording_identity,
                             backend_counterexample,
@@ -4326,6 +4332,9 @@ impl<Record> AnalyzeRecord<Record> {
             Settlement::Disposed(original) => Settlement::Disposed(original),
         };
         Ok(AnalyzeRecord {
+            recording_owner,
+            shared_recording_output,
+            recording_refusal,
             accounting,
             recording_identity,
             backend_counterexample,
@@ -6091,14 +6100,14 @@ fn settle(
         }
         EngineReport::GlobalConformance(report) => {
             if report.output.is_some() && report.shared_recording_output.is_some() {
-                return record(
+                return Ok(record(
                     terminal(TerminalRecord::failed_with(
                         index,
                         backend,
                         CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     )),
                     None,
-                );
+                ));
             }
             AnalyzeRecord {
                 recording_owner: report.recording_owner,
@@ -7159,7 +7168,7 @@ mod tests {
             DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
             CatalogCode::new("invalid_runtime_input", "missing-member"),
         );
-        let original = std::sync::Arc::new(fsl_replay::ProtocolConformanceOutput {
+        let original = std::sync::Arc::new(fsl_replay::outcome::ProtocolConformanceOutput {
             obligations: vec![fsl_replay::ConformanceObligationOutput {
                 obligation: serde_json::json!({"kind":"compensation","node":"P::Refund"}),
                 verdict: "violated".to_owned(),
@@ -7250,7 +7259,7 @@ mod tests {
     fn global_conformance_survives_analyze_document_settlement() {
         let index = RequestIndex::new(0);
         let terminal = TerminalRecord::proved(index, BackendId::new("conformance"), 1);
-        let output = fsl_replay::ProtocolConformanceOutput {
+        let output = fsl_replay::outcome::ProtocolConformanceOutput {
             obligations: vec![fsl_replay::ConformanceObligationOutput {
                 obligation: serde_json::json!({"kind": "closure"}),
                 verdict: "satisfied".to_owned(),

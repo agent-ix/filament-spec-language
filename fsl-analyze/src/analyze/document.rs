@@ -6704,7 +6704,7 @@ struct SettledParts {
     details: Vec<super::ItemDetail>,
     diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
     item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
-    protocol_conformance: BTreeMap<RequestIndex, fsl_replay::ProtocolConformanceOutput>,
+    protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     graphs: super::DocumentGraphs,
 }
 
@@ -6866,7 +6866,6 @@ fn write_run(
         routes,
         &BTreeMap::new(),
         &outcome.shared_recording_outputs,
-        &BTreeMap::new(),
         &outcome.item_diagnostics,
         &mut output_admission,
     )
@@ -7975,6 +7974,7 @@ pub fn test_support_prove_item(
     let entry = item_document(
         serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::Fault)?,
         ItemMembers {
+            recording_payload: None,
             accounting,
             claim_name: None,
             request: None,

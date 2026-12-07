@@ -187,7 +187,7 @@ const MAX_SELECTOR: u64 = (1_u64 << 53) - 1;
 #[derive(Clone, Debug)]
 pub(super) struct PreparedLifecycle {
     pub initial_state: usize,
-    pub steps: Vec<fsl_replay::ProtocolWireStep>,
+    pub steps: Vec<fsl_replay::outcome::ProtocolWireStep>,
     initial_pointer: String,
     send_record_pointers: Vec<String>,
     post_state_pointers: Vec<String>,
@@ -1297,7 +1297,7 @@ fn prepare_with(
     step_reader: &mut dyn FnMut(
         Value,
         String,
-    ) -> Result<fsl_replay::ProtocolWireStep, RecordingRefusal>,
+    ) -> Result<fsl_replay::outcome::ProtocolWireStep, RecordingRefusal>,
 ) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
     if original_indices.len() != document.observations.len() {
         return Err(RecordingRefusal::fault(
@@ -3413,7 +3413,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         &AdmittedRecording,
         Option<&NodeKey>,
     )
-        -> Result<Arc<fsl_replay::ProtocolConformanceOutput>, RecordingRefusal>,
+        -> Result<Arc<fsl_replay::outcome::ProtocolConformanceOutput>, RecordingRefusal>,
 ) -> Result<Arc<super::RecordingAssessment>, RecordingRefusal> {
     if !same_original_scope(input, &document.protocol, system) {
         return Err(RecordingRefusal::fault(

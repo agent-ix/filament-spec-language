@@ -15,9 +15,8 @@ use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::TemporalCounterexample;
-use fsl_replay::{
-    CounterexampleKind, FamilyPayload, ProtocolConformanceOutput, ReplayLimits, TerminalRecord,
-};
+use fsl_replay::{CounterexampleKind, FamilyPayload, ReplayLimits, TerminalRecord};
+use fsl_replay::outcome::ProtocolConformanceOutput;
 use ix_trace_rs::implements;
 
 type AccountingCapture = Result<ItemAccounting, AccountingError>;
@@ -544,7 +543,6 @@ fn recording_result(
             }
             None => None,
         };
-        output.replay = replayed.then_some(fsl_replay::ConformanceReplayOutput { reproduced: true });
         let terminal = recording_incomplete_input(index);
         crate::analyze::EngineReport::GlobalConformance(Box::new(ConformanceReport {
             recording_owner: None,
@@ -1831,7 +1829,7 @@ fn recording_complete_terminal(
     TerminalRecord::of_protocol_analysis(
         index,
         backend,
-        &fsl_replay::protocol_analysis::ProtocolAnalysisSettlement {
+        fsl_replay::protocol_analysis::ProtocolAnalysisSettlement {
             value,
             label,
             basis,
@@ -3068,8 +3066,6 @@ fn every_behavior_result(
             replay_limits,
             cancel,
             &mut |reached| replay_accounting(accounting, replay_limits, reached),
-            None,
-            None,
         ) {
             Ok(ConformanceReplay::Reproduced) => Ok(fsl_replay::ModelTraceReplayResult {
                 settlement: fsl_replay::ModelTraceSettlement::Reproduced {
@@ -3149,7 +3145,7 @@ fn every_behavior_result(
             &wire_protocol,
             &wire_over,
         )?;
-        let subject = fsl_replay::ProtocolWire {
+        let subject = fsl_replay::outcome::ProtocolWire {
             protocol: wire_protocol,
             over,
             roles: wire_roles,

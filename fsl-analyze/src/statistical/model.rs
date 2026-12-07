@@ -493,7 +493,7 @@ fn check_statistical_inner(
         // A witness's values are spelled here, where the subject's
         // declarations are held.
         use fsl_replay::WitnessDeclarations;
-        let spelling = fsl_replay::SampledSpelling::new(&system);
+        let spelling = fsl_replay::outcome::SampledSpelling::new(&system);
         for test in &mut verdict.provenance.tests {
             test.binding_wire = test.reference.as_ref().and_then(|reference| {
                 spelling.typed_value(&filament_exact::Value::Reference(reference.clone()))

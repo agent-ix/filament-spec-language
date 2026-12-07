@@ -593,7 +593,7 @@ where
                     return Ok(EngineReport::Refused(Refusal::Identity(error)));
                 }
                 let subject = record.counterexample.as_ref().and(native_over).map(|over| {
-                    Box::new(fsl_replay::ProtocolWire {
+                    Box::new(fsl_replay::outcome::ProtocolWire {
                         protocol,
                         over,
                         roles,

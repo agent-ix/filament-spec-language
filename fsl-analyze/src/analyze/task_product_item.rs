@@ -613,13 +613,13 @@ fn task_counterexample(
         fsl_replay::TraceAlphabet::Task,
         &operations,
         |read| match read {
-            fsl_replay::ReadCounterexample::Task(payload) => readmit_task_counterexample(
+            fsl_replay::outcome::ReadCounterexample::Task(payload) => readmit_task_counterexample(
                 replay_subject,
                 claim,
                 product.source().max_clocks(),
                 payload,
             ),
-            fsl_replay::ReadCounterexample::Model(_) => Ok(false),
+            fsl_replay::outcome::ReadCounterexample::Model(_) => Ok(false),
         },
     )
     .ok()?;
@@ -637,7 +637,7 @@ fn readmit_task_counterexample(
     {
         Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. }) => Ok(true),
         Ok(_) => Ok(false),
-        Err(fsl_replay::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
+        Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
             pointer,
             supplied,
             recomputed,
@@ -648,7 +648,7 @@ fn readmit_task_counterexample(
                 recomputed,
             },
         ),
-        Err(fsl_replay::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
+        Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
             Err(fsl_replay::TemporalCounterexampleReadRefusal::TraceAlphabet { pointer })
         }
         Err(_) => Ok(false),

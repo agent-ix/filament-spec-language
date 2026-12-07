@@ -424,7 +424,7 @@ impl<'a> AnalyzeSelection<'a> {
     #[implements("FR-621-AC-36", "FR-621-AC-42")]
     pub fn clone_recording_terminal_observation(
         &self,
-        record: &fsl_replay::TerminalRecord,
+        record: fsl_replay::TerminalRecord,
         prepared: fsl_replay::outcome::RecordingObservationStorage,
     ) -> Result<fsl_replay::TerminalRecord, fsl_replay::NativeProtocolPrefixRefusal> {
         record.clone_recording_observation(prepared)

@@ -3,9 +3,8 @@
 
 use super::{recording_output_native, recording_output_text, recording_output_vec};
 use crate::protocol_analysis::recording::RecordingRefusal;
-use fsl_replay::{
-    ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput, ProtocolConformanceOutput,
-};
+use fsl_replay::{ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput};
+use fsl_replay::outcome::ProtocolConformanceOutput;
 use ix_trace_rs::implements;
 /// Materialize the existing raw output field table BEFORE native prefix work.
 /// Nested owned JSON uses the same admitted cloning walker as contextual reads.

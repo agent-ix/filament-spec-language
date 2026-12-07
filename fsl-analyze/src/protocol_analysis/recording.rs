@@ -244,7 +244,7 @@ pub struct RecordingAssessment {
     #[serde(skip)]
     pub(crate) native: Option<std::sync::Arc<RecordingNativeFacts>>,
     #[serde(skip)]
-    pub(crate) safe_output: Option<std::sync::Arc<fsl_replay::ProtocolConformanceOutput>>,
+    pub(crate) safe_output: Option<std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>>,
 }
 
 impl RecordingAssessment {
@@ -272,7 +272,7 @@ impl RecordingAssessment {
     }
     pub(crate) fn safe_output(
         &self,
-    ) -> Option<&std::sync::Arc<fsl_replay::ProtocolConformanceOutput>> {
+    ) -> Option<&std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
         self.safe_output.as_ref()
     }
 }
@@ -366,7 +366,7 @@ pub struct RecordingRefusal {
     pointer: Option<String>,
     native: Option<RecordingNativeFailure>,
     native_catalog: Option<CatalogCode>,
-    safe_output: Option<Arc<fsl_replay::ProtocolConformanceOutput>>,
+    safe_output: Option<Arc<fsl_replay::outcome::ProtocolConformanceOutput>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -418,14 +418,14 @@ impl RecordingRefusal {
     #[implements("FR-895-AC-58")]
     pub(crate) fn with_safe_output(
         mut self,
-        output: Arc<fsl_replay::ProtocolConformanceOutput>,
+        output: Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
     ) -> Self {
         self.safe_output = Some(output);
         self
     }
 
     #[implements("FR-895-AC-58")]
-    fn take_safe_output(&mut self) -> Option<Arc<fsl_replay::ProtocolConformanceOutput>> {
+    fn take_safe_output(&mut self) -> Option<Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
         self.safe_output.take()
     }
 
@@ -644,7 +644,11 @@ impl RecordingRefusal {
                     RefusalKind::Native,
                     fsl_foundation::diagnostic::ALLOCATION_FAILED,
                 ),
-                K::Unsupported(_) | K::Encoding(E::NoEncoding(_)) => (
+                K::Unsupported(_)
+                | K::Encoding(E::NoEncoding(_))
+                | K::Origins(_)
+                | K::Transition(_)
+                | K::TransitionIdentity(_) => (
                     RefusalKind::Unavailable,
                     CatalogCode::new("unsupported_construct", "not-yet-implemented"),
                 ),
@@ -1536,7 +1540,7 @@ pub(crate) fn assess_selected_recording_native<
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
     )
-        -> Result<Arc<fsl_replay::ProtocolConformanceOutput>, RecordingRefusal>,
+        -> Result<Arc<fsl_replay::outcome::ProtocolConformanceOutput>, RecordingRefusal>,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
     // The added borrowed RawValue selection scans only these original tokens;
     // admit that work before the raw owner captures any evidence ranges.
@@ -1630,7 +1634,7 @@ pub(crate) fn assess_selected_recording_native_prefixes<
         &AdmittedRecording,
         Option<&filament_exact::NodeKey>,
     ) -> Result<
-        Arc<fsl_replay::ProtocolConformanceOutput>,
+        Arc<fsl_replay::outcome::ProtocolConformanceOutput>,
         RecordingRefusal,
     >,
 ) -> Result<
@@ -5790,18 +5794,9 @@ impl<M: fsl_eval::simulation::protocol::MemoryModel> RecordingValue<'_, '_, '_, 
         node: (&'t serde_json::Value, &'t ValueType),
     ) -> Result<(), RecordingValueError> {
         if self.native.is_some() {
-            kids.try_push(node).map_err(|error| {
-                Some(match error {
-                    fsl_foundation::walk::ReservationRefusal::Allocation { requested } => {
-                        recording_value_allocation(requested)
-                    }
-                    fsl_foundation::walk::ReservationRefusal::Denied { .. } => {
-                        fsl_replay::NativeProtocolPrefixRefusal::Fault(
-                            "original child reservation keeps its denial",
-                        )
-                    }
-                })
-            })?;
+            // The outer reserved walk retains the typed refusal details. The
+            // callback sees only the marker error and leaves that owner intact.
+            let _ = kids.try_push(node);
         } else {
             kids.push(node);
         }
