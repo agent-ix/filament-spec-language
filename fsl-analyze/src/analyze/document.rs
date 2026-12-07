@@ -6449,7 +6449,7 @@ fn source_request_extent(
 /// The operation-contract request carries the bound-availability decision,
 /// while its source-owned domain roots remain in the admitted requirement
 /// record rather than being duplicated in the request extent.
-#[implements("FR-335-AC-2", "FR-940-AC-28", "FR-940-AC-54")]
+#[implements("FR-335-AC-2", "FR-940-AC-28")]
 fn native_operation_contract_extent(
     extent: &fsl_semantics::family::ClaimExtent,
 ) -> Result<Value, serde_json::Error> {
