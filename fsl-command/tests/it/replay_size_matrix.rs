@@ -337,6 +337,7 @@ fn assert_command_replay(wire: ReplayRequestWire) {
         wire.clone(),
         &packages,
         ReplayLimits::default().with_input_bytes(WIDE),
+        &mut output_owner,
     )
     .expect("in-process replay completes");
     let expected: Value = serde_json::from_str(

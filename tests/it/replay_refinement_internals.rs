@@ -111,7 +111,8 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         &fsl_cst::ParserContext::new(),
         source.clone(),
         fsl_replay::CallSiteUnit::new(ROOT, "root.native", program.as_bytes()),
-        &fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).expect("fixture model packages admit"),
+        &fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
+            .expect("fixture model packages admit"),
         &dependencies,
         &fsl_replay::RequestClocks::default(),
         &selection,
@@ -230,7 +231,13 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
 
 fn assert_false_replay(wire: ReplayRequestWire) {
     let packages = crate::support::replay_model_packages(&wire);
-    let result = fsl_replay::replay(wire, &packages, ReplayLimits::default())
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    let result = fsl_replay::replay(wire, &packages, ReplayLimits::default(), &mut output_owner)
         .expect("the complete genuine package admits and replays");
     let ReplayResult::Input(input) = result else {
         panic!("an input replay");
@@ -262,7 +269,14 @@ fn unresolved_internal_class_keeps_its_native_cause_and_request_locus() {
     raw["lock"]["refinement_internals"][0]["internal"][0] = json!("Spec::Twice::zz");
     wire.package = ReplayPackage::read(&serde_json::to_vec(&raw).unwrap(), u64::MAX).unwrap();
     let packages = crate::support::replay_model_packages(&wire);
-    let error = fsl_replay::replay(wire, &packages, ReplayLimits::default()).unwrap_err();
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    let error = fsl_replay::replay(wire, &packages, ReplayLimits::default(), &mut output_owner)
+        .unwrap_err();
     assert_eq!(error.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(error.cause(), Some("missing-name"));
     assert_eq!(
@@ -306,7 +320,19 @@ fn each_supplied_list_reaches_only_its_root_or_dependency_refinement() {
     misassigned.dependencies[1].refinement_internals =
         Some(serde_json::from_value(internals("CasTwice", "Twice")).unwrap());
     let packages = crate::support::replay_model_packages(&misassigned);
-    let error = fsl_replay::replay(misassigned, &packages, ReplayLimits::default()).unwrap_err();
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: misassigned.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    let error = fsl_replay::replay(
+        misassigned,
+        &packages,
+        ReplayLimits::default(),
+        &mut output_owner,
+    )
+    .unwrap_err();
     assert_eq!(error.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(error.cause(), Some("missing-name"));
     assert_eq!(

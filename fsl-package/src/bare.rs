@@ -2025,6 +2025,12 @@ impl ReadIdentityRows {
         &self.source_enums
     }
 
+    /// The checked package's selected model enum shapes, in authenticated
+    /// identity-file order.
+    pub fn model_enum_shapes(&self) -> &[filament_contract_model::SelectedModelEnumShapeRow] {
+        &self.model_enum_shapes
+    }
+
     /// Original source-object rows, with final graph references.
     pub fn source_objects(&self) -> &[SelectedSourceObjectRow] {
         &self.source_objects

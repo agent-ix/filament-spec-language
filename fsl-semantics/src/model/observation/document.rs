@@ -690,6 +690,17 @@ pub(super) fn reference_of(bytes: &[u8]) -> Option<DocumentRef> {
     read_document_ref(Json::of(document.root()), "document").ok()
 }
 
+/// The supported state-document format discriminator, when present.
+pub(super) fn format_of(bytes: &[u8]) -> Option<&'static str> {
+    let document = filament_canonical::read(bytes, u64::MAX).ok()?;
+    let object = Json::of(document.root()).as_object()?;
+    match object.member("format").and_then(|value| value.as_str())? {
+        "filament.state.invocation/v1" => Some("filament.state.invocation/v1"),
+        "filament.state.snapshot/v1" => Some("filament.state.snapshot/v1"),
+        _ => None,
+    }
+}
+
 /// Reads a `{identity: {...}}` document reference at `field`: a wire-reading
 /// edge (ADR-012 §9), same as [`read_model`].
 #[ix_trace_rs::string_edge]

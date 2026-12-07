@@ -35,7 +35,13 @@ fn replay(
     let packages =
         fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
             .expect("the replay fixture's model documents admit");
-    fsl_replay::replay(wire, &packages, limits)
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    fsl_replay::replay(wire, &packages, limits, &mut output_owner)
 }
 
 /// FR-447's `Braking` without `t`; `claims` follow the declaration.

@@ -33,7 +33,8 @@ fn replay_composite_parity_with_input(
     limits: crate::ReplayLimits,
 ) -> CompositeParityReport {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_composite_parity(wire, &packages, claim, evidence, limits)
+    let mut owner = super::test_output_owner(&wire);
+    crate::replay_composite_parity(wire, &packages, claim, evidence, limits, &mut owner)
 }
 
 fn settle_verified_shadow_with_input(

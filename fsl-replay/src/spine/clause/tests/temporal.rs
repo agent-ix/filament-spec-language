@@ -1042,7 +1042,19 @@ fn replay_observed(
         temporal_selections,
     } = input;
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_with_temporal_selections(wire, &packages, &temporal_selections, replay_limits)
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    crate::replay_with_temporal_selections(
+        wire,
+        &packages,
+        &temporal_selections,
+        replay_limits,
+        &mut output_owner,
+    )
 }
 
 #[trace("TC-841", "FR-331-AC-1")]

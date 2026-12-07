@@ -3126,6 +3126,13 @@ pub fn document_reference(bytes: &[u8]) -> Option<DocumentRef> {
     document::reference_of(bytes)
 }
 
+/// The supported state-document format declared by a canonical document.
+///
+/// This reads only the format discriminator and does not admit the body.
+pub fn document_format(bytes: &[u8]) -> Option<&'static str> {
+    document::format_of(bytes)
+}
+
 /// Read the pre-snapshot reference from a function replay's selected
 /// invocation artifact. The full artifact identity must equal the independent
 /// four-label source reference; request values never select or construct it.

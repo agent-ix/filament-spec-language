@@ -106,8 +106,8 @@ pub(super) struct Converted {
 
 /// An enum declaration of the checked graph: its node key and its members.
 pub(super) struct EnumDeclaration {
-    key: NodeKey,
-    members: Vec<String>,
+    pub(super) key: NodeKey,
+    pub(super) members: Vec<String>,
 }
 
 impl EnumDeclaration {
@@ -282,8 +282,20 @@ impl<'a> ReferenceModel<'a> {
         packages: &'a fsl_semantics::model::intake::ModelPackageInput,
         limits: ModelNormalizationLimits,
     ) -> Self {
+        Self::from_selections(package.graph().model_inputs(), packages, limits)
+    }
+
+    /// The same reference-universe adapter for a package selected from
+    /// authenticated checked-package bytes. Its model owner is the strict
+    /// package projection, while the provided documents remain the caller's
+    /// explicit domain evidence.
+    pub(crate) fn from_selections(
+        selections: fsl_semantics::model::observation::ModelSelections<'a>,
+        packages: &'a fsl_semantics::model::intake::ModelPackageInput,
+        limits: ModelNormalizationLimits,
+    ) -> Self {
         Self {
-            selections: package.graph().model_inputs(),
+            selections,
             packages,
             limits,
         }
@@ -319,7 +331,7 @@ pub(super) fn convert_arguments(
     run: &mut SuppliedRun,
     model: &ReferenceModel<'_>,
 ) -> Result<Converted, Stopped> {
-    let converted = convert_arguments_in(
+    convert_arguments_from_projection(
         package.graph().scope().types(),
         enum_declarations(package),
         declared,
@@ -327,8 +339,23 @@ pub(super) fn convert_arguments(
         limits,
         run,
         model,
-    )?;
-    model.admit_unit_bounds(package.graph().scope().types(), &converted.values)?;
+    )
+}
+
+/// Convert the same typed witness tree over a package-neutral checked type
+/// projection, then apply the selected model's unit bounds. Source and strict
+/// checked-package callers supply their own authoritative type and enum rows.
+pub(super) fn convert_arguments_from_projection(
+    types: &TypeEnvironment,
+    enums: Vec<EnumDeclaration>,
+    declared: &[ValueType],
+    values: &[WitnessValue],
+    limits: &ScalarLimits,
+    run: &mut SuppliedRun,
+    model: &ReferenceModel<'_>,
+) -> Result<Converted, Stopped> {
+    let converted = convert_arguments_in(types, enums, declared, values, limits, run, model)?;
+    model.admit_unit_bounds(types, &converted.values)?;
     Ok(converted)
 }
 

@@ -26,7 +26,15 @@ use crate::witness::{
 
 fn replay(wire: ReplayRequestWire, limits: ReplayLimits) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay(wire, &packages, limits)
+    let mut owner = test_output_owner(&wire);
+    crate::replay(wire, &packages, limits, &mut owner)
+}
+
+fn test_output_owner(wire: &ReplayRequestWire) -> fsl_foundation::budget::OutputAdmission {
+    fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: wire.accounting_limits.work_units,
+        output_bytes: u64::MAX,
+    })
 }
 
 fn replay_with_temporal_selections(
@@ -35,7 +43,8 @@ fn replay_with_temporal_selections(
     limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_with_temporal_selections(wire, &packages, selections, limits)
+    let mut owner = test_output_owner(&wire);
+    crate::replay_with_temporal_selections(wire, &packages, selections, limits, &mut owner)
 }
 
 fn replay_with_cancel(
@@ -44,7 +53,8 @@ fn replay_with_cancel(
     cancel: &filament_exact::Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_with_cancel(wire, &packages, limits, cancel)
+    let mut owner = test_output_owner(&wire);
+    crate::replay_with_cancel(wire, &packages, limits, cancel, &mut owner)
 }
 
 fn replay_with_cancel_and_temporal_selections(
@@ -54,7 +64,10 @@ fn replay_with_cancel_and_temporal_selections(
     cancel: &filament_exact::Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_with_cancel_and_temporal_selections(wire, &packages, selections, limits, cancel)
+    let mut owner = test_output_owner(&wire);
+    crate::replay_with_cancel_and_temporal_selections(
+        wire, &packages, selections, limits, cancel, &mut owner,
+    )
 }
 
 fn replay_operator_parity_with_input(
@@ -63,7 +76,8 @@ fn replay_operator_parity_with_input(
     limits: ReplayLimits,
 ) -> crate::OperatorParityReport {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_operator_parity(wire, &packages, claim, limits)
+    let mut owner = test_output_owner(&wire);
+    crate::replay_operator_parity(wire, &packages, claim, limits, &mut owner)
 }
 
 fn replay_value_parity_with_input(
@@ -72,7 +86,8 @@ fn replay_value_parity_with_input(
     limits: ReplayLimits,
 ) -> crate::ValueParityReport {
     let packages = crate::package_input_for_wire(&wire);
-    crate::replay_value_parity(wire, &packages, claim, limits)
+    let mut owner = test_output_owner(&wire);
+    crate::replay_value_parity(wire, &packages, claim, limits, &mut owner)
 }
 
 #[path = "../../../tests/support/admitted_charge.rs"]

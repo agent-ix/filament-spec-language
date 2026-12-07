@@ -668,7 +668,13 @@ mod tests {
             let request =
                 super::replay_request(&fixture, &unit, &invocation).expect("replay request builds");
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
-            let result = fsl_replay::replay(request, &fixture.packages, limits);
+            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: request.accounting_limits.work_units,
+                    output_bytes: u64::MAX,
+                },
+            );
+            let result = fsl_replay::replay(request, &fixture.packages, limits, &mut output_owner);
             assert!(
                 matches!(
                     &result,
@@ -784,10 +790,17 @@ mod tests {
         let invocation = super::invocation_reference();
         let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
         assert!(request.observation.is_none());
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request.accounting_limits.work_units,
+                output_bytes: u64::MAX,
+            },
+        );
         let (result, calls) = crate::counters::replay_with_parse_calls(
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
+            &mut output_owner,
         );
         assert!(matches!(
             result,
@@ -815,10 +828,17 @@ mod tests {
         let invocation = super::invocation_reference();
         let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
         assert!(request.observation.is_none());
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request.accounting_limits.work_units,
+                output_bytes: u64::MAX,
+            },
+        );
         let (result, source_calls, package_calls) = crate::counters::replay_with_all_parse_calls(
             request,
             &fixture.packages,
             fsl_replay::ReplayLimits::default(),
+            &mut output_owner,
         );
         assert!(matches!(
             result,

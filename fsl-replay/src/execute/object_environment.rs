@@ -187,11 +187,38 @@ pub(super) fn admit(
     references: &[(usize, ObjectReference)],
     limits: &crate::limits::CallerLimits,
 ) -> Result<ObjectEnvironment, ReplayRefusal> {
+    if request.object_environment().is_none() {
+        return Err(fault("environment-admitted-only-when-named"));
+    }
+    // The environment resolves in the package that declares the function.
+    let package = declaring.package;
+    admit_from_projection(
+        request,
+        package.graph().model_inputs(),
+        package.graph().scope().types(),
+        &compiled.packages,
+        compiled.model_limits,
+        function,
+        references,
+        limits,
+    )
+}
+
+/// Admit the same request environment when the function and its model
+/// selections came from strict checked-v2 package projections.
+pub(super) fn admit_from_projection(
+    request: &ReplayRequest,
+    selections: fsl_semantics::model::observation::ModelSelections<'_>,
+    types: &TypeEnvironment,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    model_limits: ModelNormalizationLimits,
+    function: NodeKey,
+    references: &[(usize, ObjectReference)],
+    limits: &crate::limits::CallerLimits,
+) -> Result<ObjectEnvironment, ReplayRefusal> {
     let Some(named) = request.object_environment() else {
         return Err(fault("environment-admitted-only-when-named"));
     };
-    // The environment resolves in the package that declares the function.
-    let package = declaring.package;
     let provision = request.byte_provision().snapshots();
     let labels = named.identity();
     let selected = DocumentRef {
@@ -203,10 +230,10 @@ pub(super) fn admit(
         .map(|(_, reference)| reference.clone())
         .collect();
     let (environment, _usage) = admit_object_environment(
-        package.graph().model_inputs(),
-        package.graph().scope().types(),
-        &compiled.packages,
-        compiled.model_limits,
+        selections,
+        types,
+        packages,
+        model_limits,
         &provision,
         &selected,
         limits.observation,
@@ -225,10 +252,9 @@ pub(super) fn admit(
         clause: function,
         documents: vec![selected.clone()],
         role: ObservationRole::Current,
-        origin: ObservationOrigin::Document(selected.clone()),
+        origin: ObservationOrigin::Document(selected),
     };
-    let bundle = ResolveBundle::over(&environment, &key, package.graph().scope().types())
-        .map_err(environment_refusal)?;
+    let bundle = ResolveBundle::over(&environment, &key, types).map_err(environment_refusal)?;
     for (position, reference) in references {
         let resolution = match bundle.resolve(reference) {
             Resolution::Present => continue,

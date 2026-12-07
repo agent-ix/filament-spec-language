@@ -82,12 +82,36 @@ fn package_axes(criterion: &mut Criterion) {
         replay_group.sample_size(10);
         replay_group.measurement_time(Duration::from_secs(4));
         replay_group.throughput(Throughput::Elements(widen(count)));
-        let result = fsl_replay::replay(request.clone(), &fixture.packages, limits);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: request.accounting_limits.work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let result = fsl_replay::replay(
+            request.clone(),
+            &fixture.packages,
+            limits,
+            &mut output_owner,
+        );
         assert!(result.is_ok(), "replay probe request succeeds: {result:?}");
         replay_group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter_batched(
                 || request.clone(),
-                |request| black_box(fsl_replay::replay(request, &fixture.packages, limits)),
+                |request| {
+                    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+                        fsl_foundation::budget::OutputAdmissionLimits {
+                            work_units: request.accounting_limits.work_units,
+                            output_bytes: u64::MAX,
+                        },
+                    );
+                    black_box(fsl_replay::replay(
+                        request,
+                        &fixture.packages,
+                        limits,
+                        &mut output_owner,
+                    ))
+                },
                 BatchSize::SmallInput,
             );
         });

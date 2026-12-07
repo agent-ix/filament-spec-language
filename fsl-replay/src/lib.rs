@@ -202,7 +202,13 @@ pub(crate) fn replay_with_fixture_packages(
     limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
     let packages = package_input_for_wire(&wire);
-    replay(wire, &packages, limits)
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: wire.accounting_limits.work_units,
+            output_bytes: u64::MAX,
+        },
+    );
+    replay(wire, &packages, limits, &mut output_owner)
 }
 
 #[cfg(test)]
@@ -340,14 +346,14 @@ pub use exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
 pub use execute::{
-    output_admission_catalog, parity_obligation, replay, replay_composite_parity, replay_frame,
-    replay_operator_parity, replay_value_parity, replay_with_cancel,
-    replay_with_cancel_and_temporal_selections, replay_with_temporal_selections,
-    settle_verified_shadow, value_parity_obligation, BoundEntries, DependencySelectionsCause,
-    Domain, FrameIdentityMismatch, FrameReplayResult, IdentityEncodeError, LimitAboveReader,
-    MalformedOperationReason, PackageReadRefusal, ParityArgument, ParityBoundRefusal,
-    ParityPreimage, ReplayRefusal, ScalarIdentityMismatch, ValueParityArgument,
-    ValueParityPreimage, ValueParityReport, ValueParityResult,
+    output_admission_catalog, parity_obligation, replay, replay_checked_package,
+    replay_composite_parity, replay_frame, replay_operator_parity, replay_value_parity,
+    replay_with_cancel, replay_with_cancel_and_temporal_selections,
+    replay_with_temporal_selections, settle_verified_shadow, value_parity_obligation, BoundEntries,
+    DependencySelectionsCause, Domain, FrameIdentityMismatch, FrameReplayResult,
+    IdentityEncodeError, LimitAboveReader, MalformedOperationReason, PackageReadRefusal,
+    ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
+    ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
 };
 #[cfg(feature = "bench-counters")]
 pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
@@ -471,6 +477,7 @@ pub use model_check::refinement_settle::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
+pub(crate) use model_check::replay::{handoff_identities_refusal, handoff_join_refusal};
 pub use model_check::replay::{
     replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
     replay_model_trace, replay_model_trace_from_package,
@@ -482,11 +489,6 @@ pub use model_check::replay::{
     ModelTraceSubject, ModelTraceValue, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
     StrongFairnessHint, TimedReplay,
 };
-#[cfg(feature = "test-support")]
-pub use model_check::settle::{
-    settle_model_check_with_source, settle_protocol_check_with_source, ModelCheckOutcomeView,
-    SettledModelCheck,
-};
 pub use model_check::settle::{
     checked_subject, settle_model_check, settle_model_check_over_stutter_closure,
     settle_protocol_check, settle_protocol_verdict_before_diagnostics, settle_smt_proof,
@@ -494,6 +496,11 @@ pub use model_check::settle::{
     CertificateChecker, Execution, ModelCheckRecord, ModelCheckSettlementError,
     ModelCheckTerminalRetentionError, RecordWarning, ResultLabel, SmtProofSettlement, Truth,
     EXPLICIT_STATE, K_INDUCTION,
+};
+#[cfg(feature = "test-support")]
+pub use model_check::settle::{
+    settle_model_check_with_source, settle_protocol_check_with_source, ModelCheckOutcomeView,
+    SettledModelCheck,
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
@@ -673,13 +680,12 @@ pub use proof_result::{
     InstanceBound, MemoryBound, MemoryBoundMember, NotStochasticState, PluginInconclusiveRefused,
     PluginReplayContext, PluginReplayRefusal, PluginResultRefusal, PremiseOutcome, ProofBasis,
     ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal, Proviso, RecordWarnings,
-    RecordedWarning, ReportedInconclusiveCause, RetainedUncertifiedProof, RetainedWarningSource,
-    RecordedWarningView,
-    SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool, SpillStorageFailure, StaleIdentity,
-    StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal, SymmetryBrokenCause,
-    SymmetryRefusal, TerminalRecord, TerminalRecordParts, TerminalRecordRefusal, TerminalValue,
-    ToolFailure,
-    TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
+    RecordedWarning, RecordedWarningView, ReportedInconclusiveCause, RetainedUncertifiedProof,
+    RetainedWarningSource, SettlementBasis, SharedCertificateLocus, SmtCrossCheckTool,
+    SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
+    TerminalRecordParts, TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason,
+    UnavailabilityCause, ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads

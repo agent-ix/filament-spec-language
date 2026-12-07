@@ -49,12 +49,19 @@ pub fn replay_with_parse_calls(
     request: fsl_replay::ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_replay::ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> (
     Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal>,
     u64,
 ) {
     let mut parse_calls = 0;
-    let result = fsl_replay::replay_with_parse_counter(request, packages, limits, &mut parse_calls);
+    let result = fsl_replay::replay_with_parse_counter(
+        request,
+        packages,
+        limits,
+        &mut parse_calls,
+        output_owner,
+    );
     (result, parse_calls)
 }
 
@@ -63,6 +70,7 @@ pub fn replay_with_all_parse_calls(
     request: fsl_replay::ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_replay::ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> (
     Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal>,
     u64,
@@ -76,6 +84,7 @@ pub fn replay_with_all_parse_calls(
         limits,
         &mut source_parse_calls,
         &mut package_parse_calls,
+        output_owner,
     );
     (result, source_parse_calls, package_parse_calls)
 }

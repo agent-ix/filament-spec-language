@@ -137,19 +137,20 @@ pub(super) fn run_bytes(
     )?;
     caller.apply_to_replay(&mut request.stage_limits, &mut request.accounting_limits);
     let work_units = request.accounting_limits.work_units;
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units,
+            output_bytes: caller.emit_output_bytes(),
+        },
+    );
     let result = fsl_replay::replay(
         request,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits,
+        &mut output_owner,
     );
     match result {
         Ok(mut result) => {
-            let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-                fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units,
-                    output_bytes: caller.emit_output_bytes(),
-                },
-            );
             let row = result
                 .to_function_json(Some(&mut output_owner))
                 .map_err(|error| RunCause::ReplayOutput {
