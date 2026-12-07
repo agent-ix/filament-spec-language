@@ -23,7 +23,7 @@ fn pair_document() -> Value {
         .clone()
 }
 
-#[trace("FR-530-AC-14", "FR-530-AC-18")]
+#[trace("FR-530-AC-14", "FR-530-AC-18", "FSpec-FR-492-AC-20")]
 #[test]
 fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() {
     let document = runtime_example::produce().expect("the planner settles the real composition");
@@ -31,6 +31,7 @@ fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() 
     assert_eq!(document["format"], PAIR_FORMAT);
     assert_eq!(pair.request()["format"], "filament.planner-settlement/v1");
     assert_eq!(pair.result()["format"], "filament.planner-result/v1");
+    assert_eq!(pair.result()["request"], pair.request());
     assert_eq!(pair.result()["value"], "proved");
     assert_eq!(
         pair.request()["guarantees"].as_array().map(Vec::len),
@@ -45,7 +46,7 @@ fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() 
     assert_eq!(links, [0, 1]);
 }
 
-#[trace("FR-530-AC-15")]
+#[trace("FR-530-AC-15", "FSpec-FR-492-AC-20")]
 #[test]
 fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     let pair = PlannerResultPair::read(pair_document()).expect("the pair is valid");
@@ -79,6 +80,9 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     let mut wrong_result = pair_document();
     wrong_result["result"]["format"] = json!("other");
     assert!(PlannerResultPair::read(wrong_result).is_err());
+    let mut mismatched_inner_request = pair_document();
+    mismatched_inner_request["result"]["request"]["package"] = json!("another-package");
+    assert!(PlannerResultPair::read(mismatched_inner_request).is_err());
     let mut wrong_item = pair_document();
     wrong_item["result"]["item"]["node"]["package"] = json!("another-item");
     assert!(PlannerResultPair::read(wrong_item).is_err());
@@ -130,6 +134,46 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     let mut cancelled_without_source = incomplete;
     cancelled_without_source["result"]["cause"] = json!({"type": "cancelled"});
     assert!(PlannerResultPair::read(cancelled_without_source).is_err());
+}
+
+#[trace("FSpec-FR-492-AC-22")]
+#[test]
+fn changed_premises_pool_discharge_and_effective_limit_invalidate_prior_evidence() {
+    let pair = PlannerResultPair::read(pair_document()).expect("the pair is valid");
+    let result = pair.result().clone();
+
+    let mut changed_premise = pair.request().clone();
+    changed_premise["slots"][0]["result"]["result"]["result"] = json!("inconclusive");
+    assert_eq!(
+        pair.freshness(Some(&changed_premise))
+            .expect("compares request"),
+        PairFreshness::Stale
+    );
+
+    let mut changed_pool = pair.request().clone();
+    changed_pool["guarantees"][0]["result"]["result"] = json!("inconclusive");
+    assert_eq!(
+        pair.freshness(Some(&changed_pool))
+            .expect("compares request"),
+        PairFreshness::Stale
+    );
+
+    let mut changed_discharge = pair.request().clone();
+    changed_discharge["discharges"][0]["guarantee"] = json!(1);
+    assert_eq!(
+        pair.freshness(Some(&changed_discharge))
+            .expect("compares request"),
+        PairFreshness::Stale
+    );
+
+    let mut changed_limit = pair.request().clone();
+    changed_limit["limits"] = json!({"max_work": 100});
+    assert_eq!(
+        pair.freshness(Some(&changed_limit))
+            .expect("compares request"),
+        PairFreshness::Stale
+    );
+    assert_eq!(pair.result(), &result);
 }
 
 #[trace("FR-530-AC-16", "FR-530-AC-18")]
@@ -379,7 +423,7 @@ fn fairness_transfer_cause_uses_the_canonical_fairness_operation_wire_shape() {
     assert!(PlannerResultPair::read(canonical).is_err());
 }
 
-#[trace("FR-530-AC-16")]
+#[trace("FR-530-AC-16", "FSpec-FR-492-AC-21")]
 #[test]
 fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
     let valid = pair_document();
@@ -441,10 +485,14 @@ fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
             .expect("compares request only"),
         PairFreshness::Current
     );
-    assert!(runtime_example::validate_pair(wrong_but_in_range).is_err());
+    let rejection = runtime_example::validate_pair(wrong_but_in_range)
+        .expect_err("the consumer rejects the substituted reference without settling");
+    assert!(rejection
+        .to_string()
+        .contains("/result/discharge/discharges/by/guarantee"));
 }
 
-#[trace("FR-530-AC-17", "FR-530-AC-18")]
+#[trace("FR-530-AC-17", "FR-530-AC-18", "FSpec-FR-492-AC-22")]
 #[test]
 fn stale_classification_never_rewrites_the_retained_result() {
     let (document, reference) = runtime_example::produce_with_reference()
@@ -457,6 +505,12 @@ fn stale_classification_never_rewrites_the_retained_result() {
     let failed = runtime_example::produce_unsupported().expect("unsupported premise path settles");
     let failed = PlannerResultPair::read(failed).expect("the failed premise pair reads back");
     assert_eq!(
+        failed
+            .freshness(Some(failed.request()))
+            .expect("same request compares"),
+        PairFreshness::Current
+    );
+    assert_eq!(
         failed.request()["slots"][0]["result"]["result"]["result"],
         "unsupported"
     );
@@ -465,6 +519,12 @@ fn stale_classification_never_rewrites_the_retained_result() {
         .expect("the real interface mismatch produces a counterexample");
     let refuted = PlannerResultPair::read(refuted_document)
         .expect("the refuted pair reads back with its counterexample");
+    assert_eq!(
+        refuted
+            .freshness(Some(refuted.request()))
+            .expect("same request compares"),
+        PairFreshness::Current
+    );
     assert_eq!(refuted.result(), &refuted_reference);
     assert_eq!(refuted.result()["value"], "refuted");
     assert_eq!(refuted.result()["mismatch"]["reason"], "absent");
@@ -476,4 +536,5 @@ fn stale_classification_never_rewrites_the_retained_result() {
         PairFreshness::Stale
     );
     assert_eq!(pair.result(), &result);
+    assert_eq!(pair.result()["value"], "proved");
 }

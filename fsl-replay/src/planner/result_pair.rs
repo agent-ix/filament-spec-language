@@ -132,13 +132,14 @@ impl PlannerResultPair {
 
     /// Compare complete request values by RFC 8785 canonical JSON bytes.
     #[implements("FR-530-AC-15")]
+    #[implements("FSpec-FR-492-AC-20", "FSpec-FR-492-AC-22")]
     pub fn same_request(&self, current_request: &Value) -> Result<bool, PlannerResultPairError> {
         Ok(encode_value(&self.request)? == encode_value(current_request)?)
     }
 
     /// Classify retained evidence against an optional producer-supplied
     /// current request. This comparison never changes the stored result.
-    #[implements("FR-530-AC-17")]
+    #[implements("FR-530-AC-17", "FSpec-FR-492-AC-22")]
     pub fn freshness(
         &self,
         current_request: Option<&Value>,
@@ -150,11 +151,9 @@ impl PlannerResultPair {
         }
     }
 
-    /// Re-admit the stored request with the public FR-492 reader, then verify
-    /// guarantee links using the planner's existing FR-489 selection rule.
-    /// The check uses only the admitted premise records; it does not invoke a
-    /// theorem checker or obtain new evidence.
-    #[implements("FR-530-AC-16")]
+    /// Re-admit the stored request and verify discharge selections using the
+    /// existing FR-489 matching rule, without settling the request again.
+    #[implements("FR-530-AC-16", "FSpec-FR-492-AC-20", "FSpec-FR-492-AC-21")]
     pub fn admit_request(
         &self,
         package: &CheckedPackage,
@@ -165,17 +164,16 @@ impl PlannerResultPair {
         let bytes = encode_value(&self.request)?;
         let request =
             read_settlement_request_with_budget(package, dependencies, &bytes, limits, budget)?;
-        // Reuse FR-489's planner-owned selection rule over the already
-        // admitted premise records. This does not invoke a theorem checker or
-        // obtain new evidence; it verifies that every retained pool link is
-        // the one the planner selects for this request.
-        let selected =
-            settle(package, &request, budget, CertificationPolicy::AdmitAny)?.to_wire()?;
-        validate_selected_guarantee_links(&self.result, &selected)?;
+        validate_selected_guarantee_links(&request, &self.result)?;
         Ok(request)
     }
 
-    #[implements("FR-530-AC-15", "FR-530-AC-16")]
+    #[implements(
+        "FR-530-AC-15",
+        "FR-530-AC-16",
+        "FSpec-FR-492-AC-20",
+        "FSpec-FR-492-AC-21"
+    )]
     fn from_documents(request: Value, result: Value) -> Result<Self, PlannerResultPairError> {
         if request.get("format").and_then(Value::as_str) != Some("filament.planner-settlement/v1") {
             return Err(PlannerResultPairError::Invalid("/request/format"));
@@ -192,8 +190,20 @@ impl PlannerResultPair {
     }
 }
 
-#[implements("FR-530-AC-15", "FR-530-AC-16")]
+#[implements(
+    "FR-530-AC-15",
+    "FR-530-AC-16",
+    "FSpec-FR-492-AC-20",
+    "FSpec-FR-492-AC-21"
+)]
 fn validate_result_shape(request: &Value, result: &Value) -> Result<(), PlannerResultPairError> {
+    let result_request = result
+        .get("request")
+        .filter(|request| request.is_object())
+        .ok_or(PlannerResultPairError::Invalid("/result/request"))?;
+    if encode_value(request)? != encode_value(result_request)? {
+        return Err(PlannerResultPairError::Invalid("/result/request"));
+    }
     let request_item = object(
         request
             .get("item")
@@ -912,7 +922,7 @@ fn validate_mismatch(mismatch: &Value) -> Result<(), PlannerResultPairError> {
     Ok(())
 }
 
-#[implements("FR-530-AC-16")]
+#[implements("FR-530-AC-16", "FSpec-FR-492-AC-21")]
 fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), PlannerResultPairError> {
     let Some(discharge) = result.get("discharge") else {
         return Ok(());
@@ -978,36 +988,41 @@ fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), Plann
     Ok(())
 }
 
-#[implements("FR-530-AC-16")]
+#[implements("FR-530-AC-16", "FSpec-FR-492-AC-21")]
 fn validate_selected_guarantee_links(
-    retained: &Value,
-    selected: &Value,
+    request: &SettlementRequest,
+    result: &Value,
 ) -> Result<(), PlannerResultPairError> {
-    fn links(result: &Value) -> Result<Vec<(u64, u64)>, PlannerResultPairError> {
-        let Some(discharge) = result.get("discharge") else {
-            return Ok(Vec::new());
-        };
-        let discharge = object(discharge, "/result/discharge")?;
-        let entries = discharge
-            .get("discharges")
-            .and_then(Value::as_array)
-            .ok_or(PlannerResultPairError::Invalid(
-                "/result/discharge/discharges",
-            ))?;
-        entries
-            .iter()
-            .filter_map(|entry| {
-                let by = entry.get("by")?;
-                let guarantee = by.get("guarantee")?.as_u64()?;
-                let slot = entry.get("slot")?.as_u64()?;
-                Some(Ok((slot, guarantee)))
-            })
-            .collect()
-    }
-    if links(retained)? != links(selected)? {
-        return Err(PlannerResultPairError::Invalid(
+    let Some(discharge) = result.get("discharge") else {
+        return Ok(());
+    };
+    let entries = discharge
+        .get("discharges")
+        .and_then(Value::as_array)
+        .ok_or(PlannerResultPairError::Invalid(
             "/result/discharge/discharges",
-        ));
+        ))?;
+    for entry in entries {
+        let Some(guarantee) = entry
+            .get("by")
+            .and_then(|by| by.get("guarantee"))
+            .and_then(Value::as_u64)
+        else {
+            continue;
+        };
+        let slot = entry
+            .get("slot")
+            .and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(PlannerResultPairError::Invalid(
+                "/result/discharge/discharges/slot",
+            ))?;
+        let selected = super::compose::selected_guarantee(request, slot)?;
+        if selected.and_then(|index| u64::try_from(index).ok()) != Some(guarantee) {
+            return Err(PlannerResultPairError::Invalid(
+                "/result/discharge/discharges/by/guarantee",
+            ));
+        }
     }
     Ok(())
 }

@@ -229,6 +229,7 @@ pub struct ItemRef {
 /// One admitted `filament.planner-settlement/v1` request. Built only by
 /// [`read_settlement_request`]; its slots equal the derived slots in count,
 /// order, role and key.
+#[implements("FSpec-FR-492-AC-20")]
 #[derive(Debug)]
 pub struct SettlementRequest {
     pub(super) context: Option<super::accounting::Context>,
@@ -238,6 +239,9 @@ pub struct SettlementRequest {
     held_scope: Option<(ComponentPackages, Vec<CompositionSlot>, Vec<Vec<usize>>)>,
     /// The checked package's identity.
     pub(crate) package: String,
+    /// The complete request document as supplied to admission, before any
+    /// held component identity normalization.
+    pub(crate) original_request: Value,
     /// The item settled.
     pub(crate) item: ItemRef,
     /// The slots, in derived order.
@@ -303,6 +307,7 @@ impl SettlementRequest {
     /// # Errors
     /// Foreign ownership, unresolved held identities or the FR-492 refusal.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+    #[implements("FSpec-FR-492-AC-20")]
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn read_bound_admitted(
         owner: &fsl_package::BarePackage<'_>,
@@ -362,14 +367,16 @@ impl SettlementRequest {
             }
         }
         top.insert("slots".to_owned(), Value::Array(resolved));
-        admit_parsed(
+        let mut admitted = admit_parsed(
             declaration,
             &top,
             None,
             Some(dependencies),
             budget,
             Some(&context),
-        )
+        )?;
+        admitted.original_request = document;
+        Ok(admitted)
     }
 
     /// Settle using the exact declaration retained during admission.
@@ -1037,6 +1044,7 @@ fn declare(
 #[implements("FSpec-FR-491-AC-9")]
 #[implements("FSpec-FR-492-AC-2")]
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
+#[implements("FSpec-FR-492-AC-20")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 fn admit_parsed(
     owned_declaration: PlannerDeclaration,
@@ -1166,6 +1174,7 @@ fn admit_parsed(
             )
         }),
         package: declaration.package.clone(),
+        original_request: Value::Object(top.clone()),
         item,
         slots: request_slots,
         fixed_point,
