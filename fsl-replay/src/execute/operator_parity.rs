@@ -246,7 +246,12 @@ fn settle(
         request.accounting_limits(),
         replay_limits,
     )?;
-    crate::execute::admit_function_source_observation(request, output_owner)?;
+    crate::execute::admit_function_source_observation(
+        request,
+        limits.observation,
+        &filament_exact::Cancel::new(),
+        output_owner,
+    )?;
     let compiled = recompile(request, packages, &limits)?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().graph();

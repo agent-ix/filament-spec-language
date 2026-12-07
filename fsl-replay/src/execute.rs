@@ -1996,6 +1996,9 @@ pub fn replay_checked_package(
     cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    if let Some(cause) = cancel.cause() {
+        return Err(ReplayRefusal::Cancelled(cause));
+    }
     let request = ReplayRequest::decode_package_route(wire, replay_limits)?;
     let caller = request_limits(
         request.stage_limits(),
@@ -2010,7 +2013,7 @@ pub fn replay_checked_package(
         request.source(),
         ReplaySource::Witness(_) | ReplaySource::Input(_)
     ) {
-        admit_function_source_observation(&request, output_owner)?;
+        admit_function_source_observation(&request, caller.observation, cancel, output_owner)?;
     }
     request.check_external_package_bytes(
         supply
@@ -2338,6 +2341,9 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     parse_calls: &mut C,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    if let Some(cause) = cancel.cause() {
+        return Err(ReplayRefusal::Cancelled(cause));
+    }
     let request = ReplayRequest::decode(wire, replay_limits)?;
     if matches!(request.source(), ReplaySource::ProtocolAnalysis(_)) {
         return Err(ReplayRefusal::WrongProtocolAnalysisEntry);
@@ -2387,7 +2393,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
             ReplaySource::Witness(_) | ReplaySource::Input(_)
         )
     {
-        admit_function_source_observation(&request, output_owner)?;
+        admit_function_source_observation(&request, caller.observation, cancel, output_owner)?;
     }
     let compiled = recompile_with_temporal_selections_and_counter(
         &request,
@@ -2425,6 +2431,8 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
 )]
 pub(super) fn admit_function_source_observation(
     request: &ReplayRequest,
+    limits: fsl_semantics::model::observation::ObservationLimits,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<(), ReplayRefusal> {
     let invalid = || {
@@ -2444,6 +2452,9 @@ pub(super) fn admit_function_source_observation(
             },
         ));
     }
+    if let Some(cause) = cancel.cause() {
+        return Err(ReplayRefusal::Cancelled(cause));
+    }
     let selected_invocation = request.source_invocation().ok_or_else(invalid)?;
     let observation = request.observation().ok_or_else(invalid)?;
     output_owner
@@ -2454,9 +2465,9 @@ pub(super) fn admit_function_source_observation(
         &selected_invocation.authority,
         &selected_invocation.identity,
         "filament.state.invocation/v1",
+        cancel,
         output_owner,
     )?;
-    let limits = fsl_semantics::model::observation::ObservationLimits::default();
     output_owner
         .admit_work(u64::try_from(invocation_bytes.len()).unwrap_or(u64::MAX))
         .map_err(ReplayRefusal::OutputAdmission)?;
@@ -2465,7 +2476,7 @@ pub(super) fn admit_function_source_observation(
         selected_invocation,
         limits,
     )
-    .map_err(|_| invalid())?;
+    .map_err(source_observation_admission_refusal)?;
     output_owner
         .admit_work(1)
         .map_err(ReplayRefusal::OutputAdmission)?;
@@ -2474,8 +2485,12 @@ pub(super) fn admit_function_source_observation(
         &pre.authority,
         &pre.identity,
         "filament.state.snapshot/v1",
+        cancel,
         output_owner,
     )?;
+    if let Some(cause) = cancel.cause() {
+        return Err(ReplayRefusal::Cancelled(cause));
+    }
     output_owner
         .admit_work(u64::try_from(snapshot_bytes.len()).unwrap_or(u64::MAX))
         .map_err(ReplayRefusal::OutputAdmission)?;
@@ -2486,7 +2501,22 @@ pub(super) fn admit_function_source_observation(
         observation,
         limits,
     )
-    .map_err(|_| invalid())
+    .map_err(source_observation_admission_refusal)
+}
+
+fn source_observation_admission_refusal(failure: AdmissionFailure) -> ReplayRefusal {
+    let invalid_input = match &failure {
+        AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
+            Code::from_code(record.catalog.code()) == Some(Code::InvalidRuntimeInput)
+                && record.catalog.cause() == "invalid-value"
+        }
+        AdmissionFailure::Fault(_) => false,
+    };
+    if invalid_input {
+        observation_invalid_refusal()
+    } else {
+        ReplayRefusal::Admission(failure)
+    }
 }
 
 /// Select the unique byte content for one source document identity across
@@ -2496,31 +2526,37 @@ fn resolve_source_document(
     authority: &str,
     identity: &str,
     expected_format: &str,
+    cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Vec<u8>, ReplayRefusal> {
     let mut selected: Option<&[u8]> = None;
     for (provided_authority, provided_identity, bytes) in request.byte_provision().entries() {
         if provided_authority == authority && provided_identity == identity {
+            if let Some(cause) = cancel.cause() {
+                return Err(ReplayRefusal::Cancelled(cause));
+            }
             output_owner
                 .admit_work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
                 .map_err(ReplayRefusal::OutputAdmission)?;
-            if fsl_semantics::model::observation::document_format(bytes) != Some(expected_format) {
-                return Err(observation_invalid_refusal());
+            if fsl_semantics::model::observation::document_format(bytes) == Some(expected_format) {
+                select_source_bytes(&mut selected, bytes)?;
             }
-            select_source_bytes(&mut selected, bytes)?;
         }
     }
     for bytes in request.byte_provision().documents() {
+        if let Some(cause) = cancel.cause() {
+            return Err(ReplayRefusal::Cancelled(cause));
+        }
+        output_owner
+            .admit_work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+            .map_err(ReplayRefusal::OutputAdmission)?;
+        if fsl_semantics::model::observation::document_format(bytes) != Some(expected_format) {
+            continue;
+        }
         let Some(reference) = fsl_semantics::model::observation::document_reference(bytes) else {
             continue;
         };
         if reference.authority == authority && reference.identity == identity {
-            output_owner
-                .admit_work(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
-                .map_err(ReplayRefusal::OutputAdmission)?;
-            if fsl_semantics::model::observation::document_format(bytes) != Some(expected_format) {
-                return Err(observation_invalid_refusal());
-            }
             select_source_bytes(&mut selected, bytes)?;
         }
     }
