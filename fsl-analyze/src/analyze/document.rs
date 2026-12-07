@@ -5218,10 +5218,16 @@ pub enum AnalyzeDocumentError {
 
 /// Retain the native error from the request-funded item projection boundary.
 #[implements("FR-286-AC-21")]
+#[implements("FR-621-AC-17")]
 fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDocumentError {
     match error {
         fsl_replay::OutcomeItemError::CauseProjection(original) => {
-            AnalyzeDocumentError::CauseCodec(original)
+            match original {
+                fsl_replay::CauseCodecError::OutputAdmission(failure) => {
+                    AnalyzeDocumentError::OutputAdmission(failure)
+                }
+                original => AnalyzeDocumentError::CauseCodec(original),
+            }
         }
         fsl_replay::OutcomeItemError::PathComparison(original) => {
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::ProtocolComparison(
@@ -6408,6 +6414,7 @@ mod composition_gate_tests {
 
 /// The original checked requirement's extent, without deriving a new request.
 #[implements("FSpec-FR-491-AC-11")]
+#[implements("FR-940-AC-54")]
 fn source_request_extent(
     package: &CheckedPackage,
     item: &ClaimItem,
@@ -6419,15 +6426,36 @@ fn source_request_extent(
             .ok()
             .and_then(|name| package.dependencies().get(&name).map(AsRef::as_ref))
     };
-    owner
-        .and_then(|owner| {
-            owner
-                .graph()
-                .requirements()
-                .get_kind(&item.claim, item.kind)
-        })
-        .map(|record| native_requirement_extent(record.requirements().extent()))
-        .transpose()
+    let Some(owner) = owner else {
+        return Ok(None);
+    };
+    let Some(record) = owner
+        .graph()
+        .requirements()
+        .get_kind(&item.claim, item.kind)
+    else {
+        return Ok(None);
+    };
+    let extent = record.requirements().extent();
+    if item.kind == Capability::OperationContract {
+        Ok(Some(operation_contract_extent_summary(extent)))
+    } else {
+        native_requirement_extent(extent).map(Some)
+    }
+}
+
+/// Encode an operation-contract extent without its native domain identities.
+#[implements("FR-940-AC-54")]
+fn operation_contract_extent_summary(extent: &fsl_semantics::family::ClaimExtent) -> Value {
+    match ExtentClassification::of(extent) {
+        ExtentClassification::Bounded => json!({"classification": "bounded", "bounds": []}),
+        ExtentClassification::Unbounded {
+            finite_bound_available,
+        } => json!({
+            "classification": "unbounded",
+            "finite_bound_available": finite_bound_available
+        }),
+    }
 }
 
 /// Encode the domains of an admitted requirement using the native identity form.
