@@ -83,6 +83,17 @@ fn replay_source_strict_refusal_parity(
     supply: fsl_replay::HandoffSupply<'_>,
     cancel: &filament_exact::Cancel,
 ) -> fsl_replay::ReplayRefusal {
+    replay_source_strict_refusal_parity_with_code(case, wire, packages, supply, cancel, None)
+}
+
+fn replay_source_strict_refusal_parity_with_code(
+    case: &str,
+    wire: fsl_replay::ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    supply: fsl_replay::HandoffSupply<'_>,
+    cancel: &filament_exact::Cancel,
+    expected_code: Option<fsl_foundation::Code>,
+) -> fsl_replay::ReplayRefusal {
     let mut source_owner = fixture_output_owner();
     let source = fsl_replay::replay_with_cancel(
         wire.clone(),
@@ -111,6 +122,10 @@ fn replay_source_strict_refusal_parity(
     assert_eq!(source.code(), strict.code());
     assert_eq!(source.cause(), strict.cause());
     assert_eq!(source.pointer(), strict.pointer());
+    if let Some(expected_code) = expected_code {
+        assert_eq!(source.code(), expected_code, "{case}: source route");
+        assert_eq!(strict.code(), expected_code, "{case}: strict route");
+    }
     source
 }
 
@@ -2096,8 +2111,6 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
         ("invocation header mismatch", wrong_header),
         ("request observation mismatch", wrong_request_observation),
         ("changed invocation pre reference", changed_pre),
-        ("missing invocation document", missing_invocation),
-        ("missing referenced pre snapshot", missing_snapshot),
     ] {
         let refusal = replay_source_strict_refusal_parity(
             case,
@@ -2110,6 +2123,21 @@ fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
             &refusal,
             fsl_replay::ReplayRefusal::Request(_) | fsl_replay::ReplayRefusal::Admission(_)
         ));
+        assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
+        assert_eq!(refusal.cause(), Some("invalid-value"));
+    }
+    for (case, wire) in [
+        ("missing invocation document", missing_invocation),
+        ("missing referenced pre snapshot", missing_snapshot),
+    ] {
+        let refusal = replay_source_strict_refusal_parity_with_code(
+            case,
+            wire,
+            &packages,
+            supply,
+            &filament_exact::Cancel::new(),
+            Some(fsl_foundation::Code::InvalidRuntimeInput),
+        );
         assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
         assert_eq!(refusal.cause(), Some("invalid-value"));
     }
