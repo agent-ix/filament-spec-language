@@ -10,7 +10,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{RuntimeValuePath, ValuePathSubject};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 
 pub(crate) fn workflow_instance() -> Value {
     json!({"authority":"runtime-B", "kind":"workflow-instance", "identity":[0,255,128]})
@@ -66,9 +66,10 @@ pub(crate) fn complete_origin_document(
 /// Add lifecycle authority for an origin recording whose rows already carry
 /// explicit typed workflow-instance identities. Every prefix step and
 /// observation binding comes from the selected checked protocol's real
-/// successor relation. Rows without a typed instance, dynamic-role rows, and
-/// causal cycles remain unchanged so malformed or unsupported fixtures do
-/// not gain synthetic authority.
+/// successor relation. Rows without a typed instance or dynamic-role rows
+/// remain unchanged so malformed or unsupported fixtures do not gain
+/// synthetic authority. Claimed local order and correlations remain untouched;
+/// they do not choose the native prefix chronology.
 pub(crate) fn complete_litmus_origin_document(
     recording: Value,
     source: &str,
@@ -111,8 +112,6 @@ pub(crate) fn complete_litmus_origin_document(
             return None;
         }
     }
-    let order = causal_observation_order(&recording)?;
-
     let checked = crate::litmus::package_called("recording-fixture", source);
     let documents = crate::litmus::Documents::new();
     let mut subject = documents.subject(&checked, protocol, &[]);
@@ -131,43 +130,25 @@ pub(crate) fn complete_litmus_origin_document(
         .collect();
     let model = ModelSystem::new(subject.model.simulation.clone()).ok()?;
     let system = ProtocolSystem::new(model, &subject, Sc).ok()?;
-    let mut initial = system.try_initial().ok()?.into_iter().next()?;
+    let initial = system.try_initial().ok()?.into_iter().next()?;
     let mut prefix = Vec::new();
     let mut bindings = Vec::new();
-
-    for observation_index in order {
-        let observation = observations.get(observation_index)?;
-        let kind = observation.get("kind")?.as_str()?;
-        if kind == "case" {
-            continue;
-        }
-        let row_kinds = match kind {
-            "send" => &[StepKind::Send][..],
-            "receive" => &[StepKind::Receive][..],
-            "event" | "effect" | "commit" => &[StepKind::Event][..],
-            "finish" => &[StepKind::Finish][..],
-            "attempt" => &[StepKind::Attempt][..],
-            "compensation-attempt" => {
-                &[StepKind::CAttempt, StepKind::CFail, StepKind::CTimeout][..]
-            }
-            "activate" => &[StepKind::Activate][..],
-            "recovery" => &[StepKind::CEnd, StepKind::CExpire][..],
-            _ => return None,
-        };
-        let node = observation.get("node")?.as_str()?;
-        let role = observation.get("role")?.as_str()?;
-        let (next, mut segment, target) = advance_to_observation(
-            &system,
-            initial,
-            node,
-            role,
-            row_kinds,
-            observation.get("outcome").and_then(Value::as_str),
-        )?;
-        let transition_index = prefix.len() + target;
-        prefix.append(&mut segment);
-        bindings.push(json!({"observation": observation_index, "transition": transition_index}));
-        initial = next;
+    let remaining = observations
+        .iter()
+        .enumerate()
+        .filter_map(|(index, observation)| (observation["kind"] != "case").then_some(index))
+        .collect::<BTreeSet<_>>();
+    let mut visited = 0usize;
+    if !match_native_successors(
+        &system,
+        initial,
+        observations,
+        remaining,
+        &mut prefix,
+        &mut bindings,
+        &mut visited,
+    )? {
+        return None;
     }
 
     let checkpoint = prefix.len();
@@ -183,85 +164,98 @@ pub(crate) fn complete_litmus_origin_document(
     Some(recording)
 }
 
-fn causal_observation_order(recording: &Value) -> Option<Vec<usize>> {
-    let observations = recording["observations"].as_array()?;
-    let count = observations.len();
-    let mut outgoing = vec![BTreeSet::new(); count];
-    let mut indegree = vec![0usize; count];
-    let mut add_edge = |from: usize, to: usize| -> Option<()> {
-        if from >= count || to >= count {
-            return None;
-        }
-        if outgoing[from].insert(to) {
-            indegree[to] = indegree[to].checked_add(1)?;
-        }
-        Some(())
-    };
-    for order in recording["local_order"].as_object()?.values() {
-        let order = order.as_array()?;
-        let indices = order
-            .iter()
-            .map(|value| usize::try_from(value.as_u64()?).ok())
-            .collect::<Option<Vec<_>>>()?;
-        for pair in indices.windows(2) {
-            add_edge(pair[0], pair[1])?;
-        }
-    }
-    for pair in recording["correlations"].as_array()? {
-        add_edge(
-            usize::try_from(pair.get("send")?.as_u64()?).ok()?,
-            usize::try_from(pair.get("receive")?.as_u64()?).ok()?,
-        )?;
-    }
-    drop(add_edge);
-
-    let mut available = BTreeSet::new();
-    for (index, degree) in indegree.iter().enumerate() {
-        if *degree == 0 {
-            available.insert(index);
-        }
-    }
-    let mut result = Vec::new();
-    while let Some(index) = available.pop_first() {
-        result.push(index);
-        for next in &outgoing[index] {
-            indegree[*next] = indegree[*next].checked_sub(1)?;
-            if indegree[*next] == 0 {
-                available.insert(*next);
-            }
-        }
-    }
-    (result.len() == count).then_some(result)
-}
-
-fn advance_to_observation(
+fn match_native_successors(
     system: &ProtocolSystem<'_, Sc>,
-    initial: ProtocolState<Sc>,
-    node: &str,
-    role: &str,
-    kinds: &[StepKind],
-    outcome: Option<&str>,
-) -> Option<(ProtocolState<Sc>, Vec<Value>, usize)> {
-    let mut queue = VecDeque::from([(initial, Vec::<Value>::new())]);
-    let mut visited = 0usize;
-    while let Some((state, segment)) = queue.pop_front() {
-        visited = visited.checked_add(1)?;
-        if visited > 10_000 {
-            return None;
-        }
-        let expansion = system.successors(&state).ok()?;
-        for (transition, next) in expansion.successors {
-            let step = native_prefix_step(system, &transition, &next)?;
-            let target = segment.len();
-            let mut path = segment.clone();
-            path.push(step);
-            if observation_matches(&transition, node, role, kinds, outcome) {
-                return Some((next, path, target));
+    state: ProtocolState<Sc>,
+    observations: &[Value],
+    remaining: BTreeSet<usize>,
+    prefix: &mut Vec<Value>,
+    bindings: &mut Vec<Value>,
+    visited: &mut usize,
+) -> Option<bool> {
+    if remaining.is_empty() {
+        return Some(true);
+    }
+    *visited = (*visited).checked_add(1)?;
+    if *visited > 10_000 {
+        return None;
+    }
+    let expansion = system.successors(&state).ok()?;
+    for (transition, next) in expansion.successors {
+        let Some(step) = native_prefix_step(system, &transition, &next) else {
+            continue;
+        };
+        let transition_index = prefix.len();
+        let mut matching = Vec::new();
+        for observation_index in &remaining {
+            let observation = observations.get(*observation_index)?;
+            let kind = observation.get("kind")?.as_str()?;
+            let row_kinds = match kind {
+                "send" => &[StepKind::Send][..],
+                "receive" => &[StepKind::Receive][..],
+                "event" | "effect" | "commit" => &[StepKind::Event][..],
+                "finish" => &[StepKind::Finish][..],
+                "attempt" => &[StepKind::Attempt][..],
+                "compensation-attempt" => {
+                    &[StepKind::CAttempt, StepKind::CFail, StepKind::CTimeout][..]
+                }
+                "activate" => &[StepKind::Activate][..],
+                "recovery" => &[StepKind::CEnd, StepKind::CExpire][..],
+                _ => return None,
+            };
+            if observation_matches(
+                &transition,
+                observation.get("node")?.as_str()?,
+                observation.get("role")?.as_str()?,
+                row_kinds,
+                observation.get("outcome").and_then(Value::as_str),
+            ) {
+                matching.push(*observation_index);
             }
-            queue.push_back((next, path));
+        }
+        if !matching.is_empty() {
+            for observation_index in matching {
+                let mut next_remaining = remaining.clone();
+                next_remaining.remove(&observation_index);
+                prefix.push(step.clone());
+                bindings.push(json!({
+                    "observation": observation_index,
+                    "transition": transition_index
+                }));
+                if match_native_successors(
+                    system,
+                    next.clone(),
+                    observations,
+                    next_remaining,
+                    prefix,
+                    bindings,
+                    visited,
+                )? {
+                    return Some(true);
+                }
+                bindings.pop();
+                prefix.pop();
+            }
+        } else if matches!(
+            transition.kind(),
+            StepKind::Fork | StepKind::Join | StepKind::Spawn | StepKind::Retire
+        ) {
+            prefix.push(step);
+            if match_native_successors(
+                system,
+                next,
+                observations,
+                remaining.clone(),
+                prefix,
+                bindings,
+                visited,
+            )? {
+                return Some(true);
+            }
+            prefix.pop();
         }
     }
-    None
+    Some(false)
 }
 
 fn observation_matches(

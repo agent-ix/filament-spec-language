@@ -41,6 +41,7 @@ pub struct RecordingNativeFacts {
     admitted: Option<AdmittedRecording>,
     original_count: usize,
     selected: Option<SelectedWorkflow>,
+    unbound_unexpected_observation: Option<usize>,
     authority: NativeAuthority,
     lifecycle: Option<PreparedLifecycle>,
 }
@@ -1694,6 +1695,7 @@ fn original_definition<'a, M: MemoryModel>(
     "FSpec-FR-737-AC-11",
     "FR-895-AC-54",
     "FR-895-AC-56",
+    "FR-895-AC-5",
     "FR-990-AC-7",
     "FR-990-AC-8"
 )]
@@ -1706,6 +1708,7 @@ fn inspect_origin<'p, M: MemoryModel>(
     original_indices: &[usize],
     original_count: usize,
     prepared: &PreparedLifecycle,
+    unbound_unexpected_observation: Option<usize>,
 ) -> Result<NativeAuthority, NativeProtocolPrefixRefusal> {
     if document.observations.len() != original_count || protocol.on_each {
         return Ok(incomplete());
@@ -1774,6 +1777,10 @@ fn inspect_origin<'p, M: MemoryModel>(
         }
         let original = original_indices[position];
         let Some(step) = prepared.by_observation[original] else {
+            if unbound_unexpected_observation == Some(original) {
+                covered[position] = true;
+                continue;
+            }
             if fanout_observation_reaches_join(
                 prefix,
                 protocol,
@@ -1876,6 +1883,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         document,
         original_indices,
         prepared,
+        unbound_unexpected_observation,
     )? {
         return Ok(authority);
     }
@@ -3091,7 +3099,7 @@ fn same_message<M: MemoryModel>(
 }
 /// Bind opaque supplied message/delivery labels to actual occurrences without
 /// requiring distinct copies of one message to reuse the original delivery.
-#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11")]
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11", "FR-895-AC-5")]
 fn inspect_communications<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -3099,6 +3107,7 @@ fn inspect_communications<M: MemoryModel>(
     document: &AdmittedRecording,
     indices: &[usize],
     prepared: &PreparedLifecycle,
+    unbound_unexpected_observation: Option<usize>,
 ) -> Result<Option<NativeAuthority>, NativeProtocolPrefixRefusal> {
     let mut observations = document.observations.iter().enumerate();
     loop {
@@ -3110,6 +3119,9 @@ fn inspect_communications<M: MemoryModel>(
             observation.kind,
             ObservationKind::Send | ObservationKind::Receive
         ) {
+            continue;
+        }
+        if unbound_unexpected_observation == Some(indices[position]) {
             continue;
         }
         let Some(step) = prepared.by_observation[indices[position]] else {
@@ -3128,6 +3140,9 @@ fn inspect_communications<M: MemoryModel>(
                 previous.kind,
                 ObservationKind::Send | ObservationKind::Receive
             ) {
+                continue;
+            }
+            if unbound_unexpected_observation == Some(indices[previous_position]) {
                 continue;
             }
             let Some(previous_step) = prepared.by_observation[indices[previous_position]] else {
@@ -3748,7 +3763,7 @@ fn remap_assessment_to_original(
 
 /// Prepare the settled safe owner before any native/evidence phase can refuse.
 /// Admission fields remain absent until their actual retained storage is paid.
-#[implements("FR-895-AC-58", "FR-895-AC-61")]
+#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5")]
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     input: &super::CheckedPackage<'a, '_>,
     protocol: &super::CheckedProtocol<'a>,
@@ -3808,6 +3823,30 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         remap_assessment_to_original(&mut assessment, &indices, &mut charge)?;
         document.original_indices = Some(indices);
     }
+    let unbound_unexpected_observation = assessment.trace_position.filter(|original| {
+        if assessment.global.label != "refuted" {
+            return false;
+        }
+        let Some(position) = document
+            .original_indices
+            .as_ref()
+            .and_then(|indices| indices.iter().position(|index| index == original))
+            .or_else(|| (*original < document.observations.len()).then_some(*original))
+        else {
+            return false;
+        };
+        let Some(observation) = document.observations.get(position) else {
+            return false;
+        };
+        assessment.obligations.iter().any(|row| {
+            row.obligation.kind == "enabledness"
+                && row.obligation.node.as_deref() == Some(observation.node.as_str())
+                && row.obligation.instance == observation.instance
+                && row.verdict == super::RecordingVerdict::Violated
+                && row.cause == Some(super::RecordingCause::Unexpected)
+                && row.witness.as_slice() == [*original]
+        })
+    });
     let deciding_key = deciding_key(&assessment, protocol, &mut charge)?;
     let prepared = before_prefix(&assessment, &document, deciding_key);
     let mut preparation_refusal = None;
@@ -3825,6 +3864,7 @@ pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
         admitted: None,
         original_count: count,
         selected: None,
+        unbound_unexpected_observation,
         authority: match preparation_refusal {
             Some(error) => NativeAuthority::OwnerRefused(error),
             None => incomplete(),
@@ -4096,6 +4136,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
                     indices,
                     facts.original_count,
                     prepared,
+                    facts.unbound_unexpected_observation,
                 )
             }
         },

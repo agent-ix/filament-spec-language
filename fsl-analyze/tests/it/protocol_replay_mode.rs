@@ -396,6 +396,26 @@ fn replay_with(name: &str, protocol: &str, recording: &Value, entry: Value, item
 /// `protocol` over `recording`, bound to [`recording_identity`] by its
 /// `documents` entry (FR-1032).
 fn replay(name: &str, protocol: &str, recording: &Value) -> Run {
+    replay_with_origin(
+        name,
+        protocol,
+        recording,
+        json!({"file": "recording.json", "identity": recording_identity()}),
+        flow_item(recording_identity()),
+    )
+}
+
+/// `fsl analyze` with native origin lifecycle evidence when every recorded
+/// action can be matched to a real selected-protocol successor. Malformed and
+/// deliberately unexecutable recordings continue through `replay_with` so
+/// this helper does not create lifecycle authority for them.
+fn replay_with_origin(
+    name: &str,
+    protocol: &str,
+    recording: &Value,
+    entry: Value,
+    items: Value,
+) -> Run {
     let (over_population, over_key) = if protocol.contains("over (k: M::Cell)") {
         ("cells", "x")
     } else {
@@ -411,14 +431,7 @@ fn replay(name: &str, protocol: &str, recording: &Value) -> Run {
         &[],
     )
     .unwrap_or_else(|| recording.clone());
-    replay_with(
-        name,
-        protocol,
-        &completed,
-        json!({"file": "recording.json", "identity": recording_identity()}),
-        json!([{"claim": "Flow", "kind": "global-conformance",
-                "execution_instance": workflow_key(), "recording": recording_identity()}]),
-    )
+    replay_with(name, protocol, &completed, entry, items)
 }
 
 /// The verdicts of `item`'s obligations.
@@ -611,6 +624,14 @@ fn a_late_compensation_attempt_violates_its_window_and_an_unread_one_is_pending(
 #[trace("FSpec-FR-059-AC-11", "FR-636-AC-12", "FR-895-AC-47")]
 #[test]
 fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() {
+    use std::sync::{Arc, Mutex};
+
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::Cancel;
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::simulation::model::{ModelSystem, ReferenceBudget};
+    use fsl_eval::simulation::protocol::{ProtocolSystem, Sc};
+
     let base = crate::protocol_compensation::pay("true");
     let second_definition =
         crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true")
@@ -680,8 +701,44 @@ fn v1_protocol_022_compensation_limits_admit_exact_scopes_and_refuse_one_over() 
         .protocol_node_keys("Pay")
         .and_then(|keys| keys.compensations.get(&0))
         .expect("the first declared compensation has a checked node key");
-    let definition = fsl_foundation::node_wire::node_key_to_json(compensation)
-        .expect("the checked compensation definition has its typed wire form");
+    let mut native_documents = crate::fill::Documents::new();
+    let initial = native_documents.start("start", &[("c", 0)]);
+    let mut native_subject =
+        crate::fill::subject(&checked, &native_documents, vec![initial], "Pay", "c");
+    let native_budget: ReferenceBudget = (
+        Arc::new(Mutex::new(NativeJoinBudget::new(
+            1_000_000_000,
+            1_000_000_000,
+        ))),
+        IdentityLimits {
+            input_bytes: 8_000_000,
+        },
+    );
+    native_subject.model.simulation.input = native_subject
+        .model
+        .simulation
+        .input
+        .clone()
+        .with_reference_budget(Arc::clone(&native_budget.0), native_budget.1);
+    let native_model =
+        ModelSystem::new(native_subject.model.simulation.clone()).expect("native model");
+    let native_system = ProtocolSystem::new(native_model, &native_subject, Sc)
+        .expect("native protocol")
+        .with_identity_limits(native_budget.1);
+    let cancel = Cancel::new();
+    let definition = fsl_replay::protocol_analysis::with_producer_native_protocol_prefix(
+        &native_system,
+        &native_budget,
+        0,
+        &[],
+        &cancel,
+        |prefix| {
+            prefix
+                .node_key_json(compensation)
+                .expect("funded projection of the selected checked definition")
+        },
+    )
+    .expect("the original checked protocol admits the selected empty prefix");
     let mut recording = recording;
     recording["observations"][2]["evidence"] = json!({"definition":definition});
     recording["observations"][3]["evidence"] = json!({"definition":definition});
@@ -1053,7 +1110,7 @@ fn the_incremental_assessment_member_reports_each_prefix() {
     let probe = told_recording([0, 1, 2, 3, 4, 5], json!([2, 1, 4, 5]));
     let entry = json!({"file": "recording.json", "identity": recording_identity()});
     let run = |name: &str, assessment: &str| {
-        replay_with(
+        replay_with_origin(
             name,
             &told_protocol(),
             &probe,
@@ -1114,7 +1171,7 @@ fn the_incremental_assessment_member_reports_each_prefix() {
     let item = run("replay-batch", assessment).item(0);
     assert!(item.get("prefixes").is_none(), "{item}");
     assert_eq!(item["obligations"], prefixes[5]["obligations"], "{item}");
-    let none = replay_with(
+    let none = replay_with_origin(
         "replay-no-assessment",
         &told_protocol(),
         &probe,
@@ -1833,7 +1890,7 @@ fn incremental_prefixes_follow_causal_order_so_a_verdict_never_returns_to_pendin
         looped_case("yes"),
     ]);
     let recording = after_recording(observations, &[0, 4], &[1, 2, 5, 6, 3], &[(0, 1), (4, 5)]);
-    let item = replay_with(
+    let item = replay_with_origin(
         "replay-causal-prefixes",
         &repeat_then_protocol(),
         &recording,
@@ -2026,7 +2083,7 @@ fn a_branch_finishing_after_an_any_join_does_not_violate_the_step() {
     let incremental = |name: &str, source: &str, observations: Value| {
         let mut recording = parallel_recording(observations);
         recording["closure"] = json!({"state": "open", "premises": []});
-        replay_with(
+        replay_with_origin(
             name,
             source,
             &recording,
@@ -2102,7 +2159,7 @@ fn an_iteration_begun_concurrently_with_the_step_does_not_reopen_it() {
         &[(0, 1), (4, 5)],
     );
     recording["closure"] = json!({"state": "open", "premises": []});
-    let item = replay_with(
+    let item = replay_with_origin(
         "replay-concurrent-iteration",
         &repeat_then_protocol(),
         &recording,
@@ -2139,7 +2196,7 @@ const RIGHT_STEP: &str = "Flow::Main::Both::right::Right::R";
 fn parallel_incremental(name: &str, source: &str, observations: &Value) -> Value {
     let mut recording = parallel_recording(observations.clone());
     recording["closure"] = json!({"state": "open", "premises": []});
-    replay_with(
+    replay_with_origin(
         name,
         source,
         &recording,
@@ -2305,7 +2362,7 @@ fn a_recording_is_bound_by_its_stated_or_declared_identity() {
 
     let mut declaring = conforming_recording();
     declaring["identity"] = recording_identity();
-    let declared = replay_with(
+    let declared = replay_with_origin(
         "replay-identity-declared",
         &order_protocol(true),
         &declaring,
@@ -2318,7 +2375,7 @@ fn a_recording_is_bound_by_its_stated_or_declared_identity() {
     }
 
     let other = json!({"authority": "test", "identity": "other"});
-    let rebound = replay_with(
+    let rebound = replay_with_origin(
         "replay-identity-other",
         &order_protocol(true),
         &conforming_recording(),
@@ -2667,7 +2724,7 @@ fn a_refused_predicate_join_settles_the_item_declined() {
         "closure": {"state": "open", "premises": []}
     });
     for assessment in ["batch", "incremental"] {
-        let item = replay_with(
+        let item = replay_with_origin(
             &format!("replay-label-bound-{assessment}"),
             &many_label_protocol(11),
             &recording,
@@ -2810,7 +2867,7 @@ fn cancel_in_repeat_item(
         ),
     );
     recording["closure"] = json!({"state": "open", "premises": []});
-    replay_with(
+    replay_with_origin(
         name,
         &cancel_in_repeat_protocol(),
         &recording,
@@ -2980,7 +3037,7 @@ fn nested_cancel_item(
     correlations: &[(usize, usize)],
 ) -> Value {
     let recording = nested_cancel_recording(observations, buyer, seller, correlations);
-    replay_with(
+    replay_with_origin(
         name,
         source,
         &recording,
@@ -3407,7 +3464,7 @@ fn an_unobserved_choice_predecessor_stays_undecided_open_and_closed() {
             ]);
             json!({"state": "closed", "premises": premises})
         };
-        let item = replay_with(
+        let item = replay_with_origin(
             &format!("unobserved-choice-predecessor-{name}"),
             &source,
             &recording,
@@ -3458,7 +3515,7 @@ fn nested_repeat_control_counts_are_scoped_to_each_outer_iteration() {
             json!((0..count).collect::<Vec<_>>()),
             json!([]),
         );
-        let item = replay_with(
+        let item = replay_with_origin(
             name,
             &source,
             &recording,
