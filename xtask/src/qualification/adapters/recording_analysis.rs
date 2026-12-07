@@ -348,6 +348,7 @@ mod tests {
             "recording":{"authority":"test","identity":"selected-A"},"obligations":[window(),compensation(),channel(),compensation(),awaiting()],"record":record}]})
         );
         item["cause"] = json!({"kind":"some-other-decline","code":"invalid_runtime_input"});
+        item["record"]["cause"] = item["cause"].clone();
         assert!(
             read_projection(&envelope(vec![item])).is_err(),
             "generic decline never licenses absent summaries"

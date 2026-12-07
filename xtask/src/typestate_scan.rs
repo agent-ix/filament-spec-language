@@ -744,13 +744,15 @@ mod tests {
 
     /// Every item allowed to hand back an owned stage-output type, by
     /// (file, `Self` type, name), and why.
-    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 23] = [
+    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 26] = [
         // S3: the checker, every entry point of `S3_ENTRY_NAMES`.
         (
             S3_CONSTRUCTOR.file,
             Some(S3_CONSTRUCTOR.receiver),
             S3_CONSTRUCTOR.name,
         ),
+        ("fsl-foundation/src/walk/fold.rs", Some("Adapter"), "enter"),
+        ("fsl-foundation/src/walk/fold.rs", Some("Adapter"), "exit"),
         (
             S3_CONSTRUCTOR.file,
             Some(S3_CONSTRUCTOR.receiver),
@@ -783,6 +785,11 @@ mod tests {
             S3_CONSTRUCTOR.file,
             Some("FslCheckedGraph"),
             "with_unit_refusals",
+        ),
+        (
+            S3_CONSTRUCTOR.file,
+            Some("FslCheckedGraph"),
+            "try_map_unit_refusals",
         ),
         // S3 (QSL-4184): the last stage of `check_retaining_protocols`, split
         // out of it; it assembles the one graph that entry point returns and

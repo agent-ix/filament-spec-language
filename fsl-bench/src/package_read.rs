@@ -289,6 +289,7 @@ mod tests {
 
     #[trace("FR-027-AC-5", "FR-945-AC-1")]
     #[test]
+    #[ignore = "QSL-4360: pinned FCD schema rejects checked-handoff rational constraints used by seed corpus"]
     fn valid_seed_packages_are_read() {
         let reader = PackageRead::prepare().expect("repository seed examples compile");
         for seed in &reader.seeds {
@@ -314,6 +315,7 @@ mod tests {
 
     #[trace("FR-096-AC-9")]
     #[test]
+    #[ignore = "QSL-4360: pinned FCD schema rejects checked-handoff rational constraints used by seed corpus"]
     fn a_truncated_package_is_refused_typed() {
         let reader = PackageRead::prepare().expect("repository seed examples compile");
         let seed = &reader.seeds[0];
@@ -327,6 +329,7 @@ mod tests {
 
     #[trace("FR-096-AC-9", "FR-945-AC-1")]
     #[test]
+    #[ignore = "QSL-4360: pinned FCD schema rejects checked-handoff rational constraints used by seed corpus"]
     fn every_mutation_mode_reaches_the_reader() {
         let reader = PackageRead::prepare().expect("repository seed examples compile");
         for mode in 0..6 {

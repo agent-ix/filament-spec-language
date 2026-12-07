@@ -61,7 +61,8 @@ fn inc_corpus_with_count(count: usize) -> tempfile::TempDir {
             "id":id,
             "applicability":{"consumer_types":["runtime"]},
             "subject":{"consumer_type":"runtime", "operation":operation},
-            "input":{"files":files}
+            "input":{"files":files},
+            "expected":{"disposition":"value", "value":null}
         })
     };
     let mut vectors = (0..count)
@@ -104,7 +105,8 @@ fn let_corpus() -> tempfile::TempDir {
             "input":{"files":[
                 {"kind":"source", "path":"unit.native"},
                 {"kind":"call", "path":format!("{function}.json")}
-            ]}
+            ]},
+            "expected":{"disposition":"value", "value":null}
         })
     };
     let corpus = serde_json::json!({
@@ -143,7 +145,8 @@ fn two_source_corpus() -> tempfile::TempDir {
             {"kind":"source", "path":"base.native"},
             {"kind":"source", "path":"consumer.native"},
             {"kind":"call", "path":"call.json"}
-        ]}
+        ]},
+        "expected":{"disposition":"value", "value":null}
     }]});
     fs::write(
         directory.path().join("complete-v1.json"),
