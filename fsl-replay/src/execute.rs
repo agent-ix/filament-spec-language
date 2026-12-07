@@ -2452,7 +2452,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
             ReplaySource::Witness(_) | ReplaySource::Input(_)
         )
     {
-        admit_function_source_observation(&request, caller.observation, cancel, output_owner)?;
+        refuse_function_source_observation()?;
     }
     let compiled = recompile_with_temporal_selections_and_counter(
         &request,
@@ -2561,6 +2561,17 @@ pub(super) fn admit_function_source_observation(
         limits,
     )
     .map_err(source_observation_admission_refusal)
+}
+
+/// Refuse public function replay when the source arm cannot select an observation.
+#[implements("FR-071-AC-33")]
+fn refuse_function_source_observation() -> Result<(), ReplayRefusal> {
+    Err(ReplayRefusal::Request(
+        ReplayRequestRefusal::ObservationIdentity {
+            pointer: "/replay/observation",
+            cause: crate::request::InvocationIdentityCause::SourceUnavailable,
+        },
+    ))
 }
 
 fn source_observation_admission_refusal(failure: AdmissionFailure) -> ReplayRefusal {
