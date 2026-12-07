@@ -537,6 +537,7 @@ pub(super) fn zone_derived_item<'a>(
                                     byte_provision: inputs.provision.wire_entries(),
                                     backend: inputs.backend,
                                     invocation: None,
+                                    source_observation: inputs.source_observation,
                                 },
                                 &claim,
                                 payload,
