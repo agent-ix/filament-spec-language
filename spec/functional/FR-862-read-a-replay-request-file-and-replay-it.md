@@ -93,9 +93,9 @@ result; the exit code is FR-285's for its category.
 - For a function-target `Witness` or `Input`, the command SHALL select the
   invocation document and pre-snapshot document from loaded `byte_provision`
   rows by the request's independent invocation and observation identities,
-  pass those documents to FR-071, and retain each row as byte provision. It
-  SHALL NOT infer either identity from the source, package, object environment
-  or function target. A missing selected row leaves that document absent for
+  pass those documents to FR-071, and retain each row as byte provision. The
+  command SHALL NOT infer either identity from the source, package, object
+  environment or function target. A missing selected row leaves that document absent for
   FR-071's typed `SourceUnavailable` refusal. Other source or target kinds
   receive no source documents.
 - The analyze reader does not read a `native-replay/1` file; it is refused as
