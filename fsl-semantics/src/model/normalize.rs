@@ -3038,6 +3038,7 @@ impl<'t> Lineage<'t> {
 /// work happens (see the module docs). Every charge is made in
 /// `value-accounting.md`'s charge order before the work it prices grows any
 /// further, and the first denied charge stops normalization.
+#[implements("FR-056-AC-2")]
 fn build(
     domain_package: &DomainPackage,
     meter: &mut NormalizationMeter,
@@ -3064,11 +3065,25 @@ fn build(
     }
     if !domain_package.intake_refusals.is_empty() {
         let mut refusals = intake_state_machine_refusals(domain_package);
+        let preserves_reader_constraint_order = refusals.is_empty()
+            && domain_package.intake_refusals.iter().all(|refusal| {
+                matches!(
+                    &refusal.cause,
+                    ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+                        if member
+                            .to_string()
+                            .starts_with("TypeDefinition.constraints[")
+                )
+            });
+
         refusals.extend(domain_package.intake_refusals.iter().cloned());
-        // Stable: a machine's missing members stay ahead of its references.
-        refusals.sort_by(|left, right| {
-            crate::model::intake::refusal_node(left).cmp(&crate::model::intake::refusal_node(right))
-        });
+        if !preserves_reader_constraint_order {
+            // Stable: other refusal groups keep node order and machine missing members stay before references.
+            refusals.sort_by(|left, right| {
+                crate::model::intake::refusal_node(left)
+                    .cmp(&crate::model::intake::refusal_node(right))
+            });
+        }
         if let Ok(refusals) = Refusals::try_from(refusals) {
             return Err(Denial::Refused(refusals));
         }
