@@ -10,6 +10,7 @@ use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     admit_object_environment, AdmissionFailure, BundleKey, DocumentRef, ObservationOrigin,

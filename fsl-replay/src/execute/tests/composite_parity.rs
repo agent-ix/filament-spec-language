@@ -44,7 +44,8 @@ fn settle_verified_shadow_with_input(
     limits: crate::ReplayLimits,
 ) -> VerifiedShadowReport {
     let packages = crate::package_input_for_wire(&wire);
-    crate::settle_verified_shadow(wire, &packages, claim, evidence, limits)
+    let mut owner = super::test_output_owner(&wire);
+    crate::settle_verified_shadow(wire, &packages, claim, evidence, limits, &mut owner)
 }
 
 const UNIT: &str = "record Q { x: Int[0, 9]; s: Sequence<Int[0, 9]>[0, 3]; }\n\

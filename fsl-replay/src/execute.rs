@@ -1990,12 +1990,12 @@ impl ParseCallCounter for CallerParseCounts<'_> {
 )]
 pub fn replay_checked_package(
     wire: ReplayRequestWire,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
     supply: crate::HandoffSupply<'_>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::package_input_for_wire(&wire);
     let request = ReplayRequest::decode_package_route(wire, replay_limits)?;
     let caller = request_limits(
         request.stage_limits(),

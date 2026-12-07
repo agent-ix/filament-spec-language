@@ -471,11 +471,12 @@ pub fn settle_verified_shadow(
     claim: CompositeParityClaim,
     verified: VerifiedShadow,
     replay_limits: ReplayLimits,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> VerifiedShadowReport {
     let obligation = wire.obligation_identity.clone();
     let identity =
         CompositeIdentity::new(obligation, &claim, CompositeEvidence::Verified(verified));
-    let result = match prepare(wire, packages, &claim, replay_limits) {
+    let result = match prepare(wire, packages, &claim, replay_limits, output_owner) {
         Ok(prepared) => verified_rows(&prepared, verified),
         Err(refusal) => VerifiedShadowResult::Refused(Box::new(refusal)),
     };

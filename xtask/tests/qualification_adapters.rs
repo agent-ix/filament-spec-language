@@ -1672,6 +1672,10 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
         definition_catalog: &definition_catalog,
     };
     let compare_routes = |wire: fsl_replay::ReplayRequestWire| {
+        let packages = fsl_model_intake::package_input_from_documents(
+            wire.documents.iter().map(Vec::as_slice),
+        )
+        .expect("fixture domain-package documents admit");
         let mut source_owner = fixture_output_owner();
         let source = replay_with_packages(
             wire.clone(),
@@ -1682,6 +1686,7 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
         let mut strict_owner = fixture_output_owner();
         let strict = fsl_replay::replay_checked_package(
             wire,
+            &packages,
             supply,
             fsl_replay::ReplayLimits::default(),
             &filament_exact::Cancel::new(),
@@ -1760,6 +1765,7 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
     let mut strict_owner = fixture_output_owner();
     let strict = fsl_replay::replay_checked_package(
         wrong_claim,
+        &packages,
         supply,
         fsl_replay::ReplayLimits::default(),
         &filament_exact::Cancel::new(),
