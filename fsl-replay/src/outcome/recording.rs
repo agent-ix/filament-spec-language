@@ -286,7 +286,7 @@ fn read_with_context(
     Ok(())
 }
 
-#[implements("FR-990-AC-20", "FR-621-AC-42")]
+#[implements("FR-990-AC-20", "FR-621-AC-38", "FR-621-AC-42")]
 pub(crate) fn is_recording_result_entry(entry: &Map<String, Value>) -> bool {
     entry
         .keys()
@@ -307,7 +307,6 @@ pub(crate) fn is_recording_result_member(name: &str) -> bool {
             | "max_messages"
             | "projections"
             | "recording"
-            | "replay"
             | "prefixes"
             | "instance_recovery"
     )

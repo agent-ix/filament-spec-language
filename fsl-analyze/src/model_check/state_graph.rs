@@ -1155,7 +1155,6 @@ pub fn check_and_settle_state_graph_with_accounting(
 /// the failing replay callback. No partial instance result escapes as success.
 #[implements("FR-621-AC-25")]
 #[implements("FR-262-AC-14")]
-#[implements("FR-1046-AC-7")]
 #[implements("FSpec-FR-331-AC-87")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
