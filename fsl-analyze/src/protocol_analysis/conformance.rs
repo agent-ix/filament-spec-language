@@ -556,11 +556,7 @@ fn recording_result(
     report.with_accounting(accounting)
 }
 
-#[implements(
-    "FSpec-FR-737-AC-10",
-    "FSpec-FR-737-AC-12",
-    "FR-990-AC-19"
-)]
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12")]
 fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRecord {
     TerminalRecord::declined_with(
         index,
@@ -569,7 +565,6 @@ fn recording_incomplete_input(index: fsl_foundation::RequestIndex) -> TerminalRe
         fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
         CatalogCode::new("invalid_runtime_input", "missing-member"),
     )
-    .with_diagnostic_detail(serde_json::Map::new())
 }
 
 #[allow(
