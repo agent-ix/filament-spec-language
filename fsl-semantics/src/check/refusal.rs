@@ -5022,8 +5022,8 @@ mod stack_safe_tests {
                 span: SPAN,
             }],
         };
-        assert_eq!(temporal.code(), Code::IllTyped);
-        assert_eq!(temporal.tag(), "type-mismatch");
+        assert_eq!(temporal.code(), Code::MissingDeclaration);
+        assert_eq!(temporal.tag(), "missing-name");
     }
 
     #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]

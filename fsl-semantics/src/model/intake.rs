@@ -5134,7 +5134,7 @@ pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
 ) -> Result<DomainPackage, Vec<ModelRefusal>> {
-    let graph_refusals = unresolved_dimension_unit_references(&document.tree);
+    let graph_refusals = unresolved_package_references(&document.tree);
     if !graph_refusals.is_empty() {
         return Err(graph_refusals);
     }
@@ -5595,7 +5595,7 @@ fn read_nodes_partial(
     });
 
     let mut records = Vec::new();
-    let mut refusals = unresolved_dimension_unit_references(document);
+    let mut refusals = unresolved_package_references(document);
     let mut pending: Vec<PendingFrame> = Vec::new();
     let mut namespace_members: HashMap<DeclarationKey, DeclarationKey> = HashMap::new();
     let type_positions: HashMap<String, usize> = types
@@ -5690,12 +5690,11 @@ fn read_nodes_partial(
     (records, refusals)
 }
 
-/// FR-056-AC-5: dimension terms name dimensions and units name their
-/// dimension and optional target unit. Keep each absent target at the
-/// authored reference member so callers receive a typed missing-name
-/// refusal instead of silently admitting a partial unit graph.
+/// FR-056-AC-5: package graph references name declarations present in the
+/// selected package. Keep each absent target at the authored reference member
+/// and retain the identity and origin of the declaration that wrote it.
 #[implements("FR-056-AC-5")]
-fn unresolved_dimension_unit_references(document: &Value) -> Vec<ModelRefusal> {
+fn unresolved_package_references(document: &Value) -> Vec<ModelRefusal> {
     fn identities<'a>(document: &'a Value, collection: &str) -> HashSet<&'a str> {
         document
             .get(collection)
@@ -5706,7 +5705,12 @@ fn unresolved_dimension_unit_references(document: &Value) -> Vec<ModelRefusal> {
             .collect()
     }
 
-    fn missing_reference(node: &Value, at: String, reference: &str) -> ModelRefusal {
+    fn missing_reference(
+        node: &Value,
+        at: String,
+        reference: &str,
+        member: MemberPath,
+    ) -> ModelRefusal {
         let identity = node
             .get("identity")
             .and_then(Value::as_str)
@@ -5725,7 +5729,7 @@ fn unresolved_dimension_unit_references(document: &Value) -> Vec<ModelRefusal> {
                     .replace(']', "")
                     .parse()
                     .expect("a generated JSON pointer is valid"),
-                member: MemberPath::from_document_location(&at),
+                member,
             },
             detail: format!("{at}: {reference:?} names no declaration of this domain package"),
         }
@@ -5733,6 +5737,14 @@ fn unresolved_dimension_unit_references(document: &Value) -> Vec<ModelRefusal> {
 
     let dimensions = identities(document, "dimensions");
     let units = identities(document, "units");
+    let types = identities(document, "types");
+    let type_prefix = document
+        .get("types")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|node| node.get("identity")?.as_str()?.rsplit_once('/'))
+        .map(|(package, _)| format!("{package}/"));
     let mut refusals = Vec::new();
     for (position, dimension) in document
         .get("dimensions")
@@ -5756,6 +5768,12 @@ fn unresolved_dimension_unit_references(document: &Value) -> Vec<ModelRefusal> {
                     dimension,
                     format!("$.dimensions[{position}].terms[{term_position}].dimension"),
                     reference,
+                    MemberPath::new(MemberRoot::Package)
+                        .name("dimensions")
+                        .index(position)
+                        .name("terms")
+                        .index(term_position)
+                        .name("dimension"),
                 ));
             }
         }
@@ -5781,10 +5799,95 @@ fn unresolved_dimension_unit_references(document: &Value) -> Vec<ModelRefusal> {
                     unit,
                     format!("$.units[{position}].{field}"),
                     reference,
+                    MemberPath::new(MemberRoot::Package)
+                        .name("units")
+                        .index(position)
+                        .name(field),
                 ));
             }
         }
     }
+
+    fn visit_type_references(
+        value: &Value,
+        at: &str,
+        declaration: &Value,
+        types: &HashSet<&str>,
+        type_prefix: Option<&str>,
+        refusals: &mut Vec<ModelRefusal>,
+    ) {
+        match value {
+            Value::Object(members) => {
+                let declaration = if value.get("identity").and_then(Value::as_str).is_some() {
+                    value
+                } else {
+                    declaration
+                };
+                for (name, child) in members {
+                    let child_at = format!("{at}.{name}");
+                    let reference_member = name == "typeRef"
+                        || (name == "type"
+                            && (at.ends_with(".sourceEnd") || at.ends_with(".targetEnd")));
+                    if reference_member {
+                        if let Some(reference) = child.as_str() {
+                            if reference.starts_with("ix://")
+                                && !reference.starts_with(native::PREFIX)
+                                && !reference.starts_with("ix://filament/unit/")
+                                && type_prefix.is_some_and(|prefix| reference.starts_with(prefix))
+                                && !types.contains(reference)
+                            {
+                                refusals.push(missing_reference(
+                                    declaration,
+                                    child_at.clone(),
+                                    reference,
+                                    MemberPath::from_document_location(&format!("{at}.{name}")),
+                                ));
+                            }
+                        }
+                    }
+                    visit_type_references(
+                        child,
+                        &child_at,
+                        declaration,
+                        types,
+                        type_prefix,
+                        refusals,
+                    );
+                }
+            }
+            Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    visit_type_references(
+                        child,
+                        &format!("{at}[{index}]"),
+                        declaration,
+                        types,
+                        type_prefix,
+                        refusals,
+                    );
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+
+    for (position, type_value) in document
+        .get("types")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        visit_type_references(
+            type_value,
+            &format!("$.types[{position}]"),
+            type_value,
+            &types,
+            type_prefix.as_deref(),
+            &mut refusals,
+        );
+    }
+    refusals.sort_by_key(|refusal| refusal_node(refusal).map(str::to_owned));
     refusals
 }
 
