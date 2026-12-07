@@ -3111,10 +3111,54 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 filament_checked::model::protocol::CheckedProtocolTarget::Root => {
                     ProtocolTarget::Root
                 }
-                _ => {
-                    return Err(ProtocolFairnessError::UnknownProtocolTarget {
-                        name: target.protocol().to_owned(),
+                filament_checked::model::protocol::CheckedProtocolTarget::AttemptNode { node } => {
+                    let package_node =
+                        fsl_package::protocol_view::ProtocolNodeId(node.index());
+                    let control = package.controls.get(&package_node).filter(|control| {
+                        control.operation
+                            == fsl_package::protocol_view::ControlOperation::Attempt
                     });
+                    let Some(control) = control else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::AttemptNode {
+                        node: control.path.join("/"),
+                    }
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::Branch {
+                    parallel,
+                    branch,
+                } => {
+                    let package_node =
+                        fsl_package::protocol_view::ProtocolNodeId(parallel.index());
+                    let control = package.controls.get(&package_node).filter(|control| {
+                        control.operation
+                            == fsl_package::protocol_view::ControlOperation::Parallel
+                            && control
+                                .branches
+                                .iter()
+                                .any(|(label, _)| label == branch)
+                    });
+                    let Some(control) = control else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::branch(control.path.join("/"), branch.clone())
+                }
+                filament_checked::model::protocol::CheckedProtocolTarget::CompensationTemplate {
+                    index,
+                } => {
+                    let Some(template) = package.templates.get(*index) else {
+                        return Err(ProtocolFairnessError::UnknownProtocolTarget {
+                            name: target.protocol().to_owned(),
+                        });
+                    };
+                    ProtocolTarget::CompensationTemplate {
+                        template: template.name.clone(),
+                    }
                 }
             };
             members.push(ProtocolFairness::new(

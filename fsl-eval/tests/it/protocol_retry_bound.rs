@@ -256,12 +256,22 @@ fn fixture_for_template_with_event(
         _ => panic!("unknown fixture template {template}"),
     }
     if targeted_event {
-        source = source.replace("    commit Committed by Service", &format!(
-            "    event Targeted by Service for {template} as (signal: Boolean) {{ true }};\n    commit Committed by Service"
-        )).replace(
-            "finish Closed as (closed: Boolean) { true }",
-            "finish Closed as (closed: Boolean) { closed }",
-        );
+        source = source
+            .replace(
+                "    commit Committed by Service",
+                &format!(
+                    "    event Targeted by Service for {template} as (signal: Boolean) {{ true }};\n\
+                     parallel Fairness {{\n\
+                       branch left sequence Left {{ check LeftCheck using S {{ true }}; }}\n\
+                       branch right sequence Right {{ check RightCheck using S {{ true }}; }}\n\
+                     }} join all [left, right];\n\
+                     commit Committed by Service"
+                ),
+            )
+            .replace(
+                "finish Closed as (closed: Boolean) { true }",
+                "finish Closed as (closed: Boolean) { closed }",
+            );
     }
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -599,6 +609,55 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     assert!(actual.contains(&authored));
     assert_eq!(actual.len(), scheduler.len() + 1);
     assert!(scheduler.iter().all(|member| actual.contains(member)));
+
+    let checked = fixture.package.graph().protocol("Refunds").unwrap();
+    let controls = &checked.controls.controls;
+    let attempt = controls
+        .iter()
+        .find(|control| {
+            control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Attempt
+        })
+        .expect("checked attempt target")
+        .node;
+    let parallel = controls
+        .iter()
+        .find(|control| {
+            control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Parallel
+        })
+        .expect("checked parallel target")
+        .node;
+    let target_kind = filament_semantic_value::fairness::FairnessKind::Weak;
+    let target_granularity = filament_semantic_value::fairness::FairnessGranularity::Whole;
+    let valid_targets = [
+        CheckedProtocolTarget::AttemptNode {
+            node: filament_checked::construct::protocol_node_id(attempt.0),
+        },
+        CheckedProtocolTarget::Branch {
+            parallel: filament_checked::construct::protocol_node_id(parallel.0),
+            branch: "left".to_owned(),
+        },
+        CheckedProtocolTarget::CompensationTemplate { index: 0 },
+    ]
+    .into_iter()
+    .map(|target| {
+        filament_checked::construct::checked_protocol_fairness(
+            "Refunds".to_owned(),
+            target,
+            target_kind,
+            target_granularity,
+        )
+    })
+    .collect::<Vec<_>>();
+    assert_eq!(
+        package
+            .fairness_set_with_targets(&[], &valid_targets)
+            .unwrap(),
+        source
+            .fairness_set_with_targets(&[], &valid_targets)
+            .unwrap(),
+        "package route preserves typed target identities and authored properties"
+    );
+
     let absent = filament_checked::construct::protocol_node_id(usize::MAX);
     assert!(
         fixture
@@ -618,6 +677,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
             parallel: absent,
             branch: "left".to_owned(),
         },
+        CheckedProtocolTarget::CompensationTemplate { index: usize::MAX },
     ] {
         let authored = filament_checked::construct::checked_protocol_fairness(
             "Refunds".to_owned(),
