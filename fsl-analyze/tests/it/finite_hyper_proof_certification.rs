@@ -5,7 +5,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, counter_request_with, label, package_selection, request_members, Run, Workspace,
+    analyze, counter_snapshot, label, package_selection, request_over, Run, Workspace,
 };
 
 const POPULATION: &str = "population";
@@ -59,22 +59,30 @@ fn analyze_route(package_route: bool, require_certified: bool) -> Run {
         "kind": "temporal-satisfaction",
         "traces": {"authority": "test", "identity": POPULATION}
     }]);
-    let mut request = request_members(Some(item));
+    let ws = Workspace::new("finite-hyper-proof-certification");
+    let path = request_over(
+        &ws,
+        &source,
+        &crate::counter::document(false),
+        &[counter_snapshot(&[("a", 0)])],
+        json!({"items": item}),
+    );
+    let mut source_document: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("source request"))
+            .expect("source request JSON");
+    let request = &mut source_document["request"];
     request["documents"] = json!([
-        {"file": "start.json"},
+        {"file": "snapshot-0.json"},
         {"file": "population.json", "identity": {"authority": "test", "identity": POPULATION}}
     ]);
     request["clocks"] = json!({
         "t": {"kind": "event_position", "sequence_authority": "obs"}
     });
     request["require_certified"] = json!(require_certified);
-
-    let ws = Workspace::new("finite-hyper-proof-certification");
-    let path = counter_request_with(&ws, "", request.clone());
-    ws.write("program.fsl", source.as_bytes());
+    let path = ws.write("analyze.json", source_document.to_string().as_bytes());
     ws.write("population.json", population().to_string().as_bytes());
     if package_route {
-        let (package_request, _) = package_selection(&ws, &request);
+        let (package_request, _) = package_selection(&ws, request);
         let package_document = json!({
             "format": "native-analyze/1",
             "request": package_request,
@@ -108,7 +116,7 @@ fn assert_exhaustive_uncertified(proved: &Run, required: &Run) {
 
 /// FSpec FR-191-AC-7: direct finite-hyper evaluation is exhaustive and uncertified;
 /// FR-331 withholds that proof when certification is required.
-#[trace("FSpec-FR-191-AC-7")]
+#[trace("FSpec-FR-191-AC-7", "FSpec-FR-331-AC-87")]
 #[test]
 fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
     let proved = analyze_route(false, false);
@@ -118,7 +126,7 @@ fn finite_hyper_exhaustive_proof_is_uncertified_on_source_route() {
 
 /// FSpec FR-191-AC-7: the checked-package route preserves the same proof disposition
 /// and FR-331 certification gate.
-#[trace("FSpec-FR-191-AC-7")]
+#[trace("FSpec-FR-191-AC-7", "FSpec-FR-331-AC-87")]
 #[test]
 fn finite_hyper_exhaustive_proof_is_uncertified_on_package_route() {
     let proved = analyze_route(true, false);
