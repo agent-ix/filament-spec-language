@@ -29,6 +29,10 @@ protocol Flow using p over (input: Boolean) on origin {
 }
 "#;
 
+// Preliminary complete-run grants must exceed measured retained/work cost;
+// exact-bound assertions below derive their limits from that run.
+const CALIBRATION_CEILING: u64 = 110_000_000;
+
 pub(super) fn with_systems(run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>)) {
     super::super::over_domain_tests::fixture_source(NONEMPTY, run);
 }
@@ -254,8 +258,18 @@ fn actual_factory_empty_initial_image_is_unavailable_context_not_empty_completio
 fn actual_factories_preserve_zero_exact_bounds_and_original_cancel_before_h() {
     let mut measured = None;
     with_systems(|source, bare| {
-        let (source_result, source_usage) = produce(source, 100_000_000, 100_000_000, false);
-        let (bare_result, bare_usage) = produce(bare, 100_000_000, 100_000_000, false);
+        let (source_result, source_usage) = produce(
+            source,
+            CALIBRATION_CEILING,
+            CALIBRATION_CEILING,
+            false,
+        );
+        let (bare_result, bare_usage) = produce(
+            bare,
+            CALIBRATION_CEILING,
+            CALIBRATION_CEILING,
+            false,
+        );
         complete(source_result);
         complete(bare_result);
         measured = Some([source_usage, bare_usage]);
@@ -380,7 +394,7 @@ fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
                 let request = Cancel::new();
                 let _polls = request.count_charges();
                 let grant = DiagnosticGrant {
-                    retained_bytes: 100_000_000,
+                    retained_bytes: CALIBRATION_CEILING,
                     scalar_limits: super::super::source_tests::LIMITS,
                     max_candidates: 10_000,
                 };
@@ -602,7 +616,12 @@ fn actual_boolean_order_factory_predicate_matches_ordinary_source_and_bare_enabl
         });
         with_boolean_order_systems(&predicate, |source, bare| {
             for system in [source, bare] {
-                let (result, usage) = produce(system, 100_000_000, 100_000_000, false);
+                let (result, usage) = produce(
+                    system,
+                    CALIBRATION_CEILING,
+                    CALIBRATION_CEILING,
+                    false,
+                );
                 complete(result);
                 assert!(usage.work_units > 0 && usage.retained_bytes > 0);
             }
@@ -615,8 +634,18 @@ fn actual_boolean_order_factory_predicate_matches_ordinary_source_and_bare_enabl
 fn actual_boolean_order_factory_preserves_exact_whole_owner_bounds_and_cancel() {
     let mut measured = None;
     with_boolean_order_systems(BOOLEAN_ORDER_PREDICATE, |source, bare| {
-        let (source, source_usage) = produce(source, 100_000_000, 100_000_000, false);
-        let (bare, bare_usage) = produce(bare, 100_000_000, 100_000_000, false);
+        let (source, source_usage) = produce(
+            source,
+            CALIBRATION_CEILING,
+            CALIBRATION_CEILING,
+            false,
+        );
+        let (bare, bare_usage) = produce(
+            bare,
+            CALIBRATION_CEILING,
+            CALIBRATION_CEILING,
+            false,
+        );
         complete(source);
         complete(bare);
         measured = Some([source_usage, bare_usage]);
