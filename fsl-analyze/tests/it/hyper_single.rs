@@ -1349,7 +1349,7 @@ fn ue6_an_undefined_guard_refutes_the_hyper_instance_as_undefined() {
 /// trace indices overflow stops before the first walk naming
 /// `witness_samples`, a cancelled run is stopped as `Cancelled`, and
 /// `max_automaton_states` 1 stops the exploration naming that limit.
-#[trace("TC-616")]
+#[trace("TC-616", "FR-169-AC-8", "FSpec-FR-331-AC-87")]
 #[test]
 fn the_limits_and_cancellation_stop_the_run() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
