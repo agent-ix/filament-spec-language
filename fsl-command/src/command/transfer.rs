@@ -751,7 +751,6 @@ impl Transfer<'_> {
                     package.graph().assurance_profile_selected(),
                 ),
                 invocation: None,
-                source_observation: None,
             },
             self.settle.negotiate,
             self.settle.cancel,
