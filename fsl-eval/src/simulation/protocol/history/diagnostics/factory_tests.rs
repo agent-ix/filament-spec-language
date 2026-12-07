@@ -408,6 +408,62 @@ fn actual_source_and_bare_reference_over_preserve_zero_candidate_incomplete() {
     });
 }
 
+/// An authored nonempty sequence of references has no values when the native
+/// model contains no candidate references. Both real factories short-circuit
+/// this empty OVER before setup, even with endpoints and zero grants.
+#[trace("FR-226-AC-13", "FR-226-AC-16")]
+#[test]
+fn actual_source_and_bare_empty_over_with_endpoints_needs_no_context_or_allowance() {
+    let text = NONEMPTY.replace(
+        "input: Boolean",
+        "input: Sequence<Reference<M::ConfigVersion>>[1, 1]",
+    );
+    super::super::over_domain_tests::fixture_source(&text, |source, bare| {
+        for system in [source, bare] {
+            assert!(super::super::entry::has_endpoints(&system.program));
+            assert_eq!(system.over_values.len(), 0, "no candidate references");
+            assert!(system.model.prepared_precheck_state().is_none());
+            assert!(system.model.prepared_precheck_context().is_none());
+            let is_source = system.protocol.is_some();
+            let session = system.model.native_protocol_session_policy();
+            let request = Cancel::new();
+            let grant = DiagnosticGrant {
+                retained_bytes: 0,
+                scalar_limits: filament_exact::ScalarLimits {
+                    work_units: 0,
+                    ..super::super::source_tests::LIMITS
+                },
+                max_candidates: 0,
+            };
+            let owner = grant.budget(&request);
+            let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+            let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+            let result = if is_source {
+                diagnostics.run_source_system::<(), _>(system, identity, session, &mut |_, _, _| {
+                    panic!("empty OVER prepares no point")
+                })
+            } else {
+                diagnostics.run_package_system::<(), _>(
+                    system,
+                    identity,
+                    session,
+                    &mut |_, _, _| panic!("empty OVER prepares no point"),
+                )
+            };
+            complete(result);
+            assert_eq!(
+                owner.usage(),
+                DiagnosticUsage {
+                    work_units: 0,
+                    retained_bytes: 0,
+                }
+            );
+            assert_eq!(request.charges(), 0);
+            assert_eq!(request.tripped(), None);
+        }
+    });
+}
+
 /// The actual callback loan/order is a native factory component control. The
 /// opaque inline test token is not Replay storage or evidence of its byte cost.
 #[trace("FR-226-AC-13", "FR-226-AC-15")]
