@@ -4422,7 +4422,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Tuple and indexed reads, text conversion, union and option
     /// construction, and the `reaches` family.
     #[implements("FR-063-AC-7", "FSpec-FR-144-AC-35")]
-    #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-3", "FSpec-FR-828-AC-9")]
+    #[implements(
+        "FSpec-FR-828-AC-1",
+        "FSpec-FR-828-AC-3",
+        "FSpec-FR-828-AC-6",
+        "FSpec-FR-828-AC-9"
+    )]
     #[deny(clippy::wildcard_enum_match_arm)]
     fn apply_projection_and_reach(&mut self, node: N) -> Result<Applied, Halt> {
         let mut result_origins = ReferenceOrigins::default();
@@ -4648,6 +4653,41 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             // FR-308: the value of a protocol reference is the value of its
             // protocol clause, which nothing evaluates.
+            NodeKind::StepRead {
+                field,
+                protocol,
+                node: control,
+            } => {
+                let Some(position) = self.objects.step_position() else {
+                    return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                        ProtocolReferenceUnsupported,
+                    ))));
+                };
+                if position.protocol() != *protocol {
+                    return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                        ProtocolReferenceUnsupported,
+                    ))));
+                }
+                let ValueType::Option(payload_type) = node.value_type() else {
+                    return Err(invariant("step-read-result-is-an-option"));
+                };
+                let identity = position.identity(*field, control.index());
+                let payload = match (identity, payload_type.as_ref()) {
+                    (Some(bytes), ValueType::Composite(declaration)) => {
+                        Some(filament_exact::from_admitted_slots(
+                            declaration.clone(),
+                            vec![FieldValue::Present(Value::Bytes(bytes.to_vec()))]
+                                .into_boxed_slice(),
+                        ))
+                    }
+                    (None, _) => None,
+                    (Some(_), _) => return Err(invariant("step-read-identity-is-composite")),
+                };
+                outcome_into_stop(retain_composite(
+                    OptionValue::from_admitted((**payload_type).clone(), payload),
+                    self.meter,
+                ))?
+            }
             NodeKind::ProtocolReference { .. } => {
                 return Err(Halt::Family(FamilyResult::Refused(Box::new(
                     ProtocolReferenceUnsupported,
