@@ -990,7 +990,7 @@ fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
 #[test]
 fn a_conformance_recording_settles_as_the_source_route() {
     let protocol = recording_order_protocol();
-    let checked = crate::litmus::package_called("package-conformance-recording", &protocol);
+    let checked = crate::litmus::package_called("analyze-unit", &protocol);
     let mut recording = recording_document("Flow");
     recording["lifecycle"] = order_recording_lifecycle(&checked, "Flow");
     let (source, package) = both_routes_with_protocol(
@@ -1548,7 +1548,7 @@ fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
     request["request"]["items"][0]["assessed_root"] =
         selected_recording_root(&crate::litmus::unit_text(&body), "Other");
-    let checked = crate::litmus::package_called("package-other-declared-recording", &body);
+    let checked = crate::litmus::package_called("analyze-unit", &body);
     let mut recording = recording_document("Other");
     recording["lifecycle"] = order_recording_lifecycle(&checked, "Other");
     ws.write("recording.json", recording.to_string().as_bytes());
