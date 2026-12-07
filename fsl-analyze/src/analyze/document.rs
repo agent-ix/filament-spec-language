@@ -5223,14 +5223,12 @@ pub enum AnalyzeDocumentError {
 #[implements("FR-621-AC-17")]
 fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDocumentError {
     match error {
-        fsl_replay::OutcomeItemError::CauseProjection(original) => {
-            match original {
-                fsl_replay::CauseCodecError::OutputAdmission(failure) => {
-                    AnalyzeDocumentError::OutputAdmission(failure)
-                }
-                original => AnalyzeDocumentError::CauseCodec(original),
+        fsl_replay::OutcomeItemError::CauseProjection(original) => match original {
+            fsl_replay::CauseCodecError::OutputAdmission(failure) => {
+                AnalyzeDocumentError::OutputAdmission(failure)
             }
-        }
+            original => AnalyzeDocumentError::CauseCodec(original),
+        },
         fsl_replay::OutcomeItemError::PathComparison(original) => {
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::ProtocolComparison(
                 fsl_replay::ReplayRefusal::RuntimeValuePathComparison(original),
@@ -5666,7 +5664,9 @@ fn with_settlement<'a, R>(
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
         })?;
     let requires_function_invocation = items.iter().any(|item| match item {
-        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
+        ResolvedItem::Claim(claim) => {
+            super::claim_requires_function_invocation(&analysis.model, &binding, &claim.item)
+        }
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
         | ResolvedItem::Settled { .. } => false,
@@ -5681,6 +5681,19 @@ fn with_settlement<'a, R>(
             Some(reference) if !reference.is_named() => {
                 return Err(AnalyzeDocumentError::Refused(
                     super::AnalyzeRefusal::InvocationInvalid,
+                ));
+            }
+            _ => {}
+        }
+        match source_observation.as_ref() {
+            None => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::SourceObservationRequired,
+                ));
+            }
+            Some(reference) if reference.authority.is_empty() || reference.identity.is_empty() => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::SourceObservationInvalid,
                 ));
             }
             _ => {}
@@ -7669,8 +7682,8 @@ fn generic_finite_replay_disposition(
             return fsl_replay::spine::undefined_item_disposition_value(
                 fsl_replay::undefined_reason(cause),
             )
-                .map(Some)
-                .map_err(|_| AnalyzeDocumentError::Fault);
+            .map(Some)
+            .map_err(|_| AnalyzeDocumentError::Fault);
         }
         _ => return Ok(None),
     };

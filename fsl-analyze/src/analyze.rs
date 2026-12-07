@@ -2160,11 +2160,16 @@ pub enum AnalyzeRefusal {
     },
 }
 
-/// Whether an admitted claim form can emit a function-target replay request.
+/// Whether an admitted claim emits a function-target replay request.
 #[implements("FR-620-AC-17")]
-pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
-    item.kind == Capability::FiniteReplay
-        || matches!(
+#[implements("FR-620-AC-22")]
+pub fn claim_requires_function_invocation(
+    model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    binding: &SubjectBinding<'_>,
+    item: &request::ClaimItem,
+) -> bool {
+    let can_emit_function_target = item.kind == Capability::FiniteReplay
+        || (matches!(
             item.kind,
             Capability::TemporalSatisfaction | Capability::GlobalConformance
         ) && matches!(
@@ -2178,7 +2183,8 @@ pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
                         | fsl_route::request::ItemKind::LoopInvariant
                         | fsl_route::request::ItemKind::LoopTermination
                 )
-        )
+        ));
+    can_emit_function_target && !protocol_item::uses_model_subject_replay(model, binding, item)
 }
 
 /// The deadline stated by the frontend, which owns its timer.
@@ -2727,7 +2733,10 @@ fn analyze_document_routed_with_conformance(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
-    mut conformance: std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
+    mut conformance: std::collections::BTreeMap<
+        RequestIndex,
+        fsl_replay::outcome::ProtocolConformanceOutput,
+    >,
     shared_recording_outputs: &std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::SharedRecordingOutput,
@@ -4074,7 +4083,9 @@ impl RecordingSettlement {
     }
     /// The original pre-prefix raw publication, sharing its funded rows.
     #[implements("FR-621-AC-42")]
-    pub fn safe_output(&self) -> Option<&std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
+    pub fn safe_output(
+        &self,
+    ) -> Option<&std::sync::Arc<fsl_replay::outcome::ProtocolConformanceOutput>> {
         self.assessment.safe_output()
     }
 
@@ -4833,7 +4844,9 @@ impl AnalyzeRecord {
         };
         Some(
             wire.map_err(OutcomeItemError::from)
-                .and_then(|wire| OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner))
+                .and_then(|wire| {
+                    OutcomeItem::from_analyze_using(terminal, wire, undefined, output_owner)
+                })
                 .map(|item| {
                     if let Some(owner) = &self.recording_owner {
                         item.with_shared_recording_output(owner.publication.clone())
@@ -5562,7 +5575,8 @@ fn settle_finished_report(
         // resource stop or result. Preserve that terminal and its admitted rows;
         // later cancellation belongs to contextual result acquisition.
         EngineReport::GlobalConformance(report) if report.recording_owner.is_some() => None,
-        _ => verdict_cancellation(&report).map_or_else(|| cancel.tripped(), |settled| settled.cause()),
+        _ => verdict_cancellation(&report)
+            .map_or_else(|| cancel.tripped(), |settled| settled.cause()),
     };
     if let Some(source) = verdict_cancel {
         // The engine ran: keep its accounting owner so the incomplete item
@@ -5967,7 +5981,10 @@ fn settle(
     let mut pending_report = report;
     let report = loop {
         match pending_report {
-            EngineReport::Accounted { original, accounting } => {
+            EngineReport::Accounted {
+                original,
+                accounting,
+            } => {
                 overlays.push(Overlay::Accounting(accounting));
                 pending_report = *original;
             }
@@ -6030,9 +6047,7 @@ fn settle(
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
             }
         }
-        EngineReport::Model(model) => {
-            settle_model_record(model, index, backend, output_admission)?
-        }
+        EngineReport::Model(model) => settle_model_record(model, index, backend, output_admission)?,
         EngineReport::Value(report) => {
             let (settled_record, counterexample) = value_check::settle(*report, index, backend);
             let mut settled = record(terminal(settled_record), None);
@@ -6783,6 +6798,70 @@ mod tests {
                 output_bytes: limits.emit.output_bytes,
             },
         )
+    }
+
+    /// FR-620 preflight selects the node-less model-subject route even when
+    /// its checked model-root occurrence is unavailable; replay reports that
+    /// missing root at the model-subject boundary.
+    #[trace("FR-620-AC-17", "FR-620-AC-22")]
+    #[test]
+    fn missing_model_subject_root_does_not_require_function_documents() {
+        let checked = crate::native_allocation_location_fixture::checked(
+            "function marker using v(): Boolean pure { true }",
+        );
+        let packages = checked.packages;
+        let package = fsl_package::CheckedPackage::link(checked.graph);
+        let mut model = fsl_eval::simulation::model::ModelCheckInput::source(&package);
+        model.model_selections = &[];
+
+        let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
+        let binding = SubjectBinding {
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: Vec::new(),
+            universes: Vec::new(),
+        };
+        let protocol = request::ProtocolBinding {
+            protocol: "P".to_owned(),
+            over: None,
+            roles: Vec::new(),
+            quire_assignments: Vec::new(),
+            capacities: Vec::new(),
+            memory: Vec::new(),
+            effective: Vec::new(),
+        };
+        let claim = filament_semantic_value::provenance::OccurrenceKey::declaration(
+            package
+                .graph()
+                .function_identity("marker")
+                .expect("fixture function identity"),
+        );
+        let mut temporal = request::TemporalItem::default();
+        temporal.item_kind = fsl_route::request::ItemKind::RaceFreedom;
+        temporal.protocol = Some(protocol.clone());
+        let item = request::ClaimItem {
+            request_index: fsl_foundation::RequestIndex::new(0),
+            claim,
+            kind: fsl_semantics::check::Capability::TemporalSatisfaction,
+            extent: fsl_route::request::ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+            backend: None,
+            candidates: Vec::new(),
+            options: request::ItemOptions::default(),
+            form: Some(request::ItemForm::Temporal(temporal)),
+        };
+
+        assert!(matches!(
+            protocol_item::model_subject_replay_route(
+                &model,
+                &binding,
+                fsl_route::request::ItemKind::RaceFreedom,
+                Some(&protocol),
+            ),
+            Some(None)
+        ));
+        assert!(!claim_requires_function_invocation(&model, &binding, &item));
     }
 
     #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]
