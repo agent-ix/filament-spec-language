@@ -133,7 +133,7 @@ impl Admission<'_> {
         self.meter
             .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
             .map_err(|error| {
-                BuildError::Refused(ProductRefusal::PredicateRefused(
+                BuildError::Refused(ProductRefusal::predicate_refused(
                     fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
                 ))
             })

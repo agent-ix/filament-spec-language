@@ -5825,6 +5825,53 @@ fn settle(
     report: EngineReport,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
+    enum Overlay {
+        Accounting(
+            Box<
+                Result<
+                    fsl_replay::outcome::accounting::ItemAccounting,
+                    fsl_replay::outcome::accounting::AccountingError,
+                >,
+            >,
+        ),
+        RecordingIdentity(fsl_replay::ConformanceRecordingIdentity),
+        Clause(
+            Option<ObjectReference>,
+            Option<fsl_replay::NonZeno>,
+            Option<fsl_replay::ReferenceOutput>,
+        ),
+        Refinement(
+            Option<serde_json::Value>,
+            Option<fsl_replay::ReferenceOutput>,
+            Option<fsl_replay::RetainedRefinementTraceSettlement>,
+        ),
+    }
+
+    // Unwrap report decorators iteratively to avoid one large stack frame per
+    // adapter layer.
+    let mut overlays = Vec::new();
+    let mut pending_report = report;
+    let report = loop {
+        match pending_report {
+            EngineReport::Accounted { original, accounting } => {
+                overlays.push(Overlay::Accounting(accounting));
+                pending_report = *original;
+            }
+            EngineReport::RecordingIdentity { original, identity } => {
+                overlays.push(Overlay::RecordingIdentity(identity));
+                pending_report = *original;
+            }
+            EngineReport::Clause(model, over, non_zeno, wire) => {
+                overlays.push(Overlay::Clause(over, non_zeno, wire));
+                pending_report = EngineReport::Model(model);
+            }
+            EngineReport::Refinement(model, steps, wire, replay) => {
+                overlays.push(Overlay::Refinement(steps, wire, replay));
+                pending_report = EngineReport::Model(model);
+            }
+            other => break other,
+        }
+    };
     let backend = engine.id().clone();
     let record = |settlement, model_check| AnalyzeRecord {
         model_check,
@@ -5840,21 +5887,12 @@ fn settle(
             None,
         )
     };
-    Ok(match report {
-        EngineReport::Accounted {
-            original,
-            accounting,
-        } => {
-            let mut record = settle(index, kind, engine, *original, output_admission)?;
-            record.accounting = *accounting;
-            record
-        }
-        EngineReport::RecordingIdentity { original, identity } => {
-            let mut record = settle(index, kind, engine, *original, output_admission)?;
-            if !matches!(&record.settlement, Settlement::Disposed(_)) {
-                record.recording_identity = Some(identity);
-            }
-            record
+    let mut settled = match report {
+        EngineReport::Accounted { .. }
+        | EngineReport::RecordingIdentity { .. }
+        | EngineReport::Clause(..)
+        | EngineReport::Refinement(..) => {
+            unreachable!("report decorators are unwrapped before settlement")
         }
         EngineReport::ConsumingUse {
             original,
@@ -5891,32 +5929,6 @@ fn settle(
             let (settled, model) = retain_model_record(model, index, backend, output_admission)
                 .map_err(model_retention_refusal)?;
             record(terminal(settled), Some(model))
-        }
-        EngineReport::Clause(model, over, non_zeno, wire) => {
-            let mut settled = settle(
-                index,
-                kind,
-                engine,
-                EngineReport::Model(model),
-                output_admission,
-            )?;
-            settled.over_reference = over;
-            settled.non_zeno = non_zeno;
-            settled.backend_counterexample = wire;
-            settled
-        }
-        EngineReport::Refinement(model, steps, wire, replay) => {
-            let mut settled = settle(
-                index,
-                kind,
-                engine,
-                EngineReport::Model(model),
-                output_admission,
-            )?;
-            settled.refinement_steps = steps;
-            settled.refinement_replay = replay;
-            settled.backend_counterexample = wire;
-            settled
         }
         EngineReport::Value(report) => {
             let (settled_record, counterexample) = value_check::settle(*report, index, backend);
@@ -6637,7 +6649,28 @@ fn settle(
             },
             backend,
         ),
-    })
+    };
+    for overlay in overlays.into_iter().rev() {
+        match overlay {
+            Overlay::Accounting(accounting) => settled.accounting = *accounting,
+            Overlay::RecordingIdentity(identity) => {
+                if !matches!(&settled.settlement, Settlement::Disposed(_)) {
+                    settled.recording_identity = Some(identity);
+                }
+            }
+            Overlay::Clause(over, non_zeno, wire) => {
+                settled.over_reference = over;
+                settled.non_zeno = non_zeno;
+                settled.backend_counterexample = wire;
+            }
+            Overlay::Refinement(steps, wire, replay) => {
+                settled.refinement_steps = steps;
+                settled.refinement_replay = replay;
+                settled.backend_counterexample = wire;
+            }
+        }
+    }
+    Ok(settled)
 }
 
 #[cfg(test)]
@@ -7200,6 +7233,8 @@ mod tests {
         });
         let shared = fsl_replay::outcome::SharedRecordingOutput::try_new(original.clone()).unwrap();
         let engine = engine("conformance", Capability::GlobalConformance);
+        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let mut output_admission = output_admission(limits);
         let record = settle(
             index,
             Capability::GlobalConformance,
@@ -7214,7 +7249,9 @@ mod tests {
                     stats: None,
                 },
             )),
-        );
+            &mut output_admission,
+        )
+        .expect("the conformance report settles");
         assert!(record.protocol_conformance.is_none());
         assert!(std::ptr::eq(
             original.as_ref(),
@@ -7226,20 +7263,22 @@ mod tests {
         )]
         .into_iter()
         .collect();
-        let document = analyze_document_routed_with_conformance(
-            &[record.terminal().unwrap().clone()],
-            &[],
-            std::collections::BTreeMap::new(),
-            std::collections::BTreeMap::new(),
-            &shared,
-            &std::collections::BTreeMap::new(),
-        )
-        .unwrap();
         assert_eq!(
             std::sync::Arc::strong_count(&original),
             4,
             "every owner shares the original row allocation"
         );
+        let mut records = [into_terminal(record)];
+        let document = analyze_document_routed_with_conformance(
+            &mut records,
+            &[],
+            &std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+            &shared,
+            &std::collections::BTreeMap::new(),
+            &mut output_admission,
+        )
+        .unwrap();
         let wire = serde_json::to_value(document).unwrap();
         assert_eq!(
             wire["items"][0]["obligations"][0]["witness"],

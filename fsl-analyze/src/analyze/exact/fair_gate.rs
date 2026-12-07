@@ -89,7 +89,7 @@ pub(super) fn admit(
                     .work(Integer::from(u64::try_from(count).unwrap_or(u64::MAX))),
             )
             .map_err(|error| {
-                stop(ProductRefusal::PredicateRefused(
+                stop(ProductRefusal::predicate_refused(
                     fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
                 ));
             })

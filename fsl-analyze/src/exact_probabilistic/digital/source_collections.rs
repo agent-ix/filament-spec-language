@@ -596,10 +596,13 @@ mod tests {
                     ) => (),
                     (
                         1,
-                        Halt::Refusal(ProductRefusal::PredicateRefused(
-                            fsl_eval::simulation::model::ClauseOutcome::Incomplete(record),
-                        )),
-                    ) => assert_eq!(record.limit_kind, LimitKind::WorkUnits),
+                        Halt::Refusal(ProductRefusal::PredicateRefused(outcome)),
+                    ) => {
+                        let fsl_eval::simulation::model::ClauseOutcome::Incomplete(record) = *outcome else {
+                            panic!("the original work limit outcome is retained")
+                        };
+                        assert_eq!(record.limit_kind, LimitKind::WorkUnits)
+                    }
                     (
                         2,
                         Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
