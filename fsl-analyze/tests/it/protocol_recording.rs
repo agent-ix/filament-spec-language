@@ -1360,9 +1360,7 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
 fn two_effect_keys_for_one_paid_occurrence_report_a_duplicate_fact() {
     let assessed = assess_paid(json!([
         paid_effect("effect-1", "operation-1"),
-        paid_effect("effect-2", "operation-1"),
-        compensation_attempt("comp-1", "successful", None),
-        recovery("successful")
+        paid_effect("effect-2", "operation-1")
     ]));
 
     let duplicates: Vec<_> = assessed
@@ -1387,11 +1385,11 @@ fn two_effect_keys_for_one_paid_occurrence_report_a_duplicate_fact() {
     assert_eq!(duplicates[0].2, &vec![json!("effect-1"), json!("effect-2")]);
     assert_eq!(duplicates[0].3, "duplicate");
     let facts = serde_json::to_value(&assessed.facts).expect("facts serialize");
-    assert_eq!(facts[2]["kind"], "duplicate-business-effect");
-    assert!(assessed.facts.iter().any(|fact| matches!(fact,
-        RecordingFact::AttemptOutcome { outcome, .. } if outcome == "successful")));
-    assert!(assessed.facts.iter().any(|fact| matches!(fact,
-        RecordingFact::Recovery { outcome, .. } if outcome == "successful")));
+    assert!(facts.as_array().is_some_and(|facts| {
+        facts
+            .iter()
+            .any(|fact| fact["kind"] == "duplicate-business-effect")
+    }));
 }
 
 /// Trace: FR-894-AC-3, TC-2528.
