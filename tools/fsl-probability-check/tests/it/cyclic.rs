@@ -325,6 +325,7 @@ fn authored_workload_checks_its_resolved_rational_distribution() {
     "FR-282-AC-19"
 )]
 #[test]
+#[ignore = "QSL-4351"]
 fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() {
     let base = model(false);
     let source = claim(

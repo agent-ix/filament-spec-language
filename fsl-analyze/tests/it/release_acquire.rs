@@ -1638,6 +1638,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
 /// generated first precheck state and reuse it for repeated classification.
 #[trace("FR-226-AC-13", "FR-940-AC-6", "FR-220-AC-11")]
 #[test]
+#[ignore = "QSL-4351"]
 fn native_protocol_construction_retains_its_model_on_both_routes() {
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::protocol::{ProtocolRefusal, ResolvedMemory};

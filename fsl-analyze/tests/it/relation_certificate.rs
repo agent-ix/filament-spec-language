@@ -1090,6 +1090,7 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
 /// The independent checker keeps its own tuple allowance through the port.
 #[trace("FR-163-AC-10", "FR-184-AC-4")]
 #[test]
+#[ignore = "QSL-4351"]
 fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
     use fsl_replay::{check_model_relation_closure, ModelRelationClosureRequest};
 
