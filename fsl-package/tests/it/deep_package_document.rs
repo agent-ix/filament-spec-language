@@ -64,7 +64,7 @@ fn assert_json_trees_equal(left: &Value, right: &Value) {
 fn assert_document_shape(document: &ModelPackageDocument) {
     let tree = document.tree();
     assert_eq!(tree["package"]["identity"], "acme/orders");
-    assert_eq!(tree["package"]["version"], "1");
+    assert_eq!(tree["package"]["version"], "1.0.0");
     let mut value = &tree["extensions"][0]["payload"];
     for _ in 0..DEPTH {
         let array = value.as_array().expect("each payload level is an array");
