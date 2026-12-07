@@ -141,7 +141,13 @@ impl Case {
                     .is_some_and(|native| native.is_complete()),
                 "the actual native frontier must Complete on these unchanged SIX fixtures"
             );
-            let native = fsl_analyze::analyze::try_project_native_protocol_record(original)
+            let (record, outcome, previous, reservation) = original;
+            let native = fsl_analyze::analyze::try_project_native_protocol_record((
+                record,
+                outcome,
+                previous,
+                reservation.map(Ok),
+            ))
                 .unwrap_or_else(|_| panic!("actual native Complete cause phase"));
             let (record, outcome, previous, _unused_reservation) =
                 fsl_analyze::analyze::try_record_native_protocol_record(native)
