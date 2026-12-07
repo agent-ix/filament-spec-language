@@ -680,6 +680,7 @@ pub(crate) fn analyze_bound<'a>(
 
 #[implements("FR-620-AC-21")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-620-AC-22")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
 #[implements("FR-621-AC-17", "FR-621-AC-42")]
 pub(crate) fn with_analyze_bound<'a, R>(
