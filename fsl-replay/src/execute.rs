@@ -2425,6 +2425,7 @@ fn strict_projection_refusal(
 #[deny(clippy::wildcard_enum_match_arm)]
 #[implements("FR-063-AC-7")]
 #[implements("FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
+#[implements("FR-071-AC-33")]
 fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     wire: ReplayRequestWire,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -2486,7 +2487,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
             ReplaySource::Witness(_) | ReplaySource::Input(_)
         )
     {
-        refuse_function_source_observation()?;
+        admit_function_source_observation(&request, caller.observation, cancel, output_owner)?;
     }
     let compiled = recompile_with_temporal_selections_and_counter(
         &request,
@@ -2595,17 +2596,6 @@ pub(super) fn admit_function_source_observation(
         limits,
     )
     .map_err(source_observation_admission_refusal)
-}
-
-/// Refuse public function replay when the source arm cannot select an observation.
-#[implements("FR-071-AC-33")]
-fn refuse_function_source_observation() -> Result<(), ReplayRefusal> {
-    Err(ReplayRefusal::Request(
-        ReplayRequestRefusal::ObservationIdentity {
-            pointer: "/replay/observation",
-            cause: crate::request::InvocationIdentityCause::SourceUnavailable,
-        },
-    ))
 }
 
 fn source_observation_admission_refusal(failure: AdmissionFailure) -> ReplayRefusal {
