@@ -589,6 +589,7 @@ pub fn with_admitted_package_prove<R>(
 
 #[implements("FR-620-AC-17", "FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-1044-AC-16")]
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
 #[implements("FR-620-AC-22")]
@@ -1136,11 +1137,42 @@ fn with_package_settlement<R>(
     } = compositions;
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
+    let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
+        ItemKind::Formula if composition_claims.contains(claim) => {
+            Some(DeclarationFamily::Protocol)
+        }
+        ItemKind::Formula if probability_claims.contains(claim) => {
+            Some(DeclarationFamily::Probabilistic)
+        }
+        ItemKind::Formula if protocol_claims.contains(claim) => Some(DeclarationFamily::Protocol),
+        ItemKind::Formula if value_claims.contains(claim) => Some(DeclarationFamily::Value),
+        ItemKind::Formula if schedule_claims.contains(claim) => Some(DeclarationFamily::RealTime),
+        ItemKind::Formula if relation_claims.contains(claim) => {
+            Some(DeclarationFamily::RelationClaim)
+        }
+        ItemKind::Formula if invariant_claims.contains(claim) => {
+            Some(DeclarationFamily::StateModel)
+        }
+        ItemKind::Formula => (clause_claims.contains(claim)
+            || graph_claims.contains(claim)
+            || hyper_claims.contains(claim))
+        .then_some(DeclarationFamily::TemporalTrace),
+        other => crate::claim_family::kind_family(other),
+    };
     let model_input = input.as_ref().map(PackageModelInput::input);
     let needs_invocation = model_input.as_ref().is_some_and(|model| {
         resolved.iter().any(|item| match item {
             ResolvedItem::Claim(claim) => {
-                super::super::claim_requires_function_invocation(model, &binding, &claim.item)
+                let item_kind = match claim.item.form.as_ref() {
+                    Some(ItemForm::Temporal(temporal)) => temporal.item_kind,
+                    _ => ItemKind::Formula,
+                };
+                super::super::claim_requires_function_invocation(
+                    model,
+                    &binding,
+                    &claim.item,
+                    family(item_kind, &claim.item.claim),
+                )
             }
             ResolvedItem::Simulation(_)
             | ResolvedItem::Composition(_)
@@ -1193,28 +1225,6 @@ fn with_package_settlement<R>(
             .get(claim)
             .cloned()
             .unwrap_or_else(|| sole_model(package))
-    };
-    let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
-        ItemKind::Formula if composition_claims.contains(claim) => {
-            Some(DeclarationFamily::Protocol)
-        }
-        ItemKind::Formula if probability_claims.contains(claim) => {
-            Some(DeclarationFamily::Probabilistic)
-        }
-        ItemKind::Formula if protocol_claims.contains(claim) => Some(DeclarationFamily::Protocol),
-        ItemKind::Formula if value_claims.contains(claim) => Some(DeclarationFamily::Value),
-        ItemKind::Formula if schedule_claims.contains(claim) => Some(DeclarationFamily::RealTime),
-        ItemKind::Formula if relation_claims.contains(claim) => {
-            Some(DeclarationFamily::RelationClaim)
-        }
-        ItemKind::Formula if invariant_claims.contains(claim) => {
-            Some(DeclarationFamily::StateModel)
-        }
-        ItemKind::Formula => (clause_claims.contains(claim)
-            || graph_claims.contains(claim)
-            || hyper_claims.contains(claim))
-        .then_some(DeclarationFamily::TemporalTrace),
-        other => crate::claim_family::kind_family(other),
     };
     let Negotiation {
         components: _,

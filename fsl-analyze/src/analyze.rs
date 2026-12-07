@@ -2161,14 +2161,19 @@ pub enum AnalyzeRefusal {
 }
 
 /// Whether an admitted claim emits a function-target replay request.
+/// `family` is the selected claim's declaration family, checked independently
+/// of its caller-supplied routing disposition.
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
+#[implements("FR-507-AC-1")]
 pub fn claim_requires_function_invocation(
     model: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
     item: &request::ClaimItem,
+    family: Option<fsl_semantics::check::DeclarationFamily>,
 ) -> bool {
-    let can_emit_function_target = item.kind == Capability::FiniteReplay
+    let can_emit_function_target = (item.kind == Capability::FiniteReplay
+        && family == Some(fsl_semantics::check::DeclarationFamily::Protocol))
         || (matches!(
             item.kind,
             Capability::TemporalSatisfaction | Capability::GlobalConformance
@@ -2185,6 +2190,21 @@ pub fn claim_requires_function_invocation(
                 )
         ));
     can_emit_function_target && !protocol_item::uses_model_subject_replay(model, binding, item)
+}
+
+/// The declaration family of a source-route claim item, using the same family
+/// mapping as item settlement.
+#[must_use]
+#[implements("FR-507-AC-1")]
+pub fn claim_item_family(
+    package: &fsl_package::CheckedPackage,
+    item: &request::ClaimItem,
+) -> Option<fsl_semantics::check::DeclarationFamily> {
+    let item_kind = match item.form.as_ref() {
+        Some(request::ItemForm::Temporal(temporal)) => temporal.item_kind,
+        _ => fsl_route::request::ItemKind::Formula,
+    };
+    crate::claim_family::claim_family(package, item_kind, &item.claim)
 }
 
 /// The deadline stated by the frontend, which owns its timer.
@@ -6803,6 +6823,7 @@ mod tests {
     /// FR-620 preflight selects the node-less model-subject route even when
     /// its checked model-root occurrence is unavailable; replay reports that
     /// missing root at the model-subject boundary.
+    #[trace("FR-507-AC-1", "FR-627-AC-4")]
     #[trace("FR-620-AC-17", "FR-620-AC-22")]
     #[test]
     fn missing_model_subject_root_does_not_require_function_documents() {
@@ -6861,7 +6882,29 @@ mod tests {
             ),
             Some(None)
         ));
-        assert!(!claim_requires_function_invocation(&model, &binding, &item));
+        assert!(!claim_requires_function_invocation(
+            &model,
+            &binding,
+            &item,
+            claim_item_family(&package, &item),
+        ));
+        let finite_replay = request::ClaimItem {
+            kind: Capability::FiniteReplay,
+            form: None,
+            ..item
+        };
+        assert!(!claim_requires_function_invocation(
+            &model,
+            &binding,
+            &finite_replay,
+            Some(fsl_semantics::check::DeclarationFamily::TemporalTrace),
+        ));
+        assert!(claim_requires_function_invocation(
+            &model,
+            &binding,
+            &finite_replay,
+            Some(fsl_semantics::check::DeclarationFamily::Protocol),
+        ));
     }
 
     #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]

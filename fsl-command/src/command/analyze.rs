@@ -2666,6 +2666,7 @@ fn settle_over_admitted_package<R>(
 #[implements("FR-620-AC-19")]
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
+#[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-940-AC-65")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
@@ -2756,9 +2757,12 @@ fn with_settled_items<'u, R>(
         .map_err(admission_cause)?;
     let model = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let requires_function_target = resolved.iter().any(|resolved| match resolved {
-        ResolvedItem::Claim(claim) => {
-            fsl_analyze::analyze::claim_requires_function_invocation(&model, &binding, &claim.item)
-        }
+        ResolvedItem::Claim(claim) => fsl_analyze::analyze::claim_requires_function_invocation(
+            &model,
+            &binding,
+            &claim.item,
+            fsl_analyze::analyze::claim_item_family(package, &claim.item),
+        ),
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
         | ResolvedItem::Settled { .. } => false,
