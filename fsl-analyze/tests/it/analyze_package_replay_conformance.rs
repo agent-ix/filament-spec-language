@@ -994,7 +994,8 @@ fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
     "FR-990-AC-12",
     "FR-990-AC-14",
     "FR-990-AC-19",
-    "FSpec-FR-059-AC-7"
+    "FSpec-FR-059-AC-7",
+    "FR-895-AC-56"
 )]
 #[test]
 fn a_conformance_recording_settles_as_the_source_route() {
