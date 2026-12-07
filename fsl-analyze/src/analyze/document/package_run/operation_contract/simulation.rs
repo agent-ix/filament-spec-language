@@ -249,12 +249,6 @@ fn shared_domains(
         .into_iter()
         .collect();
     let mut shared = Domains::new();
-    for object in crate::model_check::refinement_kernel::object_mappings(refinement) {
-        let concrete = model
-            .type_identity(object.concrete_type())
-            .ok_or("simulation concrete object identity")?;
-        add_covering_population(model, concrete, &mut shared)?;
-    }
     for field in view.objects().iter().flat_map(|object| &object.fields) {
         let projection = package
             .project_refinement_row(&field.expression, region, input.refinement_world())
