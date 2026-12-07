@@ -838,6 +838,7 @@ fn with_package_settlement<R>(
                         registry: &registry,
                         explicit_items,
                         invocation: invocation.as_ref(),
+                        source_observation: source_observation.as_ref(),
                     },
                 )
             })
@@ -860,6 +861,7 @@ fn with_package_settlement<R>(
         registry: &registry,
         explicit_items,
         invocation: invocation.as_ref(),
+        source_observation: source_observation.as_ref(),
     };
     let mut resolved = Vec::with_capacity(named.len());
     let mut routes: BTreeMap<RequestIndex, Route<'_>> = BTreeMap::new();
@@ -1342,6 +1344,7 @@ fn with_package_settlement<R>(
                 inputs: &premise_inputs,
                 declared_mismatches: &declared_mismatches,
                 invocation: invocation.as_ref(),
+                source_observation: source_observation.as_ref(),
             };
             for item in &negotiated {
                 let route = routes.remove(&item.item.request_index);
@@ -2328,6 +2331,7 @@ struct ClaimReads<'r, 'a> {
     registry: &'r Registry,
     explicit_items: bool,
     invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
@@ -4401,6 +4405,7 @@ struct WorkInputs<'w, 'a> {
     /// composition for external-provider verdict admission.
     declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
     invocation: Option<&'w filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<&'w fsl_semantics::model::observation::DocumentRef>,
 }
 
 impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
