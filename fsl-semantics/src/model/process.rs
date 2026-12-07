@@ -19,12 +19,41 @@ use crate::model::intake::{
 use crate::model::normalize::{MemberPath, ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::diagnostic::{Code, JsonPointer};
+use ix_trace_rs::implements;
 
 use super::meaning_dispatch::MeaningBindingContext;
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-6", "FSpec-FR-208-AC-10")]
 pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), ModelRefusal> {
     let ctx = NodeCtx::new(context.type_value, context.at);
+    const PROCESS_MEMBERS: &[&str] = &[
+        "identity",
+        "displayName",
+        "kind",
+        "roles",
+        "origin",
+        "constraints",
+        "extensions",
+        "unknownPolicy",
+        "identityFields",
+        "supertypes",
+        "steps",
+        "fields",
+        "operations",
+        "relationships",
+        "clauses",
+        "abstract",
+        "featureOrder",
+        "sourceSpan",
+    ];
+    if let Some(unexpected) = context.type_value.as_object().and_then(|members| {
+        members
+            .keys()
+            .find(|member| !PROCESS_MEMBERS.contains(&member.as_str()))
+    }) {
+        return Err(ctx.malformed_in(unexpected, "unknown process member"));
+    }
     let identity_fields = ctx.identity_keys(context.package, "identityFields")?;
     let identity_fields_declared = context.type_value.get("identityFields").is_some();
     let supertypes = ctx.identity_keys(context.package, "supertypes")?;

@@ -5147,6 +5147,7 @@ pub fn read_domain_package(
     let (records, reader_refusals) =
         read_nodes_partial(&selection.identity, &document.tree, semantic, true);
     let mut reported = std::collections::BTreeSet::new();
+    let mut reader_stopping_refusals = semantic_ir_preflight(&document.tree, &records);
     for refusal in reader_refusals {
         // A node read once per path that reaches it (an alias chain over a
         // Decimal reaches it again) repeats one refusal.
@@ -5155,16 +5156,27 @@ pub fn read_domain_package(
                 continue;
             }
         }
-        intake_refusals.push(refusal);
+        if is_reader_stopping_semantic_refusal(&refusal, &document.tree) {
+            reader_stopping_refusals.push(refusal);
+        } else {
+            intake_refusals.push(refusal);
+        }
+    }
+    reader_stopping_refusals.sort_by(|left, right| refusal_node(left).cmp(&refusal_node(right)));
+    let mut unique_reader_stopping = Vec::with_capacity(reader_stopping_refusals.len());
+    for refusal in reader_stopping_refusals {
+        if !unique_reader_stopping
+            .iter()
+            .any(|existing: &ModelRefusal| existing.cause == refusal.cause)
+        {
+            unique_reader_stopping.push(refusal);
+        }
+    }
+    let reader_stopping_refusals = unique_reader_stopping;
+    if !reader_stopping_refusals.is_empty() {
+        return Err(reader_stopping_refusals);
     }
     intake_refusals.sort_by(|left, right| refusal_node(left).cmp(&refusal_node(right)));
-    if !intake_refusals.is_empty() {
-        // FR-154's semantic reader stops before normalization when a node
-        // cannot be read. Retain the reader's complete, ordered refusal set
-        // at this boundary instead of returning a partial package that makes
-        // callers mistake an unreadable document for an admitted one.
-        return Err(intake_refusals);
-    }
     let refused_nodes: std::collections::BTreeSet<String> = intake_refusals
         .iter()
         .filter_map(refusal_node)
@@ -5444,6 +5456,296 @@ pub(crate) fn refusal_node(refusal: &ModelRefusal) -> Option<&str> {
     }
 }
 
+/// Select the Semantic IR validity rules that stop package reading under
+/// FR-208. Other typed declaration refusals stay on the partial package so
+/// normalization can charge every source record before reporting them under
+/// FR-154.
+#[implements("FSpec-FR-208-AC-4", "FSpec-FR-208-AC-12", "FR-056-AC-5")]
+fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value) -> bool {
+    match &refusal.cause {
+        ModelRefusalCause::IntakeMissingDeclaration { .. }
+        | ModelRefusalCause::ConflictingBinding { .. } => true,
+        ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+            if member.to_string().starts_with("TypeDefinition.supertypes[") =>
+        {
+            let is_process = document
+                .get("types")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|value| value.get("identity").and_then(Value::as_str) == Some(node))
+                .and_then(|value| {
+                    let kind = value.get("kind")?;
+                    let key = (
+                        kind.get("module")?.as_str()?.to_owned(),
+                        kind.get("name")?.as_str()?.to_owned(),
+                    );
+                    Some(key)
+                })
+                .and_then(|key| {
+                    let meanings = meaning_index(document).ok()?;
+                    let meaning = meanings.get(&key)?;
+                    Some(meaning.as_str() == meaning::PROCESS)
+                })
+                .unwrap_or(false);
+            !is_process
+        }
+        _ => false,
+    }
+}
+
+/// Validate the typed semantic relationships FR-208 requires before a
+/// package can enter normalization. This is deliberately separate from the
+/// recoverable declaration reader: invalid typed bindings stop intake, while
+/// declaration refusals remain available for normalization and charging.
+#[implements("FSpec-FR-208-AC-4", "FSpec-FR-208-AC-12")]
+fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> Vec<ModelRefusal> {
+    let mut refusals = Vec::new();
+    let record_for = |node: &str| records.iter().find(|record| record.key().node == node);
+    let type_value_at = |node: &str| {
+        document
+            .get("types")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .find(|(_, value)| value.get("identity").and_then(Value::as_str) == Some(node))
+    };
+
+    for record in records {
+        match record {
+            DomainPackageRecord::ObjectType(object) => {
+                if let Some((position, value)) = type_value_at(&object.key.node) {
+                    for (index, supertype) in object.supertypes.iter().enumerate() {
+                        if !matches!(
+                            record_for(&supertype.node),
+                            Some(DomainPackageRecord::ObjectType(_))
+                        ) {
+                            refusals.push(malformed_member(
+                                value,
+                                &format!("$.types[{position}]"),
+                                format!("TypeDefinition.supertypes[{index}]")
+                                    .parse()
+                                    .expect("member path is valid"),
+                                "supertypes: an object type must inherit an object type",
+                            ));
+                        }
+                    }
+                }
+            }
+            DomainPackageRecord::EventType(event) => {
+                if let Some(field_key) = &event.occurrence_field {
+                    let field = records.iter().find_map(|record| match record {
+                        DomainPackageRecord::FieldMember(field) if field.key == *field_key => {
+                            Some(field)
+                        }
+                        _ => None,
+                    });
+                    if field.is_some_and(|field| {
+                        !matches!(
+                            super::domain_package::unaliased(&field.value_type, |key| {
+                                records.iter().find(|record| record.key() == key)
+                            }),
+                            Some((ValueTypeRef::Native(NativeValueType::Timestamp), 0))
+                        ) && !matches!(
+                            field.value_type.as_package().and_then(|key| {
+                                records.iter().find_map(|record| match record {
+                                    DomainPackageRecord::ScalarType(scalar)
+                                        if scalar.key == *key
+                                            && matches!(
+                                                scalar.domain,
+                                                ScalarValueDomain::Native(
+                                                    NativeValueType::Timestamp
+                                                )
+                                            ) =>
+                                    {
+                                        Some(())
+                                    }
+                                    _ => None,
+                                })
+                            }),
+                            Some(())
+                        )
+                    }) {
+                        if let Some((position, value)) = type_value_at(&event.key.node) {
+                            refusals.push(malformed_member(
+                                value,
+                                &format!("$.types[{position}]"),
+                                "TypeDefinition.occurrenceField".parse().expect("member path is valid"),
+                                "occurrenceField: event occurrence must resolve to native Timestamp",
+                            ));
+                        }
+                    }
+                }
+                if let Some((position, value)) = type_value_at(&event.key.node) {
+                    for (index, supertype) in event.supertypes.iter().enumerate() {
+                        if !matches!(
+                            record_for(&supertype.node),
+                            Some(DomainPackageRecord::EventType(_))
+                        ) {
+                            refusals.push(malformed_member(
+                                value,
+                                &format!("$.types[{position}]"),
+                                format!("TypeDefinition.supertypes[{index}]")
+                                    .parse()
+                                    .expect("member path is valid"),
+                                "supertypes: an event subtype must inherit an event type",
+                            ));
+                            if event.occurrence_field.is_some() {
+                                refusals.push(malformed_member(
+                                    value,
+                                    &format!("$.types[{position}]"),
+                                    "TypeDefinition.occurrenceField".parse().expect("member path is valid"),
+                                    "occurrenceField: the event parent does not provide an event occurrence",
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            DomainPackageRecord::RecordValueType(value_type) => {
+                if let Some((position, value)) = type_value_at(&value_type.key.node) {
+                    for (index, supertype) in value_type.supertypes.iter().enumerate() {
+                        if !matches!(
+                            record_for(&supertype.node),
+                            Some(DomainPackageRecord::RecordValueType(_))
+                        ) {
+                            refusals.push(malformed_member(
+                                value,
+                                &format!("$.types[{position}]"),
+                                format!("TypeDefinition.supertypes[{index}]")
+                                    .parse()
+                                    .expect("member path is valid"),
+                                "supertypes: a record value type must inherit a record value type",
+                            ));
+                        }
+                    }
+                }
+            }
+            DomainPackageRecord::StateMachine(machine) => {
+                if let Some((position, value)) = type_value_at(&machine.key.node) {
+                    for (index, supertype) in machine.supertypes.iter().enumerate() {
+                        if !matches!(
+                            record_for(&supertype.node),
+                            Some(DomainPackageRecord::StateMachine(_))
+                        ) {
+                            refusals.push(malformed_member(
+                                value,
+                                &format!("$.types[{position}]"),
+                                format!("TypeDefinition.supertypes[{index}]")
+                                    .parse()
+                                    .expect("member path is valid"),
+                                "supertypes: a state machine must inherit a state machine",
+                            ));
+                        }
+                    }
+                }
+            }
+            DomainPackageRecord::Process(process) => {
+                if let Some((position, value)) = type_value_at(&process.key.node) {
+                    if process.supertypes.is_empty() && process.identity_fields.is_empty() {
+                        refusals.push(malformed_member(
+                            value,
+                            &format!("$.types[{position}]"),
+                            "TypeDefinition.identityFields"
+                                .parse()
+                                .expect("member path is valid"),
+                            "identityFields: a process requires at least one identity field",
+                        ));
+                    }
+                    if process.supertypes.is_empty() && process.steps.is_empty() {
+                        refusals.push(malformed_member(
+                            value,
+                            &format!("$.types[{position}]"),
+                            "TypeDefinition.steps"
+                                .parse()
+                                .expect("member path is valid"),
+                            "steps: a process requires at least one step",
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for (position, type_value) in document
+        .get("types")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if type_value
+            .get("identity")
+            .and_then(Value::as_str)
+            .and_then(record_for)
+            .is_some_and(|record| {
+                matches!(
+                    record,
+                    DomainPackageRecord::Namespace(_)
+                        | DomainPackageRecord::PersistenceInterface(_)
+                )
+            })
+            && type_value
+                .get("supertypes")
+                .and_then(Value::as_array)
+                .is_some_and(|items| !items.is_empty())
+        {
+            refusals.push(unsupported_member(
+                type_value,
+                &format!("$.types[{position}]"),
+                "TypeDefinition.supertypes"
+                    .parse()
+                    .expect("member path is valid"),
+                "supertypes",
+            ));
+        }
+    }
+
+    for (position, type_value) in document
+        .get("types")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (clause_position, clause) in type_value
+            .get("clauses")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let invalid_legacy_language = clause
+                .get("language")
+                .and_then(Value::as_str)
+                .is_some_and(|language| {
+                    matches!(
+                        language,
+                        "quire" | "fsl" | "Filament" | "QUIRE" | "" | "unknown"
+                    )
+                });
+            if invalid_legacy_language {
+                refusals.push(malformed_member(
+                    clause,
+                    &format!("$.types[{position}].clauses[{clause_position}]"),
+                    format!("TypeDefinition.clauses[{clause_position}].language")
+                        .parse()
+                        .expect("member path is valid"),
+                    "language: legacy or invalid clause language is not admitted",
+                ));
+            }
+        }
+    }
+    refusals.sort_by(|left, right| {
+        refusal_node(left)
+            .cmp(&refusal_node(right))
+            .then_with(|| left.detail.cmp(&right.detail))
+    });
+    refusals
+}
+
 /// The declaration records FR-506 normalization charges, including source
 /// records that a partial typed read may omit after an earlier refusal.
 #[implements("FR-506-AC-1")]
@@ -5709,6 +6011,23 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
             .collect()
     }
 
+    fn nested_identities<'a>(document: &'a Value, member: &str) -> HashSet<&'a str> {
+        document
+            .get("types")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|type_value| {
+                type_value
+                    .get(member)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+            })
+            .filter_map(|node| node.get("identity").and_then(Value::as_str))
+            .collect()
+    }
+
     fn missing_reference(
         node: &Value,
         at: String,
@@ -5742,6 +6061,35 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
     let dimensions = identities(document, "dimensions");
     let units = identities(document, "units");
     let types = identities(document, "types");
+    let states = nested_identities(document, "states");
+    let operations = nested_identities(document, "operations");
+    let clauses = nested_identities(document, "clauses");
+    let mut declarations = types.clone();
+    for type_value in document
+        .get("types")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for member in [
+            "fields",
+            "operations",
+            "relationships",
+            "states",
+            "transitions",
+            "clauses",
+            "identityFields",
+            "steps",
+        ] {
+            if let Some(entries) = type_value.get(member).and_then(Value::as_array) {
+                declarations.extend(
+                    entries
+                        .iter()
+                        .filter_map(|entry| entry.get("identity").and_then(Value::as_str)),
+                );
+            }
+        }
+    }
     let type_prefix = format!("ix://{package_identity}/");
     let mut refusals = Vec::new();
     for (position, dimension) in document
@@ -5814,6 +6162,268 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
         .enumerate()
     {
         let type_at = format!("$.types[{position}]");
+        let operation_names: HashSet<&str> = type_value
+            .get("operations")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|operation| operation.get("name").and_then(Value::as_str))
+            .collect();
+        for (clause_position, clause) in type_value
+            .get("clauses")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if clause
+                .get("clauseId")
+                .and_then(Value::as_str)
+                .is_some_and(|name| operation_names.contains(name))
+            {
+                if let (Some(package), Some(identity)) = (
+                    records.first().map(|record| record.key().package.as_str()),
+                    clause.get("identity").and_then(Value::as_str),
+                ) {
+                    let member_path: MemberPath =
+                        format!("TypeDefinition.clauses[{clause_position}]")
+                            .parse()
+                            .expect("member path is valid");
+                    refusals.push(ModelRefusal {
+                        code: Code::InvalidModelBinding,
+                        cause: ModelRefusalCause::ConflictingBinding {
+                            key: DeclarationKey {
+                                package: package.to_owned(),
+                                node: identity.to_owned(),
+                            },
+                            member: Some(member_path),
+                        },
+                        detail: format!("{type_at}.clauses[{clause_position}]: clause id conflicts with an operation name"),
+                    });
+                }
+            }
+        }
+        for (field, target_set) in [
+            ("occurrenceField", &declarations),
+            ("supertypes", &types),
+            ("identityFields", &declarations),
+        ] {
+            if field == "supertypes" {
+                for (member_position, member) in type_value
+                    .get(field)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let Some(reference) = member.as_str() else {
+                        continue;
+                    };
+                    if reference.starts_with(&type_prefix) && !types.contains(reference) {
+                        let at = format!("{type_at}.{field}[{member_position}]");
+                        refusals.push(missing_reference(
+                            type_value,
+                            at.clone(),
+                            reference,
+                            MemberPath::from_document_location(&at),
+                        ));
+                    }
+                }
+            } else if let Some(reference) = type_value.get(field).and_then(Value::as_str) {
+                if reference.starts_with(&type_prefix) && !target_set.contains(reference) {
+                    let at = format!("{type_at}.{field}");
+                    refusals.push(missing_reference(
+                        type_value,
+                        at.clone(),
+                        reference,
+                        MemberPath::from_document_location(&at),
+                    ));
+                }
+            } else if let Some(members) = type_value.get(field).and_then(Value::as_array) {
+                for (member_position, member) in members.iter().enumerate() {
+                    let Some(reference) = member.as_str() else {
+                        continue;
+                    };
+                    if reference.starts_with(&type_prefix) && !target_set.contains(reference) {
+                        let at = format!("{type_at}.{field}[{member_position}]");
+                        refusals.push(missing_reference(
+                            type_value,
+                            at.clone(),
+                            reference,
+                            MemberPath::from_document_location(&at),
+                        ));
+                    }
+                }
+            }
+        }
+        for (member_position, reference) in type_value
+            .get("persists")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(reference) = reference.as_str() else {
+                continue;
+            };
+            if reference.starts_with(&type_prefix) && !types.contains(reference) {
+                let at = format!("{type_at}.persists[{member_position}]");
+                refusals.push(missing_reference(
+                    type_value,
+                    at.clone(),
+                    reference,
+                    MemberPath::from_document_location(&at),
+                ));
+            }
+        }
+        for (member_position, reference) in type_value
+            .get("members")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(reference) = reference.as_str() else {
+                continue;
+            };
+            if reference.starts_with(&type_prefix) && !declarations.contains(reference) {
+                let at = format!("{type_at}.members[{member_position}]");
+                refusals.push(missing_reference(
+                    type_value,
+                    at.clone(),
+                    reference,
+                    MemberPath::from_document_location(&at),
+                ));
+            }
+        }
+        let local_clauses: HashSet<&str> = type_value
+            .get("clauses")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|clause| clause.get("clauseId").and_then(Value::as_str))
+            .collect();
+        if let Some(operations) = type_value.get("operations").and_then(Value::as_array) {
+            for (operation_position, operation) in operations.iter().enumerate() {
+                for member in ["pre", "post"] {
+                    for (clause_position, clause) in operation
+                        .get(member)
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                    {
+                        let Some(clause_name) = clause.as_str() else {
+                            continue;
+                        };
+                        if !local_clauses.contains(clause_name) {
+                            let owner = type_value
+                                .get("identity")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            let reference = format!("{owner}/{clause_name}");
+                            let at = format!("{type_at}.operations[{operation_position}].{member}[{clause_position}]");
+                            refusals.push(missing_reference(
+                                type_value,
+                                at.clone(),
+                                &reference,
+                                MemberPath::from_document_location(&at),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(steps) = type_value.get("steps").and_then(Value::as_array) {
+            for (step_position, step) in steps.iter().enumerate() {
+                for member in ["consumes", "emits"] {
+                    for (reference_position, reference) in step
+                        .get(member)
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                    {
+                        let Some(reference) = reference.as_str() else {
+                            continue;
+                        };
+                        if !types.contains(reference) {
+                            let at = format!(
+                                "{type_at}.steps[{step_position}].{member}[{reference_position}]"
+                            );
+                            refusals.push(missing_reference(
+                                type_value,
+                                at.clone(),
+                                reference,
+                                MemberPath::from_document_location(&at),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(transitions) = type_value.get("transitions").and_then(Value::as_array) {
+            for (transition_position, transition) in transitions.iter().enumerate() {
+                for member in ["from", "to", "trigger", "guard"] {
+                    let Some(raw_reference) = transition.get(member).and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let reference = if member == "guard" && !raw_reference.contains('/') {
+                        format!(
+                            "{}/{}",
+                            type_value
+                                .get("identity")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                            raw_reference
+                        )
+                    } else {
+                        raw_reference.to_owned()
+                    };
+                    let target_set = match member {
+                        "from" | "to" => &states,
+                        "trigger" => &operations,
+                        "guard" => &clauses,
+                        _ => &declarations,
+                    };
+                    let exists_elsewhere = member == "guard"
+                        && reference.rsplit('/').next().is_some_and(|name| {
+                            clauses
+                                .iter()
+                                .any(|item| item.ends_with(&format!("/{name}")))
+                        });
+                    if !target_set.contains(reference.as_str()) && !exists_elsewhere {
+                        let at = format!("{type_at}.transitions[{transition_position}].{member}");
+                        refusals.push(missing_reference(
+                            type_value,
+                            at.clone(),
+                            &reference,
+                            MemberPath::from_document_location(&at),
+                        ));
+                    }
+                }
+                for (emitted_position, emitted) in transition
+                    .get("emits")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let Some(reference) = emitted.as_str() else {
+                        continue;
+                    };
+                    if !types.contains(reference) {
+                        let at = format!("{type_at}.transitions[{transition_position}].emits[{emitted_position}]");
+                        refusals.push(missing_reference(
+                            type_value,
+                            at.clone(),
+                            reference,
+                            MemberPath::from_document_location(&at),
+                        ));
+                    }
+                }
+            }
+        }
         if let Some(fields) = type_value.get("fields").and_then(Value::as_array) {
             for (field_position, field) in fields.iter().enumerate() {
                 if let Some(reference) = field.get("typeRef").and_then(Value::as_str) {
@@ -5856,6 +6466,34 @@ fn unresolved_package_references(package_identity: &str, document: &Value) -> Ve
                         ));
                     }
                 }
+            }
+        }
+    }
+    for (population_position, population) in document
+        .get("populations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (member_position, member) in population
+            .get("members")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(reference) = member.as_str() else {
+                continue;
+            };
+            if !types.contains(reference) {
+                let at = format!("$.populations[{population_position}].members[{member_position}]");
+                refusals.push(missing_reference(
+                    population,
+                    at.clone(),
+                    reference,
+                    MemberPath::from_document_location(&at),
+                ));
             }
         }
     }
