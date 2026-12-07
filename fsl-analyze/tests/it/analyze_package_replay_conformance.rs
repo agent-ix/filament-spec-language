@@ -92,7 +92,8 @@ fn workflow_key() -> Value {
 fn selected_origin_key_echoes_exactly_on_source_and_admitted_package_routes() {
     let item = json!({"claim":"Flow","kind":"global-conformance",
         "recording":{"authority":"test","identity":"recording"},
-        "execution_instance":workflow_key()});
+        "execution_instance":workflow_key(),
+        "temporal":{"subject":bound_protocol_subject("core")}});
     let (source, package) =
         selected_recording_routes("origin-selection-echo", &order_protocol(true), item);
     for run in [&source, &package] {
