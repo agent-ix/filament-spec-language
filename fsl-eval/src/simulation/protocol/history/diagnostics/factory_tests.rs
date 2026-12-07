@@ -548,7 +548,7 @@ const BOOLEAN_ORDER_PREDICATE: &str =
 
 /// Only the authored test model's finite VersionNumber bound changes. All
 /// parsing, model admission, emission and strict reading remain the SAME helper.
-fn with_boolean_order_systems(
+pub(super) fn with_boolean_order_systems(
     predicate: &str,
     run: impl FnOnce(ProtocolSystem<'_, Sc>, ProtocolSystem<'_, Sc>),
 ) {

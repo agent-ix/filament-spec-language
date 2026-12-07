@@ -55,7 +55,9 @@ fn run(
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn public_owned_entry_preserves_real_source_and_bare_complete_and_context_exhaustion() {
-    super::super::factory_tests::with_systems(|source, bare| {
+    // The completion claim needs a finite native frontier, not the example's
+    // entire 0..1000 VersionNumber universe.
+    super::super::factory_tests::with_boolean_order_systems("true", |source, bare| {
         for system in [source, bare] {
             assert!(super::super::super::entry::has_endpoints(&system.program));
             assert!(system.over_values.len() > 0);
@@ -232,7 +234,7 @@ fn real_native_availability_survives_a_later_point_projection_denial() {
 #[test]
 fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
     for bytes in [0, 100_000_000] {
-        super::super::factory_tests::with_systems(|source, bare| {
+        let check = |source, bare| {
             for system in [source, bare] {
                 let (stream, calls) = run(system, bytes, 100_000_000, false);
                 let usage = stream.usage();
@@ -271,6 +273,11 @@ fn only_actual_native_complete_moves_to_a_causeless_shared_stream() {
                     }
                 }
             }
-        });
+        };
+        if bytes == 0 {
+            super::super::factory_tests::with_systems(check);
+        } else {
+            super::super::factory_tests::with_boolean_order_systems("true", check);
+        }
     }
 }
