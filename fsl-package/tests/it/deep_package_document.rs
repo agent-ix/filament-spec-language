@@ -13,7 +13,7 @@ const DEPTH: usize = 100_000;
 fn package_document() -> Vec<u8> {
     let mut text = String::with_capacity(2 * DEPTH + 512);
     text.push_str(
-        r#"{"contractVersion":"2.0.0","package":{"identity":"acme/orders","version":"1.0.0","mappingVersions":[],"profileVersions":[]},"constructs":[],"types":[{"identity":"ix://acme/orders/Value","displayName":"Value","kind":"scalar","roles":[],"origin":{"generated":{"generatorIdentity":"ix://acme/orders/generator","generatorVersion":"1.0.0","inputIdentities":["ix://acme/orders/Value"]}},"constraints":[],"extensions":[],"unknownPolicy":"preserve","scalar":"integer"}],"extensions":[{"identity":"ix://acme/orders/deep","version":"1.0.0","required":false,"capability":"test:deep","payload":"#,
+        r#"{"contractVersion":"2.0.0","canonicalization":{"algorithm":"rfc8785-v1"},"package":{"identity":"acme/orders","version":"1.0.0","mappingVersions":[],"profileVersions":[]},"constructs":[],"types":[{"identity":"ix://acme/orders/Value","displayName":"Value","kind":"scalar","roles":[],"origin":{"generated":{"generatorIdentity":"ix://acme/orders/generator","generatorVersion":"1.0.0","inputIdentities":["ix://acme/orders/Value"]}},"constraints":[],"extensions":[],"unknownPolicy":"preserve","scalar":"integer"}],"extensions":[{"identity":"ix://acme/orders/deep","version":"1.0.0","required":false,"capability":"test:deep","payload":"#,
     );
     text.push_str(&"[".repeat(DEPTH));
     text.push('0');
