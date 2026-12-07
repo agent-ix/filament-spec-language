@@ -1429,9 +1429,9 @@ fn stopped_before_exploring(
     Ok(run)
 }
 
-/// Keep public state-graph values in the native stop shape when the cause is
-/// the payload-free resource stop. The admitted Arc remains authoritative for
-/// settlement and all owned native causes retain their shared identity.
+/// Keep the graph and deadlock's native stop shape when the cause is the
+/// payload-free resource stop. Per-item rows retain the admitted Arc for
+/// settlement, and all owned native causes keep their shared identity.
 #[implements("FR-126-AC-26", "FR-169-AC-8")]
 fn preserve_native_stop_shape(run: &mut StateGraphRun) {
     fn end(end: &mut RunEnd) {
@@ -1446,20 +1446,7 @@ fn preserve_native_stop_shape(run: &mut StateGraphRun) {
         }
     }
 
-    fn outcome(outcome: &mut StateGraphOutcome) {
-        match outcome {
-            StateGraphOutcome::WitnessedUnchecked { end: run_end, .. }
-            | StateGraphOutcome::NoDecision { end: run_end, .. } => end(run_end),
-            _ => {}
-        }
-    }
-
     end(&mut run.graph.end);
-    for item in &mut run.items {
-        for instance in item {
-            outcome(&mut instance.outcome);
-        }
-    }
     run.deadlock = run.deadlock.take().map(|outcome| match outcome {
         ModelCheckOutcome::StoppedShared {
             cause,
