@@ -5123,10 +5123,15 @@ pub fn read_records(
 /// ends intake before those declaration checks, retaining the reader's order.
 #[ix_trace_rs::string_edge]
 #[implements("FR-056-AC-2", "FSpec-FR-142-AC-20")]
+#[implements("FR-056-AC-5")]
 pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
 ) -> Result<DomainPackage, Vec<ModelRefusal>> {
+    let graph_refusals = unresolved_dimension_unit_references(&document.tree);
+    if !graph_refusals.is_empty() {
+        return Err(graph_refusals);
+    }
     let mut intake_refusals = Vec::new();
     let semantic = document.semantic.as_ref();
     let (records, reader_refusals) =
