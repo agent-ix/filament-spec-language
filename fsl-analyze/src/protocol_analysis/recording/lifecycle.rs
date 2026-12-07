@@ -1690,12 +1690,19 @@ fn original_definition<'a, M: MemoryModel>(
 
 /// Private algorithm stage. The eventual private controller supplies only actual
 /// original-node and sealed-record codec operations; no external facts enter.
-#[implements("FSpec-FR-737-AC-11", "FR-895-AC-54", "FR-895-AC-56")]
+#[implements(
+    "FSpec-FR-737-AC-11",
+    "FR-895-AC-54",
+    "FR-895-AC-56",
+    "FR-990-AC-7",
+    "FR-990-AC-8"
+)]
 fn inspect_origin<'p, M: MemoryModel>(
     system: &'p ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'p, M>,
     protocol: &super::CheckedProtocol<'_>,
     document: &AdmittedRecording,
+    closure: &super::RecordingClosure,
     original_indices: &[usize],
     original_count: usize,
     prepared: &PreparedLifecycle,
@@ -1767,6 +1774,17 @@ fn inspect_origin<'p, M: MemoryModel>(
         }
         let original = original_indices[position];
         let Some(step) = prepared.by_observation[original] else {
+            if fanout_observation_reaches_join(
+                prefix,
+                protocol,
+                document,
+                closure,
+                observation,
+                Some(external),
+            )? {
+                covered[position] = true;
+                continue;
+            }
             return Ok(incomplete());
         };
         let transition = prefix
@@ -2655,12 +2673,12 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
     document: &AdmittedRecording,
     closure: &super::RecordingClosure,
     observation: &Observation,
-    instance: &fsl_foundation::WorkflowInstanceKey,
+    instance: Option<&fsl_foundation::WorkflowInstanceKey>,
 ) -> Result<bool, NativeProtocolPrefixRefusal> {
     let Some(member) = observation.role_instance.as_ref() else {
         return Ok(false);
     };
-    if observation.instance.as_ref() != Some(instance) {
+    if observation.instance.as_ref() != instance {
         return Ok(false);
     }
     prefix.admit_work(
@@ -2671,8 +2689,9 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
         (document.input_bytes
             + observation.node.len()
             + observation.role.len()
-            + instance.authority().len()
-            + instance.identity().len()
+            + instance.map_or(0, |instance| {
+                instance.authority().len() + instance.identity().len()
+            })
             + member.authority.len()
             + member.identity.len()) as u128
             + 1,
@@ -2696,11 +2715,7 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
         matched = true;
         if !closure.premises.iter().any(|premise| {
             premise.kind == super::RecordingPremiseKind::Branch
-                && premise.instance.as_ref()
-                    == protocol
-                        .on_each
-                        .then_some(observation.instance.as_ref())
-                        .flatten()
+                && premise.instance.as_ref() == protocol.on_each.then_some(instance).flatten()
                 && premise.node == node
                 && premise.role_instance.as_ref() == Some(member)
         }) {
@@ -2762,7 +2777,7 @@ fn inspect_on_each<M: MemoryModel>(
                 document,
                 closure,
                 observation,
-                binding.instance(),
+                Some(binding.instance()),
             )? {
                 continue;
             }
@@ -4077,6 +4092,7 @@ fn qualify_native_document<'a, M: MemoryModel + 'static>(
                     &prefix,
                     protocol,
                     document,
+                    closure,
                     indices,
                     facts.original_count,
                     prepared,
