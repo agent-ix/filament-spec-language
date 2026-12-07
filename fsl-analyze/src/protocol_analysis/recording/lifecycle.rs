@@ -1696,7 +1696,6 @@ fn original_definition<'a, M: MemoryModel>(
     "FR-895-AC-54",
     "FR-895-AC-56",
     "FR-895-AC-5",
-    "FR-895-AC-26",
     "FR-990-AC-7",
     "FR-990-AC-8"
 )]
@@ -3100,12 +3099,7 @@ fn same_message<M: MemoryModel>(
 }
 /// Bind opaque supplied message/delivery labels to actual occurrences without
 /// requiring distinct copies of one message to reuse the original delivery.
-#[implements(
-    "FSpec-FR-737-AC-10",
-    "FSpec-FR-737-AC-11",
-    "FR-895-AC-5",
-    "FR-895-AC-26"
-)]
+#[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-11", "FR-895-AC-5")]
 fn inspect_communications<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -3769,7 +3763,7 @@ fn remap_assessment_to_original(
 
 /// Prepare the settled safe owner before any native/evidence phase can refuse.
 /// Admission fields remain absent until their actual retained storage is paid.
-#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5", "FR-895-AC-26")]
+#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-5")]
 pub(super) fn retain_native<'a, M: MemoryModel + 'static>(
     input: &super::CheckedPackage<'a, '_>,
     protocol: &super::CheckedProtocol<'a>,
