@@ -4425,7 +4425,7 @@ impl FslCheckedGraph {
         )
     }
 
-    #[implements("FSpec-FR-143-AC-6", "FSpec-FR-143-AC-9")]
+    #[implements("FSpec-FR-143-AC-6")]
     fn check_clause_expression_inner(
         &self,
         parameters: Vec<(String, ValueType)>,
