@@ -726,6 +726,39 @@ fn kernel_replay_items_without(
         anchor,
         filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
     );
+    let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "analyze".to_owned(),
+        revision_namespace: "test".to_owned(),
+        revision: "1".to_owned(),
+    };
+    let source_observation = DocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/analyze-source-pre".to_owned(),
+    };
+    let subject =
+        fsl_analyze::analyze::document::SubjectSelection::default_over(&documents.snapshots);
+    for bytes in fsl_replay::test_support::function_source_documents(
+        &invocation,
+        &filament_semantic_value::value_path::ObservationIdentity {
+            authority: source_observation.authority.clone(),
+            identity: source_observation.identity.clone(),
+        },
+    ) {
+        let document: Value = serde_json::from_slice(&bytes).expect("shared source document JSON");
+        let identity = &document["identity"];
+        let reference = DocumentRef {
+            authority: identity["authority"]
+                .as_str()
+                .expect("source document authority")
+                .to_owned(),
+            identity: identity["identity"]
+                .as_str()
+                .expect("source document identity")
+                .to_owned(),
+        };
+        documents.snapshots.insert(reference, bytes);
+    }
     let engines = Engines::fsl().expect("the manifests register");
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {
@@ -755,11 +788,9 @@ fn kernel_replay_items_without(
         },
         form: None,
     };
-    let subject =
-        fsl_analyze::analyze::document::SubjectSelection::default_over(&documents.snapshots);
     let settled = settle_run(
         AnalyzeRun {
-            source_observation: None,
+            source_observation: Some(source_observation),
             selections: &[],
             package: &package,
             binding: SubjectBinding {
@@ -788,12 +819,7 @@ fn kernel_replay_items_without(
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
-            invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
-                authority: "test".to_owned(),
-                identity: "analyze".to_owned(),
-                revision_namespace: "test".to_owned(),
-                revision: "1".to_owned(),
-            }),
+            invocation: Some(invocation),
         },
         &crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),

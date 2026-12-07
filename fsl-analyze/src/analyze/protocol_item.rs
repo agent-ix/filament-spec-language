@@ -32,8 +32,8 @@ use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
 
 use super::clause_item::{
-    clause_name, replay_wire, request_and_envelope_model_subject,
-    selected_model_subject_occurrence, ReplayInputs, ReplayShape, WireParts, CLAUSE_TRANSCRIPT,
+    clause_name, replay_wire, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
+    WireParts, CLAUSE_TRANSCRIPT,
 };
 use super::derived_item::NoLetters;
 use super::items::{admission, settle_protocol_item, ProtocolItem, BROKEN};
@@ -78,6 +78,56 @@ pub(crate) fn over_instance(
         population: declaration,
         key: key.clone(),
     }
+}
+
+/// Select the model-subject replay route and its model-root occurrence for a
+/// node-less protocol item. The outer `Some` records the selected route even
+/// when no model root can be found; the inner value is the occurrence the
+/// target construction will use when available.
+#[implements("FR-620-AC-17")]
+#[implements("FR-620-AC-22")]
+pub(crate) fn model_subject_replay_route(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    binding: &SubjectBinding<'_>,
+    item_kind: ItemKind,
+    protocol: Option<&ProtocolBinding>,
+) -> Option<Option<OccurrenceKey>> {
+    let is_node_less_item = match item_kind {
+        ItemKind::Formula => false,
+        ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom | ItemKind::RaceFreedom => true,
+        ItemKind::LoopInvariant | ItemKind::LoopTermination => true,
+        ItemKind::Refinement => false,
+    };
+    if !is_node_less_item {
+        return None;
+    }
+    Some(protocol.and_then(|protocol| {
+        protocol
+            .over
+            .as_ref()
+            .map(|over| over_instance(binding, over))
+            .and_then(|over| {
+                super::clause_item::selected_model_subject_occurrence(
+                    input,
+                    &over.population.package,
+                )
+            })
+    }))
+}
+
+/// Whether this claim uses the typed model-subject target selected by the
+/// derived protocol replay route.
+#[implements("FR-620-AC-17")]
+#[implements("FR-620-AC-22")]
+pub(crate) fn uses_model_subject_replay(
+    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
+    binding: &SubjectBinding<'_>,
+    item: &super::request::ClaimItem,
+) -> bool {
+    let Some(super::request::ItemForm::Temporal(form)) = item.form.as_ref() else {
+        return false;
+    };
+    model_subject_replay_route(input, binding, form.item_kind, form.protocol.as_ref()).is_some()
 }
 
 fn simulation<'a>(
@@ -174,6 +224,8 @@ pub(super) fn has_non_atomic_access(
 #[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FR-071-AC-34", "FR-941-AC-8")]
+#[implements("FR-620-AC-17")]
+#[implements("FR-620-AC-22")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -186,17 +238,26 @@ pub(super) fn protocol_clause_item<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     let protocol = form.protocol.as_ref()?;
     let diagnostic_grant_required = super::diagnostics::protocol_requires_grant(protocol);
-    let node: Option<&'a TemporalClauseNode> =
+    let model_subject_route =
+        model_subject_replay_route(input, binding, form.item_kind, Some(protocol));
+    if matches!(
+        form.item_kind,
+        ItemKind::TimeLockFreedom | ItemKind::Refinement
+    ) {
+        return None;
+    }
+    let node: Option<&'a TemporalClauseNode> = if model_subject_route.is_some() {
+        None
+    } else {
         match form.item_kind {
             ItemKind::Formula => {
                 Some(package.graph().temporal_clauses().iter().find(|node| {
                     node.identity() == *claim.node() && node.claim() == claim.origin()
                 })?)
             }
-            ItemKind::RaceFreedom | ItemKind::DeadlockFreedom => None,
-            ItemKind::LoopInvariant | ItemKind::LoopTermination => None,
-            ItemKind::TimeLockFreedom | ItemKind::Refinement => return None,
-        };
+            _ => return None,
+        }
+    };
     let loop_repeat = match form.item_kind {
         ItemKind::LoopInvariant | ItemKind::LoopTermination => {
             if claim.origin().role().as_str() != "declaration" || claim.origin().ordinal() != 0 {
@@ -230,15 +291,7 @@ pub(super) fn protocol_clause_item<'a>(
     }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
-    let model_subject_occurrence = if node.is_none() {
-        protocol
-            .over
-            .as_ref()
-            .map(|over| over_instance(binding, over))
-            .and_then(|over| selected_model_subject_occurrence(input, &over.population.package))
-    } else {
-        None
-    };
+    let model_subject_occurrence = model_subject_route.flatten();
     let (binding, form, protocol, claim, input, invocation, source_observation) = (
         binding.clone(),
         form.clone(),

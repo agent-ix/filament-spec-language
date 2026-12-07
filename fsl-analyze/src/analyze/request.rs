@@ -680,6 +680,7 @@ pub(crate) fn analyze_bound<'a>(
 
 #[implements("FR-620-AC-21")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-620-AC-22")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
 #[implements("FR-621-AC-17", "FR-621-AC-42")]
 pub(crate) fn with_analyze_bound<'a, R>(
@@ -708,9 +709,9 @@ pub(crate) fn with_analyze_bound<'a, R>(
         source_read,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
-    let needs_invocation = requested
-        .iter()
-        .any(|requested| super::claim_requires_function_invocation(&requested.item));
+    let needs_invocation = requested.iter().any(|requested| {
+        super::claim_requires_function_invocation(&analysis.model, binding, &requested.item)
+    });
     match (needs_invocation, analysis.invocation.as_ref()) {
         (true, None) => {
             return Err(StageFailure::Refused(
@@ -720,6 +721,21 @@ pub(crate) fn with_analyze_bound<'a, R>(
         (true, Some(reference)) if !reference.is_named() => {
             return Err(StageFailure::Refused(
                 super::AnalyzeRefusal::InvocationInvalid,
+            ));
+        }
+        _ => {}
+    }
+    match (needs_invocation, analysis.source_observation.as_ref()) {
+        (true, None) => {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::SourceObservationRequired,
+            ));
+        }
+        (true, Some(reference))
+            if reference.authority.is_empty() || reference.identity.is_empty() =>
+        {
+            return Err(StageFailure::Refused(
+                super::AnalyzeRefusal::SourceObservationInvalid,
             ));
         }
         _ => {}
@@ -948,7 +964,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
             })
             .collect();
         let diagnostic_items = if limits.diagnostics.is_some() {
-            settled.iter().map(super::AnalyzeRecord::diagnostic_context).collect()
+            settled
+                .iter()
+                .map(super::AnalyzeRecord::diagnostic_context)
+                .collect()
         } else {
             Vec::new()
         };

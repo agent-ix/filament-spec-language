@@ -128,6 +128,7 @@ pub struct GenerateSourceInputs {
     pub(crate) limits: fsl_analyze::analyze::AnalyzeLimits,
     pub(crate) deadline_ms: Option<u64>,
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
     pub(crate) certification: Option<fsl_replay::CertificationPolicy>,
     pub(crate) boundary: Option<GenerateBoundary>,
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -192,6 +193,7 @@ pub struct GeneratePackageInputs {
     pub(crate) limits: fsl_analyze::analyze::AnalyzeLimits,
     pub(crate) deadline_ms: Option<u64>,
     pub(crate) invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    pub(crate) source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
     pub(crate) certification: Option<fsl_replay::CertificationPolicy>,
     pub(crate) boundary: Option<GenerateBoundary>,
     pub(crate) diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -271,6 +273,11 @@ impl GenerateSourceInputs {
         &self,
     ) -> Option<&filament_semantic_value::value_path::InvocationDocumentRef> {
         self.invocation.as_ref()
+    }
+    /// The caller-selected source observation for function-target replay.
+    #[implements("FR-620-AC-22")]
+    pub fn source_observation(&self) -> Option<&fsl_semantics::model::observation::DocumentRef> {
+        self.source_observation.as_ref()
     }
     /// The request's explicit certification policy, if present.
     pub fn certification(&self) -> Option<&fsl_replay::CertificationPolicy> {
@@ -539,6 +546,11 @@ impl GeneratePackageInputs {
         &self,
     ) -> Option<&filament_semantic_value::value_path::InvocationDocumentRef> {
         self.invocation.as_ref()
+    }
+    /// The caller-selected source observation for function-target replay.
+    #[implements("FR-620-AC-22")]
+    pub fn source_observation(&self) -> Option<&fsl_semantics::model::observation::DocumentRef> {
+        self.source_observation.as_ref()
     }
     /// The request's explicit certification policy, if present.
     pub fn certification(&self) -> Option<&fsl_replay::CertificationPolicy> {

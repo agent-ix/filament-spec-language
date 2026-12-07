@@ -2377,11 +2377,11 @@ mod tests {
         assert_eq!(refusal.cause(), Some("unknown-member"));
     }
 
-    /// FR-331-AC-6: an observed temporal replay request carries the object
-    /// that binds the clause's `over` parameter through decode and re-encode.
-    #[trace("TC-841", "FR-331-AC-6")]
+    /// FR-620-AC-22 refuses observation identities on non-function targets;
+    /// FR-331-AC-6 round-trips a temporal clause's `over` binding without one.
+    #[trace("TC-841", "FR-331-AC-6", "FR-620-AC-22")]
     #[test]
-    fn an_observed_temporal_request_round_trips_its_over_binding() {
+    fn an_unobserved_temporal_request_round_trips_its_over_binding() {
         let binding = ReplayOverBinding {
             population: "Counters".to_owned(),
             key: "c1".to_owned(),
@@ -2390,6 +2390,17 @@ mod tests {
         wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
         wire.invocation = None;
         wire.source_invocation = None;
+        let refusal =
+            ReplayRequest::decode(wire.clone(), crate::ReplayLimits::default()).unwrap_err();
+        assert_eq!(
+            refusal,
+            ReplayRequestRefusal::ObservationIdentity {
+                pointer: "/replay/observation",
+                cause: InvocationIdentityCause::Unknown,
+            }
+        );
+
+        wire.observation = None;
         let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.over(), Some(&binding));
 

@@ -85,7 +85,8 @@ fn run(
         authority: "test".to_owned(),
         identity: "selected-observation".to_owned(),
     };
-    let source_documents = crate::function_source_documents(&source_invocation, &observation);
+    let source_documents =
+        fsl_replay::test_support::function_source_documents(&source_invocation, &observation);
     run_with_replay_context(
         identity(),
         "fixture".to_owned(),
@@ -165,7 +166,8 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
         authority: "test".to_owned(),
         identity: "selected-observation".to_owned(),
     };
-    let source_documents = crate::function_source_documents(&source_invocation, &observation);
+    let source_documents =
+        fsl_replay::test_support::function_source_documents(&source_invocation, &observation);
     PluginReplayContext::new(
         &checked,
         &emitted,

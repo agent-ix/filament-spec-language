@@ -46,6 +46,10 @@
 #[cfg(test)]
 pub(crate) mod test_support;
 
+#[cfg(all(not(test), feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
+
 #[cfg(test)]
 extern crate self as fsl_replay;
 

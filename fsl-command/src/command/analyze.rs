@@ -1196,6 +1196,7 @@ fn read<'d>(
 /// item list is removed before this call because its FR-290 shape is owned by
 /// the generate lifecycle, not by Analyze's item reader.
 #[implements("FR-280-AC-12", "FSpec-FR-834-AC-9")]
+#[implements("FR-620-AC-22")]
 pub(super) fn admit_generate_inputs(
     directory: &Path,
     document: &serde_json::Value,
@@ -1352,6 +1353,7 @@ pub(super) fn admit_generate_inputs(
                     limits: input.limits,
                     deadline_ms: input.deadline_ms,
                     invocation: input.invocation,
+                    source_observation: input.source_observation,
                     certification: input.certification_override,
                     boundary,
                     diagnostics: input.diagnostics,
@@ -1403,6 +1405,7 @@ pub(super) fn admit_generate_inputs(
                     limits: members.limits,
                     deadline_ms,
                     invocation: members.invocation,
+                    source_observation: members.source_observation,
                     certification: certification_override,
                     boundary,
                     diagnostics,
@@ -2751,29 +2754,22 @@ fn with_settled_items<'u, R>(
             &resolved,
         )
         .map_err(admission_cause)?;
-    if resolved.iter().any(|resolved| match resolved {
+    let model = fsl_eval::simulation::model::ModelCheckInput::source(package);
+    let requires_function_target = resolved.iter().any(|resolved| match resolved {
         ResolvedItem::Claim(claim) => {
-            fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
+            fsl_analyze::analyze::claim_requires_function_invocation(&model, &binding, &claim.item)
         }
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
         | ResolvedItem::Settled { .. } => false,
-    }) && routed.invocation.is_none()
-    {
+    });
+    if requires_function_target && routed.invocation.is_none() {
         return Err(invalid(
             "invocation",
             "a selected function-target replay requires the caller-selected invocation DocumentRef",
         ));
     }
-    if resolved.iter().any(|resolved| match resolved {
-        ResolvedItem::Claim(claim) => {
-            fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
-        }
-        ResolvedItem::Simulation(_)
-        | ResolvedItem::Composition(_)
-        | ResolvedItem::Settled { .. } => false,
-    }) && routed.source_observation.is_none()
-    {
+    if requires_function_target && routed.source_observation.is_none() {
         return Err(invalid(
             "source_observation",
             "a selected function-target replay requires the caller-selected source observation identity",

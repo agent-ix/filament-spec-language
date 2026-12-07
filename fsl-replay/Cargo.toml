@@ -72,6 +72,8 @@ serde_path_to_error = "0.1.20"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 
 [dev-dependencies]
+# Expose this crate's shared fixture builder to integration-test targets.
+fsl-replay = { path = ".", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0004f6e311f308066d0fe15ac20993b49df89418" }
 allocation-counter = "0.8.1"

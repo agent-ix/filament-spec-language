@@ -1301,6 +1301,7 @@ fn types_consume_value_bits(
 
 /// The legacy preflight cause; native execution refusals retain their typed source.
 #[implements("FSpec-FR-520-AC-11")]
+#[implements("FR-620-AC-22")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
         crate::analyze::AnalyzeRefusal::HyperTerminalRetention(_)

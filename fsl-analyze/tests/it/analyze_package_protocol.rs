@@ -581,9 +581,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
     use fsl_foundation::diagnostic::Code;
     use fsl_replay::{
-        replay_protocol_trace_from_package, HandoffSupply, ModelCheckItem,
-        ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal, ModelTraceSettlement,
-        ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
+        replay_protocol_trace_from_package, HandoffSupply, ModelCheckItem, ModelCheckLimits,
+        ModelCheckOutcome, ModelTraceRefusal, ModelTraceSettlement, ProtocolTraceSubject,
+        ReplayLimits, ReplayRefusal,
     };
 
     let controls = repeat_attempt("Work", "worked", "true").replace("by Machining", "by Worker");
@@ -2162,35 +2162,63 @@ fn channel_send_request(
     channel_request(ws, finite_channel_model(), &ordering, sends, finish)
 }
 
-#[trace("FR-620-AC-17", "FR-940-AC-6")]
+#[trace("FR-620-AC-17", "FR-620-AC-22")]
 #[test]
-fn function_target_protocol_replay_requires_caller_invocation_on_both_routes() {
-    let ws = Workspace::new("package-protocol-missing-invocation");
-    let path = channel_send_request(&ws, 1, "block", "at-least-once", "", "false");
-    let mut request: Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
-    request["request"]
-        .as_object_mut()
-        .expect("request members")
-        .remove("invocation");
-    ws.write("analyze.json", request.to_string().as_bytes());
-    let package_path = package_request(&ws, &path).0;
-    for route in [&path, &package_path] {
-        let run = analyze(route);
-        let document = run.document();
-        assert_eq!(run.exit, 20, "{route:?}: {document}");
-        assert_eq!(
-            document["diagnostics"][0]["code"], "invalid-request",
-            "{document}"
-        );
-        assert!(
-            document["diagnostics"][0]["message"]
-                .as_str()
-                .is_some_and(|message| message
-                    .contains("function-target replay requires the caller-selected invocation")),
-            "{document}"
-        );
-        assert_eq!(document["items"], json!([]), "{document}");
+fn typed_model_subject_protocol_replay_does_not_require_function_inputs_on_either_route() {
+    for item_kind in [
+        "deadlock-freedom",
+        "time-lock-freedom",
+        "race-freedom",
+        "loop-invariant",
+        "loop-termination",
+    ] {
+        let ws = Workspace::new(&format!("model-subject-{item_kind}"));
+        let path = channel_send_request(&ws, 1, "block", "at-least-once", "", "false");
+        let mut request: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("request"))
+                .expect("request JSON");
+        request["request"]["items"][0]["temporal"]["item_kind"] = json!(item_kind);
+        request["request"]
+            .as_object_mut()
+            .expect("request members")
+            .remove("invocation");
+        request["request"]
+            .as_object_mut()
+            .expect("request members")
+            .remove("source_observation");
+        let selected_path = ws.write("analyze.json", request.to_string().as_bytes());
+        let package_path = package_request(&ws, &selected_path).0;
+
+        for route in [&selected_path, &package_path] {
+            let run = analyze(route);
+            let document = run.document();
+            let invocation_refusal = document["diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|diagnostic| {
+                    diagnostic["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("caller-selected invocation"))
+                });
+            assert!(
+                !invocation_refusal,
+                "{item_kind} on {route:?} uses the typed model-subject route: {document}"
+            );
+            let observation_refusal = document["diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|diagnostic| {
+                    diagnostic["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("source observation"))
+                });
+            assert!(
+                !observation_refusal,
+                "{item_kind} on {route:?} uses the typed model-subject route: {document}"
+            );
+        }
     }
 }
 
