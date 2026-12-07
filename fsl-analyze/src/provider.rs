@@ -1176,7 +1176,7 @@ fn decode_scalar_model(
         return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
     };
     let is_model = matches!(entries.first(), Some(ScalarSexp::Atom("model")));
-    let entries = entries.into_iter().skip(usize::from(is_model));
+    let entries = entries.into_iter().skip(if is_model { 1 } else { 0 });
     let parameters = selection.target().parameters();
     let assignment_bytes = parameters
         .len()
