@@ -26,7 +26,7 @@ fn run_items(
     request["clocks"] = json!({
         "t": {"kind": "event_position", "sequence_authority": "obs"}
     });
-    let path = counter_request_with(ws, "", request);
+    let path = counter_request_with(ws, "", request.clone());
     ws.write("program.fsl", source.as_bytes());
     ws.write("population.json", traces.to_string().as_bytes());
     let run = analyze(&path);
