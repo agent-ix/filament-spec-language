@@ -441,6 +441,70 @@ pub(crate) fn request_over(
     for (name, value) in extra.as_object().expect("extra request members") {
         request[name] = value.clone();
     }
+    let can_emit_function_replay = request["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|item| {
+            item["kind"] == "finite-replay"
+                || (matches!(
+                    item["kind"].as_str(),
+                    Some("global-conformance" | "temporal-satisfaction")
+                ) && matches!(
+                    item["temporal"]["item_kind"].as_str(),
+                    Some(
+                        "deadlock-freedom"
+                            | "time-lock-freedom"
+                            | "race-freedom"
+                            | "loop-invariant"
+                            | "loop-termination"
+                    )
+                ))
+        });
+    if can_emit_function_replay {
+        let observation = if request.get("source_observation").is_some() {
+            request["source_observation"]
+                .as_object()
+                .and_then(|identity| {
+                    Some(fsl_replay::ObservationIdentity {
+                        authority: identity.get("authority")?.as_str()?.to_owned(),
+                        identity: identity.get("identity")?.as_str()?.to_owned(),
+                    })
+                })
+        } else {
+            let observation = fsl_replay::ObservationIdentity {
+                authority: "test".to_owned(),
+                identity: "ix://test/analyze-source-pre".to_owned(),
+            };
+            request["source_observation"] = json!({
+                "authority": observation.authority,
+                "identity": observation.identity,
+            });
+            Some(observation)
+        };
+        if let (Some(observation), Ok(invocation)) = (
+            observation,
+            serde_json::from_value::<fsl_replay::InvocationDocumentRef>(
+                request["invocation"].clone(),
+            ),
+        ) {
+            let mut documents = request["documents"].as_array().cloned().unwrap_or_default();
+            for (name, bytes) in
+                fsl_replay::test_support::function_source_documents(&invocation, &observation)
+                    .into_iter()
+                    .enumerate()
+            {
+                let filename = match name {
+                    0 => "source-invocation.json",
+                    1 => "source-pre.json",
+                    _ => unreachable!("the shared builder returns invocation and pre-snapshot"),
+                };
+                ws.write(filename, &bytes);
+                documents.push(json!({"file": filename}));
+            }
+            request["documents"] = Value::Array(documents);
+        }
+    }
     let document = json!({"format": "native-analyze/1", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
