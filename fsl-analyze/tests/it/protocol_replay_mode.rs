@@ -19,18 +19,48 @@ fn assert_json_parity(
     right: &serde_json::Value,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
-    let left_bytes = serde_json::to_vec(left).expect("fixture JSON value serializes");
-    let right_bytes = serde_json::to_vec(right).expect("fixture JSON value serializes");
-    owner
-        .admit_work((left_bytes.len() + right_bytes.len()) as u64)
-        .expect("fixture comparison work is admitted");
-    owner
-        .admit_output_bytes(left_bytes.len())
-        .expect("left fixture bytes are admitted");
-    owner
-        .admit_output_bytes(right_bytes.len())
-        .expect("right fixture bytes are admitted");
-    assert_eq!(left_bytes, right_bytes);
+    fn equal(
+        left: &serde_json::Value,
+        right: &serde_json::Value,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> bool {
+        let text_work = match (left, right) {
+            (Value::String(left), Value::String(right)) => left.len().saturating_add(right.len()),
+            (Value::Object(left), Value::Object(right)) => left
+                .keys()
+                .map(String::len)
+                .sum::<usize>()
+                .saturating_add(right.keys().map(String::len).sum::<usize>()),
+            _ => 0,
+        };
+        let work = u64::try_from(text_work.saturating_add(1)).expect("bounded fixture work");
+        owner
+            .admit_work(work)
+            .expect("fixture comparison work is admitted before traversal");
+        match (left, right) {
+            (Value::Null, Value::Null) => true,
+            (Value::Bool(left), Value::Bool(right)) => left == right,
+            (Value::Number(left), Value::Number(right)) => left == right,
+            (Value::String(left), Value::String(right)) => left == right,
+            (Value::Array(left), Value::Array(right)) => {
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right)
+                        .all(|(left, right)| equal(left, right, owner))
+            }
+            (Value::Object(left), Value::Object(right)) => {
+                left.len() == right.len()
+                    && left.iter().all(|(key, left)| {
+                        right
+                            .get(key)
+                            .is_some_and(|right| equal(left, right, owner))
+                    })
+            }
+            _ => false,
+        }
+    }
+    assert!(equal(left, right, owner), "recording JSON fields differ");
 }
 
 fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessment) {
