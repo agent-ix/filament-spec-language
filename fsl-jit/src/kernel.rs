@@ -400,7 +400,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
             let position = continuations
                 .iter()
-                .position(|continuation| {
+                .rposition(|continuation| {
                     continuation.as_ref() as *const ContinuationRecord as usize == address
                 })
                 .ok_or(Halt::Fault("jit-continuation-is-live"))?;
