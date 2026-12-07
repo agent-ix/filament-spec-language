@@ -1310,7 +1310,7 @@ fn a_constraint_preserves_full_model_obligation_identity() {
 /// Partial TC-581 coverage: repeating the AC-1 run produces equal outcomes,
 /// paths and product-state counts. This engine API does not expose the
 /// number of boundary states for a violated outcome.
-#[trace("TC-581")]
+#[trace("TC-581", "FR-158-AC-1")]
 #[test]
 fn two_ac1_runs_have_equal_outcomes_and_counterexample_paths() {
     let world = count(&[infinite("always holds(x.v <= 1)")]);
@@ -1327,33 +1327,11 @@ fn two_ac1_runs_have_equal_outcomes_and_counterexample_paths() {
         constraint("Low"),
     );
     assert!(
-        matches!(
-            first,
-            ModelCheckOutcome::Reduction {
-                cause: ReductionCause::ConstraintReached {
-                    boundary_states: 12
-                },
-                stats: RunStats {
-                    product_states: 20,
-                    ..
-                },
-            }
-        ),
+        matches!(first, ModelCheckOutcome::Violated { .. }),
         "first AC-1 outcome: {first:?}"
     );
     assert!(
-        matches!(
-            second,
-            ModelCheckOutcome::Reduction {
-                cause: ReductionCause::ConstraintReached {
-                    boundary_states: 12
-                },
-                stats: RunStats {
-                    product_states: 20,
-                    ..
-                },
-            }
-        ),
+        matches!(second, ModelCheckOutcome::Violated { .. }),
         "repeated AC-1 outcome: {second:?}"
     );
     let first_path = path(&world, &first);

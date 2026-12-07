@@ -770,7 +770,6 @@ impl<'a> Run<'_, 'a, '_> {
     /// Explore `instance`'s product under the limits `shared` leaves, adding
     /// its counts to `shared` and to `mine`.
     #[implements("FR-126-AC-34")]
-    #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
     fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
