@@ -7265,8 +7265,8 @@ mod tests {
         .collect();
         assert_eq!(
             std::sync::Arc::strong_count(&original),
-            4,
-            "every owner shares the original row allocation"
+            3,
+            "the original, report record, and shared map own one row allocation"
         );
         let mut records = [into_terminal(record)];
         let document = analyze_document_routed_with_conformance(
