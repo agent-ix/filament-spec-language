@@ -1571,15 +1571,18 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
     let invocation = native_request
         .invocation
         .as_ref()
-        .expect("the function request selects an invocation");
+        .expect("the function request selects an invocation")
+        .clone();
     let source_invocation = native_request
         .source_invocation
         .as_ref()
-        .expect("the input source independently selects the same invocation");
+        .expect("the input source independently selects the same invocation")
+        .clone();
     let observation = native_request
         .observation
         .as_ref()
-        .expect("the function request selects its observation identity");
+        .expect("the function request selects its observation identity")
+        .clone();
     let invocation_bytes = serde_json::to_vec(&json!({
         "format":"filament.state.invocation/v1",
         "identity":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},
